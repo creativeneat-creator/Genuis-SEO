@@ -125,12 +125,12 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
     <div className="space-y-6">
       <div>
         <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
-          {lang === 'fr' ? 'Ponts Geniis, WhatsAds, Outils IA & WordPress' : 'Geniis, WhatsAds Bridges, Agent Tools & WordPress'}
+          {lang === 'fr' ? 'WordPress, Connecteurs Geniis & WhatsAds' : 'WordPress, Geniis & WhatsAds Connectors'}
         </h1>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
           {lang === 'fr'
-            ? 'Trois plateformes autonomes : HMAC-SHA256 anti-rejeu 5 min, 10 outils agents Geniis, OAuth 2.0 PKCE WhatsAds et DLQ rejouable.'
-            : 'Three autonomous platforms: 5-min anti-replay HMAC-SHA256, 10 Geniis agent tools, WhatsAds OAuth 2.0 PKCE, and replayable DLQ.'}
+            ? 'Reliez vos trois plateformes autonomes en toute sécurité, testez les assistants Geniis et suivez l’état de synchronisation.'
+            : 'Securely connect your three autonomous platforms, test Geniis assistants, and monitor synchronization health.'}
         </p>
       </div>
 
@@ -138,10 +138,10 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Pont serveur-à-serveur Geniis (Bridge V1 & SSO)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Connexion sécurisée Geniis (Synchronisation & accès direct)</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              En-têtes V1 : <code className="font-mono">X-Genuis-Bridge-Version</code> · <code className="font-mono">X-Genuis-Key-Id</code> · <code className="font-mono">X-Genuis-Timestamp</code> · <code className="font-mono">X-Genuis-Nonce</code> · <code className="font-mono">X-Genuis-Signature</code> ·{' '}
-              {infra.bridges.geniisConfigured ? 'Secret env actif' : 'Configurer GENUIS_BRIDGE_SECRET / GENIIS_BRIDGE_SECRET sur Render'}
+              Échanges signés et protégés contre la réutilisation ·{' '}
+              {infra.bridges.geniisConfigured ? 'Liaison active et vérifiée' : 'Activation à finaliser par votre administrateur'}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -159,7 +159,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>Tester signature HMAC</span>
+              <span>Tester la liaison sécurisée</span>
             </button>
           </div>
         </div>
@@ -247,9 +247,9 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Pont natif WhatsAds (vitrines locales & OAuth 2.0 PKCE)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Liaison WhatsAds (vitrines locales & connexion sécurisée)</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Pull de secours 6 h · Webhook <code className="font-mono">POST /api/v1/integrations/whatsads/webhook</code> · Client ID <code className="font-mono">{whatsadsOAuthSpecs.clientId}</code>
+              Synchronisation automatique toutes les 6 h · Échanges chiffrés et autorisations validées par l’utilisateur
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -272,11 +272,17 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3.5 text-xs space-y-1 font-mono">
-          <p className="text-slate-500">Authorize : <span className="text-slate-900 dark:text-white break-all">{whatsadsOAuthSpecs.authorizeEndpoint}</span></p>
-          <p className="text-slate-500">Token : <span className="text-slate-900 dark:text-white break-all">{whatsadsOAuthSpecs.tokenEndpoint}</span></p>
-          <p className="text-slate-500">PKCE requis : {whatsadsOAuthSpecs.pkceRequired ? 'oui (S256)' : 'non'} · Scopes : {whatsadsOAuthSpecs.scopes.join(', ')}</p>
-        </div>
+        <details className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3.5 text-xs">
+          <summary className="cursor-pointer font-medium text-slate-700 dark:text-slate-300">
+            {lang === 'fr' ? 'Paramètres techniques (réservés à votre équipe technique)' : 'Technical details (for developers)'}
+          </summary>
+          <div className="mt-2.5 space-y-1 font-mono text-[11px]">
+            <p className="text-slate-500">Client ID : <span className="text-slate-900 dark:text-white">{whatsadsOAuthSpecs.clientId}</span></p>
+            <p className="text-slate-500">Authorize : <span className="text-slate-900 dark:text-white break-all">{whatsadsOAuthSpecs.authorizeEndpoint}</span></p>
+            <p className="text-slate-500">Token : <span className="text-slate-900 dark:text-white break-all">{whatsadsOAuthSpecs.tokenEndpoint}</span></p>
+            <p className="text-slate-500">Autorisations : {whatsadsOAuthSpecs.scopes.join(', ')}</p>
+          </div>
+        </details>
 
         {pullMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{pullMsg}</p>}
 
@@ -304,17 +310,17 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         </div>
       </section>
 
-      {/* Dead-Letter Queue (DLQ) */}
+      {/* Failed Sync Queue */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-500" />
-            <span>Dead-Letter Queue (DLQ) — Rejeu contrôlé</span>
+            <span>{lang === 'fr' ? 'Synchronisations en attente de reprise' : 'Sync items awaiting retry'}</span>
           </h2>
           <span className="font-mono text-xs text-slate-500">{dlq.length}</span>
         </div>
         {dlq.length === 0 ? (
-          <p className="text-xs text-slate-500">Aucun événement en échec définitif (après 3 tentatives).</p>
+          <p className="text-xs text-slate-500">{lang === 'fr' ? 'Aucune synchronisation en échec actuellement.' : 'No failed sync items right now.'}</p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
             {dlq.map((item) => (
@@ -340,7 +346,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress téléchargeable v4.0.0 (.ZIP)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress téléchargeable V1.0 (.ZIP)</h2>
             <p className="text-xs text-slate-500 mt-1">
               10 cartes locales hors-ligne sans compte obligatoire. Détecte Yoast SEO / Rank Math / AIOSEO & WooCommerce. Traceur <code className="font-mono">/t.js</code> préconfiguré pour{' '}
               <span className="font-mono">{site?.genuisSiteKey || 'votre site'}</span>.
@@ -357,7 +363,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Package Laravel / Composer SDK v4.0.0 (.ZIP)</h2>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Package Laravel / Composer SDK V1.0 (.ZIP)</h2>
             <p className="text-xs text-slate-500 mt-1">
               Client PHP 8.1+ (<code className="font-mono">GeniusSeoClient</code>, signature HMAC-SHA256 Bridge V1, middleware <code className="font-mono">TrackAiBots</code> vers <code className="font-mono">/v1/collect/bot</code>).
             </p>
@@ -367,7 +373,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             onClick={() =>
               api.downloadProtectedFile(
                 `/api/sdk/laravel/download?siteKey=${encodeURIComponent(site?.genuisSiteKey || '')}`,
-                'genius-seo-laravel-sdk-4.0.0.zip'
+                'genius-seo-laravel-sdk-1.0.0.zip'
               )
             }
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 text-sm font-medium whitespace-nowrap w-fit"

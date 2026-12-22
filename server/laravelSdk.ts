@@ -24,7 +24,7 @@ export async function generateLaravelSdkZip(params: {
     JSON.stringify(
       {
         name: 'genuis-box/genius-seo-laravel',
-        description: 'Official GENIUS SEO V4.0 Laravel / Composer SDK (Bridge V1 HMAC + /v1/collect/bot AI crawler telemetry)',
+        description: 'Official GENIUS SEO V1.0 Laravel / Composer SDK (Bridge V1 HMAC + /v1/collect/bot AI crawler telemetry)',
         type: 'library',
         license: 'MIT',
         require: {
@@ -200,7 +200,7 @@ class GeniusSeoServiceProvider extends ServiceProvider
 
   root.file(
     'README.md',
-    `# GENIUS SEO Laravel / Composer SDK v4.0
+    `# GENIUS SEO Laravel / Composer SDK V1.0
 
 1. Ajoutez le package dans votre projet Laravel et publiez \`config/genius-seo.php\`.
 2. Configurez \`GENIUS_SEO_URL=${safeAppUrl}\` et \`GENIUS_SEO_SITE_KEY=${safeKey || 'gs_...'}\` dans votre \`.env\`.

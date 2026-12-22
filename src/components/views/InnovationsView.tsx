@@ -134,13 +134,15 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
       <div>
         <div className="flex items-center gap-2 text-xs font-mono text-indigo-700 dark:text-indigo-400">
           <Sparkles className="w-3.5 h-3.5" />
-          <span>5 Innovations V3.0 (« Jamais assemblées »)</span>
+          <span>{lang === 'fr' ? 'Suite SEO & GEO' : 'SEO & GEO Suite'}</span>
         </div>
         <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
-          {lang === 'fr' ? 'Laboratoire d’innovations SEO, GEO & Intent' : 'SEO, GEO & Intent Innovations Lab'}
+          {lang === 'fr' ? 'Suite SEO & GEO — Visibilité IA, Indexation & Protection' : 'SEO & GEO Suite — AI Visibility, Indexing & Protection'}
         </h1>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Télémétrie croisée combinant réponses génératives IA, logs bots, indexation réelle, intention sans cookie et garde-fous causaux.
+          {lang === 'fr'
+            ? 'Télémétrie croisée combinant réponses génératives IA, logs bots, indexation réelle, intention sans cookie et garde-fous causaux.'
+            : 'Cross-telemetry combining generative AI citations, bot logs, indexing proofs, cookieless intent and causal rollback guards.'}
         </p>
       </div>
 

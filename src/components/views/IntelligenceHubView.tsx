@@ -544,7 +544,7 @@ export function IntelligenceHubView({
                 Growth Hub & Synthèse décisionnelle
               </p>
               <p className="text-xs text-slate-500">
-                Conformément au cahier des charges V4.0 §7.3 & §27, les revenus sont explicitement étiquetés « estimés » tant qu’aucun connecteur e-commerce transactionnel officiel (WooCommerce / Stripe) n’a confirmé les encaissements réels.
+                Conformément au cahier des charges V1.0 §7.3 & §27, les revenus sont explicitement étiquetés « estimés » tant qu’aucun connecteur e-commerce transactionnel officiel (WooCommerce / Stripe) n’a confirmé les encaissements réels.
               </p>
             </div>
           </div>

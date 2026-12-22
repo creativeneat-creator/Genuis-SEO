@@ -63,6 +63,11 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [planPriceDraft, setPlanPriceDraft] = useState('');
   const [planSitesDraft, setPlanSitesDraft] = useState('');
   const [planCreditsDraft, setPlanCreditsDraft] = useState('');
+  const [planCompetitorsLimitDraft, setPlanCompetitorsLimitDraft] = useState('5');
+  const [planAutoInjectLimitDraft, setPlanAutoInjectLimitDraft] = useState('0');
+  const [planWatchEnabledDraft, setPlanWatchEnabledDraft] = useState(true);
+  const [planManualInjectDraft, setPlanManualInjectDraft] = useState(true);
+  const [planAutoInjectDraft, setPlanAutoInjectDraft] = useState(false);
   const [billingMsg, setBillingMsg] = useState('');
   const [creditDelta, setCreditDelta] = useState('100');
   const [creditReason, setCreditReason] = useState('Ajustement manuel administrateur');
@@ -83,6 +88,11 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       setPlanPriceDraft(found.priceMonthlyLabel);
       setPlanSitesDraft(String(found.sitesLimit));
       setPlanCreditsDraft(String(found.creditsIncluded));
+      setPlanCompetitorsLimitDraft(String(found.competitorsLimit ?? 5));
+      setPlanAutoInjectLimitDraft(String(found.autoInjectionMonthlyLimit ?? 0));
+      setPlanWatchEnabledDraft(found.competitiveWatchEnabled ?? true);
+      setPlanManualInjectDraft(found.manualSemanticInjectionEnabled ?? true);
+      setPlanAutoInjectDraft(found.autoSemanticInjectionEnabled ?? false);
     }
   }, [editingPlan, plans]);
 
@@ -149,6 +159,11 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
         priceMonthlyLabel: planPriceDraft.trim() || undefined,
         sitesLimit: Number(planSitesDraft) || undefined,
         creditsIncluded: Number(planCreditsDraft) || undefined,
+        competitiveWatchEnabled: planWatchEnabledDraft,
+        competitorsLimit: Math.max(0, Number(planCompetitorsLimitDraft) || 0),
+        manualSemanticInjectionEnabled: planManualInjectDraft,
+        autoSemanticInjectionEnabled: planAutoInjectDraft,
+        autoInjectionMonthlyLimit: Math.max(0, Number(planAutoInjectLimitDraft) || 0),
       });
       setBillingMsg(`Plan ${editingPlan} mis à jour et journalisé (versionné).`);
       onRefresh();
@@ -268,7 +283,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             ['costs', '16 Coûts'],
             ['security', 'Sécurité & Audit'],
             ['billing', 'Plans & Crédits'],
-            ['report', 'Rapport V4.0'],
+            ['report', 'Rapport V1.0'],
           ] as const).map(([key, label]) => (
             <button
               key={key}
@@ -303,20 +318,23 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                 />
               </div>
               <p className="text-xs text-slate-500">
-                DB : {infra.supabase.configured ? 'Live' : 'Sandbox local'} · Auth : {infra.supabase.authConfigured ? 'Configuré' : 'À configurer'} · Cache hit {rc.cacheHitRatioPct}%
+                DB : {infra.supabase.configured ? 'Live' : 'Sandbox local'} · Cache hit {rc.cacheHitRatioPct}% · Egress économisé {infra.supabase.egressSavedPct ?? 0}%
+              </p>
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                0 média &amp; 0 base64 en DB · {infra.supabase.base64BlockedCount ?? 0} tentative(s) base64 bloquée(s)
               </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <span className="text-sm font-semibold text-slate-900 dark:text-white">Backblaze B2 Storage</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">Backblaze B2 Storage (Auto-compressé)</span>
               <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
                 {infra.backblazeB2.totalMb} Mo
               </p>
               <p className="text-xs text-slate-500">
-                {infra.backblazeB2.totalAssets} objets · 0 octet binaire stocké dans Supabase ·{' '}
-                {infra.backblazeB2.configured ? 'Connecté S3' : 'Variables env prêtes'}
+                {infra.backblazeB2.totalAssets} objets · Gain compression : -{infra.backblazeB2.savedPct ?? 0}% ({infra.supabase.compressionSavingsMb ?? 0} Mo économisés avant envoi B2)
               </p>
               <p className="text-[11px] text-teal-600 dark:text-teal-400">
+                {infra.backblazeB2.configured ? 'Connecté S3 · ' : 'Mode coffre local + B2 prêt · '}
                 {infra.backblazeB2.cdnActive ? 'CDN Cloudflare Bandwidth Alliance actif' : 'Recommandé : Cloudflare devant B2 = 0 $ egress'}
               </p>
             </div>
@@ -356,7 +374,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-teal-500/40 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/10"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Migration 002 (Full V4.0)</span>
+              <span>Migration 002 (Full V1.0)</span>
             </button>
             <button
               type="button"
@@ -457,7 +475,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       {subTab === 'costs' && (
         <div className="space-y-5">
           <p className="text-xs text-slate-500">
-            Les 16 métriques du Resource Control Center (§29 du cahier des charges V4.0). Estimations unitaires calculées côté serveur.
+            Les 16 métriques du Resource Control Center (§29 du cahier des charges V1.0). Estimations unitaires calculées côté serveur.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
@@ -639,6 +657,16 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                     <li>{p.eventsPerMonth.toLocaleString('fr-FR')} events/mois</li>
                     <li>{p.storageB2Gb} Go Backblaze B2</li>
                     <li>{p.creditsIncluded} crédits IA/mois</li>
+                    <li>{p.competitorsLimit ?? 5} concurrents suivis</li>
+                    <li className={p.competitiveWatchEnabled === false ? 'text-rose-500' : 'text-teal-600 dark:text-teal-400'}>
+                      Veille : {p.competitiveWatchEnabled === false ? 'Désactivée' : 'Active'}
+                    </li>
+                    <li className={p.manualSemanticInjectionEnabled === false ? 'text-slate-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                      Inj. manuelle : {p.manualSemanticInjectionEnabled === false ? 'Non' : 'Oui'}
+                    </li>
+                    <li className={p.autoSemanticInjectionEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}>
+                      Auto-inj. : {p.autoSemanticInjectionEnabled ? `${p.autoInjectionMonthlyLimit ?? 0}/mois` : 'Désactivée'}
+                    </li>
                   </ul>
                 </div>
                 <button
@@ -690,6 +718,53 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   placeholder="Crédits inclus"
                   className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
                 />
+                <input
+                  type="number"
+                  min={0}
+                  value={planCompetitorsLimitDraft}
+                  onChange={(e) => setPlanCompetitorsLimitDraft(e.target.value)}
+                  placeholder="Concurrents max"
+                  title="Limite de concurrents suivis"
+                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={planAutoInjectLimitDraft}
+                  onChange={(e) => setPlanAutoInjectLimitDraft(e.target.value)}
+                  placeholder="Auto-inj. / mois"
+                  title="Quota mensuel d'auto-injection sécurisée"
+                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                />
+              </div>
+              <div className="space-y-1.5 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planWatchEnabledDraft}
+                    onChange={(e) => setPlanWatchEnabledDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Activer la veille concurrentielle automatique</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planManualInjectDraft}
+                    onChange={(e) => setPlanManualInjectDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Autoriser l’injection sémantique manuelle (1 clic + diff)</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planAutoInjectDraft}
+                    onChange={(e) => setPlanAutoInjectDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Autoriser l’auto-injection sécurisée (Rollback Guard)</span>
+                </label>
               </div>
               <button
                 type="submit"
@@ -896,7 +971,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <FileText className="w-5 h-5 text-teal-500 shrink-0 mt-0.5" />
             <div>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Rapport complet — Genuis SEO V3.0 (Supabase + Backblaze B2 + Render)
+                Rapport complet — Genuis SEO V1.0 (Supabase + Backblaze B2 + Render)
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Architecture unifiée : 5 innovations GEO/Proof-of-Index/Zero-Party/Give-to-Get/Diff-Guard, 8 adaptateurs, 10 outils Geniis et WhatsAds PKCE.

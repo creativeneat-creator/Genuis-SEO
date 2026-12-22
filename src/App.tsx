@@ -12,16 +12,26 @@ import {
   Link2,
   Menu,
   Moon,
+  Radar,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
   Store,
   Sun,
+  Swords,
   User,
   X,
 } from 'lucide-react';
-import type { Lang } from '../shared/types';
+import type {
+  GeneralSettingsConfig,
+  Lang,
+  PublicPageRecord,
+  PublicPageSlug,
+  PublicSiteConfigPayload,
+  SiteIdentityConfig,
+  SiteRecord,
+} from '../shared/types';
 import { api, type BootstrapPayload } from './lib/api';
 import { getDict, type ViewId } from './lib/i18n';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from './lib/supabaseClient';
@@ -30,20 +40,24 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { CommandPalette } from './components/CommandPalette';
 import { LandingPage } from './components/LandingPage';
 import { PublicWordPressPage } from './components/PublicWordPressPage';
+import { PublicInfoPage } from './components/PublicInfoPage';
+import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
 import { AnalyticsView } from './components/views/AnalyticsView';
 import { SearchControlView } from './components/views/SearchControlView';
 import { ComparatorView } from './components/views/ComparatorView';
 import { InnovationsView } from './components/views/InnovationsView';
+import { CompetitorsView } from './components/views/CompetitorsView';
+import { SurveillanceView } from './components/views/SurveillanceView';
 import { SearchKeywordsView } from './components/views/SearchKeywordsView';
 import { MediaContentView } from './components/views/MediaContentView';
 import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
 import { IntegrationsView } from './components/views/IntegrationsView';
-import { AdminInfraView } from './components/views/AdminInfraView';
+import { AdminControlCenter } from './components/views/AdminControlCenter';
 
-type AppSurface = 'landing' | 'wordpress' | 'workspace';
+type AppSurface = 'landing' | 'wordpress' | 'info' | 'workspace';
 
 const VALID_VIEWS: ViewId[] = [
   'overview',
@@ -51,6 +65,8 @@ const VALID_VIEWS: ViewId[] = [
   'searchControl',
   'comparator',
   'innovations',
+  'competitors',
+  'surveillance',
   'audit',
   'keywords',
   'media',
@@ -65,12 +81,20 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [surface, setSurface] = useState<AppSurface>(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('page') === 'wordpress') return 'wordpress';
+    const p = params.get('page');
+    if (p === 'wordpress') return 'wordpress';
+    if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return 'info';
     if (params.get('site') || params.get('tab') || params.get('sso') || params.get('app') === '1') {
       return 'workspace';
     }
     return 'landing';
   });
+  const [activeInfoSlug, setActiveInfoSlug] = useState<PublicPageSlug>(() => {
+    const p = new URLSearchParams(window.location.search).get('page');
+    if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return p;
+    return 'about';
+  });
+  const [publicConfig, setPublicConfig] = useState<PublicSiteConfigPayload | null>(null);
   const [view, setView] = useState<ViewId>('overview');
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [activeSiteId, setActiveSiteId] = useState<string | undefined>(undefined);
@@ -82,12 +106,64 @@ export default function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
+  const [activationSite, setActivationSite] = useState<SiteRecord | null>(null);
 
   const t = getDict(lang);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  // Load public site identity, settings & editable legal/about pages on mount
+  useEffect(() => {
+    let active = true;
+    api
+      .getPublicSiteConfig()
+      .then((cfg) => {
+        if (active && cfg?.identity) {
+          setPublicConfig(cfg);
+        }
+      })
+      .catch(() => {
+        // Fallback gracefully if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const liveIdentity: SiteIdentityConfig | undefined = data?.siteIdentity || publicConfig?.identity;
+  const liveSettings: GeneralSettingsConfig | undefined = data?.generalSettings || publicConfig?.settings;
+  const livePages: PublicPageRecord[] = data?.publicPages || publicConfig?.pages || [];
+
+  // Dynamically sync browser tab title & favicon from Admin Identity
+  useEffect(() => {
+    if (!liveIdentity) return;
+    const nextTitle = liveIdentity.tagline
+      ? `${liveIdentity.siteName} — ${liveIdentity.tagline}`
+      : liveIdentity.siteName;
+    if (nextTitle) document.title = nextTitle;
+    if (liveIdentity.faviconUrl) {
+      let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = liveIdentity.faviconUrl;
+    }
+  }, [liveIdentity]);
+
+  const isAdminRole = !authUser
+    ? data?.actor?.role === 'admin' || data?.actor?.role === 'owner'
+    : authUser.role === 'admin' || authUser.role === 'owner';
+
+  // Ensure non-admins cannot remain on the admin route
+  useEffect(() => {
+    if (data && view === 'admin' && !isAdminRole) {
+      setView('overview');
+    }
+  }, [data, view, isAdminRole]);
 
   useEffect(() => {
     let mounted = true;
@@ -153,6 +229,8 @@ export default function App() {
       setup: 'integrations',
       comparator: 'comparator',
       innovations: 'innovations',
+      competitors: 'competitors',
+      surveillance: 'surveillance',
     };
     const mappedTab = rawTab ? tabMap[rawTab] || rawTab : null;
     const sso = params.get('sso');
@@ -166,11 +244,44 @@ export default function App() {
   }, [loadBootstrap, showToast]);
 
   const handleEnterWorkspace = (initialTab?: ViewId) => {
-    if (initialTab) {
+    if (initialTab && (initialTab !== 'admin' || isAdminRole)) {
       setView(initialTab);
     }
     setSurface('workspace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenPublicPage = (slug: PublicPageSlug) => {
+    setActiveInfoSlug(slug);
+    setSurface('info');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDemoLogin = async (mode: 'user' | 'admin') => {
+    try {
+      const res = await api.createDemoSession(mode);
+      setInMemoryAccessToken(res.token);
+      setAuthUser({
+        userId: res.actor.userId,
+        email: res.actor.email,
+        role: res.actor.role,
+      });
+      setSurface('workspace');
+      setView(mode === 'admin' ? 'admin' : 'overview');
+      showToast(
+        mode === 'admin'
+          ? lang === 'fr'
+            ? 'Mode Démo Administrateur activé — accès complet débloqué.'
+            : 'Admin Demo mode activated — full control unlocked.'
+          : lang === 'fr'
+            ? 'Mode Démo Utilisateur activé — tableau de bord client.'
+            : 'User Demo mode activated — client workspace.'
+      );
+      await loadBootstrap(activeSiteId);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Accès démo indisponible');
+    }
   };
 
   const handleSelectSite = async (siteId: string) => {
@@ -179,15 +290,15 @@ export default function App() {
     await loadBootstrap(siteId);
   };
 
-  const handleRunAudit = async () => {
+  const handleRunAudit = async (auditType: 'express' | 'deep' = 'express') => {
     if (!activeSiteId || auditing) return;
     setAuditing(true);
     try {
-      const res = await api.runAudit(activeSiteId, 'express');
+      const res = await api.runAudit(activeSiteId, auditType);
       showToast(
         lang === 'fr'
-          ? `Audit terminé : ${res.report.seoScore}/100 (${res.report.criticalCount} critique(s)).`
-          : `Audit complete: ${res.report.seoScore}/100 (${res.report.criticalCount} critical).`
+          ? `Audit ${auditType === 'deep' ? 'complet & dynamique' : 'express'} terminé : ${res.report.seoScore}/100 (${res.report.criticalCount} critique(s)).`
+          : `${auditType === 'deep' ? 'Deep' : 'Express'} audit complete: ${res.report.seoScore}/100 (${res.report.criticalCount} critical).`
       );
       await loadBootstrap(activeSiteId);
     } catch (err) {
@@ -205,9 +316,36 @@ export default function App() {
     city?: string;
   }) => {
     const res = await api.createSite(payload);
-    showToast(lang === 'fr' ? `Site « ${res.site.siteName} » ajouté.` : `Site "${res.site.siteName}" added.`);
+    const isBridgeAuto = res.site.sourceProduct === 'whatsads' || res.site.sourceProduct === 'geniis';
+    const gdaNote =
+      typeof res.gdaScore === 'number'
+        ? ` · GDA ${res.gdaScore}/100 · ${res.competitorsDetectedCount ?? 0} ${
+            lang === 'fr' ? 'concurrent(s) détecté(s)' : 'rival(s) detected'
+          }`
+        : '';
+    showToast(
+      lang === 'fr'
+        ? `Site « ${res.site.siteName} » ajouté${gdaNote}.${isBridgeAuto ? '' : ' Installez le script unique pour activer les mesures.'}`
+        : `Site "${res.site.siteName}" added${gdaNote}.${isBridgeAuto ? '' : ' Install the unique script to unlock metrics.'}`
+    );
     await loadBootstrap(res.site.id);
+    if (!isBridgeAuto) {
+      setActivationSite(res.site);
+    }
   };
+
+  // Lightweight live activity polling (20s) when workspace is visible and active site is authorized
+  useEffect(() => {
+    if (surface !== 'workspace' || !activeSiteId || !data) return;
+    const currentSite = data.sites.find((s) => s.id === activeSiteId) || data.sites[0];
+    if (!isSiteTrackingAuthorized(currentSite)) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadBootstrap(activeSiteId);
+      }
+    }, 20_000);
+    return () => window.clearInterval(timer);
+  }, [surface, activeSiteId, data, loadBootstrap]);
 
   const handleArchiveSite = async (siteId: string) => {
     const res = await api.archiveSite(siteId);
@@ -236,6 +374,8 @@ export default function App() {
         <LandingPage
           lang={lang}
           theme={theme}
+          identity={liveIdentity}
+          settings={liveSettings}
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           onToggleLang={() => setLang(lang === 'fr' ? 'en' : 'fr')}
           onEnterWorkspace={handleEnterWorkspace}
@@ -243,6 +383,8 @@ export default function App() {
             setSurface('wordpress');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onOpenPublicPage={handleOpenPublicPage}
+          onDemoLogin={handleDemoLogin}
         />
         <OfflineIndicator lang={lang} />
       </>
@@ -259,6 +401,28 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onEnterWorkspace={() => handleEnterWorkspace('integrations')}
+        />
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
+  if (surface === 'info' && liveIdentity) {
+    return (
+      <>
+        <PublicInfoPage
+          slug={activeInfoSlug}
+          lang={lang}
+          theme={theme}
+          identity={liveIdentity}
+          pages={livePages}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onSelectPage={handleOpenPublicPage}
+          onBackHome={() => {
+            setSurface('landing');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onEnterWorkspace={() => handleEnterWorkspace('overview')}
         />
         <OfflineIndicator lang={lang} />
       </>
@@ -282,6 +446,8 @@ export default function App() {
       label: t.groups.moteurs,
       items: [
         { id: 'innovations', label: t.nav.innovations, icon: Sparkles },
+        { id: 'competitors', label: t.nav.competitors, icon: Swords },
+        { id: 'surveillance', label: t.nav.surveillance, icon: Radar },
         { id: 'audit', label: t.nav.audit, icon: ShieldCheck },
         { id: 'keywords', label: t.nav.keywords, icon: Search },
       ],
@@ -298,7 +464,7 @@ export default function App() {
       items: [
         { id: 'specialty', label: t.nav.specialty, icon: Store },
         { id: 'integrations', label: t.nav.integrations, icon: Link2 },
-        { id: 'admin', label: t.nav.admin, icon: Database },
+        ...(isAdminRole ? [{ id: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
       ],
     },
   ];
@@ -342,8 +508,8 @@ export default function App() {
           <p className="text-sm text-slate-500">
             {isAuthBlocked
               ? lang === 'fr'
-                ? 'Connectez-vous avec votre compte Supabase Auth pour accéder à votre organisation.'
-                : 'Sign in with your Supabase Auth account to access your organization.'
+                ? 'Connectez-vous à votre compte pour accéder à votre espace de travail.'
+                : 'Sign in to your account to access your workspace.'
               : error || 'Réponse serveur invalide.'}
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -351,19 +517,25 @@ export default function App() {
               onClick={() => setAuthOpen(true)}
               className="min-h-[44px] px-5 rounded-xl bg-teal-600 text-white text-sm font-medium hover:bg-teal-700"
             >
-              {lang === 'fr' ? 'Connexion Supabase Auth' : 'Supabase Sign In'}
+              {lang === 'fr' ? 'Connexion à votre compte' : 'Sign In'}
+            </button>
+            <button
+              onClick={() => handleDemoLogin('user')}
+              className="min-h-[44px] px-4 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 text-sm font-medium hover:bg-teal-100"
+            >
+              {lang === 'fr' ? 'Démo Utilisateur' : 'User Demo'}
+            </button>
+            <button
+              onClick={() => handleDemoLogin('admin')}
+              className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100"
+            >
+              {lang === 'fr' ? 'Démo Admin' : 'Admin Demo'}
             </button>
             <button
               onClick={() => loadBootstrap(activeSiteId)}
-              className="min-h-[44px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {lang === 'fr' ? 'Réessayer' : 'Retry'}
-            </button>
-            <button
-              onClick={() => setSurface('landing')}
-              className="min-h-[44px] px-4 rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-white text-sm font-medium"
-            >
-              {lang === 'fr' ? 'Accueil public' : 'Public Home'}
             </button>
           </div>
         </div>
@@ -375,6 +547,9 @@ export default function App() {
           onClose={() => setAuthOpen(false)}
           onAuthChanged={(nextUser) => {
             setAuthUser(nextUser);
+            if (nextUser && (nextUser.role === 'admin' || nextUser.role === 'owner')) {
+              setView('admin');
+            }
             loadBootstrap(activeSiteId);
           }}
         />
@@ -382,15 +557,21 @@ export default function App() {
     );
   }
 
+  const activeLogo =
+    theme === 'dark'
+      ? liveIdentity?.logoDarkUrl || liveIdentity?.logoLightUrl || '/icon.svg'
+      : liveIdentity?.logoLightUrl || liveIdentity?.logoDarkUrl || '/icon.svg';
+  const brandName = liveIdentity?.siteName || t.brand;
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
         <div className="h-16 px-5 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/icon.svg" alt="Genuis SEO" className="w-7 h-7 rounded-lg shrink-0" />
+            <img src={activeLogo} alt={brandName} className="w-7 h-7 rounded-lg object-contain shrink-0" />
             <span className="font-display font-bold tracking-tight text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
-              {t.brand}
+              {brandName}
             </span>
           </div>
           <button
@@ -403,7 +584,45 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {/* Distinct Role Indicator & Instant Demo Switcher */}
+        <div className="px-3 pt-3 pb-1 space-y-2">
+          <div
+            className={`px-3 py-2 rounded-xl border text-[11px] font-medium flex items-center justify-between gap-2 ${
+              isAdminRole
+                ? 'border-indigo-300/60 dark:border-indigo-500/40 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200'
+                : 'border-teal-300/60 dark:border-teal-500/40 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200'
+            }`}
+          >
+            <span>{isAdminRole ? (lang === 'fr' ? 'Tableau Admin' : 'Admin Dashboard') : lang === 'fr' ? 'Tableau Utilisateur' : 'User Dashboard'}</span>
+            <span className="font-mono text-[10px] uppercase opacity-80">V1.0</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('user')}
+              className={`min-h-[30px] rounded-lg text-[11px] font-medium border transition-colors ${
+                !isAdminRole
+                  ? 'bg-teal-600 text-white border-teal-600'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {lang === 'fr' ? 'Démo User' : 'User Demo'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDemoLogin('admin')}
+              className={`min-h-[30px] rounded-lg text-[11px] font-medium border transition-colors ${
+                isAdminRole
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {lang === 'fr' ? 'Démo Admin' : 'Admin Demo'}
+            </button>
+          </div>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
           {navGroups.map((group) => (
             <div key={group.label}>
               <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
@@ -419,7 +638,9 @@ export default function App() {
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
-                          ? 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
+                          ? item.id === 'admin'
+                            ? 'bg-indigo-600/12 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
                           : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
@@ -440,13 +661,13 @@ export default function App() {
           >
             <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
             <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-              {authUser ? authUser.email : lang === 'fr' ? 'Connexion Supabase' : 'Supabase Sign In'}
+              {authUser ? authUser.email : lang === 'fr' ? 'Connexion / Démo' : 'Sign In / Demo'}
             </span>
           </button>
           <PWAInstallButton lang={lang} />
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>Supabase</span>
+              <span>{lang === 'fr' ? 'Espace de données' : 'Data storage'}</span>
               <span className="font-mono tabular-nums">{data.infrastructure.supabase.estimatedDiskMb} / 500 Mo</span>
             </div>
             <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -479,9 +700,9 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         <header className="sticky top-0 z-30 h-[52px] lg:h-16 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <img src="/icon.svg" alt="Genuis SEO" className="w-6 h-6 rounded-md lg:hidden shrink-0" />
+            <img src={activeLogo} alt={brandName} className="w-6 h-6 rounded-md object-contain lg:hidden shrink-0" />
             <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">
-              {t.nav[view]}
+              {view === 'admin' ? (lang === 'fr' ? 'Centre Admin' : 'Admin Center') : t.nav[view]}
             </span>
             <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
             <select
@@ -511,7 +732,7 @@ export default function App() {
               </kbd>
             </button>
             <button
-              onClick={handleRunAudit}
+              onClick={() => handleRunAudit('express')}
               disabled={!activeSite || auditing}
               className="inline-flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[40px] px-3.5 lg:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap shrink-0"
             >
@@ -522,26 +743,53 @@ export default function App() {
           </div>
         </header>
 
+        {liveSettings?.announcementEnabled && liveSettings.announcementText && (
+          <div className="bg-teal-600 text-white px-4 lg:px-8 py-2 text-xs font-medium text-center">
+            {liveSettings.announcementText}
+          </div>
+        )}
+
         <div className="px-4 lg:px-8 pt-4 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.demoNotice}
             {' · '}
             {data.organization.creditsBalance} {t.common.credits.toLowerCase()}
           </p>
-          <div className="flex items-center gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center gap-3 text-[11px]">
             <button
               type="button"
               onClick={() => setSurface('wordpress')}
               className="text-teal-700 dark:text-teal-400 hover:underline"
             >
-              {lang === 'fr' ? 'Page WordPress v4.1 (.ZIP)' : 'WordPress Page v4.1 (.ZIP)'}
+              {lang === 'fr' ? 'Plugin WordPress V1.0' : 'WordPress Plugin V1.0'}
             </button>
             <button
               type="button"
-              onClick={() => setSurface('landing')}
-              className="lg:hidden text-slate-500 hover:text-slate-900 dark:hover:text-white"
+              onClick={() => handleOpenPublicPage('about')}
+              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
             >
-              {lang === 'fr' ? 'Accueil public' : 'Public Home'}
+              {lang === 'fr' ? 'À propos' : 'About'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenPublicPage('privacy')}
+              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+            >
+              {lang === 'fr' ? 'Confidentialité' : 'Privacy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenPublicPage('legal')}
+              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+            >
+              {lang === 'fr' ? 'Mentions légales' : 'Legal'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenPublicPage('terms')}
+              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+            >
+              {lang === 'fr' ? 'CGU' : 'Terms'}
             </button>
           </div>
         </div>
@@ -550,17 +798,23 @@ export default function App() {
           {view === 'overview' && (
             <OverviewView
               lang={lang}
+              isAdmin={isAdminRole}
               sites={data.sites}
               activeSite={activeSite}
               rollups={data.rollups}
+              eventsBuffer={data.eventsBuffer}
+              botHits={data.botHits || []}
               latestAudit={data.audits[0]}
               infra={data.infrastructure}
+              competitorsCount={(data.competitors || []).length}
+              opportunitiesCount={(data.semanticOpportunities || []).filter((o) => o.status === 'detected').length}
               auditing={auditing}
               onSelectSite={handleSelectSite}
               onRunAudit={handleRunAudit}
               onNavigate={go}
               onCreateSite={handleCreateSite}
               onArchiveSite={handleArchiveSite}
+              onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
             />
           )}
           {view === 'analytics' && (
@@ -573,6 +827,7 @@ export default function App() {
               zeroPartyIntent={data.zeroPartyIntent || []}
               appUrl={data.appUrl}
               onRefresh={() => loadBootstrap(activeSiteId)}
+              onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
             />
           )}
           {view === 'searchControl' && (
@@ -584,8 +839,10 @@ export default function App() {
               keywords={data.keywords}
               serpObservations={data.serpObservations}
               botHits={data.botHits || []}
+              eventsBuffer={data.eventsBuffer}
               incidents={data.recoveryIncidents}
               onRefresh={() => loadBootstrap(activeSiteId)}
+              onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
             />
           )}
           {view === 'comparator' && (
@@ -611,6 +868,33 @@ export default function App() {
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
           )}
+          {view === 'competitors' && (
+            <CompetitorsView
+              lang={lang}
+              site={activeSite}
+              organization={data.organization}
+              plans={data.plans}
+              competitors={data.competitors || []}
+              onRefresh={() => loadBootstrap(activeSiteId)}
+              onOpenSurveillance={() => go('surveillance')}
+            />
+          )}
+          {view === 'surveillance' && (
+            <SurveillanceView
+              lang={lang}
+              isAdmin={isAdminRole}
+              site={activeSite}
+              organization={data.organization}
+              plans={data.plans}
+              featureFlags={data.featureFlags}
+              opportunities={data.semanticOpportunities || []}
+              socialChannels={data.socialChannels || []}
+              socialComments={data.socialComments || []}
+              seoDiffGuards={data.seoDiffGuards || []}
+              onRefresh={() => loadBootstrap(activeSiteId)}
+              onOpenAdmin={() => go('admin')}
+            />
+          )}
           {view === 'audit' && (
             <AuditView
               lang={lang}
@@ -630,6 +914,12 @@ export default function App() {
               site={activeSite}
               keywords={data.keywords}
               serpObservations={data.serpObservations}
+              competitors={data.competitors || []}
+              seoDiffGuards={data.seoDiffGuards || []}
+              socialComments={data.socialComments || []}
+              organization={data.organization}
+              plans={data.plans}
+              featureFlags={data.featureFlags}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
           )}
@@ -666,6 +956,13 @@ export default function App() {
               site={activeSite}
               agencyClients={data.agencyClients}
               spotifyConfigured={data.infrastructure.bridges.spotifyConfigured}
+              socialChannels={data.socialChannels || []}
+              socialComments={data.socialComments || []}
+              assets={data.b2Assets}
+              keywords={data.keywords}
+              rollups={data.rollups}
+              audits={data.audits}
+              organization={data.organization}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
           )}
@@ -684,10 +981,11 @@ export default function App() {
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
           )}
-          {view === 'admin' && (
-            <AdminInfraView
+          {view === 'admin' && isAdminRole && (
+            <AdminControlCenter
               lang={lang}
-              site={activeSite}
+              sites={data.sites}
+              activeSite={activeSite}
               organization={data.organization}
               infra={data.infrastructure}
               plans={data.plans}
@@ -696,7 +994,25 @@ export default function App() {
               paymentTransactions={data.paymentTransactions || []}
               adminAuditLogs={data.adminAuditLogs}
               adaptersStatus={data.adaptersStatus}
+              managedUsers={data.managedUsers || []}
+              siteIdentity={liveIdentity}
+              generalSettings={liveSettings}
+              publicPages={livePages}
               onRefresh={() => loadBootstrap(activeSiteId)}
+              onIdentityUpdated={(identity) => {
+                setData((prev) => (prev ? { ...prev, siteIdentity: identity } : prev));
+                setPublicConfig((prev) => (prev ? { ...prev, identity } : prev));
+              }}
+              onSettingsUpdated={(settings) => {
+                setData((prev) => (prev ? { ...prev, generalSettings: settings } : prev));
+                setPublicConfig((prev) => (prev ? { ...prev, settings } : prev));
+              }}
+              onPagesUpdated={(pages) => {
+                setData((prev) => (prev ? { ...prev, publicPages: pages } : prev));
+                setPublicConfig((prev) => (prev ? { ...prev, pages } : prev));
+              }}
+              onOpenPublicPage={handleOpenPublicPage}
+              onArchiveSite={handleArchiveSite}
             />
           )}
         </main>
@@ -733,7 +1049,7 @@ export default function App() {
             onClick={() => setMoreSheetOpen(true)}
             className={`flex flex-col items-center justify-center min-h-[44px] transition-colors ${
               moreSheetOpen ||
-              ['comparator', 'audit', 'keywords', 'media', 'intelligence', 'specialty', 'integrations', 'admin'].includes(view)
+              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'media', 'intelligence', 'specialty', 'integrations', 'admin'].includes(view)
                 ? 'text-teal-600 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
@@ -792,13 +1108,15 @@ export default function App() {
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {([
                 { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
+                { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
+                { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
                 { id: 'audit' as const, label: t.nav.audit, icon: ShieldCheck },
                 { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
                 { id: 'media' as const, label: t.nav.media, icon: HardDrive },
                 { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
                 { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
                 { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
-                { id: 'admin' as const, label: t.nav.admin, icon: Database },
+                ...(isAdminRole ? [{ id: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
               ]).map((item) => {
                 const Icon = item.icon;
                 return (
@@ -834,7 +1152,7 @@ export default function App() {
             >
               <User className="w-4 h-4 text-teal-500 shrink-0" />
               <span className="truncate">
-                {authUser ? `${authUser.email} (${authUser.role})` : lang === 'fr' ? 'Connexion Supabase Auth' : 'Supabase Sign In'}
+                {authUser ? `${authUser.email} (${authUser.role})` : lang === 'fr' ? 'Connexion à votre compte' : 'Sign in'}
               </span>
             </button>
 
@@ -863,6 +1181,7 @@ export default function App() {
       <CommandPalette
         open={cmdOpen}
         lang={lang}
+        isAdmin={isAdminRole}
         sites={data.sites}
         onClose={() => setCmdOpen(false)}
         onNavigate={go}
@@ -879,6 +1198,11 @@ export default function App() {
         onClose={() => setAuthOpen(false)}
         onAuthChanged={(nextUser) => {
           setAuthUser(nextUser);
+          if (nextUser && (nextUser.role === 'admin' || nextUser.role === 'owner')) {
+            setView('admin');
+          } else if (nextUser && view === 'admin') {
+            setView('overview');
+          }
           showToast(
             nextUser
               ? lang === 'fr'
@@ -889,6 +1213,23 @@ export default function App() {
                 : 'Signed out.'
           );
           loadBootstrap(activeSiteId);
+        }}
+      />
+
+      <SiteActivationModal
+        open={Boolean(activationSite)}
+        lang={lang}
+        site={activationSite || undefined}
+        appUrl={data.appUrl}
+        onClose={() => setActivationSite(null)}
+        onVerified={(updatedSite) => {
+          setActivationSite(updatedSite);
+          showToast(
+            lang === 'fr'
+              ? `Site « ${updatedSite.siteName} » autorisé ! Les mesures en direct et Search Control sont actifs.`
+              : `Site "${updatedSite.siteName}" authorized! Live metrics and Search Control are active.`
+          );
+          loadBootstrap(updatedSite.id);
         }}
       />
 

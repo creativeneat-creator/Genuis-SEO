@@ -137,8 +137,13 @@ export async function runRealSeoAudit(
   let httpStatus = 0;
   let hasRobotsTxt = false;
   let hasSitemapXml = false;
+  let sitemapUrlsCount = 0;
+  let sitemapUrls: string[] = [];
+  let robotsDirectives = '';
   let fetchSuccess = false;
   let fetchNote = '';
+  let resHeaders = new Headers();
+  let finalUrl = safeCheck.normalizedUrl;
 
   const t0 = Date.now();
   try {
@@ -146,10 +151,12 @@ export async function runRealSeoAudit(
       timeoutMs: FETCH_TIMEOUT_MS,
       maxBytes: MAX_HTML_BYTES,
       accept: 'text/html,application/xhtml+xml',
-      userAgent: 'GeniusSEO-Crawler/4.0 (+https://genius-seo.onrender.com)',
+      userAgent: 'GeniusSEO-Crawler/4.2 (+https://genius-seo.onrender.com)',
     });
     loadSpeedMs = Date.now() - t0;
     httpStatus = fetched.res.status;
+    resHeaders = fetched.res.headers;
+    finalUrl = fetched.finalUrl;
     html = new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes);
     fetchSuccess = fetched.res.ok && html.length > 0;
     const hopNote = fetched.redirectHops > 0 ? ` · ${fetched.redirectHops} redirection(s) vérifiée(s)` : '';
@@ -161,41 +168,241 @@ export async function runRealSeoAudit(
       safeFetchWithRedirectGuard(`${origin}/sitemap.xml`, { timeoutMs: 2500, maxBytes: 256_000 }).catch(() => null),
     ]);
     hasRobotsTxt = Boolean(rob && rob.res.ok);
+    if (rob && rob.res.ok) {
+      robotsDirectives = new TextDecoder('utf-8', { fatal: false }).decode(rob.bytes).slice(0, 600);
+    }
     hasSitemapXml = Boolean(map && map.res.ok);
+    if (map && map.res.ok) {
+      const xml = new TextDecoder('utf-8', { fatal: false }).decode(map.bytes);
+      sitemapUrls = [...xml.matchAll(/<loc>(https?:\/\/[^<]+)<\/loc>/gi)].map((m) => m[1]);
+      sitemapUrlsCount = sitemapUrls.length;
+    }
   } catch (err) {
     loadSpeedMs = Date.now() - t0;
     const message = err instanceof Error ? err.message : 'Erreur réseau';
     fetchNote = `Exploration directe impossible (${message}). Diagnostic structurel basé sur les métadonnées connues.`;
   }
 
-  const httpsEnabled = safeCheck.normalizedUrl.startsWith('https://');
+  const httpsEnabled = finalUrl.startsWith('https://');
   const title = fetchSuccess ? extractMatch(html, /<title[^>]*>([\s\S]*?)<\/title>/i) : '';
+  const titleWidthPxEst = Math.round(title.length * 8.6);
   const metaDescription = fetchSuccess
     ? extractMatch(html, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
       extractMatch(html, /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i)
     : '';
   const hasCanonical = fetchSuccess && /<link[^>]+rel=["']canonical["']/i.test(html);
   const hasSchemaJsonLd = fetchSuccess && /application\/ld\+json/i.test(html);
+  const schemaTypes = fetchSuccess
+    ? Array.from(new Set([...html.matchAll(/"@type"\s*:\s*"([^"]+)"/gi)].map((m) => m[1]))).slice(0, 8)
+    : [];
   const hasViewport = fetchSuccess && /<meta[^>]+name=["']viewport["']/i.test(html);
   const hasOpenGraph = fetchSuccess && /property=["']og:(title|description|image)["']/i.test(html);
   const hreflangCount = fetchSuccess ? countMatches(html, /rel=["']alternate["'][^>]+hreflang=/gi) : 0;
   const h1Count = fetchSuccess ? countMatches(html, /<h1[\s>]/gi) : 0;
+  const plainText = fetchSuccess ? stripTagsToText(html) : '';
+  const wordCount = plainText ? plainText.split(/\s+/).filter(Boolean).length : 0;
+  const docLang = fetchSuccess ? extractMatch(html, /<html[^>]+lang=["']([^"']+)["']/i) : '';
+
+  // Heading hierarchy jump check (H1->H3 skipping H2, etc.)
+  const headingLevels = fetchSuccess
+    ? [...html.matchAll(/<h([1-6])[\s>]/gi)].map((m) => Number(m[1]))
+    : [];
+  let headingJumps = 0;
+  for (let i = 1; i < headingLevels.length; i++) {
+    if (headingLevels[i] > headingLevels[i - 1] + 1) headingJumps += 1;
+  }
+
+  // Image SEO & CLS explicit dimensions
   const imgTags = fetchSuccess ? html.match(/<img\b[^>]*>/gi) || [] : [];
   const imgMissingAlt = imgTags.filter((tag) => {
     const hasAlt = /\balt=["']([^"']*)["']/i.exec(tag);
     return !hasAlt || !hasAlt[1].trim();
   }).length;
+  const modernImgCount = imgTags.filter((t) => /\.(webp|avif|svg)(\?|["'\s>])/i.test(t)).length;
+  const explicitDimImgCount = imgTags.filter((t) => /\bwidth=["']?\d+/i.test(t) && /\bheight=["']?\d+/i.test(t)).length;
+  const modernImagePct = imgTags.length ? Math.round((modernImgCount / imgTags.length) * 100) : 100;
+  const explicitImgDimensionsPct = imgTags.length ? Math.round((explicitDimImgCount / imgTags.length) * 100) : 100;
+
+  // Links analysis
   const linkTags = fetchSuccess ? html.match(/<a\b[^>]*href=["']([^"']+)["']/gi) || [] : [];
   const domain = safeCheck.normalizedDomain || site.normalizedDomain;
   const internalLinks = linkTags.filter((l) => l.includes('href="/') || l.includes(domain)).length;
   const externalLinks = Math.max(0, linkTags.length - internalLinks);
+  const mixedContentCount = httpsEnabled && fetchSuccess ? countMatches(html, /(src|href)=["']http:\/\/[^"']+\.(js|css|png|jpg|jpeg|webp)/gi) : 0;
+
+  // Dynamic JS / SPA & Performance inspection
+  const scriptTags = fetchSuccess ? html.match(/<script\b[^>]*>/gi) || [] : [];
+  const externalScriptsCount = scriptTags.filter((s) => /\bsrc=/i.test(s)).length;
+  const renderBlockingScripts = scriptTags.filter((s) => /\bsrc=/i.test(s) && !/\b(async|defer|type=["']module["'])/i.test(s)).length;
+  const renderBlockingStyles = fetchSuccess ? countMatches(html, /<link[^>]+rel=["']stylesheet["'][^>]*>/gi) : 0;
+  const inlineJsMatches = fetchSuccess ? html.match(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi) || [] : [];
+  const inlineJsBytes = inlineJsMatches.reduce((acc, s) => acc + Buffer.byteLength(s, 'utf8'), 0);
+  const inlineJsKb = Math.round((inlineJsBytes / 1024) * 10) / 10;
+
+  const frameworkHints: string[] = [];
+  if (/__NEXT_DATA__|\/_next\//i.test(html)) frameworkHints.push('Next.js');
+  if (/__NUXT__|\/_nuxt\//i.test(html)) frameworkHints.push('Nuxt');
+  if (/data-reactroot|id=["']root["']/i.test(html)) frameworkHints.push('React SPA');
+  if (/id=["']app["']|data-v-/i.test(html)) frameworkHints.push('Vue');
+  if (/wp-content|wp-includes/i.test(html)) frameworkHints.push('WordPress');
+  if (/elementor/i.test(html)) frameworkHints.push('Elementor');
+  if (/woocommerce/i.test(html)) frameworkHints.push('WooCommerce');
+
+  const spaDetected = (frameworkHints.includes('React SPA') || frameworkHints.includes('Vue')) && wordCount < 160;
+  const noscriptFallback = /<noscript[\s>]/i.test(html);
+  const htmlVsJsRisk: 'low' | 'medium' | 'high' =
+    spaDetected && wordCount < 80 ? 'high' : renderBlockingScripts >= 3 || spaDetected ? 'medium' : 'low';
+
+  const cacheControlHeader = resHeaders.get('cache-control') || 'absent';
+  const compressionEncoding = resHeaders.get('content-encoding') || 'non détecté';
+
+  const securityHeaders = [
+    {
+      name: 'Strict-Transport-Security',
+      present: Boolean(resHeaders.get('strict-transport-security')),
+      value: resHeaders.get('strict-transport-security') || 'absent',
+      recommendation: 'Activer HSTS (max-age=31536000; includeSubDomains).',
+    },
+    {
+      name: 'Content-Security-Policy',
+      present: Boolean(resHeaders.get('content-security-policy')),
+      value: resHeaders.get('content-security-policy')?.slice(0, 64) || 'absent',
+      recommendation: 'Définir une CSP stricte pour limiter les risques XSS.',
+    },
+    {
+      name: 'X-Content-Type-Options',
+      present: Boolean(resHeaders.get('x-content-type-options')),
+      value: resHeaders.get('x-content-type-options') || 'absent',
+      recommendation: 'Ajouter X-Content-Type-Options: nosniff.',
+    },
+    {
+      name: 'Referrer-Policy',
+      present: Boolean(resHeaders.get('referrer-policy')),
+      value: resHeaders.get('referrer-policy') || 'absent',
+      recommendation: 'Définir strict-origin-when-cross-origin.',
+    },
+    {
+      name: 'X-Frame-Options',
+      present: Boolean(resHeaders.get('x-frame-options')),
+      value: resHeaders.get('x-frame-options') || 'absent',
+      recommendation: 'Ajouter SAMEORIGIN ou frame-ancestors en CSP.',
+    },
+  ];
+
+  // Sample up to 3 extra representative internal pages (for deep or express pro audit)
+  const sampledPages: Array<{
+    url: string;
+    httpStatus: number;
+    loadMs: number;
+    wordCount: number;
+    titleLength: number;
+    metaLength: number;
+    h1Count: number;
+    hasCanonical: boolean;
+    hasJsonLd: boolean;
+    imgMissingAlt: number;
+  }> = [];
+
+  if (fetchSuccess) {
+    sampledPages.push({
+      url: finalUrl,
+      httpStatus,
+      loadMs: loadSpeedMs,
+      wordCount,
+      titleLength: title.length,
+      metaLength: metaDescription.length,
+      h1Count,
+      hasCanonical,
+      hasJsonLd: hasSchemaJsonLd,
+      imgMissingAlt,
+    });
+
+    const origin = new URL(finalUrl).origin;
+    const candidateLimit = auditType === 'deep' ? 4 : 2;
+    const internalHrefs = Array.from(
+      new Set([
+        ...sitemapUrls.filter((u) => u.startsWith(origin) && u !== finalUrl),
+        ...[...html.matchAll(/href=["'](\/[^"'#?\s]+)["']/gi)]
+          .map((m) => `${origin}${m[1]}`)
+          .filter((u) => !/\.(css|js|png|jpg|jpeg|webp|svg|ico|xml|pdf|zip)$/i.test(u) && u !== finalUrl),
+      ])
+    ).slice(0, candidateLimit);
+
+    const extraResults = await Promise.all(
+      internalHrefs.map(async (u) => {
+        const pt0 = Date.now();
+        try {
+          const f = await safeFetchWithRedirectGuard(u, { timeoutMs: 3500, maxBytes: 400_000 });
+          const pHtml = new TextDecoder('utf-8', { fatal: false }).decode(f.bytes);
+          const pTitle = extractMatch(pHtml, /<title[^>]*>([\s\S]*?)<\/title>/i);
+          const pMeta =
+            extractMatch(pHtml, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
+            extractMatch(pHtml, /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i);
+          const pWords = stripTagsToText(pHtml).split(/\s+/).filter(Boolean).length;
+          const pImgs = pHtml.match(/<img\b[^>]*>/gi) || [];
+          const pMissing = pImgs.filter((tg) => {
+            const a = /\balt=["']([^"']*)["']/i.exec(tg);
+            return !a || !a[1].trim();
+          }).length;
+          return {
+            url: f.finalUrl,
+            httpStatus: f.res.status,
+            loadMs: Date.now() - pt0,
+            wordCount: pWords,
+            titleLength: pTitle.length,
+            metaLength: pMeta.length,
+            h1Count: countMatches(pHtml, /<h1[\s>]/gi),
+            hasCanonical: /<link[^>]+rel=["']canonical["']/i.test(pHtml),
+            hasJsonLd: /application\/ld\+json/i.test(pHtml),
+            imgMissingAlt: pMissing,
+          };
+        } catch {
+          return {
+            url: u,
+            httpStatus: 0,
+            loadMs: Date.now() - pt0,
+            wordCount: 0,
+            titleLength: 0,
+            metaLength: 0,
+            h1Count: 0,
+            hasCanonical: false,
+            hasJsonLd: false,
+            imgMissingAlt: 0,
+          };
+        }
+      })
+    );
+    sampledPages.push(...extraResults);
+  }
 
   const issues: AuditIssue[] = [];
-  let passedCount = 0;
+  const pillarCounters: Record<
+    NonNullable<AuditIssue['pillar']>,
+    { label: string; weightPct: number; passed: number; penalty: number; issues: number }
+  > = {
+    indexability: { label: 'Indexabilité & Crawl', weightPct: 22, passed: 0, penalty: 0, issues: 0 },
+    architecture: { label: 'Architecture & Maillage', weightPct: 14, passed: 0, penalty: 0, issues: 0 },
+    onpage: { label: 'Sémantique On-Page', weightPct: 20, passed: 0, penalty: 0, issues: 0 },
+    schema_intl: { label: 'Schema.org & International', weightPct: 10, passed: 0, penalty: 0, issues: 0 },
+    media_wcag: { label: 'Médias & Accessibilité WCAG', weightPct: 10, passed: 0, penalty: 0, issues: 0 },
+    security: { label: 'Sécurité & En-têtes HTTP', weightPct: 10, passed: 0, penalty: 0, issues: 0 },
+    dynamic_js: { label: 'Audit Dynamique & Rendu JS', weightPct: 14, passed: 0, penalty: 0, issues: 0 },
+  };
+
+  const passCheck = (pillar: NonNullable<AuditIssue['pillar']>) => {
+    pillarCounters[pillar].passed += 1;
+  };
 
   const pushIssue = (partial: Omit<AuditIssue, 'id' | 'auditId' | 'siteId' | 'createdAt' | 'fixStatus'>) => {
+    const pillar = partial.pillar || 'indexability';
+    const pen = partial.severity === 'critical' ? 28 : partial.severity === 'warning' ? 14 : 6;
+    pillarCounters[pillar].penalty += pen;
+    pillarCounters[pillar].issues += 1;
     issues.push({
       ...partial,
+      pillar,
+      impactScore: partial.impactScore ?? (partial.severity === 'critical' ? 92 : partial.severity === 'warning' ? 66 : 34),
+      effortLevel: partial.effortLevel ?? (partial.requiresHumanApproval ? 'medium' : 'low'),
       id: `iss_${crypto.randomBytes(5).toString('hex')}`,
       auditId,
       siteId: site.id,
@@ -204,13 +411,16 @@ export async function runRealSeoAudit(
     });
   };
 
-  if (httpsEnabled) passedCount += 1;
+  if (httpsEnabled) passCheck('security');
   else {
     pushIssue({
       category: 'technical',
+      pillar: 'security',
       severity: 'critical',
+      impactScore: 98,
+      effortLevel: 'medium',
       title: 'Protocole HTTPS absent ou non forcé',
-      targetUrl: safeCheck.normalizedUrl,
+      targetUrl: finalUrl,
       evidence: `Schéma détecté : ${safeCheck.parsed?.protocol}`,
       consequence: 'Perte de confiance utilisateur et signal défavorable pour les moteurs.',
       recommendation: 'Forcer une redirection 301 HTTP vers HTTPS et activer HSTS.',
@@ -221,159 +431,427 @@ export async function runRealSeoAudit(
   }
 
   if (fetchSuccess) {
-    if (title && title.length >= 25 && title.length <= 65) passedCount += 1;
+    // 1. Security Headers
+    const missingSec = securityHeaders.filter((h) => !h.present);
+    if (missingSec.length === 0) passCheck('security');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'security',
+        severity: missingSec.some((h) => h.name === 'Strict-Transport-Security') ? 'warning' : 'info',
+        impactScore: 52,
+        effortLevel: 'low',
+        title: `${missingSec.length} en-tête(s) de sécurité HTTP manquant(s)`,
+        targetUrl: finalUrl,
+        evidence: `Absents : ${missingSec.map((h) => h.name).join(', ')}`,
+        consequence: 'Exposition accrue (clickjacking, downgrade HTTPS, MIME sniffing).',
+        recommendation: 'Configurer HSTS, X-Content-Type-Options, Referrer-Policy et CSP côté serveur/CDN.',
+        verificationMethod: 'Inspecter la réponse HTTP via curl -I.',
+        requiresHumanApproval: false,
+        proposedPatch: 'Strict-Transport-Security: max-age=31536000\nX-Content-Type-Options: nosniff\nReferrer-Policy: strict-origin-when-cross-origin',
+      });
+    }
+
+    if (mixedContentCount === 0) passCheck('security');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'security',
+        severity: 'warning',
+        impactScore: 68,
+        effortLevel: 'low',
+        title: `${mixedContentCount} ressource(s) en contenu mixte HTTP`,
+        targetUrl: finalUrl,
+        evidence: `${mixedContentCount} URL(s) http:// détectée(s) sur une page HTTPS.`,
+        consequence: 'Avertissements navigateur et ressources bloquées au chargement.',
+        recommendation: 'Remplacer toutes les URL http:// par https:// ou des chemins relatifs.',
+        verificationMethod: 'Vérifier la console navigateur.',
+        requiresHumanApproval: false,
+      });
+    }
+
+    // 2. On-page semantics
+    if (title && title.length >= 25 && title.length <= 65 && titleWidthPxEst <= 600) passCheck('onpage');
     else {
       pushIssue({
         category: 'metadata',
+        pillar: 'onpage',
         severity: !title ? 'critical' : 'warning',
-        title: !title ? 'Balise <title> manquante' : 'Longueur de balise <title> non optimale',
-        targetUrl: safeCheck.normalizedUrl,
-        evidence: title ? `"${title.slice(0, 80)}" (${title.length} caractères)` : 'Aucune balise <title> détectée',
-        consequence: 'Taux de clic (CTR) réduit dans les résultats de recherche.',
-        recommendation: 'Rédiger un titre unique de 35 à 60 caractères incluant la requête principale.',
-        verificationMethod: 'Inspection DOM <title> après déploiement.',
+        impactScore: !title ? 95 : 72,
+        effortLevel: 'low',
+        title: !title ? 'Balise <title> manquante' : 'Longueur/largeur de <title> non optimale',
+        targetUrl: finalUrl,
+        evidence: title ? `"${title.slice(0, 80)}" (${title.length} car. · ~${titleWidthPxEst} px)` : 'Aucune balise <title>',
+        consequence: 'Troncature dans la SERP ou baisse du taux de clic (CTR).',
+        recommendation: 'Viser 35–60 caractères (~520 px max) avec le mot-clé principal au début.',
+        verificationMethod: 'Inspection DOM <title>.',
         requiresHumanApproval: false,
         proposedPatch: `<title>${site.siteName} — Solution professionnelle & locale</title>`,
       });
     }
 
-    if (metaDescription && metaDescription.length >= 70 && metaDescription.length <= 165) passedCount += 1;
+    if (metaDescription && metaDescription.length >= 70 && metaDescription.length <= 165) passCheck('onpage');
     else {
       pushIssue({
         category: 'metadata',
+        pillar: 'onpage',
         severity: !metaDescription ? 'critical' : 'warning',
-        title: !metaDescription ? 'Meta description absente' : 'Meta description trop courte ou trop longue',
-        targetUrl: safeCheck.normalizedUrl,
+        impactScore: !metaDescription ? 84 : 58,
+        effortLevel: 'low',
+        title: !metaDescription ? 'Meta description absente' : 'Meta description hors plage optimale',
+        targetUrl: finalUrl,
         evidence: metaDescription ? `${metaDescription.length} caractères` : 'Balise absente dans <head>',
-        consequence: 'Extrait SERP réécrit automatiquement sans maîtrise du message.',
-        recommendation: 'Ajouter une meta description orientée action entre 120 et 155 caractères.',
-        verificationMethod: 'Vérification <meta name="description"> via Search Crawler.',
+        consequence: 'Extrait SERP réécrit automatiquement sans maîtrise du message commercial.',
+        recommendation: 'Rédiger entre 120 et 155 caractères orientés bénéfice + appel à l’action.',
+        verificationMethod: 'Vérification <meta name="description">.',
         requiresHumanApproval: false,
         proposedPatch: `<meta name="description" content="Découvrez ${site.siteName} sur ${domain}." />`,
       });
     }
 
-    if (h1Count === 1) passedCount += 1;
+    if (h1Count === 1) passCheck('onpage');
     else {
       pushIssue({
         category: 'structure',
+        pillar: 'onpage',
         severity: h1Count === 0 ? 'critical' : 'warning',
+        impactScore: h1Count === 0 ? 88 : 60,
+        effortLevel: 'low',
         title: h1Count === 0 ? 'Titre principal H1 manquant' : `${h1Count} balises H1 détectées`,
-        targetUrl: safeCheck.normalizedUrl,
+        targetUrl: finalUrl,
         evidence: `Nombre de H1 observé : ${h1Count}`,
-        consequence: 'Hiérarchie sémantique ambiguë pour l’indexation.',
+        consequence: 'Hiérarchie sémantique ambiguë pour l’indexation et les moteurs IA.',
         recommendation: 'Conserver une unique balise <h1> résumant l’intention principale.',
-        verificationMethod: 'Audit structurel des titres H1-H6.',
+        verificationMethod: 'Audit structurel H1–H6.',
         requiresHumanApproval: true,
         proposedPatch: `<h1>${site.siteName}</h1>`,
       });
     }
 
-    if (hasCanonical) passedCount += 1;
+    if (headingJumps === 0) passCheck('architecture');
     else {
       pushIssue({
-        category: 'technical',
-        severity: 'warning',
-        title: 'Balise rel="canonical" non détectée',
-        targetUrl: safeCheck.normalizedUrl,
-        evidence: 'Aucun <link rel="canonical"> dans <head>',
-        consequence: 'Risque de dilution d’autorité sur URL dupliquées.',
-        recommendation: 'Déclarer une URL canonique absolue HTTPS auto-référente.',
-        verificationMethod: 'Vérification <head> après application.',
-        requiresHumanApproval: true,
-        proposedPatch: `<link rel="canonical" href="${safeCheck.normalizedUrl}" />`,
+        category: 'structure',
+        pillar: 'architecture',
+        severity: 'info',
+        impactScore: 36,
+        effortLevel: 'low',
+        title: `${headingJumps} saut(s) de hiérarchie dans les titres H1–H6`,
+        targetUrl: finalUrl,
+        evidence: `Séquence détectée : ${headingLevels.slice(0, 12).map((l) => `H${l}`).join(' → ')}`,
+        consequence: 'Structure éditoriale moins lisible pour les lecteurs d’écran et les parseurs sémantiques.',
+        recommendation: 'Respecter un enchaînement logique H1 → H2 → H3 sans sauter de niveau.',
+        verificationMethod: 'Inspection de l’arborescence des titres.',
+        requiresHumanApproval: false,
       });
     }
 
-    if (hasSchemaJsonLd) passedCount += 1;
+    if (wordCount >= 350) passCheck('onpage');
+    else if (!spaDetected) {
+      pushIssue({
+        category: 'structure',
+        pillar: 'onpage',
+        severity: 'warning',
+        impactScore: 69,
+        effortLevel: 'medium',
+        title: 'Contenu textuel trop court sur la page inspectée',
+        targetUrl: finalUrl,
+        evidence: `${wordCount} mots visibles dans le HTML brut.`,
+        consequence: 'Faible couverture sémantique face aux leaders Top 3.',
+        recommendation: 'Enrichir avec une section H2 + FAQ ciblée (via Veille & Injection).',
+        verificationMethod: 'Recalculer le nombre de mots après injection.',
+        requiresHumanApproval: false,
+      });
+    }
+
+    // 3. Indexability & Crawl
+    if (hasCanonical) passCheck('indexability');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'indexability',
+        severity: 'warning',
+        impactScore: 76,
+        effortLevel: 'low',
+        title: 'Balise rel="canonical" non détectée',
+        targetUrl: finalUrl,
+        evidence: 'Aucun <link rel="canonical"> dans <head>',
+        consequence: 'Risque de dilution d’autorité sur URL dupliquées (paramètres UTM, www/non-www).',
+        recommendation: 'Déclarer une URL canonique absolue HTTPS auto-référente.',
+        verificationMethod: 'Vérification <head>.',
+        requiresHumanApproval: true,
+        proposedPatch: `<link rel="canonical" href="${finalUrl}" />`,
+      });
+    }
+
+    if (hasRobotsTxt) passCheck('indexability');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'indexability',
+        severity: 'warning',
+        impactScore: 65,
+        effortLevel: 'low',
+        title: 'Fichier robots.txt inaccessible ou absent',
+        targetUrl: `${new URL(finalUrl).origin}/robots.txt`,
+        evidence: 'Requête GET /robots.txt non valide.',
+        consequence: 'Budget de crawl non guidé et pas de déclaration centralisée du sitemap.',
+        recommendation: 'Publier un /robots.txt autorisant le crawl utile et référençant sitemap.xml.',
+        verificationMethod: 'GET /robots.txt HTTP 200.',
+        requiresHumanApproval: false,
+        proposedPatch: `User-agent: *\nAllow: /\nSitemap: ${new URL(finalUrl).origin}/sitemap.xml`,
+      });
+    }
+
+    if (hasSitemapXml) passCheck('indexability');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'indexability',
+        severity: 'warning',
+        impactScore: 70,
+        effortLevel: 'low',
+        title: 'Fichier sitemap.xml absent ou non trouvé',
+        targetUrl: `${new URL(finalUrl).origin}/sitemap.xml`,
+        evidence: 'Requête GET /sitemap.xml non valide.',
+        consequence: 'Découverte plus lente des nouvelles pages et sections injectées.',
+        recommendation: 'Générer un sitemap.xml dynamique avec balises <lastmod>.',
+        verificationMethod: 'GET /sitemap.xml HTTP 200.',
+        requiresHumanApproval: false,
+      });
+    }
+
+    // 4. Architecture & Links
+    if (internalLinks >= 5) passCheck('architecture');
+    else {
+      pushIssue({
+        category: 'structure',
+        pillar: 'architecture',
+        severity: 'warning',
+        impactScore: 62,
+        effortLevel: 'low',
+        title: 'Maillage interne insuffisant sur la page analysée',
+        targetUrl: finalUrl,
+        evidence: `${internalLinks} lien(s) interne(s) détecté(s).`,
+        consequence: 'Distribution d’autorité (GDA) limitée vers les pages stratégiques.',
+        recommendation: 'Ajouter des liens contextuels vers vos pages piliers et offres clés.',
+        verificationMethod: 'Compter les balises <a href> internes.',
+        requiresHumanApproval: false,
+      });
+    }
+
+    // 5. Schema.org & International
+    if (hasSchemaJsonLd) passCheck('schema_intl');
     else {
       pushIssue({
         category: site.assetKind === 'local_store' ? 'local' : 'schema',
+        pillar: 'schema_intl',
         severity: 'warning',
+        impactScore: 74,
+        effortLevel: 'low',
         title: site.assetKind === 'local_store' ? 'Microdonnées LocalBusiness Schema.org absentes' : 'Données structurées JSON-LD absentes',
-        targetUrl: safeCheck.normalizedUrl,
-        evidence: 'Aucun script application/ld+json détecté',
-        consequence: 'Éligibilité réduite aux extraits enrichis.',
-        recommendation: 'Injecter un schéma JSON-LD valide.',
+        targetUrl: finalUrl,
+        evidence: 'Aucun script application/ld+json détecté.',
+        consequence: 'Éligibilité réduite aux extraits enrichis Google et citations IA (GEO).',
+        recommendation: 'Injecter un schéma JSON-LD (Organization, FAQPage, Product ou LocalBusiness).',
         verificationMethod: 'Validation syntaxique JSON-LD.',
         requiresHumanApproval: true,
       });
     }
 
-    if (hasViewport) passedCount += 1;
+    if (hasOpenGraph) passCheck('schema_intl');
+    else {
+      pushIssue({
+        category: 'metadata',
+        pillar: 'schema_intl',
+        severity: 'info',
+        impactScore: 38,
+        effortLevel: 'low',
+        title: 'Balises OpenGraph incomplètes',
+        targetUrl: finalUrl,
+        evidence: 'og:title, og:description ou og:image manquants.',
+        consequence: 'Aperçu pauvre lors des partages Facebook, LinkedIn et WhatsApp.',
+        recommendation: 'Définir OpenGraph avec une image 1200×630.',
+        verificationMethod: 'Inspection og:*.',
+        requiresHumanApproval: false,
+      });
+    }
+
+    // 6. Media & WCAG
+    if (imgMissingAlt > 0) {
+      pushIssue({
+        category: 'media',
+        pillar: 'media_wcag',
+        severity: imgMissingAlt > 3 ? 'warning' : 'info',
+        impactScore: imgMissingAlt > 3 ? 64 : 40,
+        effortLevel: 'low',
+        title: `${imgMissingAlt} image(s) sans attribut ALT`,
+        targetUrl: finalUrl,
+        evidence: `${imgMissingAlt}/${imgTags.length} balises <img> sans texte alternatif.`,
+        consequence: 'Accessibilité WCAG dégradée et perte de visibilité Google Images.',
+        recommendation: 'Renseigner des attributs ALT descriptifs sur les images informatives.',
+        verificationMethod: 'Re-scan Médias & ALT.',
+        requiresHumanApproval: false,
+      });
+    } else passCheck('media_wcag');
+
+    if (imgTags.length > 0 && explicitImgDimensionsPct < 70) {
+      pushIssue({
+        category: 'performance',
+        pillar: 'media_wcag',
+        severity: 'warning',
+        impactScore: 56,
+        effortLevel: 'low',
+        title: 'Images sans dimensions width/height explicites (risque CLS)',
+        targetUrl: finalUrl,
+        evidence: `${explicitImgDimensionsPct}% des images possèdent width/height.`,
+        consequence: 'Décalages visuels au chargement nuisant au Core Web Vital CLS.',
+        recommendation: 'Déclarer systématiquement width et height sur les balises <img>.',
+        verificationMethod: 'Re-scan HTML.',
+        requiresHumanApproval: false,
+      });
+    } else passCheck('media_wcag');
+
+    if (docLang) passCheck('media_wcag');
+    else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'media_wcag',
+        severity: 'info',
+        impactScore: 30,
+        effortLevel: 'low',
+        title: 'Attribut lang absent sur la balise <html>',
+        targetUrl: finalUrl,
+        evidence: 'Balise <html> sans attribut lang="fr" / "en".',
+        consequence: 'Accessibilité réduite et signal de langue moins clair.',
+        recommendation: 'Ajouter <html lang="fr"> (ou la langue cible du site).',
+        verificationMethod: 'Inspection de la balise <html>.',
+        requiresHumanApproval: false,
+        proposedPatch: `<html lang="${site.language || 'fr'}">`,
+      });
+    }
+
+    // 7. Dynamic JS & Rendering Audit
+    if (hasViewport) passCheck('dynamic_js');
     else {
       pushIssue({
         category: 'performance',
+        pillar: 'dynamic_js',
         severity: 'critical',
+        impactScore: 90,
+        effortLevel: 'low',
         title: 'Balise meta viewport absente',
-        targetUrl: safeCheck.normalizedUrl,
+        targetUrl: finalUrl,
         evidence: 'Aucun <meta name="viewport">',
-        consequence: 'Affichage mobile dégradé.',
+        consequence: 'Affichage mobile cassé pénalisant l’indexation mobile-first.',
         recommendation: 'Ajouter width=device-width, initial-scale=1.0.',
         verificationMethod: 'Re-test mobile.',
         requiresHumanApproval: false,
       });
     }
 
-    if (hasOpenGraph) passedCount += 1;
+    if (renderBlockingScripts <= 1) passCheck('dynamic_js');
     else {
       pushIssue({
-        category: 'metadata',
-        severity: 'info',
-        title: 'Balises OpenGraph incomplètes',
-        targetUrl: safeCheck.normalizedUrl,
-        evidence: 'og:title, og:description ou og:image manquants',
-        consequence: 'Aperçu pauvre lors des partages sociaux/WhatsApp.',
-        recommendation: 'Définir OpenGraph avec image 1200x630 sur Backblaze B2.',
-        verificationMethod: 'Inspection og:*.',
+        category: 'performance',
+        pillar: 'dynamic_js',
+        severity: renderBlockingScripts >= 4 ? 'warning' : 'info',
+        impactScore: renderBlockingScripts >= 4 ? 72 : 45,
+        effortLevel: 'medium',
+        title: `${renderBlockingScripts} script(s) bloquant le rendu initial`,
+        targetUrl: finalUrl,
+        evidence: `${renderBlockingScripts}/${externalScriptsCount} scripts sans defer/async · JS inline ${inlineJsKb} Ko`,
+        consequence: 'Ralentissement du LCP et temps d’interactivité INP dégradé.',
+        recommendation: 'Ajouter defer ou async aux scripts non critiques et différer les traceurs tiers.',
+        verificationMethod: 'Re-lancer l’audit dynamique.',
         requiresHumanApproval: false,
       });
     }
 
-    if (imgMissingAlt > 0) {
+    if (spaDetected) {
       pushIssue({
-        category: 'media',
-        severity: imgMissingAlt > 3 ? 'warning' : 'info',
-        title: `${imgMissingAlt} image(s) sans attribut ALT`,
-        targetUrl: safeCheck.normalizedUrl,
-        evidence: `${imgMissingAlt}/${imgTags.length} balises <img> sans ALT`,
-        consequence: 'Perte d’accessibilité et visibilité Google Images.',
-        recommendation: 'Renseigner les ALT via Image Lab.',
-        verificationMethod: 'Re-scan Image Lab.',
+        category: 'technical',
+        pillar: 'dynamic_js',
+        severity: wordCount < 80 ? 'critical' : 'warning',
+        impactScore: wordCount < 80 ? 91 : 74,
+        effortLevel: 'high',
+        title: 'Rendu client (SPA) à risque pour l’indexation rapide',
+        targetUrl: finalUrl,
+        evidence: `HTML initial très léger (${wordCount} mots) · Indices : ${frameworkHints.join(', ')}`,
+        consequence: 'Les crawlers ne exécutant pas JS (ou lentement) risquent de voir une page quasi vide.',
+        recommendation: 'Activer SSR / pré-rendu statique (Next.js/Nuxt/prerender) pour servir le HTML complet.',
+        verificationMethod: 'Comparer HTML brut vs DOM rendu après JS.',
+        requiresHumanApproval: true,
+      });
+    } else passCheck('dynamic_js');
+
+    if (loadSpeedMs <= 1200) passCheck('dynamic_js');
+    else {
+      pushIssue({
+        category: 'performance',
+        pillar: 'dynamic_js',
+        severity: loadSpeedMs > 2500 ? 'critical' : 'warning',
+        impactScore: loadSpeedMs > 2500 ? 86 : 64,
+        effortLevel: 'medium',
+        title: `Temps de réponse serveur (TTFB) élevé : ${loadSpeedMs} ms`,
+        targetUrl: finalUrl,
+        evidence: `TTFB mesuré : ${loadSpeedMs} ms · Cache-Control : ${cacheControlHeader}`,
+        consequence: 'Dégradation directe du LCP et du budget de crawl Googlebot.',
+        recommendation: 'Activer un cache CDN/edge, la compression Brotli/Gzip et optimiser les requêtes serveur.',
+        verificationMethod: 'Re-mesurer TTFB après mise en cache.',
         requiresHumanApproval: false,
       });
-    } else if (imgTags.length > 0) passedCount += 1;
-
-    if (hasRobotsTxt) passedCount += 1;
-    if (hasSitemapXml) passedCount += 1;
-    if (loadSpeedMs <= 1200) passedCount += 1;
+    }
   } else {
     pushIssue({
       category: 'technical',
+      pillar: 'indexability',
       severity: 'warning',
+      impactScore: 80,
+      effortLevel: 'medium',
       title: 'Accès crawler externe bloqué ou domaine inaccessible',
       targetUrl: safeCheck.normalizedUrl,
       evidence: fetchNote,
-      consequence: 'L’audit HTML complet n’a pas pu être réalisé.',
-      recommendation: 'Vérifier l’accessibilité HTTPS publique ou installer le plugin WordPress.',
-      verificationMethod: 'Relancer un Audit Express.',
+      consequence: 'L’audit HTML statique & dynamique complet n’a pas pu aboutir.',
+      recommendation: 'Vérifier l’accessibilité HTTPS publique, pare-feu WAF ou installer le plugin WordPress.',
+      verificationMethod: 'Relancer un Audit complet.',
       requiresHumanApproval: false,
     });
   }
 
+  const pillars = (Object.keys(pillarCounters) as Array<NonNullable<AuditIssue['pillar']>>).map((id) => {
+    const p = pillarCounters[id];
+    const score = fetchSuccess
+      ? Math.max(20, Math.min(100, 100 - p.penalty + Math.min(12, p.passed * 2)))
+      : Math.max(40, site.seoScore || 65);
+    return {
+      id,
+      label: p.label,
+      score,
+      passed: p.passed,
+      issues: p.issues,
+      weightPct: p.weightPct,
+    };
+  });
+
   const criticalCount = issues.filter((i) => i.severity === 'critical').length;
   const warningCount = issues.filter((i) => i.severity === 'warning').length;
-  const rawScore = fetchSuccess
-    ? Math.max(24, Math.min(98, 100 - criticalCount * 16 - warningCount * 7 - Math.max(0, issues.length - criticalCount - warningCount) * 2))
+  const passedCount = pillars.reduce((s, p) => s + p.passed, 0);
+  const weightedScore = fetchSuccess
+    ? Math.round(pillars.reduce((s, p) => s + p.score * (p.weightPct / 100), 0))
     : Math.max(45, site.seoScore || 68);
+
+  const estimatedLcpSec = Math.round(((loadSpeedMs || 650) / 1000 + renderBlockingScripts * 0.25 + renderBlockingStyles * 0.12) * 10) / 10;
+  const estimatedCls = explicitImgDimensionsPct >= 85 ? 0.03 : explicitImgDimensionsPct >= 50 ? 0.12 : 0.24;
+  const estimatedInpMs = Math.min(600, Math.round(90 + externalScriptsCount * 14 + inlineJsKb * 3));
 
   return {
     id: auditId,
     siteId: site.id,
     auditType,
-    seoScore: rawScore,
+    seoScore: Math.max(18, Math.min(100, weightedScore)),
     loadSpeedMs: loadSpeedMs || site.loadSpeedMs || 420,
-    indexedPagesCount: site.indexedPages || (hasSitemapXml ? 28 : 12),
+    indexedPagesCount: site.indexedPages || (sitemapUrlsCount > 0 ? sitemapUrlsCount : 12),
     criticalCount,
     warningCount,
     passedCount,
@@ -396,10 +874,38 @@ export async function runRealSeoAudit(
       httpsEnabled,
       hreflangCount,
       fetchNote,
+      titleWidthPxEst,
+      wordCount,
+      robotsDirectives: robotsDirectives || undefined,
+      sitemapUrlsCount,
+      schemaTypes,
+    },
+    pillars,
+    dynamicAudit: {
+      spaDetected,
+      frameworkHints,
+      renderBlockingScripts,
+      renderBlockingStyles,
+      externalScriptsCount,
+      inlineJsKb,
+      htmlVsJsRisk,
+      noscriptFallback,
+      estimatedLcpSec,
+      estimatedCls,
+      estimatedInpMs,
+      cacheControlHeader,
+      compressionEncoding,
+      securityHeaders,
+      headingJumps,
+      modernImagePct,
+      explicitImgDimensionsPct,
+      docLang: docLang || 'absent',
+      mixedContentCount,
+      sampledPages,
     },
     reportB2Key: `orgs/${site.organizationId}/sites/${site.id}/reports/${auditId}.json`,
     createdAt: now,
-    issues,
+    issues: issues.sort((a, b) => (b.impactScore || 0) - (a.impactScore || 0)),
   };
 }
 
@@ -650,7 +1156,7 @@ export async function verifySiteOwnershipRemote(
     return {
       verified: false,
       reason: 'wordpress_signal_pending',
-      details: 'Envoyez un premier hit depuis le plugin WordPress v4.0.0 pour confirmer la liaison.',
+      details: 'Envoyez un premier hit depuis le plugin WordPress V1.0 pour confirmer la liaison.',
     };
   }
 

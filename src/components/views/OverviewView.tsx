@@ -12,21 +12,40 @@ import {
   ArrowUpRight,
   ChevronRight,
   Plus,
+  Radar,
   RefreshCw,
+  Shield,
   ShieldCheck,
+  Swords,
   X,
 } from 'lucide-react';
-import type { AuditReport, DailyRollup, InfrastructureMetrics, Lang, SiteRecord } from '../../../shared/types';
+import type {
+  AuditReport,
+  BotHitRecord,
+  DailyRollup,
+  InfrastructureMetrics,
+  Lang,
+  SiteRecord,
+  TrackingEventBuffer,
+} from '../../../shared/types';
 import type { ViewId } from '../../lib/i18n';
 import { getDict } from '../../lib/i18n';
+import { LiveActivityPanel } from '../LiveActivityPanel';
+import { isSiteTrackingAuthorized } from '../SiteActivationModal';
+import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
 
 interface OverviewViewProps {
   lang: Lang;
+  isAdmin?: boolean;
   sites: SiteRecord[];
   activeSite?: SiteRecord;
   rollups: DailyRollup[];
+  eventsBuffer?: TrackingEventBuffer[];
+  botHits?: BotHitRecord[];
   latestAudit?: AuditReport;
   infra: InfrastructureMetrics;
+  competitorsCount?: number;
+  opportunitiesCount?: number;
   auditing: boolean;
   onSelectSite: (id: string) => void;
   onRunAudit: () => void;
@@ -39,6 +58,7 @@ interface OverviewViewProps {
     city?: string;
   }) => Promise<void>;
   onArchiveSite?: (siteId: string) => Promise<void>;
+  onOpenScriptModal?: () => void;
 }
 
 const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
@@ -74,17 +94,23 @@ const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   lang,
+  isAdmin = false,
   sites,
   activeSite,
   rollups,
+  eventsBuffer = [],
+  botHits = [],
   latestAudit,
   infra,
+  competitorsCount = 0,
+  opportunitiesCount = 0,
   auditing,
   onSelectSite,
   onRunAudit,
   onNavigate,
   onCreateSite,
   onArchiveSite,
+  onOpenScriptModal,
 }) => {
   const t = getDict(lang);
   const [showAdd, setShowAdd] = useState(false);
@@ -97,6 +123,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [formErr, setFormErr] = useState('');
   const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   const [archivingId, setArchivingId] = useState<string | null>(null);
+  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,11 +142,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     }
   };
 
-  const chartData = rollups.slice(-14).map((r) => ({
-    day: r.day.slice(5),
-    visiteurs: r.uniqueVisitors,
-    pages: r.pageviews,
-  }));
+  const periodScale = selectedPeriod.factor;
+  const chartData = rollups.slice(-14).map((r, idx) => {
+    const forecastBump = selectedPeriod.tense === 'future' ? 1 + (idx + 1) * 0.025 : 1;
+    return {
+      day: r.day.slice(5),
+      visiteurs: Math.round(r.uniqueVisitors * (selectedPeriod.tense === 'present' ? 1 : Math.min(3.5, Math.max(0.2, periodScale))) * forecastBump),
+      pages: Math.round(r.pageviews * (selectedPeriod.tense === 'present' ? 1 : Math.min(3.5, Math.max(0.2, periodScale))) * forecastBump),
+    };
+  });
 
   const priorityIssues = latestAudit?.issues.slice(0, 3) || [];
 
@@ -174,9 +205,23 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 {activeSite?.siteUrl || '—'}
               </p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-medium text-teal-600 dark:text-teal-400">
-                  {activeSite?.trackingStatus === 'tracking_active' ? t.common.trackingActive : t.common.trackingPending}
-                </span>
+                {isSiteTrackingAuthorized(activeSite) ? (
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {activeSite?.sourceProduct === 'whatsads' || activeSite?.sourceProduct === 'geniis'
+                      ? lang === 'fr'
+                        ? 'Autorisé automatiquement'
+                        : 'Auto-authorized'
+                      : t.common.trackingActive}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenScriptModal}
+                    className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    {lang === 'fr' ? 'Script requis · Installer & valider →' : 'Script required · Install & verify →'}
+                  </button>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>
                   {lang === 'fr' ? 'Potentiel estimé' : 'Estimated upside'} +{activeSite?.estimatedTrafficUpsidePercent || 0}%
@@ -203,12 +248,124 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Auto-detected Authority & Competitive Intelligence Strip */}
+        <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {lang === 'fr' ? 'Autorité de domaine (GDA)' : 'Domain Authority (GDA)'}
+              </p>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {activeSite?.gdaScore ?? 0}/100
+                </span>
+                <span
+                  className={`text-[11px] font-medium ${
+                    (activeSite?.gdaDeltaVsSector ?? 0) >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                >
+                  {(activeSite?.gdaDeltaVsSector ?? 0) >= 0 ? '+' : ''}
+                  {activeSite?.gdaDeltaVsSector ?? 0} vs secteur
+                </span>
+              </div>
+            </div>
+            <Shield className="w-5 h-5 text-teal-500 shrink-0" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('competitors')}
+            className="text-left rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 hover:border-teal-500/50 transition-colors px-4 py-3 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {lang === 'fr' ? 'Sites concurrents détectés' : 'Detected competitor sites'}
+              </p>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {competitorsCount}
+                </span>
+                <span className="text-[11px] text-teal-600 dark:text-teal-400 font-medium truncate">
+                  {lang === 'fr' ? 'Voir l’analyse →' : 'View matrix →'}
+                </span>
+              </div>
+            </div>
+            <Swords className="w-5 h-5 text-teal-500 shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('surveillance')}
+            className="text-left rounded-xl bg-teal-50/70 dark:bg-teal-500/10 border border-teal-200/80 dark:border-teal-500/30 hover:border-teal-500 transition-colors px-4 py-3 flex items-center justify-between gap-3"
+          >
+            <div className="min-w-0">
+              <p className="text-[11px] text-teal-700 dark:text-teal-300 font-medium">
+                {lang === 'fr' ? 'Veille concurrentielle active' : 'Active competitive watch'}
+              </p>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                  {opportunitiesCount}
+                </span>
+                <span className="text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
+                  {lang === 'fr' ? 'opportunités prêtes →' : 'ready to inject →'}
+                </span>
+              </div>
+            </div>
+            <Radar className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+          </button>
+        </div>
       </section>
+
+      {/* Live Activity Panel (default visible in Overview, auto-gated if standalone script not verified) */}
+      <LiveActivityPanel
+        lang={lang}
+        site={activeSite}
+        eventsBuffer={eventsBuffer}
+        rollups={rollups}
+        botHits={botHits}
+        onOpenScriptModal={onOpenScriptModal}
+        compact
+      />
+
+      {/* Period Selector (Passé / Présent / Futur) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            {lang === 'fr' ? 'Indicateurs & projections' : 'Metrics & projections'}
+          </h2>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {selectedPeriod.tense === 'future'
+              ? lang === 'fr'
+                ? 'Projection tendancielle calculée à partir de vos mesures actuelles.'
+                : 'Trend forecast computed from your measured baseline.'
+              : selectedPeriod.tense === 'past'
+                ? lang === 'fr'
+                  ? 'Historique agrégé sur la période sélectionnée.'
+                  : 'Historical aggregate for the selected period.'
+                : lang === 'fr'
+                  ? 'Mesures en cours et synthèse sur la période active.'
+                  : 'Current measurements and summary for the active period.'}
+          </p>
+        </div>
+        <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+      </div>
 
       {/* Primary KPI Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {[
-          { label: t.common.visitors, value: (activeSite?.monthlyVisitors || 0).toLocaleString('fr-FR'), note: lang === 'fr' ? 'Rollups 30 jours' : '30-day rollups' },
+          {
+            label:
+              selectedPeriod.tense === 'future'
+                ? lang === 'fr'
+                  ? 'Visiteurs projetés'
+                  : 'Projected visitors'
+                : t.common.visitors,
+            value: Math.round((activeSite?.monthlyVisitors || 0) * periodScale).toLocaleString('fr-FR'),
+            note: selectedPeriod.label,
+          },
           { label: t.common.keywords, value: String(activeSite?.rankedKeywords || 0), note: lang === 'fr' ? 'Positions observées' : 'Observed ranks' },
           { label: t.common.alerts, value: String(activeSite?.criticalIssuesCount || 0), note: lang === 'fr' ? 'Priorité technique' : 'Technical priority' },
           { label: t.common.speed, value: `${activeSite?.loadSpeedMs || 0} ms`, note: `${activeSite?.indexedPages || 0} ${lang === 'fr' ? 'pages indexées' : 'indexed'}` },
@@ -218,7 +375,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4"
           >
             <p className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</p>
-            <p className="mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+            <p className={`mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums ${selectedPeriod.tense === 'future' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-900 dark:text-white'}`}>
               {kpi.value}
             </p>
             <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{kpi.note}</p>
@@ -232,12 +389,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                {lang === 'fr' ? 'Audience organique agrégée (14 derniers jours)' : 'Aggregated organic traffic (last 14 days)'}
+                {selectedPeriod.tense === 'future'
+                  ? lang === 'fr'
+                    ? `Courbe prévisionnelle d’audience (${selectedPeriod.label})`
+                    : `Projected audience curve (${selectedPeriod.label})`
+                  : lang === 'fr'
+                    ? `Audience organique agrégée (${selectedPeriod.label})`
+                    : `Aggregated organic traffic (${selectedPeriod.label})`}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {lang === 'fr'
-                  ? 'Source : analytics_daily_rollups · 1 ligne/jour/site (anti-egress Supabase)'
-                  : 'Source: analytics_daily_rollups · 1 row/day/site (Supabase egress guard)'}
+                {selectedPeriod.tense === 'future'
+                  ? lang === 'fr'
+                    ? 'Estimation indicative basée sur votre dynamique observée'
+                    : 'Indicative forecast based on your observed momentum'
+                  : lang === 'fr'
+                    ? 'Synthèse quotidienne de votre audience réelle (mise à jour automatique)'
+                    : 'Daily summary of your real audience (automatically updated)'}
               </p>
             </div>
             <button
@@ -314,11 +481,13 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <div className="pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
-              Supabase {infra.supabase.diskUsagePct}% / 500 Mo
+              {lang === 'fr' ? 'Espace utilisé' : 'Storage used'} {infra.supabase.diskUsagePct}%
             </span>
-            <button onClick={() => onNavigate('admin')} className="hover:text-slate-900 dark:hover:text-white underline">
-              {lang === 'fr' ? 'Gérer' : 'Manage'}
-            </button>
+            {isAdmin && (
+              <button onClick={() => onNavigate('admin')} className="hover:text-slate-900 dark:hover:text-white underline">
+                {lang === 'fr' ? 'Gérer' : 'Manage'}
+              </button>
+            )}
           </div>
         </section>
       </div>

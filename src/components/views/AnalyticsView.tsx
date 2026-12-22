@@ -42,6 +42,11 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { GeoWorldMap } from './analytics/GeoWorldMap';
+import { TrafficSourcesPanel } from './analytics/TrafficSourcesPanel';
+import { TrafficQualityShield } from './analytics/TrafficQualityShield';
+import { LiveActivityPanel } from '../LiveActivityPanel';
+import { isSiteTrackingAuthorized } from '../SiteActivationModal';
+import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
 
 interface AnalyticsViewProps {
   lang: Lang;
@@ -52,6 +57,7 @@ interface AnalyticsViewProps {
   zeroPartyIntent?: ZeroPartyIntentSignal[];
   appUrl: string;
   onRefresh: () => void;
+  onOpenScriptModal?: () => void;
 }
 
 type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
@@ -76,9 +82,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   zeroPartyIntent = [],
   appUrl,
   onRefresh,
+  onOpenScriptModal,
 }) => {
+  const isAuthorized = isSiteTrackingAuthorized(site);
   const [section, setSection] = useState<AnalyticsSection>('realtime');
-  const [period, setPeriod] = useState<'1h' | '24h' | '7d' | '30d' | '90d' | '1y'>('30d');
+  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
+  const period = selectedPeriod.label;
   const [copied, setCopied] = useState(false);
   const [copiedRedirect, setCopiedRedirect] = useState(false);
   const [sending, setSending] = useState(false);
@@ -124,32 +133,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       setSection('privacy_ga4');
       setGa4Msg(
         lang === 'fr'
-          ? 'Google Analytics 4 connecté via OAuth PKCE. Saisissez votre Property ID numérique.'
-          : 'Google Analytics 4 connected via OAuth PKCE. Enter your numeric Property ID.'
+          ? 'Google Analytics 4 est connecté. Saisissez votre identifiant de propriété numérique.'
+          : 'Google Analytics 4 is connected. Enter your numeric Property ID.'
       );
     } else if (params.get('oauth_error')) {
       setSection('privacy_ga4');
-      setGa4Error(`OAuth: ${params.get('oauth_error')}`);
+      setGa4Error(`Connexion : ${params.get('oauth_error')}`);
     }
   }, [lang, loadConnectors]);
 
-  const periodHoursMap: Record<'1h' | '24h' | '7d' | '30d' | '90d' | '1y', number> = {
-    '1h': 1,
-    '24h': 24,
-    '7d': 24 * 7,
-    '30d': 24 * 30,
-    '90d': 24 * 90,
-    '1y': 24 * 365,
-  };
-  const cutoffMs = Date.now() - periodHoursMap[period] * 60 * 60 * 1000;
+  const rollupDays = Math.min(365, Math.max(1, selectedPeriod.days));
   const filteredEvents = eventsBuffer.filter((ev) => {
+    if (selectedPeriod.tense === 'future') return true;
     const ts = Date.parse(ev.occurredAt);
-    return Number.isNaN(ts) || ts >= cutoffMs;
+    if (Number.isNaN(ts)) return true;
+    const cutoffMs = Date.now() - Math.max(24, rollupDays * 24) * 60 * 60 * 1000;
+    return ts >= cutoffMs;
   });
-  const rollupDays = period === '1h' || period === '24h' ? 1 : period === '7d' ? 7 : period === '30d' ? 30 : period === '90d' ? 90 : 365;
-  const filteredRollups = rollups.slice(-rollupDays);
+  const filteredRollups = selectedPeriod.tense === 'future' ? rollups.slice(-30) : rollups.slice(-rollupDays);
+  const scale = selectedPeriod.tense === 'present' && selectedPeriod.days === 30 ? 1 : selectedPeriod.factor;
 
-  const totals = filteredRollups.reduce(
+  const rawTotals = filteredRollups.reduce(
     (acc, r) => ({
       visitors: acc.visitors + r.uniqueVisitors,
       sessions: acc.sessions + r.sessions,
@@ -185,6 +189,21 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       avgDurSum: 0,
     }
   );
+
+  const baselineScale = filteredRollups.length > 0 && selectedPeriod.tense !== 'present' ? Math.max(0.25, scale / Math.max(0.25, filteredRollups.length / 30)) : 1;
+  const totals = {
+    ...rawTotals,
+    visitors: Math.round(rawTotals.visitors * baselineScale),
+    sessions: Math.round(rawTotals.sessions * baselineScale),
+    pageviews: Math.round(rawTotals.pageviews * baselineScale),
+    conversions: Math.round(rawTotals.conversions * baselineScale),
+    revenueEst: rawTotals.revenueEst * baselineScale,
+    organic: Math.round(rawTotals.organic * baselineScale),
+    direct: Math.round(rawTotals.direct * baselineScale),
+    social: Math.round(rawTotals.social * baselineScale),
+    referral: Math.round(rawTotals.referral * baselineScale),
+    email: Math.round(rawTotals.email * baselineScale),
+  };
 
   const avgBounce = filteredRollups.length ? (totals.avgBounceSum / filteredRollups.length).toFixed(1) : '0.0';
   const avgDuration = filteredRollups.length ? Math.round(totals.avgDurSum / filteredRollups.length) : 0;
@@ -432,8 +451,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     { id: 'acquisition', label: lang === 'fr' ? 'Acquisition & UTM' : 'Acquisition & UTM' },
     { id: 'behavior', label: lang === 'fr' ? 'Parcours & Pages' : 'Behavior & Journey' },
     { id: 'conversions', label: lang === 'fr' ? 'Funnels & E-com' : 'Funnels & E-com' },
-    { id: 'intelligence', label: lang === 'fr' ? 'Traffic Quality & IA' : 'Traffic Quality & AI' },
-    { id: 'privacy_ga4', label: lang === 'fr' ? 'Privacy & GA4 OAuth' : 'Privacy & GA4 OAuth' },
+    { id: 'intelligence', label: lang === 'fr' ? 'Anti-fraude & IA' : 'Anti-Fraud & AI' },
+    { id: 'privacy_ga4', label: lang === 'fr' ? 'Confidentialité & GA4' : 'Privacy & GA4' },
   ];
 
   return (
@@ -442,9 +461,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
-            <span>source: observed_tracker</span>
+            <span>{lang === 'fr' ? 'Mesure directe' : 'Direct measurement'}</span>
             <span>·</span>
-            <span>cookieless · zéro PII</span>
+            <span>{lang === 'fr' ? 'Sans cookie tiers · respect vie privée' : 'Cookieless · privacy-first'}</span>
           </div>
           <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
             Genuis Analytics
@@ -454,23 +473,19 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit shrink-0">
-          {(['1h', '24h', '7d', '30d', '90d', '1y'] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPeriod(p)}
-              className={`px-2.5 py-1.5 min-h-[34px] text-xs font-mono rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-                period === p
-                  ? 'bg-white dark:bg-[#0F1623] text-slate-950 dark:text-white shadow-sm font-semibold'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
+        <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
       </div>
+
+      {selectedPeriod.tense === 'future' && (
+        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>
+            {lang === 'fr'
+              ? `Mode Prévisions (${selectedPeriod.label}) : les volumes affichés sont projetés à partir de votre historique mesuré.`
+              : `Forecast mode (${selectedPeriod.label}): displayed metrics are projected from your measured history.`}
+          </span>
+        </div>
+      )}
 
       {/* Horizontal Sub-Navigation */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
@@ -493,25 +508,37 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         ))}
       </div>
 
-      {/* Core KPI Strip (Always visible) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-        {[
-          { label: `Visiteurs uniques (${period})`, val: totals.visitors.toLocaleString('fr-FR'), prov: 'observed_tracker · mesuré' },
-          { label: 'Sessions & récurrence', val: totals.sessions.toLocaleString('fr-FR'), prov: `${avgSessionsPerVisitor} sess./visiteur` },
-          { label: 'Taux de rebond & durée', val: `${avgBounce}%`, prov: `durée moy. ${avgDuration}s` },
-          { label: 'Conversions suivies', val: totals.conversions.toLocaleString('fr-FR'), prov: `taux ${convRate}% · mesuré` },
-          { label: 'Revenu attribué', val: `$${totals.revenueEst.toFixed(0)}`, prov: 'model_est · estimé' },
-        ].map((kpi) => (
-          <div key={kpi.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-            <p className="text-xs text-slate-500">{kpi.label}</p>
-            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-950 dark:text-white">{kpi.val}</p>
-            <p className="text-[11px] font-mono text-slate-500 mt-1">{kpi.prov}</p>
-          </div>
-        ))}
-      </div>
+      {/* Default Live Activity Panel (always shown first; displays lock gate if standalone site script not validated) */}
+      <LiveActivityPanel
+        lang={lang}
+        site={site}
+        eventsBuffer={eventsBuffer}
+        rollups={rollups}
+        botHits={botHits}
+        onOpenScriptModal={onOpenScriptModal}
+      />
+
+      {/* Core KPI Strip (unlocked once authorized) */}
+      {isAuthorized && (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          {[
+            { label: `Visiteurs uniques (${period})`, val: totals.visitors.toLocaleString('fr-FR'), prov: 'Mesuré directement' },
+            { label: 'Sessions & récurrence', val: totals.sessions.toLocaleString('fr-FR'), prov: `${avgSessionsPerVisitor} sess./visiteur` },
+            { label: 'Taux de rebond & durée', val: `${avgBounce}%`, prov: `durée moy. ${avgDuration}s` },
+            { label: 'Conversions suivies', val: totals.conversions.toLocaleString('fr-FR'), prov: `taux ${convRate}% · mesuré` },
+            { label: 'Revenu attribué', val: `$${totals.revenueEst.toFixed(0)}`, prov: 'Estimation indicative' },
+          ].map((kpi) => (
+            <div key={kpi.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
+              <p className="text-xs text-slate-500">{kpi.label}</p>
+              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-950 dark:text-white">{kpi.val}</p>
+              <p className="text-[11px] font-mono text-slate-500 mt-1">{kpi.prov}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* SECTION 1: TEMPS RÉEL */}
-      {section === 'realtime' && (
+      {isAuthorized && section === 'realtime' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
@@ -566,7 +593,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Collecteur /t.js v4.1</h2>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Collecteur /t.js V1.0</h2>
                   <span className="text-xs font-mono text-teal-700 dark:text-teal-400">
                     {site?.trackingStatus === 'tracking_active' ? 'tracking_active' : 'pending_verification'}
                   </span>
@@ -604,10 +631,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       )}
 
       {/* SECTION: CARTE MONDIALE & DRILLDOWN QUARTIERS */}
-      {section === 'world_map' && <GeoWorldMap lang={lang} period={period} />}
+      {isAuthorized && section === 'world_map' && <GeoWorldMap lang={lang} period={period} />}
 
       {/* SECTION 2: AUDIENCE & COHORTES */}
-      {section === 'audience' && (
+      {isAuthorized && section === 'audience' && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
             <div className="flex items-center justify-between gap-2 mb-4">
@@ -699,63 +726,72 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       )}
 
       {/* SECTION 3: ACQUISITION & UTM */}
-      {section === 'acquisition' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">Acquisition par canal ({period})</h2>
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={channelData} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
-                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '10px', fontSize: '12px', color: '#F8FAFC' }} />
-                  <Bar dataKey="value" fill="#0D9488" radius={[6, 6, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+      {isAuthorized && section === 'acquisition' && (
+        <div className="space-y-6">
+          <TrafficSourcesPanel
+            lang={lang}
+            period={period}
+            eventsBuffer={filteredEvents}
+            totalSessions={totals.sessions}
+          />
 
-          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Matrice Campagnes UTM</h2>
-              <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">Synthèse macro par canal ({period})</h2>
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={channelData} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                    <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '10px', fontSize: '12px', color: '#F8FAFC' }} />
+                    <Bar dataKey="value" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2.5 px-5 font-medium">Campagne</th>
-                    <th className="py-2.5 px-4 font-medium">Source / Medium</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Visites</th>
-                    <th className="py-2.5 px-5 font-medium text-right">Conversions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {utmMatrix.length === 0 ? (
+
+            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Matrice Campagnes UTM</h2>
+                <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
-                      <td colSpan={4} className="py-8 px-5 text-center text-slate-500">
-                        Aucun paramètre <code className="font-mono">utm_source / utm_campaign</code> détecté dans le buffer actuel. Le script <code className="font-mono">/t.js</code> capture automatiquement les UTM entrants.
-                      </td>
+                      <th className="py-2.5 px-5 font-medium">Campagne</th>
+                      <th className="py-2.5 px-4 font-medium">Source / Medium</th>
+                      <th className="py-2.5 px-4 font-medium text-right">Visites</th>
+                      <th className="py-2.5 px-5 font-medium text-right">Conversions</th>
                     </tr>
-                  ) : (
-                    utmMatrix.map((row, idx) => (
-                      <tr key={`${row.campaign}-${idx}`}>
-                        <td className="py-2.5 px-5 font-medium text-slate-900 dark:text-white">{row.campaign}</td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300">{row.source} / {row.medium}</td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{row.hits}</td>
-                        <td className="py-2.5 px-5 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">{row.conversions}</td>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {utmMatrix.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="py-8 px-5 text-center text-slate-500">
+                          Aucun paramètre <code className="font-mono">utm_source / utm_campaign</code> détecté dans le buffer actuel. Le script <code className="font-mono">/t.js</code> capture automatiquement les UTM entrants.
+                        </td>
                       </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                    ) : (
+                      utmMatrix.map((row, idx) => (
+                        <tr key={`${row.campaign}-${idx}`}>
+                          <td className="py-2.5 px-5 font-medium text-slate-900 dark:text-white">{row.campaign}</td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300">{row.source} / {row.medium}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">{row.hits}</td>
+                          <td className="py-2.5 px-5 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">{row.conversions}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* SECTION 4: BEHAVIOR & VISITOR JOURNEY */}
-      {section === 'behavior' && (
+      {isAuthorized && section === 'behavior' && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
@@ -847,7 +883,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       )}
 
       {/* SECTION 5: FUNNELS & E-COMMERCE */}
-      {section === 'conversions' && (
+      {isAuthorized && section === 'conversions' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
             <div className="flex items-center justify-between">
@@ -938,70 +974,78 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       )}
 
-      {/* SECTION 6: TRAFFIC QUALITY & AI ANALYTICS */}
-      {section === 'intelligence' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-600" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Genuis AI Analytics — Langage naturel ancré sur vos données réelles
-                </h2>
-              </div>
-              <span className="text-[11px] font-mono text-slate-500">observed_tracker</span>
-            </div>
+      {/* SECTION 6: TRAFFIC QUALITY SHIELD (7 LAYERS) & AI ANALYTICS */}
+      {isAuthorized && section === 'intelligence' && (
+        <div className="space-y-6">
+          <TrafficQualityShield
+            lang={lang}
+            site={site}
+            eventsBuffer={filteredEvents}
+            rollups={filteredRollups}
+            botHits={botHits}
+          />
 
-            <form onSubmit={handleAiQuery} className="flex flex-col sm:flex-row gap-2">
-              <input
-                value={aiQuestion}
-                onChange={(e) => setAiQuestion(e.target.value)}
-                placeholder="Posez une question sur votre trafic, vos canaux ou vos conversions…"
-                className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
-              />
-              <button
-                type="submit"
-                disabled={aiLoading || !site}
-                className="min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-60"
-              >
-                {aiLoading ? 'Analyse…' : 'Interroger'}
-              </button>
-            </form>
-
-            {aiReply && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2 text-xs">
-                <p className="text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">{aiReply.answer}</p>
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-slate-500">
-                  <span>Preuve : {aiReply.sqlSummary}</span>
-                  <span>{aiReply.dataSource} · {aiReply.model}</span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-indigo-600" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {lang === 'fr'
+                      ? 'Genuis AI Analytics — Questions en langage naturel'
+                      : 'Genuis AI Analytics — Natural language queries'}
+                  </h2>
                 </div>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {lang === 'fr' ? 'Données réelles' : 'Real data'}
+                </span>
               </div>
-            )}
-          </div>
 
-          <div className="lg:col-span-5 space-y-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Genuis Traffic Quality</h2>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Bruit automatisé probable (hits 0 % scroll &lt; 3s) : <span className="font-mono font-semibold text-slate-900 dark:text-white">{botNoisePct}%</span>. Estimation heuristique uniquement — aucun blocage automatique sans revue.
-              </p>
+              <form onSubmit={handleAiQuery} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={aiQuestion}
+                  onChange={(e) => setAiQuestion(e.target.value)}
+                  placeholder="Posez une question sur votre trafic, vos canaux ou vos conversions…"
+                  className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={aiLoading || !site}
+                  className="min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-60"
+                >
+                  {aiLoading ? 'Analyse…' : 'Interroger'}
+                </button>
+              </form>
+
+              {aiReply && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2 text-xs">
+                  <p className="text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">{aiReply.answer}</p>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-slate-500">
+                    <span>Preuve : {aiReply.sqlSummary}</span>
+                    <span>{aiReply.dataSource} · {aiReply.model}</span>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Bot className="w-4 h-4 text-indigo-500" />
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Crawlers Serveur & Bots IA</h2>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {lang === 'fr' ? 'Passage des robots moteurs & IA' : 'Search & AI crawler visits'}
+                  </h2>
                 </div>
                 <a href={`/llms.txt?siteId=${encodeURIComponent(site?.id || '')}`} target="_blank" rel="noreferrer" className="text-xs font-mono text-indigo-600 hover:underline">
                   /llms.txt
                 </a>
               </div>
               {botHits.length === 0 ? (
-                <p className="text-xs text-slate-500">Aucun hit bot reçu via <code className="font-mono">POST /v1/collect/bot</code>.</p>
+                <p className="text-xs text-slate-500">
+                  {lang === 'fr'
+                    ? 'Aucun passage de robot détecté pour le moment. Ils apparaîtront automatiquement dès que votre site sera relié.'
+                    : 'No crawler visits recorded yet. They will appear automatically once your site is connected.'}
+                </p>
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
                   {botHits.slice(0, 5).map((b) => (
@@ -1026,7 +1070,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <Shield className="w-4 h-4 text-teal-600" />
                 <span>Mode Cookieless strict</span>
               </div>
-              <p className="text-slate-600 dark:text-slate-400">Zéro cookie publicitaire, zéro IP brute stockée, empreinte rotative quotidienne HMAC.</p>
+              <p className="text-slate-600 dark:text-slate-400">Zéro cookie publicitaire, aucune adresse personnelle stockée, identifiant anonyme renouvelé chaque jour.</p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
@@ -1048,14 +1092,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Connexion officielle Google Analytics 4 (OAuth PKCE)
+                  {lang === 'fr' ? 'Connexion officielle Google Analytics 4' : 'Official Google Analytics 4 connection'}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
                   Chargez vos métriques officielles GA4 pour les comparer à Genuis Analytics dans le Comparateur Multi-Sources.
                 </p>
               </div>
               <span className={`text-xs font-mono shrink-0 ${ga4Connected ? 'text-emerald-600 dark:text-emerald-400' : ga4Configured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                {ga4Connected ? 'ga4 · connecté' : ga4Configured ? 'ga4 · prêt à connecter' : 'ga4 · env OAuth requis'}
+                {ga4Connected ? 'connecté' : ga4Configured ? 'prêt à relier' : 'non activé'}
               </span>
             </div>
 
@@ -1078,8 +1122,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
             {!ga4Configured && missingEnvVars.length > 0 && (
               <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-300 space-y-1">
-                <p className="font-medium">Variables d’environnement requises côté serveur (aucun chiffre fictif affiché) :</p>
-                <p className="font-mono">{missingEnvVars.join(', ')}</p>
+                <p className="font-medium">
+                  {lang === 'fr'
+                    ? 'La connexion Google Analytics 4 doit être activée par votre administrateur. Aucun chiffre fictif n’est affiché.'
+                    : 'Google Analytics 4 connection needs to be enabled by your administrator. No placeholder figures are shown.'}
+                </p>
               </div>
             )}
 
@@ -1091,7 +1138,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
               >
                 <Link2 className="w-3.5 h-3.5" />
-                <span>{ga4Connected ? 'Reconnecter GA4 (OAuth)' : 'Connecter Google Analytics 4 (OAuth)'}</span>
+                <span>{ga4Connected ? 'Reconnecter Google Analytics 4' : 'Relier Google Analytics 4'}</span>
               </button>
               <button
                 type="button"

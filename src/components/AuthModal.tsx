@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { LogOut, ShieldCheck, X } from 'lucide-react';
+import { LogOut, Shield, ShieldCheck, User, X } from 'lucide-react';
 import type { Lang } from '../../shared/types';
+import { api } from '../lib/api';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
 
 export interface AuthSessionUser {
@@ -57,8 +58,8 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onAuthCha
       if (!supabase) {
         throw new Error(
           lang === 'fr'
-            ? 'Supabase Auth n’est pas encore configuré (variables manquantes).'
-            : 'Supabase Auth is not configured yet.'
+            ? 'La connexion par compte n’est pas encore activée par votre administrateur.'
+            : 'Account sign-in is not enabled by your administrator yet.'
         );
       }
 
@@ -94,6 +95,25 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onAuthCha
     }
   };
 
+  const handleDemoLogin = async (demoMode: 'user' | 'admin') => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.createDemoSession(demoMode);
+      setInMemoryAccessToken(res.token);
+      onAuthChanged({
+        userId: res.actor.userId,
+        email: res.actor.email,
+        role: res.actor.role,
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Accès démo indisponible');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleLogout = async () => {
     setBusy(true);
     try {
@@ -124,7 +144,7 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onAuthCha
             <ShieldCheck className="w-5 h-5 text-teal-600 dark:text-teal-400" />
             <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white">
               {user
-                ? lang === 'fr' ? 'Compte Supabase Auth' : 'Supabase Auth Account'
+                ? lang === 'fr' ? 'Mon compte sécurisé' : 'My Secure Account'
                 : mode === 'login'
                   ? lang === 'fr' ? 'Connexion sécurisée' : 'Secure Sign In'
                   : lang === 'fr' ? 'Créer un compte' : 'Create Account'}
@@ -139,18 +159,64 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onAuthCha
           </button>
         </div>
 
+        {/* Always-available 2 Demo Accesses (User & Admin) */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-3.5 space-y-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            {lang === 'fr' ? 'Accès démonstration immédiats' : 'Instant Demo Access'}
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleDemoLogin('user')}
+              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-left transition-colors"
+            >
+              <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {lang === 'fr' ? 'Démo Utilisateur' : 'Demo User'}
+                </p>
+                <p className="text-[10px] text-slate-500 truncate">
+                  {lang === 'fr' ? 'Espace standard' : 'Standard dashboard'}
+                </p>
+              </div>
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleDemoLogin('admin')}
+              className="flex items-center gap-2 px-3 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-white dark:bg-[#0F1623] hover:border-indigo-500 text-left transition-colors"
+            >
+              <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                  {lang === 'fr' ? 'Démo Admin' : 'Demo Admin'}
+                </p>
+                <p className="text-[10px] text-slate-500 truncate">
+                  {lang === 'fr' ? 'Contrôle complet' : 'Full management'}
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>
+
         {!authConfigured ? (
-          <p className="text-sm text-slate-600 dark:text-slate-400">
+          <p className="text-xs text-slate-500 dark:text-slate-400">
             {lang === 'fr'
-              ? 'Les clés publiques Supabase Auth (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) ne sont pas encore configurées.'
-              : 'Supabase Auth public keys are not configured yet.'}
+              ? 'Utilisez l’un des deux accès démonstration ci-dessus pour tester l’espace Utilisateur ou Administrateur.'
+              : 'Use either demo access button above to explore the User or Administrator dashboard.'}
           </p>
         ) : user ? (
           <div className="space-y-4">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-1">
               <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{user.email}</p>
-              <p className="text-xs text-slate-500 font-mono">
-                {lang === 'fr' ? 'Rôle' : 'Role'} : {user.role}
+              <p className="text-xs text-slate-500">
+                {lang === 'fr' ? 'Profil actif' : 'Active profile'} :{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {user.role === 'admin' || user.role === 'owner'
+                    ? lang === 'fr' ? 'Administrateur' : 'Administrator'
+                    : lang === 'fr' ? 'Utilisateur' : 'User'}
+                </strong>
               </p>
             </div>
             <button

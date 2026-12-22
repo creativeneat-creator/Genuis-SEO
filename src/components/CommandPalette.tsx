@@ -11,11 +11,13 @@ import {
   HardDrive,
   LayoutDashboard,
   Link2,
+  Radar,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
   Store,
+  Swords,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import { getDict, type ViewId } from '../lib/i18n';
 interface CommandPaletteProps {
   open: boolean;
   lang: Lang;
+  isAdmin?: boolean;
   sites: SiteRecord[];
   onClose: () => void;
   onNavigate: (view: ViewId) => void;
@@ -45,6 +48,7 @@ interface CommandItem {
 export function CommandPalette({
   open,
   lang,
+  isAdmin = false,
   sites,
   onClose,
   onNavigate,
@@ -82,13 +86,15 @@ export function CommandPalette({
       { id: 'v_searchControl', group: modulesGroup, label: t.nav.searchControl, icon: Compass, action: () => onNavigate('searchControl') },
       { id: 'v_comparator', group: modulesGroup, label: t.nav.comparator, icon: GitCompare, action: () => onNavigate('comparator') },
       { id: 'v_innovations', group: modulesGroup, label: t.nav.innovations, icon: Sparkles, action: () => onNavigate('innovations') },
+      { id: 'v_competitors', group: modulesGroup, label: t.nav.competitors, icon: Swords, action: () => onNavigate('competitors') },
+      { id: 'v_surveillance', group: modulesGroup, label: t.nav.surveillance, icon: Radar, action: () => onNavigate('surveillance') },
       { id: 'v_audit', group: modulesGroup, label: t.nav.audit, icon: ShieldCheck, action: () => onNavigate('audit') },
       { id: 'v_keywords', group: modulesGroup, label: t.nav.keywords, icon: Search, action: () => onNavigate('keywords') },
       { id: 'v_media', group: modulesGroup, label: t.nav.media, icon: HardDrive, action: () => onNavigate('media') },
       { id: 'v_intel', group: modulesGroup, label: t.nav.intelligence, icon: Bot, action: () => onNavigate('intelligence') },
       { id: 'v_spec', group: modulesGroup, label: t.nav.specialty, icon: Store, action: () => onNavigate('specialty') },
       { id: 'v_int', group: modulesGroup, label: t.nav.integrations, icon: Link2, action: () => onNavigate('integrations') },
-      { id: 'v_admin', group: modulesGroup, label: t.nav.admin, icon: Database, action: () => onNavigate('admin') },
+      ...(isAdmin ? [{ id: 'v_admin', group: modulesGroup, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database, action: () => onNavigate('admin') }] : []),
       {
         id: 'a_audit',
         group: actionsGroup,
@@ -99,19 +105,19 @@ export function CommandPalette({
       {
         id: 'a_prune',
         group: actionsGroup,
-        label: lang === 'fr' ? 'Purger le buffer Supabase (> 7j)' : 'Prune Supabase buffer (> 7d)',
+        label: lang === 'fr' ? 'Nettoyer les anciennes données temporaires (> 7j)' : 'Clean old temporary data (> 7d)',
         icon: Trash2,
         action: onPruneStorage,
       },
       {
         id: 'a_wp',
         group: actionsGroup,
-        label: lang === 'fr' ? 'Télécharger le plugin WordPress v4.1 (.zip)' : 'Download WordPress plugin v4.1 (.zip)',
+        label: lang === 'fr' ? 'Télécharger le plugin WordPress V1.0 (.zip)' : 'Download WordPress plugin V1.0 (.zip)',
         icon: Download,
         action: () => {
           const link = document.createElement('a');
           link.href = '/api/wordpress/download';
-          link.download = 'genuis-seo-connector-4.1.0.zip';
+          link.download = 'genuis-seo-connector-1.0.0.zip';
           link.click();
         },
       },
@@ -136,7 +142,7 @@ export function CommandPalette({
         item.group.toLowerCase().includes(q) ||
         (item.subtitle || '').toLowerCase().includes(q)
     );
-  }, [lang, onNavigate, onPruneStorage, onRunAudit, onSelectSite, query, sites, t.nav]);
+  }, [isAdmin, lang, onNavigate, onPruneStorage, onRunAudit, onSelectSite, query, sites, t.nav]);
 
   if (!open) return null;
 

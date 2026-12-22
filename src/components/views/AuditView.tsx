@@ -1,5 +1,18 @@
-import React, { useState } from 'react';
-import { Check, Download, Radar, RefreshCw, RotateCcw, ShieldAlert } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Code2,
+  Download,
+  FileText,
+  Gauge,
+  Globe,
+  Printer,
+  Radar,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+} from 'lucide-react';
 import type {
   AuditIssue,
   AuditReport,
@@ -20,9 +33,15 @@ interface AuditViewProps {
   crawlJobs: CrawlJob[];
   autopilotRuns: AutopilotRun[];
   auditing: boolean;
-  onRunAudit: () => void;
+  onRunAudit: (auditType?: 'express' | 'deep') => void;
   onRefresh: () => void;
 }
+
+const EFFORT_LABELS: Record<'low' | 'medium' | 'high', string> = {
+  low: 'Rapide',
+  medium: 'Moyen',
+  high: 'Élevé',
+};
 
 export const AuditView: React.FC<AuditViewProps> = ({
   lang,
@@ -35,8 +54,9 @@ export const AuditView: React.FC<AuditViewProps> = ({
   onRunAudit,
   onRefresh,
 }) => {
-  const [tab, setTab] = useState<'express' | 'crawler' | 'autopilot'>('express');
+  const [tab, setTab] = useState<'static' | 'dynamic' | 'pages' | 'crawler' | 'autopilot'>('static');
   const [filter, setFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
+  const [pillarFilter, setPillarFilter] = useState<string>('all');
   const [busyIssueId, setBusyIssueId] = useState<string | null>(null);
   const [crawling, setCrawling] = useState(false);
   const [maxUrls, setMaxUrls] = useState(6);
@@ -45,7 +65,22 @@ export const AuditView: React.FC<AuditViewProps> = ({
 
   const latest = audits[0];
   const latestCrawl = crawlJobs[0];
-  const issues = (latest?.issues || []).filter((i) => filter === 'all' || i.severity === filter);
+  const dyn = latest?.dynamicAudit;
+  const pillars = latest?.pillars || [];
+
+  const issues = useMemo(() => {
+    const list = latest?.issues || [];
+    return list.filter((i) => {
+      if (filter !== 'all' && i.severity !== filter) return false;
+      if (pillarFilter !== 'all' && i.pillar !== pillarFilter) return false;
+      return true;
+    });
+  }, [latest?.issues, filter, pillarFilter]);
+
+  const quickWinsCount = useMemo(
+    () => (latest?.issues || []).filter((i) => (i.impactScore ?? 0) >= 65 && i.effortLevel === 'low').length,
+    [latest?.issues]
+  );
 
   const changeIssueStatus = async (issue: AuditIssue, status: AuditIssue['fixStatus']) => {
     setBusyIssueId(issue.id);
@@ -98,38 +133,62 @@ export const AuditView: React.FC<AuditViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 print:hidden">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
-            {lang === 'fr' ? 'Audit Express, Search Crawler & Autopilot' : 'Express Audit, Search Crawler & Autopilot'}
+            {lang === 'fr'
+              ? 'Audit Technique Complet (Statique & Dynamique)'
+              : 'Complete Technical Audit (Static & Dynamic)'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             {lang === 'fr'
-              ? 'Exploration HTML réelle anti-SSRF · Zéro HTML brut en base Supabase (exports Backblaze B2)'
-              : 'Live anti-SSRF HTML crawler · Zero raw HTML inside Supabase (reports on Backblaze B2)'}
+              ? '7 piliers pondérés, en-têtes sécurité HTTP, rendu JS/SPA, pages échantillonnées & exports JSON/CSV/PDF.'
+              : '7 weighted pillars, HTTP security headers, JS/SPA rendering risk, sampled internal pages & JSON/CSV/PDF exports.'}
           </p>
         </div>
-        <button
-          onClick={onRunAudit}
-          disabled={!site || auditing}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-sm font-medium whitespace-nowrap"
-        >
-          <RefreshCw className={`w-4 h-4 ${auditing ? 'animate-spin' : ''}`} />
-          <span>{auditing ? (lang === 'fr' ? 'Exploration…' : 'Crawling…') : (lang === 'fr' ? 'Lancer un Audit Express' : 'Run Express Audit')}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onRunAudit('express')}
+            disabled={!site || auditing}
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-xs font-medium whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
+            <span>{lang === 'fr' ? 'Audit Express' : 'Express Audit'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onRunAudit('deep')}
+            disabled={!site || auditing}
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-medium whitespace-nowrap"
+          >
+            <Gauge className={`w-4 h-4 ${auditing ? 'animate-spin' : ''}`} />
+            <span>
+              {auditing
+                ? lang === 'fr'
+                  ? 'Analyse approfondie…'
+                  : 'Deep auditing…'
+                : lang === 'fr'
+                  ? 'Audit Complet & Dynamique'
+                  : 'Full Static & Dynamic Audit'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 print:hidden">
         {([
-          { id: 'express', label: 'Audit Express & Technique' },
-          { id: 'crawler', label: 'Search Crawler multi-URL' },
-          { id: 'autopilot', label: 'Autopilot (11 étapes)' },
+          { id: 'static', label: lang === 'fr' ? 'Audit Statique (7 Piliers)' : 'Static Audit (7 Pillars)' },
+          { id: 'dynamic', label: lang === 'fr' ? 'Audit Dynamique & JS' : 'Dynamic & JS Audit' },
+          { id: 'pages', label: lang === 'fr' ? `Pages Échantillonnées (${dyn?.sampledPages?.length || 0})` : `Sampled Pages (${dyn?.sampledPages?.length || 0})` },
+          { id: 'crawler', label: lang === 'fr' ? 'Search Crawler multi-URL' : 'Search Crawler' },
+          { id: 'autopilot', label: lang === 'fr' ? 'Autopilot (11 étapes)' : 'Autopilot (11 steps)' },
         ] as const).map((item) => (
           <button
             key={item.id}
             onClick={() => setTab(item.id)}
-            className={`min-h-[40px] px-4 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
               tab === item.id
                 ? 'bg-teal-600 text-white'
                 : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
@@ -140,50 +199,154 @@ export const AuditView: React.FC<AuditViewProps> = ({
         ))}
       </div>
 
-      {tab === 'express' && (
+      {/* Top Executive Summary (shown on static/dynamic/pages) */}
+      {(tab === 'static' || tab === 'dynamic' || tab === 'pages') && latest && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+              <span className="font-semibold text-slate-900 dark:text-white font-mono tabular-nums text-lg">
+                {latest.seoScore}/100
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{latest.auditType === 'deep' ? (lang === 'fr' ? 'Audit Complet & Dynamique' : 'Deep Audit') : 'Express'}</span>
+              <span aria-hidden="true">·</span>
+              <span>{latest.source === 'crawler_live' ? 'Crawler en direct' : 'Diagnostic structurel'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums">{latest.loadSpeedMs} ms</span>
+              <span aria-hidden="true">·</span>
+              <span>{Math.round(latest.summary.htmlBytes / 1024)} Ko</span>
+              {typeof latest.summary.wordCount === 'number' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{latest.summary.wordCount} mots</span>
+                </>
+              )}
+              {typeof latest.summary.titleWidthPxEst === 'number' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">Title ≈ {latest.summary.titleWidthPxEst}px</span>
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              <button
+                type="button"
+                onClick={() => api.downloadProtectedFile(`/api/audit/${encodeURIComponent(latest.id)}/export?format=json`, `audit-${latest.id}.json`)}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => api.downloadProtectedFile(`/api/audit/${encodeURIComponent(latest.id)}/export?format=csv`, `audit-${latest.id}.csv`)}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-500/40 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Printer className="w-3 h-3" />
+                <span>{lang === 'fr' ? 'Imprimer / PDF' : 'Print / PDF'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-xl bg-rose-500/5 border border-rose-500/20 p-3">
+              <p className="text-slate-500">{lang === 'fr' ? 'Critiques' : 'Critical'}</p>
+              <p className="font-mono text-xl font-semibold text-rose-600 dark:text-rose-400 tabular-nums mt-0.5">
+                {latest.criticalCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-amber-500/5 border border-amber-500/20 p-3">
+              <p className="text-slate-500">{lang === 'fr' ? 'Avertissements' : 'Warnings'}</p>
+              <p className="font-mono text-xl font-semibold text-amber-600 dark:text-amber-400 tabular-nums mt-0.5">
+                {latest.warningCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/20 p-3">
+              <p className="text-slate-500">{lang === 'fr' ? 'Contrôles validés' : 'Passed checks'}</p>
+              <p className="font-mono text-xl font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+                {latest.passedCount}
+              </p>
+            </div>
+            <div className="rounded-xl bg-teal-500/5 border border-teal-500/20 p-3">
+              <p className="text-slate-500">{lang === 'fr' ? 'Quick Wins (Impact×Effort)' : 'Quick Wins'}</p>
+              <p className="font-mono text-xl font-semibold text-teal-600 dark:text-teal-400 tabular-nums mt-0.5">
+                {quickWinsCount}
+              </p>
+            </div>
+          </div>
+
+          {latest.summary.fetchNote && (
+            <p className="text-xs text-slate-600 dark:text-slate-400">{latest.summary.fetchNote}</p>
+          )}
+        </div>
+      )}
+
+      {tab === 'static' && (
         latest ? (
           <>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
-              <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="font-semibold text-slate-900 dark:text-white font-mono tabular-nums text-sm">
-                    {latest.seoScore}/100
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{latest.source === 'crawler_live' ? 'Crawler en direct' : 'Diagnostic structurel'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums">{latest.loadSpeedMs} ms</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{Math.round(latest.summary.htmlBytes / 1024)} Ko inspectés</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{latest.summary.hreflangCount || 0} hreflang</span>
+            {/* 7 Weighted Pillars */}
+            {pillars.length > 0 && (
+              <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {lang === 'fr' ? 'Score par pilier technique (7 piliers pondérés)' : 'Score by technical pillar (7 weighted)'}
+                  </h2>
+                  {pillarFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setPillarFilter('all')}
+                      className="text-xs text-teal-600 dark:text-teal-400 hover:underline"
+                    >
+                      {lang === 'fr' ? 'Afficher tous les piliers' : 'Show all pillars'}
+                    </button>
+                  )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[11px] font-mono text-slate-400 truncate max-w-full mr-1">
-                    B2: {latest.reportB2Key}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => api.downloadProtectedFile(`/api/audit/${encodeURIComponent(latest.id)}/export?format=json`, `audit-${latest.id}.json`)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>Export JSON</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => api.downloadProtectedFile(`/api/audit/${encodeURIComponent(latest.id)}/export?format=csv`, `audit-${latest.id}.csv`)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-500/40 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 whitespace-nowrap"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>Export CSV</span>
-                  </button>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {pillars.map((p) => {
+                    const selected = pillarFilter === p.id;
+                    const barColor =
+                      p.score >= 80 ? 'bg-emerald-500' : p.score >= 60 ? 'bg-amber-500' : 'bg-rose-500';
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => setPillarFilter(selected ? 'all' : p.id)}
+                        className={`text-left rounded-xl border p-3.5 transition-colors space-y-2 ${
+                          selected
+                            ? 'border-teal-500 bg-teal-50 dark:bg-teal-500/10'
+                            : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-slate-800 dark:text-slate-100 truncate">{p.label}</span>
+                          <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-white">
+                            {p.score}/100
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${p.score}%` }} />
+                        </div>
+                        <p className="text-[10px] font-mono text-slate-500">
+                          poids {p.weightPct}% · {p.passed} OK · {p.issues} alerte(s)
+                        </p>
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
-              {latest.summary.fetchNote && (
-                <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">{latest.summary.fetchNote}</p>
-              )}
-              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
+              </section>
+            )}
+
+            {/* Quick Checks + Technical Metadata */}
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {checks.map((c) => (
                   <div
                     key={c.label}
@@ -196,14 +359,73 @@ export const AuditView: React.FC<AuditViewProps> = ({
                   </div>
                 ))}
               </div>
-            </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div>
+                  <p className="text-slate-500">Directives robots</p>
+                  <p className="font-mono text-slate-800 dark:text-slate-200 mt-0.5 truncate">
+                    {latest.summary.robotsDirectives || 'index, follow (par défaut)'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">URLs Sitemap détectées</p>
+                  <p className="font-mono text-slate-800 dark:text-slate-200 mt-0.5">
+                    {latest.summary.sitemapUrlsCount ?? latest.indexedPagesCount} · {latest.summary.hreflangCount || 0} hreflang
+                  </p>
+                </div>
+                <div>
+                  <p className="text-slate-500">Types Schema.org détectés</p>
+                  <p className="font-mono text-slate-800 dark:text-slate-200 mt-0.5 truncate">
+                    {latest.summary.schemaTypes?.length ? latest.summary.schemaTypes.join(', ') : 'Aucun JSON-LD'}
+                  </p>
+                </div>
+              </div>
+            </section>
 
-            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit">
+            {/* HTTP Security Headers Table */}
+            {dyn?.securityHeaders && dyn.securityHeaders.length > 0 && (
+              <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-teal-500" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    {lang === 'fr' ? 'En-têtes de sécurité HTTP' : 'HTTP Security Headers'}
+                  </h2>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                      <tr>
+                        <th className="py-2.5 px-5 font-medium">En-tête</th>
+                        <th className="py-2.5 px-3 font-medium">Statut</th>
+                        <th className="py-2.5 px-3 font-medium">Valeur observée</th>
+                        <th className="py-2.5 px-5 font-medium">Recommandation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                      {dyn.securityHeaders.map((h) => (
+                        <tr key={h.name}>
+                          <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white whitespace-nowrap">{h.name}</td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span className={h.present ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-amber-600 dark:text-amber-400 font-medium'}>
+                              {h.present ? 'Présent' : 'Absent'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500 truncate max-w-[260px]">{h.value || '—'}</td>
+                          <td className="py-2.5 px-5 text-slate-600 dark:text-slate-300">{h.recommendation}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
+
+            {/* Issues Filter */}
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit print:hidden">
               {(['all', 'critical', 'warning', 'info'] as const).map((sev) => (
                 <button
                   key={sev}
                   onClick={() => setFilter(sev)}
-                  className={`px-3 py-2 min-h-[38px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                  className={`px-3 py-2 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
                     filter === sev
                       ? 'bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -214,6 +436,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
               ))}
             </div>
 
+            {/* Prioritized Issues List */}
             <div className="space-y-3">
               {issues.map((iss) => (
                 <div
@@ -236,9 +459,31 @@ export const AuditView: React.FC<AuditViewProps> = ({
                         </span>
                         <span className="text-slate-400">·</span>
                         <span className="text-slate-500 dark:text-slate-400">{iss.category}</span>
+                        {typeof iss.impactScore === 'number' && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="font-mono text-teal-600 dark:text-teal-400">
+                              Impact {iss.impactScore}/100
+                            </span>
+                          </>
+                        )}
+                        {iss.effortLevel && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="text-slate-500">Effort {EFFORT_LABELS[iss.effortLevel]}</span>
+                          </>
+                        )}
                         <span className="text-slate-400">·</span>
                         <span className="text-slate-500 dark:text-slate-400">
-                          {iss.fixStatus === 'applied' ? 'Appliqué' : iss.fixStatus === 'rolled_back' ? 'Annulé (rollback)' : iss.fixStatus === 'pending_approval' ? 'Validation humaine requise' : iss.fixStatus === 'previewed' ? 'Prévisualisé' : 'Détecté'}
+                          {iss.fixStatus === 'applied'
+                            ? 'Appliqué'
+                            : iss.fixStatus === 'rolled_back'
+                              ? 'Annulé (rollback)'
+                              : iss.fixStatus === 'pending_approval'
+                                ? 'Validation humaine requise'
+                                : iss.fixStatus === 'previewed'
+                                  ? 'Prévisualisé'
+                                  : 'Détecté'}
                         </span>
                       </div>
                       <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">{iss.title}</h3>
@@ -273,12 +518,12 @@ export const AuditView: React.FC<AuditViewProps> = ({
                     </pre>
                   )}
 
-                  <div className="mt-4 flex flex-wrap gap-2">
+                  <div className="mt-4 flex flex-wrap gap-2 print:hidden">
                     {iss.fixStatus !== 'applied' && (
                       <button
                         disabled={busyIssueId === iss.id}
                         onClick={() => changeIssueStatus(iss, 'applied')}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-50"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>{iss.requiresHumanApproval ? 'Approuver & appliquer' : 'Appliquer (snapshot prêt)'}</span>
@@ -288,7 +533,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
                       <button
                         disabled={busyIssueId === iss.id}
                         onClick={() => changeIssueStatus(iss, 'rolled_back')}
-                        className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Rollback snapshot</span>
@@ -302,10 +547,175 @@ export const AuditView: React.FC<AuditViewProps> = ({
         ) : (
           <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              {lang === 'fr' ? 'Aucun audit enregistré pour ce site. Lancez votre premier Audit Express.' : 'No audit recorded for this site yet.'}
+              {lang === 'fr' ? 'Aucun audit enregistré pour ce site. Lancez votre premier Audit Complet.' : 'No audit recorded for this site yet.'}
             </p>
           </div>
         )
+      )}
+
+      {tab === 'dynamic' && (
+        dyn ? (
+          <div className="space-y-5">
+            {/* Core Web Vitals Estimates */}
+            <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {[
+                { label: 'LCP estimé (Largest Contentful Paint)', val: `${dyn.estimatedLcpSec}s`, ok: dyn.estimatedLcpSec <= 2.5 },
+                { label: 'CLS estimé (Cumulative Layout Shift)', val: `${dyn.estimatedCls}`, ok: dyn.estimatedCls <= 0.1 },
+                { label: 'INP estimé (Interaction to Next Paint)', val: `${dyn.estimatedInpMs} ms`, ok: dyn.estimatedInpMs <= 200 },
+              ].map((m) => (
+                <div key={m.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
+                  <p className="text-xs text-slate-500">{m.label}</p>
+                  <p className={`font-mono text-2xl font-semibold tabular-nums mt-2 ${m.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                    {m.val}
+                  </p>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    {m.ok ? 'Zone recommandée' : 'À optimiser'} · Estimation statique
+                  </p>
+                </div>
+              ))}
+            </section>
+
+            {/* JS & Rendering Risk Matrix */}
+            <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Code2 className="w-4 h-4 text-teal-500" />
+                  <span>{lang === 'fr' ? 'Diagnostic de rendu JavaScript & SPA' : 'JavaScript & SPA Rendering Diagnostic'}</span>
+                </h2>
+                <span
+                  className={`text-xs font-medium px-2.5 py-1 rounded-lg ${
+                    dyn.htmlVsJsRisk === 'high'
+                      ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400'
+                      : dyn.htmlVsJsRisk === 'medium'
+                        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                        : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  Risque HTML vs JS : {dyn.htmlVsJsRisk === 'high' ? 'Élevé' : dyn.htmlVsJsRisk === 'medium' ? 'Modéré' : 'Faible'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Mode SPA détecté</p>
+                  <p className="font-semibold text-slate-900 dark:text-white mt-1">{dyn.spaDetected ? 'Oui (risque rendu)' : 'Non (SSR / HTML)'}</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Scripts bloquants</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">{dyn.renderBlockingScripts}</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">CSS bloquants</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">{dyn.renderBlockingStyles}</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">JS externe / inline</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">
+                    {dyn.externalScriptsCount} ext · {dyn.inlineJsKb} Ko
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Formats images modernes</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">{dyn.modernImagePct}% WebP/AVIF</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Dimensions img (CLS)</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">{dyn.explicitImgDimensionsPct}% explicites</p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Sauts H1→H6 / Langue</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">
+                    {dyn.headingJumps} saut(s) · {dyn.docLang || 'non défini'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 p-3 border border-slate-200/70 dark:border-slate-800">
+                  <p className="text-slate-500">Compression / Contenu mixte</p>
+                  <p className="font-mono font-semibold text-slate-900 dark:text-white mt-1">
+                    {dyn.compressionEncoding || 'none'} · {dyn.mixedContentCount} mixte
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-xs flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-slate-600 dark:text-slate-300">
+                <span>
+                  <strong>Technologies / CMS détectés :</strong>{' '}
+                  {dyn.frameworkHints.length ? dyn.frameworkHints.join(', ') : 'HTML standard / non signature'}
+                </span>
+                <span>·</span>
+                <span>
+                  <strong>Cache-Control :</strong> <code className="font-mono">{dyn.cacheControlHeader || 'absent'}</code>
+                </span>
+                <span>·</span>
+                <span>
+                  <strong>Fallback &lt;noscript&gt; :</strong> {dyn.noscriptFallback ? 'Présent' : 'Absent'}
+                </span>
+              </div>
+            </section>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center space-y-2">
+            <FileText className="w-7 h-7 text-teal-500 mx-auto" />
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {lang === 'fr'
+                ? 'Cet audit antérieur ne contient pas encore la couche dynamique. Cliquez sur « Audit Complet & Dynamique ».'
+                : 'This older audit lacks dynamic JS metrics. Click "Full Static & Dynamic Audit".'}
+            </p>
+          </div>
+        )
+      )}
+
+      {tab === 'pages' && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+              <Globe className="w-4 h-4 text-teal-500" />
+              <span>{lang === 'fr' ? 'Pages internes clés échantillonnées' : 'Key Sampled Internal Pages'}</span>
+            </h2>
+            <span className="text-xs font-mono text-slate-500">{dyn?.sampledPages?.length || 0} URL</span>
+          </div>
+          {dyn?.sampledPages && dyn.sampledPages.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-5 font-medium">URL</th>
+                    <th className="py-2.5 px-3 font-medium">HTTP</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Temps</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Mots</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Title</th>
+                    <th className="py-2.5 px-3 font-medium text-right">Meta</th>
+                    <th className="py-2.5 px-3 font-medium text-right">H1</th>
+                    <th className="py-2.5 px-3 font-medium">Canonical</th>
+                    <th className="py-2.5 px-3 font-medium">JSON-LD</th>
+                    <th className="py-2.5 px-5 font-medium text-right">ALT manq.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {dyn.sampledPages.map((p) => (
+                    <tr key={p.url}>
+                      <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white truncate max-w-[260px]">{p.url}</td>
+                      <td className="py-2.5 px-3 font-mono tabular-nums">{p.httpStatus || 'ERR'}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.loadMs} ms</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.wordCount}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.titleLength}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.metaLength}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{p.h1Count}</td>
+                      <td className="py-2.5 px-3">{p.hasCanonical ? 'OK' : 'Non'}</td>
+                      <td className="py-2.5 px-3">{p.hasJsonLd ? 'OK' : 'Non'}</td>
+                      <td className="py-2.5 px-5 text-right font-mono tabular-nums">{p.imgMissingAlt}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="p-8 text-center text-xs text-slate-500">
+              {lang === 'fr'
+                ? 'Lancez un « Audit Complet & Dynamique » pour échantillonner les pages internes clés du site.'
+                : 'Run a "Full Static & Dynamic Audit" to inspect key internal pages.'}
+            </p>
+          )}
+        </div>
       )}
 
       {tab === 'crawler' && (
@@ -314,10 +724,12 @@ export const AuditView: React.FC<AuditViewProps> = ({
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <Radar className="w-4 h-4 text-teal-500" />
-                <span>Search Crawler multi-URL borné (anti-SSRF)</span>
+                <span>{lang === 'fr' ? 'Explorateur multi-pages sécurisé' : 'Secure multi-page crawler'}</span>
               </h2>
               <p className="text-xs text-slate-500 mt-1">
-                Découvre sitemap.xml, robots.txt et liens internes. Empreinte SHA-256 uniquement — aucun HTML brut enregistré. HTML brut inspecté sans exécution JavaScript navigateur headless.
+                {lang === 'fr'
+                  ? 'Découvre automatiquement le plan du site, les consignes d’indexation et vos liens internes sans stocker le code source brut.'
+                  : 'Automatically discovers your sitemap, indexing rules, and internal links without storing raw source code.'}
               </p>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -368,7 +780,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
                       <th className="py-2.5 px-3 font-medium">HTTP</th>
                       <th className="py-2.5 px-3 font-medium">Mots</th>
                       <th className="py-2.5 px-3 font-medium">Canonical</th>
-                      <th className="py-2.5 px-3 font-medium">SHA-256</th>
+                      <th className="py-2.5 px-3 font-medium">{lang === 'fr' ? 'Empreinte' : 'Signature'}</th>
                       <th className="py-2.5 px-5 font-medium text-right">Temps</th>
                     </tr>
                   </thead>

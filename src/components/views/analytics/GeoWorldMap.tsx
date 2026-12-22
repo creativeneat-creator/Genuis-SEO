@@ -1,8 +1,11 @@
 import React, { useMemo, useState } from 'react';
+import { geoNaturalEarth1, geoPath } from 'd3-geo';
+import { feature } from 'topojson-client';
+import type { Topology, GeometryCollection } from 'topojson-specification';
+import type { FeatureCollection, Geometry } from 'geojson';
+import worldAtlas from 'world-atlas/countries-50m.json';
 import {
-  AlertTriangle,
   Bot,
-  CheckCircle2,
   ChevronRight,
   Clock,
   Compass,
@@ -10,16 +13,12 @@ import {
   Filter,
   Globe,
   MapPin,
-  MessageSquare,
-  Monitor,
+  Minus,
+  Plus,
   RotateCcw,
   Search,
   Shield,
   ShoppingBag,
-  Smartphone,
-  Sparkles,
-  Target,
-  TrendingUp,
   Users,
   Zap,
 } from 'lucide-react';
@@ -30,14 +29,73 @@ interface GeoWorldMapProps {
   period: string;
 }
 
-// Projection équirectangulaire standard SVG (1000 x 500)
-function projectCoordinates(lat: number, lng: number, width = 1000, height = 500) {
-  const x = ((lng + 180) / 360) * width;
-  const y = ((90 - lat) / 180) * height;
-  return { x: Math.round(x), y: Math.round(y) };
-}
+type CountryProps = { name?: string };
+type ZoomLevel = 'world' | 'country' | 'district';
 
-// Données enrichies complètes avec drilldown Pays -> Ville -> Quartier
+const MAP_WIDTH = 960;
+const MAP_HEIGHT = 500;
+
+// ISO numeric IDs matching world-atlas/countries-50m.json (continents, pays & îles)
+const ISO_NUMERIC_TO_ALPHA2: Record<string, string> = {
+  '204': 'BJ', // Benin
+  '384': 'CI', // Côte d'Ivoire
+  '686': 'SN', // Senegal
+  '250': 'FR', // France
+  '056': 'BE', // Belgium
+  '756': 'CH', // Switzerland
+  '124': 'CA', // Canada
+  '840': 'US', // United States
+  '504': 'MA', // Morocco
+  '566': 'NG', // Nigeria
+  '120': 'CM', // Cameroon
+  '768': 'TG', // Togo
+  '288': 'GH', // Ghana
+  '826': 'GB', // United Kingdom
+  '276': 'DE', // Germany
+  '724': 'ES', // Spain
+  '380': 'IT', // Italy
+  '076': 'BR', // Brazil
+  '392': 'JP', // Japan
+  '356': 'IN', // India
+  '710': 'ZA', // South Africa
+  // Océanie & Îles du Pacifique
+  '036': 'AU', // Australia
+  '554': 'NZ', // New Zealand
+  '598': 'PG', // Papua New Guinea
+  '242': 'FJ', // Fiji
+  '548': 'VU', // Vanuatu
+  '882': 'WS', // Samoa
+  '776': 'TO', // Tonga
+  '540': 'NC', // New Caledonia
+  '258': 'PF', // French Polynesia
+  '090': 'SB', // Solomon Islands
+  // Océan Indien
+  '450': 'MG', // Madagascar
+  '480': 'MU', // Mauritius
+  '638': 'RE', // Réunion
+  '690': 'SC', // Seychelles
+  '174': 'KM', // Comoros
+  '462': 'MV', // Maldives
+  '144': 'LK', // Sri Lanka
+  // Caraïbes & Atlantique
+  '192': 'CU', // Cuba
+  '332': 'HT', // Haiti
+  '214': 'DO', // Dominican Republic
+  '388': 'JM', // Jamaica
+  '474': 'MQ', // Martinique
+  '312': 'GP', // Guadeloupe
+  '630': 'PR', // Puerto Rico
+  '132': 'CV', // Cabo Verde
+  '352': 'IS', // Iceland
+  // Méditerranée & Asie insulaire
+  '470': 'MT', // Malta
+  '196': 'CY', // Cyprus
+  '360': 'ID', // Indonesia
+  '608': 'PH', // Philippines
+  '158': 'TW', // Taiwan
+  '702': 'SG', // Singapore
+};
+
 export const MOCK_GEO_NODES: GeoDetailedTrafficNode[] = [
   {
     id: 'geo-bj-cot-haie-vive',
@@ -591,34 +649,376 @@ export const MOCK_GEO_NODES: GeoDetailedTrafficNode[] = [
       { path: '/tarifs', visits: 1780, convRatePct: 15.0 },
     ],
   },
+  {
+    id: 'geo-ma-cas-maarif',
+    continent: 'Afrique',
+    country: 'Maroc',
+    countryCode: 'MA',
+    city: 'Casablanca',
+    district: 'Maârif / Racine',
+    lat: 33.5883,
+    lng: -7.6114,
+    impressionsCount: 36800,
+    rawVisitsCount: 4410,
+    realHumanVisitsCount: 4080,
+    botsCount: 230,
+    blockedTrafficCount: 100,
+    repeatVisitorsCount: 1740,
+    repeatRatePct: 42.6,
+    realBounceRatePct: 21.4,
+    avgDwellTimeSec: 196,
+    quickExitReasons: [
+      { reason: 'Lecture rapide étude de cas locale', sharePct: 54, count: 312 },
+      { reason: 'Comparaison prix SaaS', sharePct: 30, count: 173 },
+      { reason: 'Sortie vers WhatsApp direct', sharePct: 16, count: 92 },
+    ],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 23 },
+        { range: '25-34', pct: 48 },
+        { range: '35-44', pct: 21 },
+        { range: '45-54', pct: 6 },
+        { range: '55+', pct: 2 },
+      ],
+      topLanguages: ['Français (78%)', 'Arabe (16%)', 'Anglais (6%)'],
+      deviceBreakdown: { mobilePct: 68, desktopPct: 29, tabletPct: 3 },
+    },
+    goalsAchieved: {
+      whatsappLeads: 220,
+      quoteRequests: 118,
+      ecommerceSales: 44,
+      totalValueUsd: 26400,
+    },
+    topVisitedPages: [
+      { path: '/solutions/agence-seo-maroc', visits: 1510, convRatePct: 13.8 },
+      { path: '/tarifs', visits: 1190, convRatePct: 15.2 },
+      { path: '/audit-express-gratuit', visits: 870, convRatePct: 22.0 },
+    ],
+  },
+  // Océanie & Îles
+  {
+    id: 'geo-au-syd-cbd',
+    continent: 'Océanie',
+    country: 'Australie',
+    countryCode: 'AU',
+    city: 'Sydney',
+    district: 'Sydney CBD / Harbour',
+    lat: -33.8688,
+    lng: 151.2093,
+    impressionsCount: 16400,
+    rawVisitsCount: 2140,
+    realHumanVisitsCount: 1890,
+    botsCount: 180,
+    blockedTrafficCount: 70,
+    repeatVisitorsCount: 680,
+    repeatRatePct: 36.0,
+    realBounceRatePct: 26.2,
+    avgDwellTimeSec: 154,
+    quickExitReasons: [
+      { reason: 'Comparaison tarifaire rapide', sharePct: 58, count: 160 },
+      { reason: 'Navigation mobile en transit', sharePct: 42, count: 116 },
+    ],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 21 },
+        { range: '25-34', pct: 44 },
+        { range: '35-44', pct: 24 },
+        { range: '45-54', pct: 8 },
+        { range: '55+', pct: 3 },
+      ],
+      topLanguages: ['Anglais (91%)', 'Français (9%)'],
+      deviceBreakdown: { mobilePct: 62, desktopPct: 34, tabletPct: 4 },
+    },
+    goalsAchieved: { whatsappLeads: 72, quoteRequests: 94, ecommerceSales: 58, totalValueUsd: 24100 },
+    topVisitedPages: [
+      { path: '/pricing', visits: 740, convRatePct: 12.1 },
+      { path: '/analytics', visits: 610, convRatePct: 9.4 },
+      { path: '/', visits: 540, convRatePct: 7.2 },
+    ],
+  },
+  {
+    id: 'geo-nz-akl-central',
+    continent: 'Océanie',
+    country: 'Nouvelle-Zélande',
+    countryCode: 'NZ',
+    city: 'Auckland',
+    district: 'Queen Street / Viaduct',
+    lat: -36.8485,
+    lng: 174.7633,
+    impressionsCount: 7850,
+    rawVisitsCount: 980,
+    realHumanVisitsCount: 860,
+    botsCount: 82,
+    blockedTrafficCount: 38,
+    repeatVisitorsCount: 310,
+    repeatRatePct: 36.0,
+    realBounceRatePct: 24.8,
+    avgDwellTimeSec: 162,
+    quickExitReasons: [
+      { reason: 'Consultation horaire rapide', sharePct: 61, count: 74 },
+      { reason: 'Retour après lecture résumé', sharePct: 39, count: 48 },
+    ],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 19 },
+        { range: '25-34', pct: 46 },
+        { range: '35-44', pct: 23 },
+        { range: '45-54', pct: 9 },
+        { range: '55+', pct: 3 },
+      ],
+      topLanguages: ['Anglais (95%)', 'Français (5%)'],
+      deviceBreakdown: { mobilePct: 59, desktopPct: 37, tabletPct: 4 },
+    },
+    goalsAchieved: { whatsappLeads: 29, quoteRequests: 41, ecommerceSales: 26, totalValueUsd: 11200 },
+    topVisitedPages: [
+      { path: '/', visits: 410, convRatePct: 8.5 },
+      { path: '/audit', visits: 280, convRatePct: 11.4 },
+    ],
+  },
+  {
+    id: 'geo-fj-suva',
+    continent: 'Océanie',
+    country: 'Fidji',
+    countryCode: 'FJ',
+    city: 'Suva',
+    district: 'Centre / Victoria Parade',
+    lat: -18.1416,
+    lng: 178.4419,
+    impressionsCount: 3120,
+    rawVisitsCount: 410,
+    realHumanVisitsCount: 356,
+    botsCount: 36,
+    blockedTrafficCount: 18,
+    repeatVisitorsCount: 118,
+    repeatRatePct: 33.1,
+    realBounceRatePct: 28.4,
+    avgDwellTimeSec: 132,
+    quickExitReasons: [{ reason: 'Connexion mobile intermittente', sharePct: 100, count: 44 }],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 29 },
+        { range: '25-34', pct: 43 },
+        { range: '35-44', pct: 19 },
+        { range: '45-54', pct: 7 },
+        { range: '55+', pct: 2 },
+      ],
+      topLanguages: ['Anglais (92%)', 'Fidjien (8%)'],
+      deviceBreakdown: { mobilePct: 81, desktopPct: 16, tabletPct: 3 },
+    },
+    goalsAchieved: { whatsappLeads: 24, quoteRequests: 12, ecommerceSales: 8, totalValueUsd: 3800 },
+    topVisitedPages: [
+      { path: '/', visits: 210, convRatePct: 6.8 },
+      { path: '/contact', visits: 146, convRatePct: 9.2 },
+    ],
+  },
+  {
+    id: 'geo-mg-tnr',
+    continent: 'Afrique',
+    country: 'Madagascar',
+    countryCode: 'MG',
+    city: 'Antananarivo',
+    district: 'Analakely / Ankorondrano',
+    lat: -18.8792,
+    lng: 47.5079,
+    impressionsCount: 11200,
+    rawVisitsCount: 1490,
+    realHumanVisitsCount: 1310,
+    botsCount: 120,
+    blockedTrafficCount: 60,
+    repeatVisitorsCount: 495,
+    repeatRatePct: 37.8,
+    realBounceRatePct: 25.1,
+    avgDwellTimeSec: 158,
+    quickExitReasons: [{ reason: 'Chargement lent réseau mobile', sharePct: 100, count: 98 }],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 32 },
+        { range: '25-34', pct: 45 },
+        { range: '35-44', pct: 16 },
+        { range: '45-54', pct: 5 },
+        { range: '55+', pct: 2 },
+      ],
+      topLanguages: ['Français (86%)', 'Malgache (14%)'],
+      deviceBreakdown: { mobilePct: 76, desktopPct: 21, tabletPct: 3 },
+    },
+    goalsAchieved: { whatsappLeads: 88, quoteRequests: 42, ecommerceSales: 19, totalValueUsd: 8950 },
+    topVisitedPages: [
+      { path: '/', visits: 680, convRatePct: 7.4 },
+      { path: '/tarifs', visits: 410, convRatePct: 11.2 },
+    ],
+  },
+  {
+    id: 'geo-mu-plu',
+    continent: 'Afrique',
+    country: 'Île Maurice',
+    countryCode: 'MU',
+    city: 'Port-Louis',
+    district: 'Caudan / Ébène Cybercity',
+    lat: -20.1609,
+    lng: 57.5012,
+    impressionsCount: 8450,
+    rawVisitsCount: 1120,
+    realHumanVisitsCount: 995,
+    botsCount: 85,
+    blockedTrafficCount: 40,
+    repeatVisitorsCount: 388,
+    repeatRatePct: 39.0,
+    realBounceRatePct: 21.8,
+    avgDwellTimeSec: 174,
+    quickExitReasons: [{ reason: 'Lecture rapide fiche contact', sharePct: 100, count: 64 }],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 24 },
+        { range: '25-34', pct: 46 },
+        { range: '35-44', pct: 21 },
+        { range: '45-54', pct: 7 },
+        { range: '55+', pct: 2 },
+      ],
+      topLanguages: ['Français (74%)', 'Anglais (26%)'],
+      deviceBreakdown: { mobilePct: 63, desktopPct: 33, tabletPct: 4 },
+    },
+    goalsAchieved: { whatsappLeads: 64, quoteRequests: 51, ecommerceSales: 28, totalValueUsd: 14600 },
+    topVisitedPages: [
+      { path: '/tarifs', visits: 490, convRatePct: 13.6 },
+      { path: '/services', visits: 320, convRatePct: 9.8 },
+    ],
+  },
+  {
+    id: 'geo-mq-fdf',
+    continent: 'Amériques',
+    country: 'Martinique',
+    countryCode: 'MQ',
+    city: 'Fort-de-France',
+    district: 'Centre-ville / Pointe Simon',
+    lat: 14.6161,
+    lng: -61.0588,
+    impressionsCount: 5400,
+    rawVisitsCount: 720,
+    realHumanVisitsCount: 642,
+    botsCount: 52,
+    blockedTrafficCount: 26,
+    repeatVisitorsCount: 248,
+    repeatRatePct: 38.6,
+    realBounceRatePct: 23.0,
+    avgDwellTimeSec: 160,
+    quickExitReasons: [{ reason: 'Comparaison services locaux', sharePct: 100, count: 48 }],
+    demographics: {
+      ageGroups: [
+        { range: '18-24', pct: 22 },
+        { range: '25-34', pct: 44 },
+        { range: '35-44', pct: 24 },
+        { range: '45-54', pct: 7 },
+        { range: '55+', pct: 3 },
+      ],
+      topLanguages: ['Français (98%)', 'Créole (2%)'],
+      deviceBreakdown: { mobilePct: 72, desktopPct: 24, tabletPct: 4 },
+    },
+    goalsAchieved: { whatsappLeads: 51, quoteRequests: 29, ecommerceSales: 17, totalValueUsd: 9100 },
+    topVisitedPages: [
+      { path: '/', visits: 310, convRatePct: 8.1 },
+      { path: '/contact', visits: 215, convRatePct: 12.6 },
+    ],
+  },
 ];
+
+const CONTINENT_VIEWBOX: Record<string, { cx: number; cy: number; scale: number }> = {
+  all: { cx: MAP_WIDTH / 2, cy: MAP_HEIGHT / 2, scale: 1 },
+  Afrique: { cx: 525, cy: 278, scale: 2.35 },
+  Europe: { cx: 505, cy: 118, scale: 3.1 },
+  Amériques: { cx: 248, cy: 232, scale: 1.55 },
+  Asie: { cx: 705, cy: 175, scale: 1.85 },
+  Océanie: { cx: 810, cy: 365, scale: 2.75 },
+};
 
 export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
   const [selectedContinent, setSelectedContinent] = useState<string>('all');
   const [trafficFilter, setTrafficFilter] = useState<'all' | 'real_humans' | 'bots' | 'blocked'>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedNodeId, setSelectedNodeId] = useState<string>(MOCK_GEO_NODES[0].id);
+  const [zoomLevel, setZoomLevel] = useState<ZoomLevel>('world');
+  const [manualScale, setManualScale] = useState<number>(1);
+  const [focusCountryCode, setFocusCountryCode] = useState<string | null>(null);
+  const [hoveredCountry, setHoveredCountry] = useState<{
+    name: string;
+    code?: string;
+    humans: number;
+    bots: number;
+    revenueUsd: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [hoveredNode, setHoveredNode] = useState<{ node: GeoDetailedTrafficNode; x: number; y: number } | null>(null);
 
-  // Filtrage des nœuds géographiques
+  // Build real Natural Earth GeoJSON projection & paths once
+  const { countryPaths, projection, pathGen } = useMemo(() => {
+    const topo = worldAtlas as unknown as Topology<{ countries: GeometryCollection<CountryProps> }>;
+    const countries = feature(topo, topo.objects.countries) as FeatureCollection<Geometry, CountryProps>;
+    const proj = geoNaturalEarth1().fitExtent(
+      [
+        [16, 12],
+        [MAP_WIDTH - 16, MAP_HEIGHT - 12],
+      ],
+      countries
+    );
+    const gen = geoPath(proj);
+    const paths = countries.features
+      .filter((f) => f.properties?.name !== 'Antarctica')
+      .map((f) => {
+        const numericId = String(f.id ?? '').padStart(3, '0');
+        const alpha2 = ISO_NUMERIC_TO_ALPHA2[numericId];
+        return {
+          id: String(f.id ?? f.properties?.name ?? Math.random()),
+          name: f.properties?.name || 'Pays',
+          alpha2,
+          d: gen(f) || '',
+          centroid: gen.centroid(f),
+        };
+      });
+    return { countryPaths: paths, projection: proj, pathGen: gen };
+  }, []);
+
+  // Aggregate traffic per country alpha-2 code
+  const countryStats = useMemo(() => {
+    const map = new Map<string, { humans: number; bots: number; blocked: number; revenueUsd: number; nodes: GeoDetailedTrafficNode[] }>();
+    for (const node of MOCK_GEO_NODES) {
+      const cur = map.get(node.countryCode) || { humans: 0, bots: 0, blocked: 0, revenueUsd: 0, nodes: [] };
+      cur.humans += node.realHumanVisitsCount;
+      cur.bots += node.botsCount;
+      cur.blocked += node.blockedTrafficCount;
+      cur.revenueUsd += node.goalsAchieved.totalValueUsd;
+      cur.nodes.push(node);
+      map.set(node.countryCode, cur);
+    }
+    return map;
+  }, []);
+
+  const maxCountryHumans = useMemo(() => {
+    let max = 1;
+    countryStats.forEach((v) => {
+      if (v.humans > max) max = v.humans;
+    });
+    return max;
+  }, [countryStats]);
+
+  // Filter nodes
   const filteredNodes = useMemo(() => {
     return MOCK_GEO_NODES.filter((node) => {
       const matchContinent = selectedContinent === 'all' || node.continent === selectedContinent;
+      const matchCountry = !focusCountryCode || node.countryCode === focusCountryCode;
       const matchSearch =
         searchTerm.trim() === '' ||
         node.country.toLowerCase().includes(searchTerm.toLowerCase()) ||
         node.city.toLowerCase().includes(searchTerm.toLowerCase()) ||
         node.district.toLowerCase().includes(searchTerm.toLowerCase()) ||
         node.countryCode.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchContinent && matchSearch;
+      return matchContinent && matchCountry && matchSearch;
     });
-  }, [selectedContinent, searchTerm]);
+  }, [selectedContinent, focusCountryCode, searchTerm]);
 
-  // Nœud actuellement sélectionné pour l'inspection
   const activeNode = useMemo(() => {
     return MOCK_GEO_NODES.find((n) => n.id === selectedNodeId) || filteredNodes[0] || MOCK_GEO_NODES[0];
   }, [selectedNodeId, filteredNodes]);
 
-  // Agrégats globaux de la sélection
   const aggregated = useMemo(() => {
     return filteredNodes.reduce(
       (acc, n) => ({
@@ -630,64 +1030,161 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
         repeats: acc.repeats + n.repeatVisitorsCount,
         totalSalesUsd: acc.totalSalesUsd + n.goalsAchieved.totalValueUsd,
       }),
-      {
-        impressions: 0,
-        rawVisits: 0,
-        realHumans: 0,
-        bots: 0,
-        blocked: 0,
-        repeats: 0,
-        totalSalesUsd: 0,
-      }
+      { impressions: 0, rawVisits: 0, realHumans: 0, bots: 0, blocked: 0, repeats: 0, totalSalesUsd: 0 }
     );
   }, [filteredNodes]);
 
+  // Compute dynamic SVG viewBox for smooth drilldown zoom (World -> Country -> District)
+  const viewBox = useMemo(() => {
+    let cx = MAP_WIDTH / 2;
+    let cy = MAP_HEIGHT / 2;
+    let scale = 1;
+
+    if (zoomLevel === 'district' && activeNode) {
+      const pt = projection([activeNode.lng, activeNode.lat]);
+      if (pt) {
+        cx = pt[0];
+        cy = pt[1];
+        scale = 6.2;
+      }
+    } else if (zoomLevel === 'country' && focusCountryCode) {
+      const match = countryPaths.find((c) => c.alpha2 === focusCountryCode);
+      const firstNode = MOCK_GEO_NODES.find((n) => n.countryCode === focusCountryCode);
+      if (match && Number.isFinite(match.centroid[0]) && Number.isFinite(match.centroid[1])) {
+        cx = match.centroid[0];
+        cy = match.centroid[1];
+        scale = focusCountryCode === 'US' || focusCountryCode === 'CA' ? 2.4 : 4.2;
+      } else if (firstNode) {
+        const pt = projection([firstNode.lng, firstNode.lat]);
+        if (pt) {
+          cx = pt[0];
+          cy = pt[1];
+          scale = 4.2;
+        }
+      }
+    } else {
+      const preset = CONTINENT_VIEWBOX[selectedContinent] || CONTINENT_VIEWBOX.all;
+      cx = preset.cx;
+      cy = preset.cy;
+      scale = preset.scale;
+    }
+
+    const effScale = Math.max(1, Math.min(9, scale * manualScale));
+    const w = MAP_WIDTH / effScale;
+    const h = MAP_HEIGHT / effScale;
+    const x = Math.max(0, Math.min(MAP_WIDTH - w, cx - w / 2));
+    const y = Math.max(0, Math.min(MAP_HEIGHT - h, cy - h / 2));
+    return `${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`;
+  }, [zoomLevel, activeNode, focusCountryCode, selectedContinent, manualScale, countryPaths, projection]);
+
+  const handleResetZoom = () => {
+    setZoomLevel('world');
+    setFocusCountryCode(null);
+    setSelectedContinent('all');
+    setManualScale(1);
+  };
+
+  const handleSelectCountry = (alpha2?: string) => {
+    if (!alpha2) return;
+    const stats = countryStats.get(alpha2);
+    setFocusCountryCode(alpha2);
+    setZoomLevel('country');
+    setManualScale(1);
+    if (stats?.nodes[0]) {
+      setSelectedNodeId(stats.nodes[0].id);
+    }
+  };
+
+  const handleSelectNode = (node: GeoDetailedTrafficNode) => {
+    setSelectedNodeId(node.id);
+    setFocusCountryCode(node.countryCode);
+    setZoomLevel('district');
+    setManualScale(1);
+  };
+
+  const activeCountries = useMemo(
+    () =>
+      Array.from(countryStats.entries())
+        .map(([code, data]) => ({
+          code,
+          name: data.nodes[0]?.country || code,
+          humans: data.humans,
+          bots: data.bots,
+          revenueUsd: data.revenueUsd,
+          cities: data.nodes.length,
+        }))
+        .sort((a, b) => b.humans - a.humans),
+    [countryStats]
+  );
+
+  // Graticule latitude lines in Natural Earth projection
+  const graticuleLines = useMemo(() => {
+    const lats = [-60, -30, 0, 30, 60];
+    return lats.map((lat) => {
+      const coords: [number, number][] = [];
+      for (let lng = -180; lng <= 180; lng += 10) coords.push([lng, lat]);
+      return {
+        lat,
+        d: pathGen({ type: 'LineString', coordinates: coords }) || '',
+      };
+    });
+  }, [pathGen]);
+
   return (
     <div className="space-y-6">
-      {/* Barre de contrôles et filtres de la carte */}
+      {/* Control Header */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
               <Compass className="w-3.5 h-3.5" />
-              <span>Télémétrie Géo Haute Définition</span>
+              <span>Carte haute précision · Tous continents, pays & îles</span>
               <span>·</span>
-              <span>Drilldown Quartiers & Arrondissements</span>
+              <span>Zoom 3 niveaux : Monde → Pays → Quartier</span>
             </div>
             <h2 className="font-display text-lg font-bold text-slate-950 dark:text-white mt-1 flex items-center gap-2">
               <Globe className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-              Carte Mondiale du Trafic Animée & Décomposition Quartier
+              {lang === 'fr'
+                ? 'Carte Mondiale Vectorielle Haute Fidélité & Drilldown Quartiers'
+                : 'High-Fidelity Vector World Map & District Drilldown'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Visualisation vectorielle en direct des flux de trafic : humains vérifiés, bots identifiés, bloqueurs de publicité et conversions locales.
+              Frontières officielles de tous les continents, pays et îles. Cliquez sur un pays pour zoomer, puis sur un point radar pour inspecter le quartier.
             </p>
           </div>
 
-          {/* Filtres de continent et recherche */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
-                placeholder={lang === 'fr' ? 'Rechercher pays, ville, quartier...' : 'Search country, city, district...'}
+                placeholder={lang === 'fr' ? 'Pays, ville, quartier…' : 'Country, city, district…'}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-teal-500 w-56"
+                className="pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-teal-500 w-52"
               />
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
               {[
                 { id: 'all', label: 'Monde' },
                 { id: 'Afrique', label: 'Afrique' },
                 { id: 'Europe', label: 'Europe' },
                 { id: 'Amériques', label: 'Amériques' },
+                { id: 'Asie', label: 'Asie' },
+                { id: 'Océanie', label: 'Océanie' },
               ].map((c) => (
                 <button
                   key={c.id}
-                  onClick={() => setSelectedContinent(c.id)}
+                  type="button"
+                  onClick={() => {
+                    setSelectedContinent(c.id);
+                    setFocusCountryCode(null);
+                    setZoomLevel('world');
+                    setManualScale(1);
+                  }}
                   className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors ${
-                    selectedContinent === c.id
+                    selectedContinent === c.id && !focusCountryCode
                       ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-300 shadow-sm font-semibold'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                   }`}
@@ -699,222 +1196,290 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
           </div>
         </div>
 
-        {/* 4 Boutons de filtres de flux (Humains vs Bots vs Bloqué) */}
+        {/* Traffic Stream Filter Bar */}
         <div className="flex flex-wrap items-center gap-2 mt-4 pt-4 border-t border-slate-100 dark:border-slate-800/80">
           <span className="text-xs text-slate-500 font-medium mr-1 flex items-center gap-1">
-            <Filter className="w-3.5 h-3.5" /> Flux affiché :
+            <Filter className="w-3.5 h-3.5" /> Flux :
           </span>
           {[
-            { id: 'all', label: 'Tous les flux combinés', count: aggregated.rawVisits, color: 'border-slate-300 dark:border-slate-700' },
-            { id: 'real_humans', label: 'Humains vérifiés (réels)', count: aggregated.realHumans, color: 'border-teal-500 text-teal-700 dark:text-teal-400' },
-            { id: 'bots', label: 'Bots & Crawlers (IA + Moteurs)', count: aggregated.bots, color: 'border-purple-500 text-purple-700 dark:text-purple-400' },
-            { id: 'blocked', label: 'Trafic bloqué (AdBlock / Shield)', count: aggregated.blocked, color: 'border-amber-500 text-amber-700 dark:text-amber-400' },
+            { id: 'all', label: 'Tous les flux', count: aggregated.rawVisits, dot: 'bg-slate-400' },
+            { id: 'real_humans', label: 'Humains vérifiés', count: aggregated.realHumans, dot: 'bg-emerald-500' },
+            { id: 'bots', label: 'Bots & Crawlers IA', count: aggregated.bots, dot: 'bg-purple-500' },
+            { id: 'blocked', label: 'AdBlock sauvé', count: aggregated.blocked, dot: 'bg-amber-500' },
           ].map((flt) => (
             <button
               key={flt.id}
+              type="button"
               onClick={() => setTrafficFilter(flt.id as typeof trafficFilter)}
-              className={`px-3 py-1.5 text-xs font-mono rounded-xl border transition-all ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono rounded-xl border transition-all ${
                 trafficFilter === flt.id
-                  ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-500 text-teal-800 dark:text-teal-300 font-semibold shadow-sm'
+                  ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-500 text-teal-800 dark:text-teal-300 font-semibold'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-300'
               }`}
             >
-              <span>{flt.label} : </span>
-              <span className="tabular-nums font-bold">{flt.count.toLocaleString()}</span>
+              <span className={`w-2 h-2 rounded-full ${flt.dot}`} />
+              <span>{flt.label} :</span>
+              <span className="tabular-nums font-bold">{flt.count.toLocaleString('fr-FR')}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Carte SVG Interactive et Animée */}
-      <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#0B1220] overflow-hidden shadow-inner">
-        {/* Grille de coordonnées stylisée */}
-        <div className="absolute inset-0 opacity-15 pointer-events-none bg-[radial-gradient(#14B8A6_1px,transparent_1px)] [background-size:24px_24px]" />
-
-        {/* Header HUD de la carte */}
-        <div className="absolute top-4 left-4 z-10 flex items-center gap-3 bg-slate-900/80 backdrop-blur-md px-3.5 py-2 rounded-xl border border-slate-800 text-xs font-mono text-slate-300">
-          <div className="flex items-center gap-1.5 text-teal-400">
-            <span className="w-2 h-2 rounded-full bg-teal-400 animate-ping inline-block" />
-            <span className="font-semibold">RADAR GÉO ACTIF</span>
-          </div>
-          <span>·</span>
-          <span>{filteredNodes.length} nœuds haute résolution</span>
-          <span>·</span>
-          <span>Période : {period}</span>
+      {/* Real TopoJSON World Map Canvas (Dual Light & Dark themes) */}
+      <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F1F5F9] dark:bg-[#0B1220] overflow-hidden shadow-sm">
+        {/* Top-left Breadcrumb / Level HUD */}
+        <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700/80 text-[11px] font-mono text-slate-700 dark:text-slate-200 shadow-sm">
+          <span className="flex items-center gap-1.5 text-emerald-600 dark:text-teal-400 font-semibold">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-teal-400 animate-ping" />
+            <span>NIVEAU {zoomLevel === 'world' ? '1 · MONDE' : zoomLevel === 'country' ? '2 · PAYS' : '3 · QUARTIER'}</span>
+          </span>
+          {focusCountryCode && (
+            <>
+              <ChevronRight className="w-3 h-3 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => {
+                  setZoomLevel('country');
+                  setManualScale(1);
+                }}
+                className="font-semibold text-teal-700 dark:text-teal-300 hover:underline"
+              >
+                {activeNode.country} ({focusCountryCode})
+              </button>
+            </>
+          )}
+          {zoomLevel === 'district' && (
+            <>
+              <ChevronRight className="w-3 h-3 text-slate-400" />
+              <span className="truncate max-w-[160px]">{activeNode.city}</span>
+            </>
+          )}
+          <span className="text-slate-400 hidden sm:inline">· {period}</span>
         </div>
 
-        {/* Canevas SVG pour la projection mondiale */}
-        <div className="w-full aspect-[2/1] min-h-[380px] max-h-[520px] p-4 flex items-center justify-center">
-          <svg
-            viewBox="0 0 1000 500"
-            className="w-full h-full select-none"
-            style={{ filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.5))' }}
+        {/* Top-right Zoom Controls */}
+        <div className="absolute top-3 right-3 z-10 flex items-center gap-1 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-200 dark:border-slate-700/80 shadow-sm">
+          <button
+            type="button"
+            aria-label="Zoom avant"
+            onClick={() => setManualScale((s) => Math.min(4, Number((s * 1.35).toFixed(2))))}
+            className="p-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            {/* Lignes équatoriales et méridiennes discrètes */}
-            <line x1="0" y1="250" x2="1000" y2="250" stroke="#1E293B" strokeWidth="1" strokeDasharray="4 4" />
-            <line x1="500" y1="0" x2="500" y2="500" stroke="#1E293B" strokeWidth="1" strokeDasharray="4 4" />
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom arrière"
+            onClick={() => setManualScale((s) => Math.max(1, Number((s / 1.35).toFixed(2))))}
+            className="p-1.5 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleResetZoom}
+            className="px-2 py-1 rounded-lg text-[11px] font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span className="hidden sm:inline">Monde</span>
+          </button>
+        </div>
 
-            {/* Grille cartographique géodésique (Méridiens et Parallèles) */}
-            <g stroke="#1A273F" strokeWidth="0.75" strokeDasharray="3 3" opacity="0.6">
-              {/* Parallèles : 60°N, 30°N, Équateur 0°, 30°S, 60°S */}
-              <line x1="0" y1="83" x2="1000" y2="83" />
-              <line x1="0" y1="166" x2="1000" y2="166" />
-              <line x1="0" y1="250" x2="1000" y2="250" stroke="#253552" strokeWidth="1.2" strokeDasharray="none" />
-              <line x1="0" y1="333" x2="1000" y2="333" />
-              <line x1="0" y1="416" x2="1000" y2="416" />
+        {/* Hover Tooltip (Countries or Nodes) */}
+        {(hoveredNode || hoveredCountry) && (
+          <div
+            className="pointer-events-none absolute z-20 rounded-xl border border-teal-500/40 bg-slate-950/95 text-white px-3 py-2 text-[11px] shadow-xl max-w-[230px]"
+            style={{
+              left: Math.min(Math.max(12, (hoveredNode?.x ?? hoveredCountry?.x ?? 0) + 14), 520),
+              top: Math.max(48, (hoveredNode?.y ?? hoveredCountry?.y ?? 0) - 10),
+            }}
+          >
+            {hoveredNode ? (
+              <div className="space-y-0.5">
+                <p className="font-semibold text-teal-300">
+                  {hoveredNode.node.city} — {hoveredNode.node.country}
+                </p>
+                <p className="text-slate-300 truncate">{hoveredNode.node.district}</p>
+                <div className="flex justify-between gap-3 pt-1 font-mono tabular-nums">
+                  <span className="text-emerald-400">{hoveredNode.node.realHumanVisitsCount.toLocaleString('fr-FR')} hum.</span>
+                  <span className="text-slate-300">Rebond {hoveredNode.node.realBounceRatePct}%</span>
+                </div>
+                <p className="font-mono text-amber-300">
+                  CA local : ${hoveredNode.node.goalsAchieved.totalValueUsd.toLocaleString('fr-FR')}
+                </p>
+              </div>
+            ) : (
+              hoveredCountry && (
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-white">
+                    {hoveredCountry.name} {hoveredCountry.code ? `(${hoveredCountry.code})` : ''}
+                  </p>
+                  {hoveredCountry.humans > 0 ? (
+                    <>
+                      <p className="font-mono text-emerald-400 tabular-nums">
+                        {hoveredCountry.humans.toLocaleString('fr-FR')} visiteurs réels
+                      </p>
+                      <p className="font-mono text-purple-300 tabular-nums">
+                        {hoveredCountry.bots.toLocaleString('fr-FR')} hits bots/IA
+                      </p>
+                      <p className="font-mono text-amber-300 tabular-nums">
+                        CA : ${hoveredCountry.revenueUsd.toLocaleString('fr-FR')} · Cliquez pour zoomer
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-slate-400">Aucun hit enregistré sur {period}</p>
+                  )}
+                </div>
+              )
+            )}
+          </div>
+        )}
 
-              {/* Méridiens : 120°O, 60°O, 0° Greenwich, 60°E, 120°E */}
-              <line x1="166" y1="0" x2="166" y2="500" />
-              <line x1="333" y1="0" x2="333" y2="500" />
-              <line x1="500" y1="0" x2="500" y2="500" stroke="#253552" strokeWidth="1.2" strokeDasharray="none" />
-              <line x1="666" y1="0" x2="666" y2="500" />
-              <line x1="833" y1="0" x2="833" y2="500" />
+        {/* Vector SVG Map */}
+        <div className="w-full aspect-[16/8.4] min-h-[380px] max-h-[560px]">
+          <svg
+            viewBox={viewBox}
+            className="w-full h-full select-none"
+            style={{ transition: 'viewBox 450ms ease' }}
+            onMouseLeave={() => {
+              setHoveredCountry(null);
+              setHoveredNode(null);
+            }}
+          >
+            {/* Subtle ocean graticules */}
+            <g className="stroke-slate-300/60 dark:stroke-slate-700/40" strokeWidth={0.5} fill="none">
+              {graticuleLines.map((g) => (
+                <path
+                  key={g.lat}
+                  d={g.d}
+                  strokeDasharray={g.lat === 0 ? 'none' : '3 3'}
+                  opacity={g.lat === 0 ? 0.65 : 0.45}
+                />
+              ))}
             </g>
 
-            {/* Tracés Vectoriels des Continents et Terres Émergées */}
-            <g fill="#132035" stroke="#263B5D" strokeWidth="1.2" strokeLinejoin="round">
-              {/* Groenland */}
-              <path d="M330,35 Q375,30 405,55 L380,95 Q340,90 330,35 Z" />
+            {/* Real 177 Countries Polygons */}
+            <g strokeLinejoin="round">
+              {countryPaths.map((c) => {
+                const stats = c.alpha2 ? countryStats.get(c.alpha2) : undefined;
+                const intensity = stats ? Math.max(0.22, stats.humans / maxCountryHumans) : 0;
+                const isFocused = Boolean(c.alpha2 && focusCountryCode === c.alpha2);
 
-              {/* Amérique du Nord (Canada, USA, Mexique, Alaska, Amérique Centrale) */}
-              <path d="M70,65 Q115,45 190,50 L260,65 Q310,95 290,140 L275,175 Q285,195 275,225 L245,235 Q225,245 205,235 L170,215 Q135,210 105,160 L65,110 Q55,80 70,65 Z" />
-              {/* Péninsule Floride & Caraïbes */}
-              <path d="M265,185 Q278,190 278,212 L268,220 Z" />
-              <path d="M285,225 Q305,230 300,240 Z" />
-
-              {/* Amérique du Sud (Colombie, Brésil, Pérou, Chili, Argentine, Patagonie) */}
-              <path d="M225,250 Q275,240 325,268 L362,315 Q375,365 335,425 L292,475 Q272,482 262,450 L252,370 Q228,295 225,250 Z" />
-
-              {/* Europe (Scandinavie, Îles Britanniques, France, Ibérie, Italie, Balkans, Europe de l'Est) */}
-              <path d="M475,65 Q505,50 535,68 L555,85 Q575,100 565,120 L545,135 Q530,145 515,135 L488,140 Q468,150 452,162 L432,168 Q418,150 428,128 L448,108 Z" />
-              {/* Îles Britanniques */}
-              <path d="M440,95 Q455,90 458,115 L445,130 Q435,120 440,95 Z" />
-              {/* Péninsule Ibérique */}
-              <path d="M430,165 Q455,162 458,188 L432,192 Z" />
-              {/* Péninsule Italienne */}
-              <path d="M495,145 Q508,155 512,185 L502,190 Z" />
-
-              {/* Afrique (Maghreb, Sahel, Golfe de Guinée, Corne, Afrique Australe, Madagascar) */}
-              <path d="M438,195 Q485,185 558,190 L592,225 Q612,265 590,315 L548,395 Q518,445 495,432 L468,382 Q428,312 418,242 L428,205 Z" />
-              {/* Golfe de Guinée (Bénin, Côte d'Ivoire, Nigeria) */}
-              <path d="M448,260 Q495,258 525,270 L515,295 Q475,285 448,260 Z" fill="#182C48" stroke="#33507A" />
-              {/* Madagascar */}
-              <path d="M592,342 Q608,332 612,365 L600,405 Q585,415 585,382 Z" />
-
-              {/* Asie (Moyen-Orient, Inde, Asie Centrale, Chine, Sibérie, Asie du Sud-Est) */}
-              <path d="M572,75 Q685,55 845,70 L895,105 Q925,155 885,205 L825,255 Q765,275 725,245 L685,225 Q635,255 615,225 L582,175 Z" />
-              {/* Péninsule Arabique */}
-              <path d="M575,195 Q620,195 628,240 L595,255 Z" />
-              {/* Sous-continent Indien */}
-              <path d="M662,208 Q708,228 698,288 L655,258 Z" />
-              {/* Japon & Archipel */}
-              <path d="M885,138 Q905,128 908,168 L892,198 Z" />
-              {/* Indonésie & Philippines */}
-              <path d="M785,275 Q845,280 835,305 L775,295 Z" />
-
-              {/* Australie & Océanie (Australie, Tasmanie, Nouvelle-Zélande) */}
-              <path d="M778,322 Q858,302 892,342 L882,412 Q828,442 778,422 L758,372 Z" />
-              <path d="M828,435 Q842,435 842,448 L830,452 Z" />
-              {/* Nouvelle-Zélande */}
-              <path d="M912,408 Q928,398 932,438 L918,462 Z" />
+                return (
+                  <path
+                    key={c.id}
+                    d={c.d}
+                    onClick={() => stats && handleSelectCountry(c.alpha2)}
+                    onMouseMove={(e) => {
+                      const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                      setHoveredNode(null);
+                      setHoveredCountry({
+                        name: c.name,
+                        code: c.alpha2,
+                        humans: stats?.humans || 0,
+                        bots: stats?.bots || 0,
+                        revenueUsd: stats?.revenueUsd || 0,
+                        x: rect ? e.clientX - rect.left : 0,
+                        y: rect ? e.clientY - rect.top : 0,
+                      });
+                    }}
+                    className={`transition-colors duration-200 ${
+                      stats
+                        ? isFocused
+                          ? 'cursor-pointer fill-teal-500/80 dark:fill-teal-500/55 stroke-teal-700 dark:stroke-teal-300'
+                          : 'cursor-pointer fill-teal-600/35 hover:fill-teal-500/60 dark:fill-teal-500/30 dark:hover:fill-teal-400/50 stroke-teal-700/40 dark:stroke-teal-400/50'
+                        : 'fill-white dark:fill-[#131F33] stroke-slate-300 dark:stroke-slate-700/70 hover:fill-slate-100 dark:hover:fill-[#1A2942]'
+                    }`}
+                    style={
+                      stats && !isFocused
+                        ? { fillOpacity: Math.min(0.85, 0.25 + intensity * 0.6) }
+                        : undefined
+                    }
+                    strokeWidth={isFocused ? 0.9 : 0.45}
+                  />
+                );
+              })}
             </g>
 
-            {/* Frontières et Accents Nationaux Délicats */}
-            <g stroke="#375582" strokeWidth="0.8" strokeDasharray="2 2" fill="none" opacity="0.8">
-              {/* Frontière Afrique de l'Ouest (Bénin / Côte d'Ivoire / Sénégal) */}
-              <line x1="438" y1="210" x2="465" y2="260" />
-              <line x1="465" y1="260" x2="505" y2="265" />
-              {/* Frontières Europe (France / Belgique / Suisse) */}
-              <line x1="460" y1="130" x2="480" y2="155" />
-              <line x1="480" y1="155" x2="505" y2="148" />
-              {/* Frontière Canada / USA */}
-              <line x1="120" y1="130" x2="270" y2="130" />
-            </g>
-
-            {/* Tracé des nœuds et des pulsations animées */}
+            {/* Pulsing Radar Nodes */}
             {filteredNodes.map((node) => {
-              const { x, y } = projectCoordinates(node.lat, node.lng);
+              const projected = projection([node.lng, node.lat]);
+              if (!projected) return null;
+              const [x, y] = projected;
               const isSelected = activeNode.id === node.id;
 
-              // Détermination de la taille du cercle et de la couleur selon le flux
-              let circleRadius = 5;
-              let pingColor = 'rgba(20, 184, 166, 0.4)';
-              let coreColor = '#14B8A6';
+              let baseR = Math.max(3.5, Math.min(8.5, node.realHumanVisitsCount / 1400));
+              let coreColor = '#10B981'; // Emerald humans
+              let haloColor = 'rgba(16, 185, 129, 0.28)';
 
               if (trafficFilter === 'bots') {
-                circleRadius = Math.max(4, Math.min(10, Math.round(node.botsCount / 50)));
-                pingColor = 'rgba(168, 85, 247, 0.4)';
-                coreColor = '#A855F7';
+                baseR = Math.max(3.5, Math.min(8, node.botsCount / 80));
+                coreColor = '#A855F7'; // Electric purple bots/AI
+                haloColor = 'rgba(168, 85, 247, 0.28)';
               } else if (trafficFilter === 'blocked') {
-                circleRadius = Math.max(4, Math.min(10, Math.round(node.blockedTrafficCount / 25)));
-                pingColor = 'rgba(245, 158, 11, 0.4)';
-                coreColor = '#F59E0B';
-              } else {
-                circleRadius = Math.max(5, Math.min(12, Math.round(node.realHumanVisitsCount / 700)));
+                baseR = Math.max(3.5, Math.min(7.5, node.blockedTrafficCount / 40));
+                coreColor = '#F59E0B'; // Amber adblock saved
+                haloColor = 'rgba(245, 158, 11, 0.28)';
               }
+
+              const scaleFactor = zoomLevel === 'district' ? 0.42 : zoomLevel === 'country' ? 0.65 : 1;
+              const r = baseR * scaleFactor;
 
               return (
                 <g
                   key={node.id}
-                  className="cursor-pointer transition-transform hover:scale-125"
-                  onClick={() => setSelectedNodeId(node.id)}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleSelectNode(node);
+                  }}
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.ownerSVGElement?.getBoundingClientRect();
+                    setHoveredCountry(null);
+                    setHoveredNode({
+                      node,
+                      x: rect ? e.clientX - rect.left : 0,
+                      y: rect ? e.clientY - rect.top : 0,
+                    });
+                  }}
                 >
-                  {/* Anneau de pulsation radar animé */}
                   <circle
                     cx={x}
                     cy={y}
-                    r={isSelected ? circleRadius + 10 : circleRadius + 5}
+                    r={r + 4 * scaleFactor}
                     fill="none"
                     stroke={coreColor}
-                    strokeWidth="1.5"
+                    strokeWidth={0.9 * scaleFactor}
                     className="animate-ping"
                     style={{
                       transformOrigin: `${x}px ${y}px`,
-                      animationDuration: isSelected ? '1.5s' : '3s',
+                      animationDuration: isSelected ? '1.6s' : '2.8s',
                     }}
                   />
-
-                  {/* Halo d'arrière-plan */}
+                  <circle cx={x} cy={y} r={r + 2.5 * scaleFactor} fill={haloColor} />
                   <circle
                     cx={x}
                     cy={y}
-                    r={isSelected ? circleRadius + 6 : circleRadius + 2}
-                    fill={pingColor}
-                  />
-
-                  {/* Nœud central cliquable */}
-                  <circle
-                    cx={x}
-                    cy={y}
-                    r={circleRadius}
+                    r={r}
                     fill={isSelected ? '#FFFFFF' : coreColor}
                     stroke={isSelected ? coreColor : '#0B1220'}
-                    strokeWidth="2"
+                    strokeWidth={1.1 * scaleFactor}
                   />
-
-                  {/* Label ville / quartier au survol ou sélection */}
-                  {isSelected && (
-                    <g transform={`translate(${x}, ${y - 14})`}>
-                      <rect
-                        x="-70"
-                        y="-20"
-                        width="140"
-                        height="20"
-                        rx="5"
-                        fill="#0F172A"
-                        stroke={coreColor}
-                        strokeWidth="1"
-                      />
+                  {(isSelected || zoomLevel !== 'world') && (
+                    <g transform={`translate(${x}, ${y - r - 3.5 * scaleFactor})`}>
                       <text
-                        x="0"
-                        y="-6"
-                        fill="#FFFFFF"
-                        fontSize="9"
-                        fontWeight="bold"
+                        x={0}
+                        y={0}
                         textAnchor="middle"
+                        fontSize={zoomLevel === 'district' ? 3.5 : zoomLevel === 'country' ? 5 : 8}
+                        fontWeight="700"
                         fontFamily="monospace"
+                        className="fill-slate-900 dark:fill-white"
+                        stroke="rgba(11,18,32,0.55)"
+                        strokeWidth={zoomLevel === 'world' ? 0.5 : 0.2}
+                        paintOrder="stroke"
                       >
-                        {node.city} · {node.countryCode}
+                        {zoomLevel === 'district' ? node.district.split('/')[0].trim() : node.city}
                       </text>
                     </g>
                   )}
@@ -924,35 +1489,49 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
           </svg>
         </div>
 
-        {/* Légende interactive au bas de la carte */}
-        <div className="p-4 bg-slate-950/70 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-xs font-mono text-slate-400 gap-3">
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-teal-400 inline-block" />
-              <span>Humains vérifiés ({aggregated.realHumans.toLocaleString()})</span>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-purple-400 inline-block" />
-              <span>Bots & IA ({aggregated.bots.toLocaleString()})</span>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />
-              <span>Bloqué / AdBlock ({aggregated.blocked.toLocaleString()})</span>
-            </span>
+        {/* Active Countries Quick-Drill Bar + Legend */}
+        <div className="p-3.5 bg-white/95 dark:bg-slate-950/80 border-t border-slate-200 dark:border-slate-800/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-mono text-slate-500 mr-1">Accès direct pays :</span>
+            {activeCountries.map((c) => (
+              <button
+                key={c.code}
+                type="button"
+                onClick={() => handleSelectCountry(c.code)}
+                className={`px-2.5 py-1 rounded-lg font-mono text-[11px] transition-colors border ${
+                  focusCountryCode === c.code
+                    ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 font-semibold'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-400'
+                }`}
+              >
+                {c.code} · {c.name} ({c.humans.toLocaleString('fr-FR')})
+              </button>
+            ))}
           </div>
-          <div className="flex items-center gap-2">
-            <span>Cliquez sur un repère pour ouvrir la fiche d’arrondissement détaillée</span>
+
+          <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] text-slate-600 dark:text-slate-400 shrink-0">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+              Humains
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
+              Bots / IA
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
+              AdBlock sauvé
+            </span>
           </div>
         </div>
       </div>
 
-      {/* PANNEAU D'INSPECTION GÉOGRAPHIQUE HAUTE DÉFINITION */}
+      {/* District / Node Inspection Card */}
       {activeNode && (
         <div className="rounded-2xl border border-teal-500/30 dark:border-teal-500/20 bg-gradient-to-br from-white via-white to-teal-50/20 dark:from-[#0F1623] dark:via-[#0F1623] dark:to-teal-950/10 p-6 shadow-sm space-y-6">
-          {/* Fil d'Ariane & En-tête de la zone */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100 dark:border-slate-800">
             <div>
-              <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-mono text-teal-700 dark:text-teal-400">
                 <span>{activeNode.continent}</span>
                 <ChevronRight className="w-3 h-3 text-slate-400" />
                 <span>{activeNode.country} ({activeNode.countryCode})</span>
@@ -966,13 +1545,13 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
                 {activeNode.district} — {activeNode.city}, {activeNode.country}
               </h3>
               <p className="text-xs text-slate-500 font-mono mt-0.5">
-                Coordonnées GPS précises : lat {activeNode.lat.toFixed(4)}, lng {activeNode.lng.toFixed(4)} · Échantillon {period}
+                GPS : {activeNode.lat.toFixed(4)}, {activeNode.lng.toFixed(4)} · Échantillon {period}
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-3 py-1 bg-teal-100 dark:bg-teal-950/80 text-teal-800 dark:text-teal-300 font-mono text-xs rounded-xl border border-teal-300 dark:border-teal-800 font-semibold">
-                Taux de Rebond Réel : {activeNode.realBounceRatePct}%
+                Rebond Réel : {activeNode.realBounceRatePct}%
               </span>
               <span className="px-3 py-1 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-xs rounded-xl">
                 Dwell Time : {activeNode.avgDwellTimeSec}s
@@ -980,99 +1559,45 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
             </div>
           </div>
 
-          {/* 6 Blocs de métriques clés pour ce quartier */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
-                <Eye className="w-3.5 h-3.5 text-slate-400" /> Impressions
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {activeNode.impressionsCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-slate-400">SERP & Liens</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
-                <Zap className="w-3.5 h-3.5 text-slate-400" /> Visites Brutes
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {activeNode.rawVisitsCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-slate-400">Total hits reçus</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-teal-200 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/20">
-              <span className="text-xs text-teal-800 dark:text-teal-300 font-semibold flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" /> Visites Réelles
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-teal-700 dark:text-teal-300 mt-1">
-                {activeNode.realHumanVisitsCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-teal-600 dark:text-teal-400">Humains vérifiés</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-purple-200 dark:border-purple-900/50 bg-purple-50/40 dark:bg-purple-950/20">
-              <span className="text-xs text-purple-800 dark:text-purple-300 font-medium flex items-center gap-1">
-                <Bot className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" /> Bots & IA
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-purple-700 dark:text-purple-300 mt-1">
-                {activeNode.botsCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-purple-600 dark:text-purple-400">Crawlers isolés</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/20">
-              <span className="text-xs text-amber-800 dark:text-amber-300 font-medium flex items-center gap-1">
-                <Shield className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /> Trafic Bloqué
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-amber-700 dark:text-amber-300 mt-1">
-                {activeNode.blockedTrafficCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-amber-600 dark:text-amber-400">Sauvé des bloqueurs</span>
-            </div>
-
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
-                <RotateCcw className="w-3.5 h-3.5 text-slate-400" /> Visiteurs Revenus
-              </span>
-              <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                {activeNode.repeatVisitorsCount.toLocaleString()}
-              </div>
-              <span className="text-[10px] text-teal-600 dark:text-teal-400 font-mono">
-                {activeNode.repeatRatePct}% récurrents
-              </span>
-            </div>
+            {[
+              { label: 'Impressions', val: activeNode.impressionsCount, icon: Eye, tone: 'text-slate-900 dark:text-white' },
+              { label: 'Visites Brutes', val: activeNode.rawVisitsCount, icon: Zap, tone: 'text-slate-900 dark:text-white' },
+              { label: 'Humains Réels', val: activeNode.realHumanVisitsCount, icon: Users, tone: 'text-emerald-700 dark:text-emerald-400' },
+              { label: 'Bots & IA', val: activeNode.botsCount, icon: Bot, tone: 'text-purple-700 dark:text-purple-400' },
+              { label: 'AdBlock Sauvé', val: activeNode.blockedTrafficCount, icon: Shield, tone: 'text-amber-700 dark:text-amber-400' },
+              { label: 'Visiteurs Revenus', val: activeNode.repeatVisitorsCount, icon: RotateCcw, tone: 'text-teal-700 dark:text-teal-400' },
+            ].map((k) => {
+              const Icon = k.icon;
+              return (
+                <div key={k.label} className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
+                  <span className="text-xs text-slate-500 font-medium flex items-center gap-1">
+                    <Icon className="w-3.5 h-3.5" /> {k.label}
+                  </span>
+                  <div className={`text-lg font-bold font-mono tabular-nums mt-1 ${k.tone}`}>
+                    {k.val.toLocaleString('fr-FR')}
+                  </div>
+                </div>
+              );
+            })}
           </div>
 
-          {/* Grille détaillée : Raisons de Sortie Rapide vs Démographie & Objectifs */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-2">
-            {/* Colonne 1 : Raisons du retour rapide (Dwell Time Failure) */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-rose-500" />
-                  Raisons du Retour Rapide (Rebond Déterministe)
-                </span>
-                <span className="text-[10px] font-mono text-slate-400">dwell &lt; 5s</span>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Contrairement à GA4 qui ignore le contexte de session, Genuis SEO déduit déterministement la cause d’une sortie immédiate.
-              </p>
-              <div className="space-y-3 pt-1">
+              <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Clock className="w-4 h-4 text-rose-500" />
+                Raisons de sortie rapide
+              </span>
+              <div className="space-y-2.5">
                 {activeNode.quickExitReasons.map((item, idx) => (
                   <div key={idx} className="space-y-1">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-slate-700 dark:text-slate-300 text-[11px]">{item.reason}</span>
-                      <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white text-[11px]">
-                        {item.sharePct}% ({item.count})
-                      </span>
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-slate-700 dark:text-slate-300">{item.reason}</span>
+                      <span className="font-mono font-semibold tabular-nums">{item.sharePct}%</span>
                     </div>
                     <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div
-                        className={`h-full rounded-full ${
-                          idx === 0 ? 'bg-rose-500' : idx === 1 ? 'bg-amber-500' : 'bg-teal-500'
-                        }`}
+                        className={`h-full rounded-full ${idx === 0 ? 'bg-rose-500' : idx === 1 ? 'bg-amber-500' : 'bg-teal-500'}`}
                         style={{ width: `${item.sharePct}%` }}
                       />
                     </div>
@@ -1081,96 +1606,53 @@ export const GeoWorldMap: React.FC<GeoWorldMapProps> = ({ lang, period }) => {
               </div>
             </div>
 
-            {/* Colonne 2 : Démographie & Âges du trafic dans ce quartier */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 p-4 space-y-3">
               <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                Démographie Estimée & Tranches d’Âge
+                <Users className="w-4 h-4 text-teal-600" />
+                Démographie & Appareils
               </span>
-              <p className="text-[11px] text-slate-500">
-                Profils d’audience agrégés déduits sans cookies tiers ni profilage intrusif.
-              </p>
               <div className="space-y-2">
-                {activeNode.demographics.ageGroups.map((grp) => (
-                  <div key={grp.range} className="flex items-center justify-between text-xs font-mono">
-                    <span className="text-slate-600 dark:text-slate-400">{grp.range} ans</span>
-                    <div className="flex items-center gap-2 w-32">
-                      <div className="h-1.5 flex-1 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                        <div className="h-full bg-teal-600 rounded-full" style={{ width: `${grp.pct}%` }} />
-                      </div>
-                      <span className="tabular-nums font-semibold text-slate-900 dark:text-white w-8 text-right">
-                        {grp.pct}%
-                      </span>
+                {activeNode.demographics.ageGroups.map((g) => (
+                  <div key={g.range} className="flex items-center gap-2 text-[11px] font-mono">
+                    <span className="w-10 text-slate-500">{g.range}</span>
+                    <div className="flex-1 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="h-full bg-teal-600 rounded-full" style={{ width: `${g.pct}%` }} />
                     </div>
+                    <span className="w-8 text-right tabular-nums">{g.pct}%</span>
                   </div>
                 ))}
               </div>
-
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px]">
-                <span className="text-slate-500">Appareils :</span>
-                <span className="font-mono text-slate-700 dark:text-slate-300">
-                  📱 {activeNode.demographics.deviceBreakdown.mobilePct}% · 💻 {activeNode.demographics.deviceBreakdown.desktopPct}% · 📟 {activeNode.demographics.deviceBreakdown.tabletPct}%
-                </span>
-              </div>
+              <p className="text-[11px] text-slate-500 font-mono pt-1">
+                Mobile {activeNode.demographics.deviceBreakdown.mobilePct}% · Desktop {activeNode.demographics.deviceBreakdown.desktopPct}%
+              </p>
             </div>
 
-            {/* Colonne 3 : Objectifs & Conversions Réalisées dans ce Quartier */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Target className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  Objectifs Atteints dans ce Quartier
-                </span>
-                <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                  ${activeNode.goalsAchieved.totalValueUsd.toLocaleString()} USD
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Conversions et valeur économique générée localement sur {period}.
-              </p>
-
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                <div className="py-2 flex items-center justify-between">
-                  <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-emerald-600" /> Leads WhatsApp directs
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
-                    {activeNode.goalsAchieved.whatsappLeads}
-                  </span>
+              <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                <ShoppingBag className="w-4 h-4 text-emerald-600" />
+                Conversions & Pages locales
+              </span>
+              <div className="grid grid-cols-3 gap-2 text-center text-[11px] font-mono">
+                <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-400">{activeNode.goalsAchieved.whatsappLeads}</div>
+                  <div className="text-slate-500 text-[10px]">WhatsApp</div>
                 </div>
-                <div className="py-2 flex items-center justify-between">
-                  <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <Zap className="w-3.5 h-3.5 text-teal-600" /> Demandes de Devis Soumises
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
-                    {activeNode.goalsAchieved.quoteRequests}
-                  </span>
+                <div className="p-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/30">
+                  <div className="font-bold text-indigo-700 dark:text-indigo-400">{activeNode.goalsAchieved.quoteRequests}</div>
+                  <div className="text-slate-500 text-[10px]">Devis</div>
                 </div>
-                <div className="py-2 flex items-center justify-between">
-                  <span className="text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                    <ShoppingBag className="w-3.5 h-3.5 text-indigo-600" /> Achats E-commerce
-                  </span>
-                  <span className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">
-                    {activeNode.goalsAchieved.ecommerceSales}
-                  </span>
+                <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30">
+                  <div className="font-bold text-amber-700 dark:text-amber-400">${(activeNode.goalsAchieved.totalValueUsd / 1000).toFixed(1)}k</div>
+                  <div className="text-slate-500 text-[10px]">CA Est.</div>
                 </div>
               </div>
-
-              {/* Pages les plus performantes dans ce quartier */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-mono text-slate-400 uppercase tracking-wider block mb-1">
-                  Top pages consultées localement :
-                </span>
-                <div className="space-y-1">
-                  {activeNode.topVisitedPages.map((p) => (
-                    <div key={p.path} className="flex items-center justify-between text-[11px] font-mono">
-                      <span className="truncate max-w-[170px] text-slate-700 dark:text-slate-300">{p.path}</span>
-                      <span className="text-teal-700 dark:text-teal-400 tabular-nums">
-                        {p.visits} vis. ({p.convRatePct}%)
-                      </span>
-                    </div>
-                  ))}
-                </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-[11px] font-mono">
+                {activeNode.topVisitedPages.map((p) => (
+                  <div key={p.path} className="py-1.5 flex items-center justify-between gap-2">
+                    <span className="truncate text-slate-700 dark:text-slate-300">{p.path}</span>
+                    <span className="text-teal-700 dark:text-teal-400 shrink-0 tabular-nums">{p.convRatePct}% conv.</span>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

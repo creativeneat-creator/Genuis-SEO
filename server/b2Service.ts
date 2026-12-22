@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import {
   S3Client,
   PutObjectCommand,
@@ -10,21 +12,36 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
   'image/avif',
-  'image/svg+xml',
   'image/gif',
+  'image/x-icon',
+  'image/vnd.microsoft.icon',
   'video/mp4',
   'video/webm',
+  'video/quicktime',
+  'video/x-msvideo',
+  'video/x-matroska',
   'audio/mpeg',
+  'audio/mp3',
   'audio/wav',
+  'audio/x-wav',
   'audio/ogg',
+  'audio/mp4',
+  'audio/aac',
+  'audio/flac',
   'application/pdf',
   'application/zip',
 ]);
 
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB guard per asset
+const LOCAL_B2_SANDBOX_DIR = path.resolve(process.cwd(), 'data', 'b2-local-vault');
+
+export function isAllowedMediaMime(mimeType: string): boolean {
+  return ALLOWED_MIME_TYPES.has(mimeType.toLowerCase().split(';')[0].trim());
+}
 
 export function getB2Config() {
   const endpoint = process.env.B2_ENDPOINT || '';
@@ -52,20 +69,115 @@ function createB2Client() {
 }
 
 export function detectMediaKind(mimeType: string): 'image' | 'video' | 'audio' | 'pdf' | 'zip' | 'other' {
-  if (mimeType.startsWith('image/')) return 'image';
-  if (mimeType.startsWith('video/')) return 'video';
-  if (mimeType.startsWith('audio/')) return 'audio';
-  if (mimeType === 'application/pdf') return 'pdf';
-  if (mimeType === 'application/zip') return 'zip';
+  const clean = mimeType.toLowerCase();
+  if (clean.startsWith('image/')) return 'image';
+  if (clean.startsWith('video/')) return 'video';
+  if (clean.startsWith('audio/')) return 'audio';
+  if (clean === 'application/pdf') return 'pdf';
+  if (clean === 'application/zip') return 'zip';
   return 'other';
 }
 
 export function sanitizeFilename(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9.\-_]/g, '-')
-    .replace(/-+/g, '-')
-    .slice(0, 120) || 'asset';
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9.\-_]/g, '-')
+      .replace(/-+/g, '-')
+      .slice(0, 120) || 'asset'
+  );
+}
+
+export function buildB2ObjectKey(params: { organizationId: string; siteId?: string; filename: string }): string {
+  const safeName = sanitizeFilename(params.filename);
+  const datePrefix = new Date().toISOString().slice(0, 10);
+  const nonce = crypto.randomBytes(6).toString('hex');
+  const scopeFolder = params.siteId ? `sites/${params.siteId}` : 'org';
+  return `orgs/${params.organizationId}/${scopeFolder}/${datePrefix}/${nonce}-${safeName}`;
+}
+
+function resolveSafeSandboxPath(objectKey: string): string {
+  const cleaned = objectKey.replace(/[^a-zA-Z0-9._/-]/g, '-').replace(/\.\.+/g, '');
+  const full = path.resolve(LOCAL_B2_SANDBOX_DIR, cleaned);
+  if (!full.startsWith(LOCAL_B2_SANDBOX_DIR + path.sep)) {
+    throw new Error('invalid_sandbox_key');
+  }
+  return full;
+}
+
+export async function uploadBufferToB2(params: {
+  organizationId: string;
+  siteId?: string;
+  filename: string;
+  mimeType: string;
+  buffer: Buffer;
+}) {
+  if (!isAllowedMediaMime(params.mimeType)) {
+    throw new Error(`Type MIME non autorisé : ${params.mimeType}`);
+  }
+  if (params.buffer.length <= 0 || params.buffer.length > MAX_UPLOAD_BYTES) {
+    throw new Error('Taille de fichier invalide (max 50 Mo).');
+  }
+
+  const cfg = getB2Config();
+  const objectKey = buildB2ObjectKey({
+    organizationId: params.organizationId,
+    siteId: params.siteId,
+    filename: params.filename,
+  });
+  const sha256Hash = crypto.createHash('sha256').update(params.buffer).digest('hex');
+  const mediaKind = detectMediaKind(params.mimeType);
+  const client = createB2Client();
+
+  if (client) {
+    await client.send(
+      new PutObjectCommand({
+        Bucket: cfg.bucket,
+        Key: objectKey,
+        Body: params.buffer,
+        ContentType: params.mimeType,
+        ContentLength: params.buffer.length,
+        CacheControl: 'public, max-age=31536000, immutable',
+      })
+    );
+    const publicUrl = cfg.publicCdnUrl ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${objectKey}` : null;
+    return {
+      configured: true,
+      storedIn: 'backblaze_b2' as const,
+      bucket: cfg.bucket,
+      objectKey,
+      sha256Hash,
+      mediaKind,
+      publicUrl,
+      note: 'Média compressé et transféré directement vers Backblaze B2 (0 octet dans Supabase).',
+    };
+  }
+
+  // Sandbox local disk vault (completely outside Supabase & JSON state!)
+  const sandboxPath = resolveSafeSandboxPath(objectKey);
+  await fs.promises.mkdir(path.dirname(sandboxPath), { recursive: true });
+  await fs.promises.writeFile(sandboxPath, params.buffer);
+
+  return {
+    configured: false,
+    storedIn: 'local_vault_sandbox' as const,
+    bucket: cfg.bucket,
+    objectKey,
+    sha256Hash,
+    mediaKind,
+    publicUrl: null,
+    note: 'Média compressé et isolé hors base de données (0 octet dans Supabase, prêt pour Backblaze B2).',
+  };
+}
+
+export async function readSandboxVaultFile(objectKey: string): Promise<Buffer | null> {
+  try {
+    const sandboxPath = resolveSafeSandboxPath(objectKey);
+    if (!fs.existsSync(sandboxPath)) return null;
+    return await fs.promises.readFile(sandboxPath);
+  } catch {
+    return null;
+  }
 }
 
 export async function createPresignedB2Upload(params: {
@@ -76,7 +188,7 @@ export async function createPresignedB2Upload(params: {
   sizeBytes: number;
   sha256Hash?: string;
 }) {
-  if (!ALLOWED_MIME_TYPES.has(params.mimeType)) {
+  if (!isAllowedMediaMime(params.mimeType)) {
     throw new Error(`Type MIME non autorisé : ${params.mimeType}`);
   }
   if (!Number.isFinite(params.sizeBytes) || params.sizeBytes <= 0 || params.sizeBytes > MAX_UPLOAD_BYTES) {
@@ -84,14 +196,15 @@ export async function createPresignedB2Upload(params: {
   }
 
   const cfg = getB2Config();
-  const safeName = sanitizeFilename(params.filename);
-  const datePrefix = new Date().toISOString().slice(0, 10);
-  const nonce = crypto.randomBytes(6).toString('hex');
-  const scopeFolder = params.siteId ? `sites/${params.siteId}` : 'org';
-  const objectKey = `orgs/${params.organizationId}/${scopeFolder}/${datePrefix}/${nonce}-${safeName}`;
-  const hash = params.sha256Hash && /^[a-f0-9]{64}$/i.test(params.sha256Hash)
-    ? params.sha256Hash.toLowerCase()
-    : crypto.createHash('sha256').update(`${objectKey}:${params.sizeBytes}`).digest('hex');
+  const objectKey = buildB2ObjectKey({
+    organizationId: params.organizationId,
+    siteId: params.siteId,
+    filename: params.filename,
+  });
+  const hash =
+    params.sha256Hash && /^[a-f0-9]{64}$/i.test(params.sha256Hash)
+      ? params.sha256Hash.toLowerCase()
+      : crypto.createHash('sha256').update(`${objectKey}:${params.sizeBytes}`).digest('hex');
 
   const client = createB2Client();
   if (!client) {
@@ -113,6 +226,7 @@ export async function createPresignedB2Upload(params: {
     Key: objectKey,
     ContentType: params.mimeType,
     ContentLength: params.sizeBytes,
+    CacheControl: 'public, max-age=31536000, immutable',
   });
   const uploadUrl = await getSignedUrl(client, cmd, { expiresIn: 900 });
   const publicUrl = cfg.publicCdnUrl ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${objectKey}` : null;
@@ -183,6 +297,12 @@ export async function checkB2Connectivity(appUrl?: string) {
 }
 
 export async function deleteB2Object(objectKey: string): Promise<{ deletedRemote: boolean; reason?: string }> {
+  try {
+    const sandboxPath = resolveSafeSandboxPath(objectKey);
+    if (fs.existsSync(sandboxPath)) await fs.promises.unlink(sandboxPath);
+  } catch {
+    // ignore local cleanup
+  }
   const cfg = getB2Config();
   const client = createB2Client();
   if (!client) return { deletedRemote: false, reason: 'b2_not_configured' };

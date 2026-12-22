@@ -16,32 +16,52 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react';
-import type { AuditReport, Lang, PlanConfig } from '../../shared/types';
+import type {
+  AuditReport,
+  GeneralSettingsConfig,
+  Lang,
+  PlanConfig,
+  PublicPageSlug,
+  SiteIdentityConfig,
+} from '../../shared/types';
 import { api } from '../lib/api';
 import type { ViewId } from '../lib/i18n';
-import heroWorkspaceImg from '../assets/images/hero_seo_workspace_1797958910903.jpg';
-import analyticsTeamImg from '../assets/images/analytics_editorial_team_1797958910554.jpg';
-import crawlerArchImg from '../assets/images/search_crawler_architecture_1797958912292.jpg';
-import geoVisibilityImg from '../assets/images/ai_geo_visibility_1797958911403.jpg';
-import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797958911639.jpg';
+import heroWorkspaceImg from '../assets/images/hero_seo_workspace_1797967466519.jpg';
+import analyticsTeamImg from '../assets/images/analytics_editorial_team_1797967465965.jpg';
+import crawlerArchImg from '../assets/images/search_crawler_architecture_1797967466108.jpg';
+import geoVisibilityImg from '../assets/images/ai_geo_visibility_1797967466210.jpg';
+import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
 
 interface LandingPageProps {
   lang: Lang;
   theme: 'light' | 'dark';
+  identity?: SiteIdentityConfig;
+  settings?: GeneralSettingsConfig;
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onEnterWorkspace: (initialTab?: ViewId) => void;
   onOpenWordPressPage: () => void;
+  onOpenPublicPage?: (slug: PublicPageSlug) => void;
+  onDemoLogin?: (mode: 'user' | 'admin') => void;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   lang,
   theme,
+  identity,
+  settings,
   onToggleTheme,
   onToggleLang,
   onEnterWorkspace,
   onOpenWordPressPage,
+  onOpenPublicPage,
+  onDemoLogin,
 }) => {
+  const brandName = identity?.siteName || 'Genuis SEO';
+  const activeLogo =
+    theme === 'dark'
+      ? identity?.logoDarkUrl || identity?.logoLightUrl || '/icon.svg'
+      : identity?.logoLightUrl || identity?.logoDarkUrl || '/icon.svg';
   const [plans, setPlans] = useState<PlanConfig[]>([]);
   const [auditUrl, setAuditUrl] = useState('https://example.com');
   const [auditing, setAuditing] = useState(false);
@@ -78,13 +98,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">
+      {/* Optional Global Announcement Banner from Admin */}
+      {settings?.announcementEnabled && settings.announcementText && (
+        <div className="bg-teal-600 text-white text-xs font-medium text-center px-4 py-2">
+          {settings.announcementText}
+        </div>
+      )}
+
       {/* Strict Single-Row Editorial Top Navigation */}
       <header className="sticky top-0 z-40 h-16 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 shrink-0">
-            <img src="/icon.svg" alt="Genuis SEO" className="w-7 h-7 rounded-lg shrink-0" />
+            <img src={activeLogo} alt={brandName} className="w-7 h-7 rounded-lg object-contain shrink-0" />
             <span className="font-display font-bold text-base tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
-              Genuis SEO
+              {brandName}
             </span>
           </div>
 
@@ -93,7 +120,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               {lang === 'fr' ? 'Analytics & Search' : 'Analytics & Search'}
             </a>
             <a href="#innovations" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
-              {lang === 'fr' ? '5 Innovations' : '5 Innovations'}
+              {lang === 'fr' ? 'Suite SEO & GEO' : 'SEO & GEO Suite'}
             </a>
             <button
               type="button"
@@ -156,6 +183,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 : 'Move beyond fragmented GA4 and Search Console views. Measure cookieless traffic, cross-check Google, Bing, Yandex, and bot logs, and ship verifiable SEO fixes.'}
             </p>
 
+            {/* 2 Explicit Demo Access Buttons: User & Admin */}
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+                className="min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
+              >
+                <span>{lang === 'fr' ? 'Accès Démo Utilisateur' : 'Demo User Access'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
+                className="min-h-[42px] px-4 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50/80 dark:bg-indigo-950/40 hover:border-indigo-500 text-indigo-800 dark:text-indigo-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{lang === 'fr' ? 'Accès Démo Admin' : 'Demo Admin Access'}</span>
+              </button>
+            </div>
+
             {/* Free Instant Public Express Audit */}
             <form
               onSubmit={handleExpressAudit}
@@ -208,7 +255,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:underline whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>{lang === 'fr' ? 'Télécharger le plugin WordPress v4.1.0' : 'Download WordPress Plugin v4.1.0'}</span>
+                <span>{lang === 'fr' ? 'Télécharger le plugin WordPress V1.0' : 'Download WordPress Plugin V1.0'}</span>
               </button>
             </div>
           </div>
@@ -412,7 +459,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => onEnterWorkspace('innovations')}
                   className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 inline-flex items-center gap-1.5 hover:underline"
                 >
-                  <span>Explorer les 5 innovations</span>
+                  <span>{lang === 'fr' ? 'Explorer la Suite SEO & GEO' : 'Explore SEO & GEO Suite'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -426,10 +473,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="max-w-2xl space-y-2">
             <p className="text-xs font-mono uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-              Différenciation V3.0
+              Suite SEO &amp; GEO
             </p>
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white">
-              Les 5 briques inédites qu’aucun outil classique ne relie.
+              {lang === 'fr' ? '5 capacités avancées réunies dans une seule plateforme.' : '5 advanced capabilities unified in one platform.'}
             </h2>
           </div>
           <button
@@ -490,7 +537,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               />
               <div>
                 <h3 className="font-display font-semibold text-base text-slate-900 dark:text-white">
-                  Plugin WordPress v4.1.0 libre
+                  Plugin WordPress V1.0 libre
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
                   ZIP public sans compte, SEO local actif hors ligne, coexistence Yoast / Rank Math.
@@ -500,7 +547,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="flex flex-wrap gap-2">
               <a
                 href="/api/wordpress/download"
-                download="genuis-seo-connector-4.1.0.zip"
+                download="genuis-seo-connector-1.0.0.zip"
                 className="min-h-[36px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -599,25 +646,69 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* Clean Editorial Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-10 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="font-semibold text-slate-800 dark:text-slate-200">
-            Genuis SEO — Groupe Genuis Box
-          </p>
-          <p className="flex items-center gap-3 flex-wrap">
-            <span className="inline-flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5 text-teal-600" /> Isolation multi-tenant stricte</span>
-            <span className="inline-flex items-center gap-1"><Lock className="w-3.5 h-3.5 text-teal-600" /> Secrets IA exclusivement serveur</span>
-            <span className="inline-flex items-center gap-1"><Cpu className="w-3.5 h-3.5 text-teal-600" /> Autonome de WhatsAds & Geniis</span>
-          </p>
+      {/* Clean Editorial Footer with Live Identity, Contacts & Legal Pages */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 py-10 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-6">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5">
+              <img src={activeLogo} alt={brandName} className="w-6 h-6 rounded object-contain" />
+              <p className="font-semibold text-sm text-slate-900 dark:text-white">
+                {brandName} — {identity?.companyLegalName || 'Groupe Genuis Box'}
+              </p>
+            </div>
+            <p className="max-w-lg text-slate-500 dark:text-slate-400">
+              {identity?.shortDescription ||
+                'Plateforme tout-en-un de mesure d’audience, d’audit technique et de croissance organique.'}
+            </p>
+            {(identity?.contactEmail || identity?.phone) && (
+              <p className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+                {identity?.contactEmail && <span>{identity.contactEmail}</span>}
+                {identity?.phone && <span>· {identity.phone}</span>}
+                {identity?.city && <span>· {identity.city}{identity.country ? `, ${identity.country}` : ''}</span>}
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            {onOpenPublicPage && (
+              <>
+                <button type="button" onClick={() => onOpenPublicPage('about')} className="hover:text-teal-600 dark:hover:text-teal-400">
+                  {lang === 'fr' ? 'À propos' : 'About'}
+                </button>
+                <button type="button" onClick={() => onOpenPublicPage('privacy')} className="hover:text-teal-600 dark:hover:text-teal-400">
+                  {lang === 'fr' ? 'Confidentialité' : 'Privacy Policy'}
+                </button>
+                <button type="button" onClick={() => onOpenPublicPage('legal')} className="hover:text-teal-600 dark:hover:text-teal-400">
+                  {lang === 'fr' ? 'Mentions légales' : 'Legal Notice'}
+                </button>
+                <button type="button" onClick={() => onOpenPublicPage('terms')} className="hover:text-teal-600 dark:hover:text-teal-400">
+                  {lang === 'fr' ? 'Conditions d’utilisation' : 'Terms of Use'}
+                </button>
+              </>
+            )}
+            <button type="button" onClick={onOpenWordPressPage} className="hover:text-slate-900 dark:hover:text-white">
+              WordPress V1.0
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-4">
-          <button type="button" onClick={onOpenWordPressPage} className="hover:text-slate-900 dark:hover:text-white">
-            Plugin WordPress ZIP
-          </button>
-          <button type="button" onClick={() => onEnterWorkspace('overview')} className="hover:text-slate-900 dark:hover:text-white font-medium text-teal-700 dark:text-teal-400">
-            Accéder au SaaS
-          </button>
+        <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
+          <span>© {new Date().getFullYear()} {identity?.companyLegalName || brandName}. Tous droits réservés.</span>
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+              className="text-teal-700 dark:text-teal-400 font-medium hover:underline"
+            >
+              {lang === 'fr' ? 'Démo Utilisateur' : 'Demo User'}
+            </button>
+            <button
+              type="button"
+              onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
+              className="text-indigo-700 dark:text-indigo-400 font-medium hover:underline"
+            >
+              {lang === 'fr' ? 'Démo Admin' : 'Demo Admin'}
+            </button>
+          </div>
         </div>
       </footer>
     </div>

@@ -1,9 +1,13 @@
+import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import { parseCookieHeader, verifySsoSessionCookie } from './security.js';
 import { store } from './store.js';
 import type { MembershipRecord } from '../shared/types.js';
 
 export const DEFAULT_ORG_UUID = '00000000-0000-4000-8000-000000000001';
+
+const DEMO_TOKEN_SECRET = process.env.DEMO_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const DEMO_TOKEN_PREFIX = 'gdemo_v1.';
 
 export type ActorRole = 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
 
@@ -21,13 +25,80 @@ export interface VerifiedActor {
   email: string;
   role: ActorRole;
   organizationId: string;
-  source: 'supabase_auth' | 'geniis_sso' | 'local_degraded';
+  source: 'supabase_auth' | 'geniis_sso' | 'demo_session' | 'local_degraded';
+  demoMode?: 'user' | 'admin';
   ssoSiteId?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
   actor?: VerifiedActor;
   rawBody?: string;
+}
+
+export function createDemoSessionToken(mode: 'user' | 'admin'): { token: string; actor: VerifiedActor } {
+  const role: ActorRole = mode === 'admin' ? 'admin' : 'editor';
+  const email = mode === 'admin' ? 'admin.demo@genuis-seo.com' : 'user.demo@genuis-seo.com';
+  const userId = mode === 'admin' ? 'usr_demo_admin' : 'usr_demo_user';
+  const payload = Buffer.from(
+    JSON.stringify({
+      m: mode,
+      r: role,
+      e: email,
+      u: userId,
+      exp: Date.now() + 12 * 60 * 60 * 1000,
+    }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', DEMO_TOKEN_SECRET).update(payload).digest('base64url');
+  const token = `${DEMO_TOKEN_PREFIX}${payload}.${sig}`;
+  return {
+    token,
+    actor: {
+      authenticated: true,
+      userId,
+      email,
+      role,
+      organizationId: DEFAULT_ORG_UUID,
+      source: 'demo_session',
+      demoMode: mode,
+    },
+  };
+}
+
+export function verifyDemoSessionToken(token: string): VerifiedActor | null {
+  if (!token || !token.startsWith(DEMO_TOKEN_PREFIX)) return null;
+  const rest = token.slice(DEMO_TOKEN_PREFIX.length);
+  const dot = rest.indexOf('.');
+  if (dot <= 0) return null;
+  const payload = rest.slice(0, dot);
+  const sig = rest.slice(dot + 1);
+  const expected = crypto.createHmac('sha256', DEMO_TOKEN_SECRET).update(payload).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      m?: 'user' | 'admin';
+      r?: ActorRole;
+      e?: string;
+      u?: string;
+      exp?: number;
+    };
+    if (!parsed.exp || Date.now() > parsed.exp) return null;
+    if (parsed.m !== 'user' && parsed.m !== 'admin') return null;
+    const role: ActorRole = parsed.m === 'admin' ? 'admin' : 'editor';
+    return {
+      authenticated: true,
+      userId: parsed.u || (parsed.m === 'admin' ? 'usr_demo_admin' : 'usr_demo_user'),
+      email: parsed.e || (parsed.m === 'admin' ? 'admin.demo@genuis-seo.com' : 'user.demo@genuis-seo.com'),
+      role,
+      organizationId: DEFAULT_ORG_UUID,
+      source: 'demo_session',
+      demoMode: parsed.m,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function hasBearerAuthorizationHeader(req: Request): boolean {
@@ -76,8 +147,14 @@ export async function verifySupabaseBearerToken(req: Request): Promise<VerifiedA
 export async function resolveApiActor(
   req: Request
 ): Promise<{ ok: true; actor: VerifiedActor } | { ok: false; status: number; error: string }> {
-  // 1. Explicit Authorization: Bearer header must ALWAYS validate cleanly (fail closed even in dev)
+  // 1. Explicit Authorization: Bearer header (signed demo token OR Supabase JWT)
   if (hasBearerAuthorizationHeader(req)) {
+    const rawToken = extractBearerToken(req);
+    if (rawToken && rawToken.startsWith(DEMO_TOKEN_PREFIX)) {
+      const demoActor = verifyDemoSessionToken(rawToken);
+      if (!demoActor) return { ok: false, status: 401, error: 'invalid_demo_token' };
+      return { ok: true, actor: demoActor };
+    }
     const verified = await verifySupabaseBearerToken(req);
     if (!verified) {
       return { ok: false, status: 401, error: 'invalid_token' };

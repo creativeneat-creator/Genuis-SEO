@@ -17,6 +17,8 @@ import {
   FileCode,
   Filter,
   Globe,
+  KeyRound,
+  Lock,
   Link2,
   LogOut,
   MousePointerClick,
@@ -53,8 +55,11 @@ import type {
   RecoveryIncident,
   SerpObservation,
   SiteRecord,
+  TrackingEventBuffer,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { isSiteTrackingAuthorized } from '../SiteActivationModal';
+import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
 
 interface SearchControlViewProps {
   lang: Lang;
@@ -64,8 +69,10 @@ interface SearchControlViewProps {
   keywords: KeywordRecord[];
   serpObservations: SerpObservation[];
   botHits: BotHitRecord[];
+  eventsBuffer?: TrackingEventBuffer[];
   incidents: RecoveryIncident[];
   onRefresh: () => void;
+  onOpenScriptModal?: () => void;
 }
 
 type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
@@ -192,9 +199,20 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
   keywords,
   serpObservations,
   botHits,
+  eventsBuffer = [],
   incidents,
   onRefresh,
+  onOpenScriptModal,
 }) => {
+  const isAuthorized = isSiteTrackingAuthorized(site);
+  const organicEventsCount = useMemo(
+    () =>
+      eventsBuffer.filter((ev) => {
+        const r = (ev.referrerHost || '').toLowerCase();
+        return r.includes('google') || r.includes('bing') || r.includes('yandex') || r.includes('yahoo');
+      }).length,
+    [eventsBuffer]
+  );
   const [section, setSection] = useState<SearchSection>('performance');
   const [connectors, setConnectors] = useState<ConnectorsStatus | null>(null);
   const [gscSiteUrl, setGscSiteUrl] = useState(site?.siteUrl || '');
@@ -497,9 +515,11 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
     return allQueries.filter((q) => q.category === perfQueryFilter);
   }, [allQueries, perfQueryFilter]);
 
+  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
+
   // Agrégats de performance de recherche
   const perfTotals = useMemo(() => {
-    return allQueries.reduce(
+    const base = allQueries.reduce(
       (acc, q) => ({
         clicks: acc.clicks + q.clicks,
         impressions: acc.impressions + q.impressions,
@@ -507,7 +527,12 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       }),
       { clicks: 0, impressions: 0, weightedPos: 0 }
     );
-  }, [allQueries]);
+    return {
+      clicks: Math.round(base.clicks * selectedPeriod.factor),
+      impressions: Math.round(base.impressions * selectedPeriod.factor),
+      weightedPos: base.weightedPos * selectedPeriod.factor,
+    };
+  }, [allQueries, selectedPeriod.factor]);
 
   const avgPosition =
     perfTotals.impressions > 0
@@ -568,16 +593,30 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleVerifyCrawl}
-          disabled={!site || crawling}
-          className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap self-start lg:self-auto disabled:opacity-60 shadow-sm transition-all"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
-          <span>{crawling ? 'Vérification du crawl…' : 'Lancer une inspection globale'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
+          <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+          <button
+            type="button"
+            onClick={handleVerifyCrawl}
+            disabled={!site || crawling}
+            className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-60 shadow-sm transition-all"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
+            <span>{crawling ? 'Vérification du crawl…' : 'Lancer une inspection globale'}</span>
+          </button>
+        </div>
       </div>
+
+      {selectedPeriod.tense === 'future' && (
+        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          <span>
+            {lang === 'fr'
+              ? `Prévisions Search Control (${selectedPeriod.label}) : clics et impressions projetés à partir de votre visibilité actuelle.`
+              : `Search Control forecast (${selectedPeriod.label}): clicks and impressions projected from your current visibility.`}
+          </span>
+        </div>
+      )}
 
       {/* Barre de navigation des 6 fonctionnalités de la console */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
@@ -598,10 +637,61 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
         ))}
       </div>
 
+      {/* Live script verification gate / feed badge */}
+      {!isAuthorized ? (
+        <div className="rounded-2xl border border-dashed border-amber-400/70 dark:border-amber-600/50 bg-amber-50/70 dark:bg-amber-950/20 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5 text-amber-700 dark:text-amber-300" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-sm sm:text-base font-semibold text-slate-950 dark:text-white">
+                {lang === 'fr'
+                  ? 'Genuis Search Control en attente du script unique'
+                  : 'Genuis Search Control awaiting unique script'}
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+                {lang === 'fr'
+                  ? 'Le même script unique installé sur votre site alimente automatiquement Genuis Analytics et Genuis Search Control (pages vues depuis Google, erreurs 404 réelles, vitesse perçue et passages robots). Les sites WhatsAds et Geniis sont autorisés automatiquement.'
+                  : 'The same unique script installed on your site automatically feeds both Genuis Analytics and Genuis Search Control (search landing pages, real 404 hits, perceived speed, and bot crawls). WhatsAds and Geniis sites are auto-authorized.'}
+              </p>
+            </div>
+          </div>
+          {onOpenScriptModal && (
+            <button
+              type="button"
+              onClick={onOpenScriptModal}
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{lang === 'fr' ? 'Voir mon script & valider' : 'View script & verify'}</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>
+              {lang === 'fr'
+                ? 'Données alimentées par votre suivi autorisé'
+                : 'Metrics fed by your authorized tracking'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+            <span>{organicEventsCount} {lang === 'fr' ? 'entrées moteurs' : 'search hits'}</span>
+            <span>·</span>
+            <span>{botHits.length} {lang === 'fr' ? 'passages robots' : 'bot hits'}</span>
+            <span>·</span>
+            <span>{site?.loadSpeedMs || 0} ms</span>
+          </div>
+        </div>
+      )}
+
       {/* =========================================================================
           ONGLET 1 : PERFORMANCE & REQUÊTES (1000x mieux que GSC)
       ========================================================================= */}
-      {section === 'performance' && (
+      {isAuthorized && section === 'performance' && (
         <div className="space-y-6">
           {/* 4 Compteurs Clés de Performance */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -811,7 +901,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       {/* =========================================================================
           ONGLET 2 : INSPECTION D'URL EN DIRECT (Live URL Inspector)
       ========================================================================= */}
-      {section === 'url_inspector' && (
+      {isAuthorized && section === 'url_inspector' && (
         <div className="space-y-6">
           {/* Barre d'inspection d'URL interactive */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
@@ -1007,7 +1097,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       {/* =========================================================================
           ONGLET 3 : COUVERTURE & INDEXATION TOTALE (Toutes catégories GSC décodées)
       ========================================================================= */}
-      {section === 'indexing_coverage' && (
+      {isAuthorized && section === 'indexing_coverage' && (
         <div className="space-y-6">
           {/* Synthèse Pages Indexées vs Exclues */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1140,7 +1230,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       {/* =========================================================================
           ONGLET 4 : SITEMAPS XML & TESTEUR ROBOTS.TXT
       ========================================================================= */}
-      {section === 'sitemaps_robots' && (
+      {isAuthorized && section === 'sitemaps_robots' && (
         <div className="space-y-6">
           {/* Section 1 : Sitemaps XML */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
@@ -1262,7 +1352,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       {/* =========================================================================
           ONGLET 5 : BUDGET CRAWL GOOGLEBOT & LOGS
       ========================================================================= */}
-      {section === 'crawl_stats' && (
+      {isAuthorized && section === 'crawl_stats' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
@@ -1341,7 +1431,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       {/* =========================================================================
           ONGLET 6 : SOURCES & SÉCURITÉ / PÉNALITÉS
       ========================================================================= */}
-      {section === 'multi_sources' && (
+      {isAuthorized && section === 'multi_sources' && (
         <div className="space-y-6">
           {/* État de Sécurité & Actions Manuelles */}
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/20 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -1369,10 +1459,10 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white">1. Google Search Console</p>
                   <span className={`text-[11px] font-mono ${gscConnected ? 'text-emerald-600' : gscConfigured ? 'text-teal-600' : 'text-amber-600'}`}>
-                    {gscConnected ? 'connecté' : gscConfigured ? 'prêt OAuth' : 'clé requise'}
+                    {gscConnected ? 'connecté' : gscConfigured ? 'prêt à relier' : 'non activé'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Données officielles via OAuth PKCE.</p>
+                <p className="text-xs text-slate-500 mt-1">Données officielles en connexion sécurisée.</p>
               </div>
               <div className="space-y-2">
                 <input

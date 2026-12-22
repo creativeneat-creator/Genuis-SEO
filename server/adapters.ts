@@ -1,5 +1,5 @@
 /**
- * Les 8 adaptateurs obligatoires définis dans le Cahier des Charges V4.0 (§3.4).
+ * Les 8 adaptateurs obligatoires définis dans le Cahier des Charges V1.0 (§3.4).
  * Chacun fonctionne en mode dégradé local lorsque la plateforme externe est absente.
  */
 import type { SiteRecord } from '../shared/types.js';

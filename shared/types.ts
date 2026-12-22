@@ -74,6 +74,7 @@ export interface SiteRecord {
   monthlyVisitors: number;
   rankedKeywords: number;
   gdaScore?: number;
+  gdaDeltaVsSector?: number;
   category?: string;
   localProfile?: {
     city: string;
@@ -170,9 +171,55 @@ export interface AuditIssue {
   verificationMethod: string;
   fixStatus: 'detected' | 'previewed' | 'pending_approval' | 'applied' | 'rolled_back';
   requiresHumanApproval: boolean;
+  pillar?: 'indexability' | 'architecture' | 'onpage' | 'schema_intl' | 'media_wcag' | 'security' | 'dynamic_js';
+  impactScore?: number;
+  effortLevel?: 'low' | 'medium' | 'high';
   snapshotBefore?: string;
   proposedPatch?: string;
   createdAt: string;
+}
+
+export interface AuditPillarScore {
+  id: 'indexability' | 'architecture' | 'onpage' | 'schema_intl' | 'media_wcag' | 'security' | 'dynamic_js';
+  label: string;
+  score: number;
+  passed: number;
+  issues: number;
+  weightPct: number;
+}
+
+export interface DynamicAuditMetrics {
+  spaDetected: boolean;
+  frameworkHints: string[];
+  renderBlockingScripts: number;
+  renderBlockingStyles: number;
+  externalScriptsCount: number;
+  inlineJsKb: number;
+  htmlVsJsRisk: 'low' | 'medium' | 'high';
+  noscriptFallback: boolean;
+  estimatedLcpSec: number;
+  estimatedCls: number;
+  estimatedInpMs: number;
+  cacheControlHeader: string;
+  compressionEncoding: string;
+  securityHeaders: Array<{ name: string; present: boolean; value: string; recommendation: string }>;
+  headingJumps: number;
+  modernImagePct: number;
+  explicitImgDimensionsPct: number;
+  docLang: string;
+  mixedContentCount: number;
+  sampledPages: Array<{
+    url: string;
+    httpStatus: number;
+    loadMs: number;
+    wordCount: number;
+    titleLength: number;
+    metaLength: number;
+    h1Count: number;
+    hasCanonical: boolean;
+    hasJsonLd: boolean;
+    imgMissingAlt: number;
+  }>;
 }
 
 export interface AuditReport {
@@ -204,7 +251,14 @@ export interface AuditReport {
     httpsEnabled: boolean;
     hreflangCount?: number;
     fetchNote?: string;
+    titleWidthPxEst?: number;
+    wordCount?: number;
+    robotsDirectives?: string;
+    sitemapUrlsCount?: number;
+    schemaTypes?: string[];
   };
+  pillars?: AuditPillarScore[];
+  dynamicAudit?: DynamicAuditMetrics;
   reportB2Key?: string;
   createdAt: string;
   issues: AuditIssue[];
@@ -272,6 +326,8 @@ export interface SerpObservation {
   observedAt: string;
 }
 
+export type MediaCompressionPreset = 'max_economy' | 'balanced' | 'high_quality';
+
 export interface B2MediaAsset {
   id: string;
   organizationId: string;
@@ -283,6 +339,11 @@ export interface B2MediaAsset {
   mediaKind: 'image' | 'video' | 'audio' | 'pdf' | 'zip' | 'other';
   classification: 'informative' | 'decorative' | 'logo' | 'product' | 'document' | 'media';
   sizeBytes: number;
+  originalSizeBytes?: number;
+  compressedSizeBytes?: number;
+  compressionSavedPct?: number;
+  compressionMethod?: string;
+  publicUrl?: string;
   sha256Hash: string;
   altText: string;
   dimensions?: string;
@@ -333,21 +394,85 @@ export interface CompetitorRecord {
   lastCheckedAt: string;
 }
 
+export type InjectionPlacement =
+  | 'above_the_fold'
+  | 'h2_section'
+  | 'faq_schema'
+  | 'internal_link'
+  | 'image_alt'
+  | 'sitemap_indexnow';
+
 export interface SemanticSurveillanceOpportunity {
   id: string;
   siteId: string;
   country: string;
+  countryCode?: string;
+  source?:
+    | 'Google Trends'
+    | 'Google'
+    | 'Bing'
+    | 'Yandex'
+    | 'YouTube'
+    | 'Facebook'
+    | 'Genuis Data Network'
+    | 'Search Console'
+    | 'Rival Gap'
+    | 'Perplexity / IA';
   query: string;
   intent: 'commercial' | 'informational' | 'transactional';
   volumeMonthly: number;
   growthPct: number;
+  difficulty?: number;
   targetUrl: string;
   targetH2: string;
   proposedParagraph: string;
   proposedFaqSchema: { question: string; answer: string };
   injectionMode: 'manual' | 'auto_safe';
+  recommendedPlacement?: InjectionPlacement;
+  discoverySpeedLabel?: string;
+  originCommentSnippet?: string;
   status: 'detected' | 'injected' | 'dismissed';
   injectedAt?: string;
+  diffGuardId?: string;
+}
+
+export type SocialPlatform = 'youtube' | 'facebook' | 'instagram' | 'linkedin' | 'tiktok' | 'x' | 'pinterest';
+export type SocialCommentIntent = 'purchase' | 'question' | 'objection' | 'comparison' | 'support' | 'positive';
+
+export interface SocialChannelRecord {
+  id: string;
+  siteId: string;
+  platform: SocialPlatform;
+  ownerKind: 'own' | 'competitor';
+  name: string;
+  url: string;
+  handle: string;
+  subscribers: number;
+  monthlyViews: number;
+  siteReferralVisits: number;
+  engagementRatePct: number;
+  topFormat: string;
+  postingCadence: string;
+  topKeywords: string[];
+  dataStatus: DataStatus;
+  lastSyncedAt: string;
+}
+
+export interface SocialCommentInsight {
+  id: string;
+  siteId: string;
+  channelId: string;
+  platform: SocialPlatform;
+  channelName: string;
+  sourceTitle: string;
+  authorLabel: string;
+  commentText: string;
+  intent: SocialCommentIntent;
+  confidencePct: number;
+  extractedTopic: string;
+  suggestedKeyword: string;
+  convertedToOpportunityId?: string;
+  observedAt: string;
 }
 
 export interface RecoveryIncident {
@@ -484,6 +609,9 @@ export interface InfrastructureMetrics {
     diskUsagePct: number;
     alertThresholdPct: number;
     mediaBytesInSupabase: number;
+    base64BlockedCount?: number;
+    egressSavedPct?: number;
+    compressionSavingsMb?: number;
     rawEventsCount: number;
     rawEventsRetentionDays: number;
     rollupsCount: number;
@@ -498,6 +626,9 @@ export interface InfrastructureMetrics {
     totalAssets: number;
     totalBytes: number;
     totalMb: number;
+    originalTotalMb?: number;
+    savedBytes?: number;
+    savedPct?: number;
     cdnActive: boolean;
   };
   render: {
@@ -558,6 +689,11 @@ export interface PlanConfig {
   keywordsLimit: number;
   storageB2Gb: number;
   creditsIncluded: number;
+  competitiveWatchEnabled?: boolean;
+  competitorsLimit?: number;
+  manualSemanticInjectionEnabled?: boolean;
+  autoSemanticInjectionEnabled?: boolean;
+  autoInjectionMonthlyLimit?: number;
 }
 
 export interface BotHitRecord {
@@ -763,3 +899,88 @@ export interface GscUrlInspectionResult {
   actionSuggested: string;
 }
 
+export type ManagedUserRole = 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
+export type ManagedUserStatus = 'active' | 'invited' | 'suspended';
+
+export interface ManagedUserRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  role: ManagedUserRole;
+  status: ManagedUserStatus;
+  planCode: PlanCode;
+  company?: string;
+  phone?: string;
+  countryCode?: string;
+  sitesCount: number;
+  lastLoginAt?: string;
+  createdAt: string;
+  notes?: string;
+}
+
+export interface SiteIdentityConfig {
+  siteName: string;
+  tagline: string;
+  shortDescription: string;
+  logoLightUrl: string;
+  logoDarkUrl: string;
+  faviconUrl: string;
+  contactEmail: string;
+  supportEmail: string;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  city: string;
+  country: string;
+  openingHours: string;
+  companyLegalName: string;
+  registrationNumber: string;
+  hostingProvider: string;
+  socials: {
+    facebook: string;
+    instagram: string;
+    linkedin: string;
+    twitter: string;
+    youtube: string;
+  };
+  updatedAt: string;
+}
+
+export interface GeneralSettingsConfig {
+  defaultLanguage: Lang;
+  currency: 'EUR' | 'USD' | 'XOF';
+  timezone: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  registrationEnabled: boolean;
+  announcementEnabled: boolean;
+  announcementText: string;
+  autoTrackingDefault: boolean;
+  cookieConsentBanner: boolean;
+  updatedAt: string;
+}
+
+export type PublicPageSlug = 'privacy' | 'legal' | 'about' | 'terms';
+
+export interface PublicPageSection {
+  heading: string;
+  body: string;
+}
+
+export interface PublicPageRecord {
+  slug: PublicPageSlug;
+  titleFr: string;
+  titleEn: string;
+  subtitleFr: string;
+  subtitleEn: string;
+  sectionsFr: PublicPageSection[];
+  sectionsEn: PublicPageSection[];
+  published: boolean;
+  updatedAt: string;
+}
+
+export interface PublicSiteConfigPayload {
+  identity: SiteIdentityConfig;
+  settings: GeneralSettingsConfig;
+  pages: PublicPageRecord[];
+}

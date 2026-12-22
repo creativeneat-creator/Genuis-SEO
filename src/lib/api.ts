@@ -18,9 +18,11 @@ import type {
   GeoMentionRecord,
   IdeaAnalysis,
   InfrastructureMetrics,
+  InjectionPlacement,
   IntegrationAuditLog,
   IntegrationOutboxItem,
   KeywordRecord,
+  MediaCompressionPreset,
   MembershipRecord,
   Organization,
   OwnershipVerification,
@@ -32,9 +34,21 @@ import type {
   ProjectRecord,
   ProofOfIndexRow,
   RecoveryIncident,
+  SemanticSurveillanceOpportunity,
   SeoDiffGuardRecord,
   SerpObservation,
   SiteRecord,
+  SocialChannelRecord,
+  SocialCommentInsight,
+  SocialPlatform,
+  GeneralSettingsConfig,
+  ManagedUserRecord,
+  ManagedUserRole,
+  ManagedUserStatus,
+  PublicPageRecord,
+  PublicPageSlug,
+  PublicSiteConfigPayload,
+  SiteIdentityConfig,
   TrackingEventBuffer,
   WordPressPackageInfo,
   ZeroPartyIntentSignal,
@@ -58,6 +72,9 @@ export interface BootstrapPayload {
   allB2AssetsCount: number;
   ideaAnalyses: IdeaAnalysis[];
   competitors: CompetitorRecord[];
+  semanticOpportunities: SemanticSurveillanceOpportunity[];
+  socialChannels: SocialChannelRecord[];
+  socialComments: SocialCommentInsight[];
   recoveryIncidents: RecoveryIncident[];
   agencyClients: AgencyClient[];
   agentPermissions: AgentPermission[];
@@ -77,6 +94,10 @@ export interface BootstrapPayload {
   wordpressPackage: WordPressPackageInfo | null;
   featureFlags: Record<string, boolean>;
   plans: PlanConfig[];
+  siteIdentity?: SiteIdentityConfig;
+  generalSettings?: GeneralSettingsConfig;
+  publicPages?: PublicPageRecord[];
+  managedUsers?: ManagedUserRecord[];
   infrastructure: InfrastructureMetrics;
   geniisExposedTools: string[];
   whatsadsOAuthSpecs: {
@@ -98,8 +119,10 @@ export interface BootstrapPayload {
     userId: string;
     email: string;
     role: string;
-    orgId: string;
-    authSource: string;
+    orgId?: string;
+    authSource?: string;
+    source?: string;
+    demoMode?: 'user' | 'admin';
   };
   appUrl: string;
 }
@@ -121,6 +144,65 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getPublicPlans: () => apiJson<{ ok: boolean; plans: PlanConfig[] }>('/api/public/plans'),
 
+  getPublicSiteConfig: () => apiJson<{ ok: boolean } & PublicSiteConfigPayload>('/api/public/site-config'),
+
+  createDemoSession: (mode: 'user' | 'admin') =>
+    apiJson<{
+      ok: boolean;
+      token: string;
+      actor: { userId: string; email: string; role: string; demoMode?: 'user' | 'admin' };
+    }>('/api/auth/demo-session', {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+
+  updateSiteIdentity: (patch: Partial<SiteIdentityConfig>) =>
+    apiJson<{ ok: boolean; identity: SiteIdentityConfig }>('/api/admin/identity', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  updateGeneralSettings: (patch: Partial<GeneralSettingsConfig>) =>
+    apiJson<{ ok: boolean; settings: GeneralSettingsConfig }>('/api/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  updatePublicPage: (slug: PublicPageSlug, patch: Partial<PublicPageRecord>) =>
+    apiJson<{ ok: boolean; page: PublicPageRecord }>(`/api/admin/pages/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getManagedUsers: () => apiJson<{ ok: boolean; users: ManagedUserRecord[] }>('/api/admin/users'),
+
+  createManagedUser: (payload: {
+    fullName: string;
+    email: string;
+    role: ManagedUserRole;
+    status?: ManagedUserStatus;
+    planCode?: PlanCode;
+    company?: string;
+    phone?: string;
+    countryCode?: string;
+    notes?: string;
+  }) =>
+    apiJson<{ ok: boolean; user: ManagedUserRecord }>('/api/admin/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateManagedUser: (id: string, patch: Partial<ManagedUserRecord>) =>
+    apiJson<{ ok: boolean; user: ManagedUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteManagedUser: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   getPublicWordPressInfo: () =>
     apiJson<{ ok: boolean; downloadUrl: string } & WordPressPackageInfo>('/api/public/wordpress-info'),
 
@@ -140,7 +222,39 @@ export const api = {
     provider?: string;
     countryCode: string;
     city?: string;
-  }) => apiJson<{ ok: boolean; site: SiteRecord }>('/api/sites', { method: 'POST', body: JSON.stringify(payload) }),
+  }) =>
+    apiJson<{
+      ok: boolean;
+      site: SiteRecord;
+      trackingKey?: string;
+      trackingSnippet?: string;
+      gdaScore?: number;
+      competitorsDetectedCount?: number;
+    }>('/api/sites', { method: 'POST', body: JSON.stringify(payload) }),
+
+  verifySiteTracking: (siteId: string) => {
+    const token = getInMemoryAccessToken();
+    return fetch(`/api/sites/${encodeURIComponent(siteId)}/verify-tracking`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    }).then(async (r) => ({
+      status: r.status,
+      ...(await r.json().catch(() => ({}))),
+    })) as Promise<{
+      status: number;
+      ok: boolean;
+      verified?: boolean;
+      method?: string;
+      message?: string;
+      reason?: string;
+      details?: string;
+      error?: string;
+      site?: SiteRecord;
+    }>;
+  },
 
   createOwnershipChallenge: (siteId: string, method: OwnershipVerification['method']) =>
     apiJson<{ ok: boolean; challenge: OwnershipVerification }>(`/api/sites/${encodeURIComponent(siteId)}/ownership-challenge`, {
@@ -258,6 +372,59 @@ export const api = {
       note: string;
       asset: B2MediaAsset;
     }>('/api/storage/b2/presign-upload', { method: 'POST', body: JSON.stringify(payload) }),
+
+  compressAndUploadB2Media: async (
+    file: File,
+    opts?: {
+      siteId?: string;
+      preset?: MediaCompressionPreset;
+      purpose?: 'standard' | 'logo_light' | 'logo_dark' | 'favicon';
+      classification?: B2MediaAsset['classification'];
+      protectOriginal?: boolean;
+      originalSizeBytes?: number;
+    }
+  ) => {
+    const params = new URLSearchParams();
+    if (opts?.siteId) params.set('siteId', opts.siteId);
+    params.set('preset', opts?.preset || 'balanced');
+    params.set('purpose', opts?.purpose || 'standard');
+    if (opts?.classification) params.set('classification', opts.classification);
+    params.set('protectOriginal', String(Boolean(opts?.protectOriginal)));
+    params.set('filename', file.name);
+
+    const token = getInMemoryAccessToken();
+    const res = await fetch(`/api/storage/b2/compress-and-upload?${params.toString()}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type || 'application/octet-stream',
+        'x-media-mime': file.type || 'application/octet-stream',
+        'x-media-filename': encodeURIComponent(file.name),
+        'x-original-size': String(opts?.originalSizeBytes ?? file.size),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: file,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error((data as { message?: string; error?: string }).message || (data as { error?: string }).error || `HTTP ${res.status}`);
+    }
+    return data as {
+      ok: boolean;
+      deduplicated: boolean;
+      configured: boolean;
+      storedIn?: string;
+      publicUrl: string;
+      asset: B2MediaAsset;
+      compression: {
+        originalBytes: number;
+        compressedBytes: number;
+        savedBytes: number;
+        savedPct: number;
+        method: string;
+      };
+      note: string;
+    };
+  },
 
   checkB2Health: () =>
     apiJson<{
@@ -445,13 +612,73 @@ export const api = {
     siteId: string;
     opportunityId: string;
     mode?: 'manual' | 'auto_safe';
+    placement?: InjectionPlacement;
     targetUrl: string;
     injectedContent: { h2: string; paragraph: string; faqJsonLd?: string };
   }) =>
-    apiJson<{ ok: boolean; appliedAt: string; notice: string }>('/api/semantic-injection/apply', {
+    apiJson<{ ok: boolean; appliedAt: string; notice: string; diffGuardId?: string; mode?: string; placement?: InjectionPlacement }>(
+      '/api/semantic-injection/apply',
+      {
+        method: 'POST',
+        body: JSON.stringify(params),
+      }
+    ),
+
+  addSocialChannel: (payload: {
+    siteId: string;
+    platform: SocialPlatform;
+    ownerKind: 'own' | 'competitor';
+    name: string;
+    url: string;
+    handle?: string;
+    topKeywords?: string[];
+  }) =>
+    apiJson<{ ok: boolean; channel: SocialChannelRecord }>('/api/social/channels', {
       method: 'POST',
-      body: JSON.stringify(params),
+      body: JSON.stringify(payload),
     }),
+
+  deleteSocialChannel: (channelId: string) =>
+    apiJson<{ ok: boolean }>(`/api/social/channels/${encodeURIComponent(channelId)}`, {
+      method: 'DELETE',
+    }),
+
+  analyzeSocialComment: (payload: {
+    siteId: string;
+    channelId?: string;
+    platform: SocialPlatform;
+    channelName: string;
+    sourceTitle: string;
+    authorLabel?: string;
+    commentText: string;
+  }) =>
+    apiJson<{ ok: boolean; comment: SocialCommentInsight }>('/api/social/comments/analyze', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  convertSocialCommentToOpportunity: (commentId: string) =>
+    apiJson<{ ok: boolean; opportunity: SemanticSurveillanceOpportunity }>(
+      `/api/social/comments/${encodeURIComponent(commentId)}/convert-opportunity`,
+      { method: 'POST' }
+    ),
+
+  refreshSurveillance: (siteId: string) =>
+    apiJson<{ ok: boolean; count: number; opportunities: SemanticSurveillanceOpportunity[] }>(
+      '/api/surveillance/refresh',
+      {
+        method: 'POST',
+        body: JSON.stringify({ siteId }),
+      }
+    ),
+
+  dismissSurveillance: (opportunityId: string) =>
+    apiJson<{ ok: boolean; opportunity: SemanticSurveillanceOpportunity }>(
+      `/api/surveillance/${encodeURIComponent(opportunityId)}/dismiss`,
+      {
+        method: 'POST',
+      }
+    ),
 
   checkCompetitor: (competitorId: string) =>
     apiJson<{ ok: boolean; competitor: CompetitorRecord }>(`/api/competitors/${encodeURIComponent(competitorId)}/check`, {
@@ -547,7 +774,23 @@ export const api = {
 
   updatePlanConfig: (
     code: PlanCode,
-    patch: Partial<Pick<PlanConfig, 'priceMonthlyLabel' | 'sitesLimit' | 'crawlUrlsPerMonth' | 'eventsPerMonth' | 'keywordsLimit' | 'storageB2Gb' | 'creditsIncluded'>>
+    patch: Partial<
+      Pick<
+        PlanConfig,
+        | 'priceMonthlyLabel'
+        | 'sitesLimit'
+        | 'crawlUrlsPerMonth'
+        | 'eventsPerMonth'
+        | 'keywordsLimit'
+        | 'storageB2Gb'
+        | 'creditsIncluded'
+        | 'competitiveWatchEnabled'
+        | 'competitorsLimit'
+        | 'manualSemanticInjectionEnabled'
+        | 'autoSemanticInjectionEnabled'
+        | 'autoInjectionMonthlyLimit'
+      >
+    >
   ) =>
     apiJson<{ ok: boolean; plan: PlanConfig; plans: PlanConfig[] }>(`/api/admin/plans/${encodeURIComponent(code)}`, {
       method: 'PATCH',

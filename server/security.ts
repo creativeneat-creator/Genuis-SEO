@@ -349,7 +349,7 @@ export function hashSha256(input: string): string {
 }
 
 export function generateSiteKey(): string {
-  return `gs_${crypto.randomBytes(10).toString('hex')}`;
+  return `gs_${crypto.randomBytes(12).toString('hex')}`;
 }
 
 export function parseCookieHeader(cookieHeader?: string): Record<string, string> {

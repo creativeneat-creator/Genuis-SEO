@@ -1,13 +1,33 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, Copy, Download, Link2, LogOut, Plus, RefreshCw, Search, Upload } from 'lucide-react';
-import type { DataStatus, KeywordRecord, Lang, SerpObservation, SiteRecord } from '../../../shared/types';
+import { BarChart3, Check, Copy, Download, Link2, LogOut, MapPin, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import type {
+  CompetitorRecord,
+  DataStatus,
+  InjectionPlacement,
+  KeywordRecord,
+  Lang,
+  Organization,
+  PlanConfig,
+  SeoDiffGuardRecord,
+  SerpObservation,
+  SiteRecord,
+  SocialCommentInsight,
+} from '../../../shared/types';
 import { api } from '../../lib/api';
+import { InjectionPlacementModal } from '../InjectionPlacementModal';
+import { KeywordAnalysisModal } from './KeywordAnalysisModal';
 
 interface SearchKeywordsViewProps {
   lang: Lang;
   site?: SiteRecord;
   keywords: KeywordRecord[];
   serpObservations: SerpObservation[];
+  competitors?: CompetitorRecord[];
+  seoDiffGuards?: SeoDiffGuardRecord[];
+  socialComments?: SocialCommentInsight[];
+  organization?: Organization;
+  plans?: PlanConfig[];
+  featureFlags?: Record<string, boolean>;
   onRefresh: () => void;
 }
 
@@ -31,6 +51,12 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
   site,
   keywords,
   serpObservations,
+  competitors = [],
+  seoDiffGuards = [],
+  socialComments = [],
+  organization,
+  plans = [],
+  featureFlags = {},
   onRefresh,
 }) => {
   const [query, setQuery] = useState('');
@@ -42,6 +68,16 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
   const [csvText, setCsvText] = useState('');
   const [importingCsv, setImportingCsv] = useState(false);
   const [csvMsg, setCsvMsg] = useState('');
+  const [analyzedKeyword, setAnalyzedKeyword] = useState<KeywordRecord | null>(null);
+  const [injectKeyword, setInjectKeyword] = useState<KeywordRecord | null>(null);
+  const [injectBusy, setInjectBusy] = useState(false);
+  const [injectNotice, setInjectNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const activePlan = plans.find((p) => p.code === organization?.planCode);
+  const manualEnabled =
+    (activePlan?.manualSemanticInjectionEnabled ?? true) && (featureFlags.semanticInjectionManual ?? true);
+  const autoEnabled =
+    (activePlan?.autoSemanticInjectionEnabled ?? false) && (featureFlags.semanticInjectionAuto ?? true);
 
   // Official search connectors state
   const [connectors, setConnectors] = useState<ConnectorsStatus | null>(null);
@@ -90,11 +126,11 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
     if (params.get('gsc') === 'connected') {
       setGscMsg(
         lang === 'fr'
-          ? 'Google Search Console connecté via OAuth PKCE. Cliquez sur « Synchroniser requêtes officielles ».'
-          : 'Google Search Console connected via OAuth PKCE. Click "Sync official queries".'
+          ? 'Google Search Console est connecté. Cliquez sur « Synchroniser requêtes officielles ».'
+          : 'Google Search Console is connected. Click "Sync official queries".'
       );
     } else if (params.get('oauth_error')) {
-      setGscError(`OAuth: ${params.get('oauth_error')}`);
+      setGscError(`Connexion : ${params.get('oauth_error')}`);
     }
   }, [lang, loadConnectors]);
 
@@ -110,11 +146,13 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
       }
       setGscError(
         res.error ||
-          `Variables requises côté serveur : ${(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']).join(', ')}`
+          (lang === 'fr'
+            ? 'La connexion directe Google Search Console n’est pas encore activée par votre administrateur.'
+            : 'Direct Google Search Console connection is not enabled by your administrator yet.')
       );
       await loadConnectors();
     } catch (err) {
-      setGscError(err instanceof Error ? err.message : 'Erreur OAuth GSC');
+      setGscError(err instanceof Error ? err.message : 'Erreur de connexion GSC');
     } finally {
       setGscBusy(false);
     }
@@ -278,6 +316,62 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleApplyKeywordInjection = async (
+    kw: KeywordRecord,
+    payload: {
+      mode: 'manual' | 'auto_safe';
+      placement: InjectionPlacement;
+      targetUrl: string;
+      h2: string;
+      paragraph: string;
+      faqQuestion: string;
+      faqAnswer: string;
+    }
+  ) => {
+    if (!site) return;
+    setInjectBusy(true);
+    setInjectNotice(null);
+    try {
+      const faqJsonLd = JSON.stringify(
+        {
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: payload.faqQuestion,
+              acceptedAnswer: { '@type': 'Answer', text: payload.faqAnswer },
+            },
+          ],
+        },
+        null,
+        2
+      );
+      const res = await api.applySemanticInjection({
+        siteId: site.id,
+        opportunityId: `kw_${kw.id}`,
+        mode: payload.mode,
+        placement: payload.placement,
+        targetUrl: payload.targetUrl,
+        injectedContent: {
+          h2: payload.h2,
+          paragraph: payload.paragraph,
+          faqJsonLd,
+        },
+      });
+      setInjectKeyword(null);
+      setInjectNotice({
+        ok: true,
+        text: res.notice || (lang === 'fr' ? `Injection appliquée pour « ${kw.term} ».` : `Injection applied for "${kw.term}".`),
+      });
+      onRefresh();
+    } catch (err) {
+      setInjectNotice({ ok: false, text: err instanceof Error ? err.message : 'Injection impossible' });
+    } finally {
+      setInjectBusy(false);
+    }
+  };
+
   const cannibalizationGroups = Object.entries(
     keywords.reduce<Record<string, KeywordRecord[]>>((acc, kw) => {
       const url = kw.targetUrl || '/';
@@ -321,11 +415,13 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-slate-900 dark:text-white">Google Search Console</p>
               <span className={`text-[11px] font-mono ${gscConnected ? 'text-emerald-600 dark:text-emerald-400' : gscConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                {gscConnected ? 'connecté' : gscConfigured ? 'prêt OAuth' : 'env requis'}
+                {gscConnected ? 'connecté' : gscConfigured ? 'prêt à relier' : 'non activé'}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Requêtes officielles, clics, impressions, CTR et position moyenne via OAuth PKCE.
+              {lang === 'fr'
+                ? 'Requêtes officielles, clics, impressions, taux de clic et position moyenne en connexion sécurisée.'
+                : 'Official queries, clicks, impressions, click-through rate, and average ranking via secure connection.'}
             </p>
             {connectors?.redirectUri && !gscConfigured && (
               <div className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500">
@@ -352,7 +448,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
                 >
                   <Link2 className="w-3.5 h-3.5" />
-                  <span>Connecter GSC (OAuth)</span>
+                  <span>{lang === 'fr' ? 'Relier Search Console' : 'Connect Search Console'}</span>
                 </button>
               ) : (
                 <>
@@ -648,6 +744,18 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           </form>
         )}
 
+        {injectNotice && (
+          <div
+            className={`mx-5 my-3 rounded-xl px-4 py-2.5 text-xs font-medium border ${
+              injectNotice.ok
+                ? 'bg-teal-50 dark:bg-teal-500/10 border-teal-200 dark:border-teal-500/30 text-teal-800 dark:text-teal-200'
+                : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300'
+            }`}
+          >
+            {injectNotice.text}
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
@@ -657,7 +765,8 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                 <th className="py-3 px-4 font-medium text-right">Position</th>
                 <th className="py-3 px-4 font-medium text-right">Vol.</th>
                 <th className="py-3 px-4 font-medium text-right">KD</th>
-                <th className="py-3 px-5 font-medium text-right">Source & statut</th>
+                <th className="py-3 px-4 font-medium text-right">Source & statut</th>
+                <th className="py-3 px-5 font-medium text-right">Actions SEO</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -684,8 +793,28 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                   <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {kw.difficulty > 0 ? kw.difficulty : '—'}
                   </td>
-                  <td className="py-3 px-5 text-right text-slate-500">
+                  <td className="py-3 px-4 text-right text-slate-500">
                     {kw.source} · {DATA_STATUS_LABELS[kw.dataStatus] || kw.dataStatus}
+                  </td>
+                  <td className="py-3 px-5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAnalyzedKeyword(kw)}
+                        className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <BarChart3 className="w-3 h-3 text-teal-500" />
+                        <span>{lang === 'fr' ? 'Analyser' : 'Analyze'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInjectKeyword(kw)}
+                        className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11px] font-medium text-white"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        <span>{lang === 'fr' ? 'Injecter' : 'Inject'}</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -831,6 +960,37 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           </table>
         </div>
       </div>
+
+      {/* Keyword Detailed Analytics Modal */}
+      <KeywordAnalysisModal
+        lang={lang}
+        keyword={analyzedKeyword}
+        competitors={competitors}
+        seoDiffGuards={seoDiffGuards}
+        socialComments={socialComments}
+        onClose={() => setAnalyzedKeyword(null)}
+        onRequestInject={(kw) => setInjectKeyword(kw)}
+      />
+
+      {/* Guided Injection Modal for Keywords */}
+      {injectKeyword && (
+        <InjectionPlacementModal
+          open={Boolean(injectKeyword)}
+          lang={lang}
+          query={injectKeyword.term}
+          targetUrl={injectKeyword.targetUrl || '/'}
+          initialH2={`${injectKeyword.term} : guide pratique & solutions`}
+          initialParagraph={`Découvrez comment optimiser « ${injectKeyword.term} » grâce à une approche mesurable, adaptée au marché ${site?.countryCode || 'FR'}, avec preuves concrètes et appel à l’action direct.`}
+          initialFaqQuestion={`Comment obtenir des résultats rapides sur « ${injectKeyword.term} » ?`}
+          initialFaqAnswer={`Structurez une section H2 dédiée, enrichissez le maillage interne depuis votre page d’accueil et publiez une réponse FAQ JSON-LD claire sur ${injectKeyword.targetUrl || '/'}.`}
+          recommendedPlacement={injectKeyword.intent === 'informational' ? 'faq_schema' : 'h2_section'}
+          manualEnabled={manualEnabled}
+          autoEnabled={autoEnabled}
+          busy={injectBusy}
+          onClose={() => setInjectKeyword(null)}
+          onApply={(payload) => handleApplyKeywordInjection(injectKeyword, payload)}
+        />
+      )}
     </div>
   );
 };

@@ -6,13 +6,18 @@ import {
   CheckCircle2,
   Copy,
   Download,
-  FileArchive,
+  ExternalLink,
+  History,
+  Layers,
+  Radar,
   ShieldCheck,
+  Sparkles,
   WifiOff,
+  Wrench,
 } from 'lucide-react';
 import type { Lang, WordPressPackageInfo } from '../../shared/types';
 import { api } from '../lib/api';
-import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797958911639.jpg';
+import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
 
 interface PublicWordPressPageProps {
   lang: Lang;
@@ -20,13 +25,16 @@ interface PublicWordPressPageProps {
   onEnterWorkspace: () => void;
 }
 
+type FeatureKey = 'copilot' | 'shield' | 'timemachine' | 'migration' | 'watch';
+
 export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
   lang,
   onBackHome,
   onEnterWorkspace,
 }) => {
   const [info, setInfo] = useState<(WordPressPackageInfo & { downloadUrl?: string }) | null>(null);
-  const [copiedSha, setCopiedSha] = useState(false);
+  const [copiedHash, setCopiedHash] = useState(false);
+  const [activeFeature, setActiveFeature] = useState<FeatureKey>('copilot');
 
   useEffect(() => {
     api
@@ -35,80 +43,155 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
       .catch(() => {});
   }, []);
 
-  const handleCopySha = () => {
+  const handleCopyHash = () => {
     if (!info?.sha256Checksum) return;
     navigator.clipboard?.writeText(info.sha256Checksum).catch(() => {});
-    setCopiedSha(true);
-    setTimeout(() => setCopiedSha(false), 1800);
+    setCopiedHash(true);
+    setTimeout(() => setCopiedHash(false), 1800);
   };
+
+  const features: Record<
+    FeatureKey,
+    { label: string; title: string; summary: string; points: string[]; mockMetric: string; mockBadge: string }
+  > = {
+    copilot: {
+      label: 'Copilote éditeur',
+      title: 'Assistant d’écriture directement dans Gutenberg & Classique',
+      summary:
+        'Visualisez en temps réel votre aperçu Google, vos balises essentielles et votre couverture face aux concurrents sans quitter votre article.',
+      points: [
+        'Aperçu instantané du titre et de la description tels qu’ils apparaîtront sur Google.',
+        'Alerte immédiate si un contenu est trop court face aux meilleures pages du marché.',
+        'Continue de fonctionner même si votre site perd la connexion avec le service cloud.',
+      ],
+      mockMetric: '84%',
+      mockBadge: 'Couverture sémantique optimale',
+    },
+    shield: {
+      label: 'Bouclier Bots & 404',
+      title: 'Protection intelligente contre les robots indésirables & pages cassées',
+      summary:
+        'Identifie clairement les moteurs utiles (Google, Bing, assistants IA) des aspirateurs abusifs et repère vos liens cassés pour proposer des réparations.',
+      points: [
+        'Classement automatique entre moteurs légitimes et robots agressifs.',
+        'Journal clair des pages introuvables (404) les plus visitées.',
+        'Suggestion de redirections vers les bonnes pages pour préserver votre visibilité.',
+      ],
+      mockMetric: '0 perte',
+      mockBadge: 'Redirections 301 prêtes',
+    },
+    timemachine: {
+      label: 'Time Machine',
+      title: 'Sauvegarde avant chaque modification & restauration en 1 clic',
+      summary:
+        'Modifiez vos pages l’esprit tranquille : une version de secours est automatiquement enregistrée avant chaque enrichissement SEO.',
+      points: [
+        'Historique lisible des modifications effectuées sur chaque page et article.',
+        'Retour instantané à la version précédente en cas de besoin.',
+        'Aucune perte de mise en page Gutenberg, Elementor ou WooCommerce.',
+      ],
+      mockMetric: '1 clic',
+      mockBadge: 'Restauration instantanée',
+    },
+    migration: {
+      label: 'Migration sans risque',
+      title: 'Coexistence & simulation avant toute migration Yoast / Rank Math',
+      summary:
+        'Simulez l’import de vos réglages SEO existants pour vérifier exactement ce qui sera repris — sans rien désactiver ni écraser.',
+      points: [
+        'Mode « test à blanc » pour compter vos fiches Yoast, Rank Math et AIOSEO.',
+        'Export de sauvegarde avant toute copie de données.',
+        'Aucun double balisage : votre extension actuelle reste respectée.',
+      ],
+      mockMetric: '100% sûr',
+      mockBadge: 'Aucune désactivation forcée',
+    },
+    watch: {
+      label: 'Veille intégrée',
+      title: 'Opportunités concurrentielles directement dans WordPress',
+      summary:
+        'Recevez les questions fréquentes et sections manquantes identifiées sur votre marché et enrichissez vos pages avec votre validation.',
+      points: [
+        'Insertion propre de sections H2, paragraphes et questions fréquentes (FAQ).',
+        'Validation humaine avant toute publication sur vos pages stratégiques.',
+        'Compatible avec vos pages produits, articles de blog et pages de service.',
+      ],
+      mockMetric: '+32%',
+      mockBadge: 'Gain de pertinence moyen',
+    },
+  };
+
+  const currentFeature = features[activeFeature];
+  const version = info?.version || '1.0.0';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">
       <header className="sticky top-0 z-40 h-16 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>{lang === 'fr' ? 'Accueil Genuis SEO' : 'Genuis SEO Home'}</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{lang === 'fr' ? 'Accueil Genuis SEO' : 'Genuis SEO Home'}</span>
+          </button>
           <button
             type="button"
             onClick={onEnterWorkspace}
             className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span>{lang === 'fr' ? 'Ouvrir le SaaS' : 'Open Workspace'}</span>
+            <span>{lang === 'fr' ? 'Ouvrir mon espace' : 'Open Workspace'}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 lg:px-8 py-10 lg:py-14 space-y-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+      <main className="max-w-6xl mx-auto px-4 lg:px-8 py-10 lg:py-14 space-y-12">
+        {/* Hero */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
           <div className="lg:col-span-7 space-y-5">
-            <p className="text-xs font-mono uppercase tracking-wider text-teal-700 dark:text-teal-400">
-              Distribution libre sans inscription · Version {info?.version || '4.1.0'}
+            <p className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+              Téléchargement libre sans inscription · Version {version}
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-950 dark:text-white leading-tight">
-              Plugin WordPress Genuis SEO Connector
+              L’extension WordPress pensée pour protéger et faire grandir votre site
             </h1>
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-              Téléchargez l’archive ZIP officielle gratuitement sans compte. Les fonctionnalités SEO locales essentielles (titres, méta-descriptions, canonical, robots, aperçu SERP, redirections 301 manuelles, journal 404, ALT manquant) fonctionnent 100 % hors ligne du SaaS.
+              Installez Genuis SEO Connector gratuitement sur votre site WordPress. Optimisez vos pages, bloquez les robots abusifs, réparez vos erreurs 404 et revenez en arrière en 1 clic — le tout compatible avec vos outils existants.
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
               <a
                 href="/api/wordpress/download"
-                download={info?.filename || 'genuis-seo-connector-4.1.0.zip'}
-                className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap"
+                download={info?.filename || `genuis-seo-connector-${version}.zip`}
+                className="min-h-[46px] px-6 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shadow-sm"
               >
                 <Download className="w-4 h-4" />
-                <span>Télécharger le plugin (.ZIP)</span>
+                <span>Télécharger gratuitement (.ZIP)</span>
               </a>
-              <span className="text-xs font-mono tabular-nums text-slate-500">
-                {info ? `${(info.sizeBytes / 1024).toFixed(1)} Ko` : 'Archive PHP multi-fichiers'}
+              <span className="text-xs text-slate-500">
+                {info ? `${(info.sizeBytes / 1024).toFixed(1)} Ko · ` : ''}WordPress 6.0 à 6.7+
               </span>
             </div>
 
             {info?.sha256Checksum && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <p className="text-slate-500">Empreinte d’intégrité SHA-256</p>
-                  <p className="font-mono text-slate-900 dark:text-slate-200 break-all mt-0.5">{info.sha256Checksum}</p>
+              <details className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] px-3.5 py-2.5 text-xs">
+                <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-400">
+                  Vérifier l’intégrité du fichier téléchargé (avancé)
+                </summary>
+                <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-all">{info.sha256Checksum}</p>
+                  <button
+                    type="button"
+                    onClick={handleCopyHash}
+                    className="min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1 text-[11px] font-medium shrink-0"
+                  >
+                    {copiedHash ? <Check className="w-3 h-3 text-teal-600" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedHash ? 'Copié' : 'Copier'}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopySha}
-                  className="min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 inline-flex items-center gap-1.5 text-xs font-medium shrink-0"
-                >
-                  {copiedSha ? <Check className="w-3.5 h-3.5 text-teal-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedSha ? 'Copié' : 'Copier SHA-256'}</span>
-                </button>
-              </div>
+              </details>
             )}
           </div>
 
@@ -117,55 +200,125 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
               <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 overflow-hidden">
                 <img
                   src={wpEcosystemImg}
-                  alt="Plugin WordPress Genuis SEO Connector"
+                  alt="Extension WordPress Genuis SEO Connector"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               </div>
               <div className="p-4 border-t border-slate-200/70 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <p className="font-semibold text-slate-900 dark:text-white">Tableau de bord WP unifié 3 blocs + SSO</p>
-                <p>Aperçus Genuis Analytics, Search Control & Genuis Keyword avec redirection SSO 60s (aucun mot de passe stocké).</p>
+                <p className="font-semibold text-slate-900 dark:text-white">Tableau de bord unifié 3 blocs</p>
+                <p>Suivi d’audience, alertes 404 &amp; robots, et optimisation éditoriale — reliés à votre compte sans mot de passe.</p>
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Guarantees Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* 3-Step Guided Installer */}
+        <section className="space-y-4">
+          <h2 className="font-display text-lg sm:text-xl font-bold text-slate-950 dark:text-white">
+            Installation guidée en 3 étapes
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[
+              { step: '01', title: 'Télécharger l’extension', desc: 'Cliquez sur le bouton ci-dessus pour récupérer le fichier officiel prêt à l’emploi, sans création de compte.' },
+              { step: '02', title: 'Activer dans WordPress', desc: 'Dans votre espace WordPress, ouvrez Extensions → Ajouter → Téléverser une extension puis activez-la.' },
+              { step: '03', title: 'Relier sans mot de passe', desc: 'Renseignez votre clé de site pour connecter vos statistiques et votre veille en toute sécurité.' },
+            ].map((s) => (
+              <div key={s.step} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
+                <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">{s.step}</span>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{s.title}</h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{s.desc}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Interactive Feature Explorer */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+          <div className="px-5 pt-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-1 overflow-x-auto">
+            {([
+              ['copilot', 'Copilote éditeur', Sparkles],
+              ['shield', 'Bouclier Bots & 404', ShieldCheck],
+              ['timemachine', 'Time Machine', History],
+              ['migration', 'Migration sans risque', Wrench],
+              ['watch', 'Veille intégrée', Radar],
+            ] as const).map(([key, label, Icon]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveFeature(key)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                  activeFeature === key
+                    ? 'border-teal-600 text-teal-700 dark:text-teal-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-7 space-y-3">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white">{currentFeature.title}</h3>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{currentFeature.summary}</p>
+              <ul className="space-y-2 pt-1">
+                {currentFeature.points.map((pt) => (
+                  <li key={pt} className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+                    <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="lg:col-span-5">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-6 text-center space-y-2">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{currentFeature.label}</p>
+                <p className="font-mono text-4xl font-bold text-teal-600 dark:text-teal-400">{currentFeature.mockMetric}</p>
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{currentFeature.mockBadge}</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Guarantees Strip */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
             <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
               <WifiOff className="w-4 h-4" />
               <span>Autonomie locale totale</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Les balises titres, méta-descriptions, canonical, robots, redirections 301 manuelles et le moniteur 404 restent actifs même si votre abonnement SaaS expire ou si le serveur distant est hors ligne.
+              Vos titres, descriptions, redirections 301 et suivi des erreurs 404 restent actifs en permanence sur votre site, même sans abonnement actif.
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
+            <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
+              <Layers className="w-4 h-4" />
+              <span>Coexistence Yoast / Rank Math</span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Détection douce sans désactivation forcée ni balises en double. Vous gardez toujours le contrôle total sur votre configuration.
             </p>
           </div>
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
             <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
               <ShieldCheck className="w-4 h-4" />
-              <span>Coexistence Yoast / Rank Math</span>
+              <span>Zéro ralentissement</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Détection passive sans désactivation automatique ni double balisage. Assistant de migration contrôlée avec sauvegarde JSON horodatée avant écriture.
+              Extension ultra-légère pensée pour préserver la vitesse d’affichage de vos pages et le confort de vos visiteurs sur mobile.
             </p>
           </div>
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
-            <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
-              <FileArchive className="w-4 h-4" />
-              <span>Passerelle Croissance / WhatsAds</span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Rubrique discrète et opt-in uniquement pour développer la visibilité publicitaire ou monétiser le site sur WhatsAds. Zéro bannière intrusive, zéro trafic artificiel.
-            </p>
-          </div>
-        </div>
+        </section>
 
         {/* Compatibility Matrix & Changelog */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Matrice de compatibilité vérifiée
+              Compatible avec vos constructeurs favoris
             </h2>
             <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
               {(info?.compatibility || []).map((compLabel) => (
@@ -174,7 +327,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                     <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                     <span className="font-medium text-slate-900 dark:text-white">{compLabel}</span>
                   </div>
-                  <span className="font-mono text-teal-700 dark:text-teal-400">Compatible</span>
+                  <span className="text-teal-700 dark:text-teal-400 font-medium">Compatible</span>
                 </div>
               ))}
             </div>
@@ -182,7 +335,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              Journal des versions (Changelog)
+              Nouveautés &amp; historique des versions
             </h2>
             <div className="space-y-4">
               {(info?.changelog || []).map((rel) => (
@@ -200,7 +353,47 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
               ))}
             </div>
           </div>
-        </div>
+        </section>
+
+        {/* Discreet Opt-in Ecosystem Cards */}
+        <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-500">Optionnel · Croissance</p>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">WhatsAds — Visibilité publicitaire</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Développez votre audience locale ou monétisez votre site uniquement si vous choisissez d’activer cette passerelle.
+              </p>
+            </div>
+            <a
+              href="https://whatsads.onrender.com"
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600"
+              aria-label="Découvrir WhatsAds"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          </div>
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <p className="text-[11px] font-medium text-slate-500">Optionnel · Automatisation</p>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Geniis — Assistants métiers</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Déléguez vos tâches récurrentes à des employés virtuels connectés en un clic et toujours sous votre validation.
+              </p>
+            </div>
+            <a
+              href="https://geniis.onrender.com"
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600"
+              aria-label="Découvrir Geniis"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </a>
+          </div>
+        </section>
       </main>
     </div>
   );
