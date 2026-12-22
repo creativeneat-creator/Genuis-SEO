@@ -1,0 +1,374 @@
+import crypto from 'crypto';
+import dns from 'dns/promises';
+import net from 'net';
+import type { Request, Response, NextFunction } from 'express';
+
+const REPLAY_WINDOW_MS = 5 * 60 * 1000; // 5 minutes anti-replay window
+const NONCE_TTL_MS = 10 * 60 * 1000; // 10 minutes nonce replay cache
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+const seenBridgeNonces = new Map<string, number>();
+
+const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+
+export function getGeniisBridgeSecret(): string {
+  return process.env.GENUIS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || '';
+}
+
+export function getGenuisWebhookUrl(): string {
+  return (process.env.GENUIS_WEBHOOK_URL || process.env.GENIIS_WEBHOOK_URL || '').replace(/\/$/, '');
+}
+
+export function getWhatsAdsBridgeSecret(): string {
+  return process.env.WHATSADS_BRIDGE_SECRET || process.env.GENUIS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || '';
+}
+
+export function getSessionSecret(): string {
+  return process.env.SESSION_SIGNING_SECRET || EPHEMERAL_SESSION_SECRET;
+}
+
+/**
+ * Generates HMAC-SHA256 signature matching the exact bridge contract:
+ * HMAC-SHA256(secret, `${timestamp}.${rawBody}`) or HMAC-SHA256(secret, rawBody)
+ */
+export function computeHmacHex(secret: string, payload: string): string {
+  return crypto.createHmac('sha256', secret).update(payload, 'utf8').digest('hex');
+}
+
+export function safeCompareHex(a: string, b: string): boolean {
+  const cleanA = a.replace(/^sha256=/i, '').trim().toLowerCase();
+  const cleanB = b.replace(/^sha256=/i, '').trim().toLowerCase();
+  if (cleanA.length !== cleanB.length || cleanA.length === 0) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(cleanA, 'hex'), Buffer.from(cleanB, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+export function verifyBridgeSignature(options: {
+  secret: string;
+  rawBody: string;
+  signatureHeader?: string;
+  timestampHeader?: string;
+  requireTimestamp?: boolean;
+}): { ok: boolean; reason?: string } {
+  const { secret, rawBody, signatureHeader, timestampHeader, requireTimestamp = true } = options;
+
+  if (!secret) {
+    return { ok: false, reason: 'bridge_secret_not_configured' };
+  }
+  if (!signatureHeader) {
+    return { ok: false, reason: 'missing_signature_header' };
+  }
+
+  if (requireTimestamp) {
+    if (!timestampHeader) {
+      return { ok: false, reason: 'missing_timestamp_header' };
+    }
+    const tsNum = Number(timestampHeader);
+    const parsedMs = Number.isFinite(tsNum)
+      ? (tsNum < 1e12 ? tsNum * 1000 : tsNum)
+      : Date.parse(timestampHeader);
+    if (!Number.isFinite(parsedMs)) {
+      return { ok: false, reason: 'invalid_timestamp' };
+    }
+    if (Math.abs(Date.now() - parsedMs) > REPLAY_WINDOW_MS) {
+      return { ok: false, reason: 'timestamp_outside_replay_window' };
+    }
+    const signedPayload = `${timestampHeader}.${rawBody}`;
+    const expected = computeHmacHex(secret, signedPayload);
+    if (safeCompareHex(signatureHeader, expected)) {
+      return { ok: true };
+    }
+    return { ok: false, reason: 'invalid_hmac_signature' };
+  }
+
+  // WhatsAds supports either HMAC of timestamp.body or HMAC of body
+  if (timestampHeader) {
+    const tsNum = Number(timestampHeader);
+    const parsedMs = Number.isFinite(tsNum)
+      ? (tsNum < 1e12 ? tsNum * 1000 : tsNum)
+      : Date.parse(timestampHeader);
+    if (Number.isFinite(parsedMs) && Math.abs(Date.now() - parsedMs) <= REPLAY_WINDOW_MS) {
+      const expectedTs = computeHmacHex(secret, `${timestampHeader}.${rawBody}`);
+      if (safeCompareHex(signatureHeader, expectedTs)) {
+        return { ok: true };
+      }
+    }
+  }
+  const expectedRaw = computeHmacHex(secret, rawBody);
+  if (safeCompareHex(signatureHeader, expectedRaw)) {
+    return { ok: true };
+  }
+  return { ok: false, reason: 'invalid_hmac_signature' };
+}
+
+/**
+ * Verifies /api/bridge/v1/* headers from the Geniis Bridge spec:
+ * X-Genuis-Bridge-Version, X-Genuis-Key-Id, X-Genuis-Timestamp (±300s),
+ * X-Genuis-Nonce (10 min replay lock), X-Genuis-Signature: sha256=<hex>
+ */
+export function verifyBridgeV1Signature(options: {
+  secret: string;
+  rawBody: string;
+  versionHeader?: string;
+  keyIdHeader?: string;
+  timestampHeader?: string;
+  nonceHeader?: string;
+  signatureHeader?: string;
+}): { ok: boolean; reason?: string } {
+  const {
+    secret,
+    rawBody,
+    versionHeader,
+    keyIdHeader,
+    timestampHeader,
+    nonceHeader,
+    signatureHeader,
+  } = options;
+
+  if (!secret) return { ok: false, reason: 'bridge_secret_not_configured' };
+  if (!versionHeader || !['v1', '1', '1.0'].includes(versionHeader.trim().toLowerCase())) {
+    return { ok: false, reason: 'invalid_bridge_version' };
+  }
+  if (!keyIdHeader || !keyIdHeader.trim()) {
+    return { ok: false, reason: 'missing_key_id' };
+  }
+  const expectedKeyId = process.env.GENUIS_BRIDGE_KEY_ID?.trim();
+  if (expectedKeyId && keyIdHeader.trim() !== expectedKeyId) {
+    return { ok: false, reason: 'unknown_bridge_key_id' };
+  }
+  if (!timestampHeader) return { ok: false, reason: 'missing_timestamp_header' };
+  const tsNum = Number(timestampHeader);
+  const parsedMs = Number.isFinite(tsNum)
+    ? (tsNum < 1e12 ? tsNum * 1000 : tsNum)
+    : Date.parse(timestampHeader);
+  if (!Number.isFinite(parsedMs) || Math.abs(Date.now() - parsedMs) > REPLAY_WINDOW_MS) {
+    return { ok: false, reason: 'timestamp_outside_replay_window' };
+  }
+
+  const nonce = (nonceHeader || '').trim();
+  if (nonce.length < 8 || nonce.length > 128) {
+    return { ok: false, reason: 'invalid_or_missing_nonce' };
+  }
+
+  const now = Date.now();
+  if (seenBridgeNonces.size > 5000) {
+    for (const [k, exp] of seenBridgeNonces.entries()) {
+      if (exp < now) seenBridgeNonces.delete(k);
+    }
+  }
+  const nonceKey = `${keyIdHeader.trim()}:${nonce}`;
+  const existingExp = seenBridgeNonces.get(nonceKey);
+  if (existingExp && existingExp > now) {
+    return { ok: false, reason: 'nonce_replay_detected' };
+  }
+
+  if (!signatureHeader || !/^sha256=/i.test(signatureHeader.trim())) {
+    return { ok: false, reason: 'invalid_signature_format' };
+  }
+
+  // Verify against canonical timestamp.nonce.rawBody or timestamp.rawBody
+  const sigA = computeHmacHex(secret, `${timestampHeader}.${nonce}.${rawBody}`);
+  const sigB = computeHmacHex(secret, `${timestampHeader}.${rawBody}`);
+  if (!safeCompareHex(signatureHeader, sigA) && !safeCompareHex(signatureHeader, sigB)) {
+    return { ok: false, reason: 'invalid_hmac_signature' };
+  }
+
+  seenBridgeNonces.set(nonceKey, now + NONCE_TTL_MS);
+  return { ok: true };
+}
+
+export function signSsoSessionCookie(payload: { siteId: string; source: string; exp: number }): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = computeHmacHex(getSessionSecret(), encoded);
+  return `${encoded}.${sig}`;
+}
+
+export function verifySsoSessionCookie(rawValue?: string): { siteId: string; source: string; exp: number } | null {
+  if (!rawValue) return null;
+  const parts = rawValue.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = computeHmacHex(getSessionSecret(), encoded);
+  if (!safeCompareHex(sig, expected)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as {
+      siteId?: string;
+      source?: string;
+      exp?: number;
+    };
+    if (!parsed.siteId || !parsed.exp || parsed.exp < Date.now()) return null;
+    return { siteId: parsed.siteId, source: parsed.source || 'geniis', exp: parsed.exp };
+  } catch {
+    return null;
+  }
+}
+
+export function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(ip)) {
+    const normalized = ip.toLowerCase();
+    if (normalized === '::1' || normalized === '::') return true;
+    if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+    if (normalized.startsWith('fe80:')) return true;
+    if (normalized.startsWith('::ffff:')) {
+      return isPrivateIp(normalized.slice(7));
+    }
+    return false;
+  }
+  return true;
+}
+
+export interface SafeUrlResult {
+  ok: boolean;
+  reason?: string;
+  normalizedUrl?: string;
+  normalizedDomain?: string;
+  parsed?: URL;
+}
+
+export async function validateSafePublicUrl(
+  rawUrl: string,
+  options: { requireHttps?: boolean; resolveDns?: boolean } = {}
+): Promise<SafeUrlResult> {
+  const { requireHttps = false, resolveDns = false } = options;
+  let candidate = (rawUrl || '').trim();
+  if (!candidate) return { ok: false, reason: 'empty_url' };
+  if (!/^https?:\/\//i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, reason: 'invalid_url_syntax' };
+  }
+
+  if (requireHttps && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'https_required' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, reason: 'unsupported_protocol' };
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'credentials_in_url_forbidden' };
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'metadata.google.internal' ||
+    host === '169.254.169.254'
+  ) {
+    return { ok: false, reason: 'private_host_blocked' };
+  }
+
+  if (net.isIP(host) && isPrivateIp(host)) {
+    return { ok: false, reason: 'private_ip_blocked' };
+  }
+
+  if (resolveDns && !net.isIP(host)) {
+    try {
+      const addresses = await dns.lookup(host, { all: true });
+      if (!addresses.length) {
+        return { ok: false, reason: 'dns_no_records' };
+      }
+      for (const addr of addresses) {
+        if (isPrivateIp(addr.address)) {
+          return { ok: false, reason: 'dns_resolved_to_private_ip' };
+        }
+      }
+    } catch {
+      // Allow domain validation to succeed offline/sandbox; crawler itself will handle fetch failure
+    }
+  }
+
+  const normalizedDomain = host.replace(/^www\./, '');
+  const cleanPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+  const normalizedUrl = `${parsed.protocol}//${host}${cleanPath}${parsed.search}`;
+
+  return { ok: true, normalizedUrl, normalizedDomain, parsed };
+}
+
+export function rateLimitMiddleware(options: { windowMs: number; max: number; prefix: string }) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const key = `${options.prefix}:${ip}`;
+    const now = Date.now();
+    if (rateBuckets.size > 2000) {
+      for (const [k, b] of rateBuckets.entries()) {
+        if (now > b.resetAt) rateBuckets.delete(k);
+      }
+    }
+    const bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + options.windowMs });
+      return next();
+    }
+    bucket.count += 1;
+    if (bucket.count > options.max) {
+      res.setHeader('Retry-After', String(Math.ceil((bucket.resetAt - now) / 1000)));
+      return res.status(429).json({ ok: false, error: 'rate_limit_exceeded' });
+    }
+    return next();
+  };
+}
+
+/**
+ * Strips potentially malicious instruction-injection patterns from untrusted external HTML/text
+ * before forwarding to Gemini.
+ */
+export function sanitizeForPrompt(text: string, maxChars = 4000): string {
+  return (text || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/(ignore\s+(all\s+)?previous\s+instructions|system\s*:|assistant\s*:)/gi, '[filtered]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxChars);
+}
+
+export function hashSha256(input: string): string {
+  return crypto.createHash('sha256').update(input, 'utf8').digest('hex');
+}
+
+export function generateSiteKey(): string {
+  return `gs_${crypto.randomBytes(10).toString('hex')}`;
+}
+
+export function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(rawVal);
+    } catch {
+      out[key] = rawVal;
+    }
+  }
+  return out;
+}
+
+export function isProductionSeedBlocked(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.DISABLE_DEMO_SEED === 'true';
+}

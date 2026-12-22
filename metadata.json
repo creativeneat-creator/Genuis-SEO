@@ -1,0 +1,6 @@
+{
+  "name": "GENIUS SEO",
+  "description": "Plateforme SaaS internationale de référencement naturel, d'analyse organique, d'intelligence IA et d'interconnexion sécurisée WhatsAds et Geniis (architecture Supabase économe + Backblaze B2 + Render).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

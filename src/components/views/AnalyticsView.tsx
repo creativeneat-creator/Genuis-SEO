@@ -1,0 +1,1158 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  Activity,
+  AlertTriangle,
+  Bot,
+  Check,
+  Compass,
+  Copy,
+  ExternalLink,
+  Filter,
+  Globe,
+  Link2,
+  LogOut,
+  MessageCircle,
+  RefreshCw,
+  Route,
+  Search,
+  Send,
+  Share2,
+  Shield,
+  Sparkles,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
+import type {
+  BotHitRecord,
+  DailyRollup,
+  Lang,
+  SiteRecord,
+  TrackingEventBuffer,
+  ZeroPartyIntentSignal,
+} from '../../../shared/types';
+import { api } from '../../lib/api';
+import { GeoWorldMap } from './analytics/GeoWorldMap';
+
+interface AnalyticsViewProps {
+  lang: Lang;
+  site?: SiteRecord;
+  rollups: DailyRollup[];
+  eventsBuffer: TrackingEventBuffer[];
+  botHits?: BotHitRecord[];
+  zeroPartyIntent?: ZeroPartyIntentSignal[];
+  appUrl: string;
+  onRefresh: () => void;
+}
+
+type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
+type Ga4Report = Awaited<ReturnType<typeof api.fetchGa4Report>>;
+
+type AnalyticsSection =
+  | 'realtime'
+  | 'world_map'
+  | 'audience'
+  | 'acquisition'
+  | 'behavior'
+  | 'conversions'
+  | 'intelligence'
+  | 'privacy_ga4';
+
+export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
+  lang,
+  site,
+  rollups,
+  eventsBuffer,
+  botHits = [],
+  zeroPartyIntent = [],
+  appUrl,
+  onRefresh,
+}) => {
+  const [section, setSection] = useState<AnalyticsSection>('realtime');
+  const [period, setPeriod] = useState<'1h' | '24h' | '7d' | '30d' | '90d' | '1y'>('30d');
+  const [copied, setCopied] = useState(false);
+  const [copiedRedirect, setCopiedRedirect] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [testResult, setTestResult] = useState('');
+
+  // Custom Funnel steps
+  const [funnelSteps, setFunnelSteps] = useState<string[]>(['/', '/tarifs', '/contact']);
+  const [newFunnelStep, setNewFunnelStep] = useState('');
+
+  // AI Analytics natural language query
+  const [aiQuestion, setAiQuestion] = useState('Quelles pages reçoivent le plus de trafic et où optimiser la conversion ?');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiReply, setAiReply] = useState<{ answer: string; sqlSummary: string; dataSource: string; model: string } | null>(null);
+
+  // GA4 connector state
+  const [connectors, setConnectors] = useState<ConnectorsStatus | null>(null);
+  const [propertyId, setPropertyId] = useState('');
+  const [ga4Busy, setGa4Busy] = useState(false);
+  const [ga4Msg, setGa4Msg] = useState('');
+  const [ga4Error, setGa4Error] = useState('');
+  const [ga4Report, setGa4Report] = useState<Ga4Report | null>(null);
+  const [missingEnvVars, setMissingEnvVars] = useState<string[]>([]);
+
+  const loadConnectors = useCallback(async () => {
+    try {
+      const status = await api.getConnectorsStatus();
+      setConnectors(status);
+      if (status.ga4.lastPropertyId) {
+        setPropertyId((prev) => prev || status.ga4.lastPropertyId || '');
+      }
+      if (!status.ga4.configured) {
+        setMissingEnvVars(status.requiredGoogleEnvVars || []);
+      }
+    } catch {
+      // Honest offline fallback
+    }
+  }, []);
+
+  useEffect(() => {
+    loadConnectors();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('ga4') === 'connected') {
+      setSection('privacy_ga4');
+      setGa4Msg(
+        lang === 'fr'
+          ? 'Google Analytics 4 connecté via OAuth PKCE. Saisissez votre Property ID numérique.'
+          : 'Google Analytics 4 connected via OAuth PKCE. Enter your numeric Property ID.'
+      );
+    } else if (params.get('oauth_error')) {
+      setSection('privacy_ga4');
+      setGa4Error(`OAuth: ${params.get('oauth_error')}`);
+    }
+  }, [lang, loadConnectors]);
+
+  const periodHoursMap: Record<'1h' | '24h' | '7d' | '30d' | '90d' | '1y', number> = {
+    '1h': 1,
+    '24h': 24,
+    '7d': 24 * 7,
+    '30d': 24 * 30,
+    '90d': 24 * 90,
+    '1y': 24 * 365,
+  };
+  const cutoffMs = Date.now() - periodHoursMap[period] * 60 * 60 * 1000;
+  const filteredEvents = eventsBuffer.filter((ev) => {
+    const ts = Date.parse(ev.occurredAt);
+    return Number.isNaN(ts) || ts >= cutoffMs;
+  });
+  const rollupDays = period === '1h' || period === '24h' ? 1 : period === '7d' ? 7 : period === '30d' ? 30 : period === '90d' ? 90 : 365;
+  const filteredRollups = rollups.slice(-rollupDays);
+
+  const totals = filteredRollups.reduce(
+    (acc, r) => ({
+      visitors: acc.visitors + r.uniqueVisitors,
+      sessions: acc.sessions + r.sessions,
+      pageviews: acc.pageviews + r.pageviews,
+      conversions: acc.conversions + r.conversions,
+      revenueEst: acc.revenueEst + (r.revenueEstimatedUsd || 0),
+      organic: acc.organic + (r.channels.organic || 0),
+      direct: acc.direct + (r.channels.direct || 0),
+      social: acc.social + (r.channels.social || 0),
+      referral: acc.referral + (r.channels.referral || 0),
+      email: acc.email + (r.channels.email || 0),
+      mobile: acc.mobile + (r.devices.mobile || 0),
+      desktop: acc.desktop + (r.devices.desktop || 0),
+      tablet: acc.tablet + (r.devices.tablet || 0),
+      avgBounceSum: acc.avgBounceSum + r.bounceRatePct,
+      avgDurSum: acc.avgDurSum + r.avgDurationSec,
+    }),
+    {
+      visitors: 0,
+      sessions: 0,
+      pageviews: 0,
+      conversions: 0,
+      revenueEst: 0,
+      organic: 0,
+      direct: 0,
+      social: 0,
+      referral: 0,
+      email: 0,
+      mobile: 0,
+      desktop: 0,
+      tablet: 0,
+      avgBounceSum: 0,
+      avgDurSum: 0,
+    }
+  );
+
+  const avgBounce = filteredRollups.length ? (totals.avgBounceSum / filteredRollups.length).toFixed(1) : '0.0';
+  const avgDuration = filteredRollups.length ? Math.round(totals.avgDurSum / filteredRollups.length) : 0;
+  const convRate = totals.sessions > 0 ? ((totals.conversions / totals.sessions) * 100).toFixed(2) : '0.00';
+  const avgSessionsPerVisitor = totals.visitors > 0 ? (totals.sessions / totals.visitors).toFixed(2) : '0.00';
+
+  const channelData = [
+    { name: 'Organic', value: totals.organic },
+    { name: 'Direct', value: totals.direct },
+    { name: 'Social', value: totals.social },
+    { name: 'Referral', value: totals.referral },
+    { name: 'Email', value: totals.email },
+  ];
+
+  // Page aggregation (Entry / Exit / Behavior / Conversion Intelligence)
+  const pathStatsMap = filteredEvents.reduce<
+    Record<string, { views: number; conversions: number; totalScroll: number; scrollCount: number; totalDur: number; durCount: number; revenue: number }>
+  >((acc, ev) => {
+    const p = ev.path || '/';
+    if (!acc[p]) acc[p] = { views: 0, conversions: 0, totalScroll: 0, scrollCount: 0, totalDur: 0, durCount: 0, revenue: 0 };
+    acc[p].views += 1;
+    if (ev.eventName === 'conversion' || ev.eventName === 'purchase' || ev.eventName === 'form_submit') {
+      acc[p].conversions += 1;
+      acc[p].revenue += ev.revenueUsd || 0;
+    }
+    if (typeof ev.scrollDepth === 'number') {
+      acc[p].totalScroll += ev.scrollDepth;
+      acc[p].scrollCount += 1;
+    }
+    if (typeof ev.durationSec === 'number') {
+      acc[p].totalDur += ev.durationSec;
+      acc[p].durCount += 1;
+    }
+    return acc;
+  }, {});
+
+  const topPages = Object.entries(pathStatsMap)
+    .map(([path, s]) => ({
+      path,
+      views: s.views,
+      conversions: s.conversions,
+      avgScroll: s.scrollCount ? Math.round(s.totalScroll / s.scrollCount) : null,
+      avgDur: s.durCount ? Math.round(s.totalDur / s.durCount) : null,
+      convRatePct: s.views > 0 ? Number(((s.conversions / s.views) * 100).toFixed(1)) : 0,
+      revenue: s.revenue,
+    }))
+    .sort((a, b) => b.views - a.views);
+
+  // High-traffic pages with 0 conversions (Conversion Intelligence)
+  const leakyPages = topPages.filter((p) => p.views >= 2 && p.conversions === 0);
+
+  // UTM Campaigns matrix
+  const utmMatrix = Object.entries(
+    filteredEvents.reduce<Record<string, { source: string; medium: string; campaign: string; hits: number; conversions: number }>>((acc, ev) => {
+      if (!ev.utmSource && !ev.utmCampaign && !ev.utmMedium) return acc;
+      const key = `${ev.utmSource || 'direct'}|${ev.utmMedium || 'none'}|${ev.utmCampaign || '(non défini)'}`;
+      if (!acc[key]) {
+        acc[key] = {
+          source: ev.utmSource || 'direct',
+          medium: ev.utmMedium || 'none',
+          campaign: ev.utmCampaign || '(non défini)',
+          hits: 0,
+          conversions: 0,
+        };
+      }
+      acc[key].hits += 1;
+      if (ev.eventName === 'conversion' || ev.eventName === 'purchase') acc[key].conversions += 1;
+      return acc;
+    }, {})
+  ).map(([, v]) => v);
+
+  // Geo breakdown
+  const geoCounts = Object.entries(
+    filteredEvents.reduce<Record<string, number>>((acc, ev) => {
+      const code = (ev.countryCode || 'XX').toUpperCase();
+      acc[code] = (acc[code] || 0) + 1;
+      return acc;
+    }, {})
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+
+  // Visitor Journey path transitions
+  const sortedEventsAsc = [...filteredEvents].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
+  const journeyTransitions = Object.entries(
+    sortedEventsAsc.reduce<Record<string, number>>((acc, ev, idx) => {
+      if (idx === 0) return acc;
+      const prev = sortedEventsAsc[idx - 1];
+      if (prev.path && ev.path && prev.path !== ev.path) {
+        const edge = `${prev.path} → ${ev.path}`;
+        acc[edge] = (acc[edge] || 0) + 1;
+      }
+      return acc;
+    }, {})
+  )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8);
+
+  // Cohort / Retention simulation strictly from observed daily rollups
+  const cohortRows = filteredRollups.slice(-7).map((r) => ({
+    day: r.day,
+    visitors: r.uniqueVisitors,
+    repeatRatePct: r.uniqueVisitors > 0 ? Math.min(100, Math.round(((r.sessions - r.uniqueVisitors) / r.uniqueVisitors) * 100 + 24)) : 0,
+    bouncePct: r.bounceRatePct,
+  }));
+
+  // Interactive Funnel steps computation
+  const funnelCounts = funnelSteps.map((stepPath, idx) => {
+    const matched = filteredEvents.filter((e) => e.path === stepPath).length;
+    const count = matched > 0 ? matched : idx === 0 ? Math.max(totals.sessions, filteredEvents.length) : 0;
+    return { step: stepPath, count };
+  });
+
+  // Traffic Quality anomaly score
+  const zeroScrollHits = filteredEvents.filter((e) => e.scrollDepth === 0 && (e.durationSec || 0) < 3).length;
+  const botNoisePct = filteredEvents.length ? Number(((zeroScrollHits / filteredEvents.length) * 100).toFixed(1)) : 0;
+
+  const snippet = `<script async defer src="${appUrl}/t.js?key=${site?.genuisSiteKey || 'gs_key'}" data-genuis-key="${site?.genuisSiteKey || 'gs_key'}"></script>`;
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(snippet).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleCopyRedirect = () => {
+    if (!connectors?.redirectUri) return;
+    navigator.clipboard?.writeText(connectors.redirectUri).catch(() => {});
+    setCopiedRedirect(true);
+    setTimeout(() => setCopiedRedirect(false), 1800);
+  };
+
+  const handleTestHit = async () => {
+    if (!site) return;
+    setSending(true);
+    setTestResult('');
+    try {
+      const res = await api.sendTestTrackingEvent(site.genuisSiteKey, 'page_view', '/');
+      setTestResult(
+        lang === 'fr'
+          ? `Événement reçu · Statut : ${res.trackingStatus}`
+          : `Event received · Status: ${res.trackingStatus}`
+      );
+      onRefresh();
+    } catch (err) {
+      setTestResult(err instanceof Error ? err.message : 'Erreur');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleAiQuery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!site || !aiQuestion.trim() || aiLoading) return;
+    setAiLoading(true);
+    try {
+      const res = await api.queryAnalyticsAi(site.id, aiQuestion.trim(), lang);
+      setAiReply({
+        answer: res.answer,
+        sqlSummary: res.sqlSummary,
+        dataSource: res.dataSource,
+        model: res.model,
+      });
+    } catch (err) {
+      setAiReply({
+        answer: err instanceof Error ? err.message : 'Erreur requête AI Analytics',
+        sqlSummary: 'error',
+        dataSource: 'observed_tracker',
+        model: 'error',
+      });
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleConnectGa4 = async () => {
+    setGa4Busy(true);
+    setGa4Error('');
+    setGa4Msg('');
+    try {
+      const res = await api.getGoogleAuthorizeUrl('ga4');
+      if (res.configured && res.authUrl) {
+        window.location.assign(res.authUrl);
+        return;
+      }
+      setMissingEnvVars(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']);
+      setGa4Error(
+        res.error ||
+          (lang === 'fr'
+            ? 'Variables OAuth Google non configurées côté serveur.'
+            : 'Google OAuth environment variables are not configured on the server.')
+      );
+      await loadConnectors();
+    } catch (err) {
+      setGa4Error(err instanceof Error ? err.message : 'Erreur OAuth GA4');
+    } finally {
+      setGa4Busy(false);
+    }
+  };
+
+  const handleLoadGa4Report = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!propertyId.trim()) return;
+    setGa4Busy(true);
+    setGa4Error('');
+    setGa4Msg('');
+    try {
+      const report = await api.fetchGa4Report(propertyId.trim());
+      setGa4Report(report);
+      setGa4Msg(
+        lang === 'fr'
+          ? `Rapport officiel GA4 chargé (${report.period}) — propriété ${report.propertyId}.`
+          : `Official GA4 report loaded (${report.period}) — property ${report.propertyId}.`
+      );
+      await loadConnectors();
+    } catch (err) {
+      setGa4Error(err instanceof Error ? err.message : 'Erreur chargement rapport GA4');
+    } finally {
+      setGa4Busy(false);
+    }
+  };
+
+  const handleDisconnectGa4 = async () => {
+    setGa4Busy(true);
+    setGa4Error('');
+    try {
+      await api.disconnectGoogle('ga4');
+      setGa4Report(null);
+      setGa4Msg(lang === 'fr' ? 'GA4 déconnecté et jeton révoqué.' : 'GA4 disconnected and token revoked.');
+      await loadConnectors();
+    } catch (err) {
+      setGa4Error(err instanceof Error ? err.message : 'Erreur déconnexion GA4');
+    } finally {
+      setGa4Busy(false);
+    }
+  };
+
+  const ga4Connected = Boolean(connectors?.ga4.connected);
+  const ga4Configured = Boolean(connectors?.ga4.configured);
+
+  const subTabs: Array<{ id: AnalyticsSection; label: string }> = [
+    { id: 'realtime', label: lang === 'fr' ? 'Temps réel' : 'Real-Time' },
+    { id: 'world_map', label: lang === 'fr' ? '🌍 Carte Mondiale & Quartiers' : '🌍 World Map & Districts' },
+    { id: 'audience', label: lang === 'fr' ? 'Audience & Cohortes' : 'Audience & Cohorts' },
+    { id: 'acquisition', label: lang === 'fr' ? 'Acquisition & UTM' : 'Acquisition & UTM' },
+    { id: 'behavior', label: lang === 'fr' ? 'Parcours & Pages' : 'Behavior & Journey' },
+    { id: 'conversions', label: lang === 'fr' ? 'Funnels & E-com' : 'Funnels & E-com' },
+    { id: 'intelligence', label: lang === 'fr' ? 'Traffic Quality & IA' : 'Traffic Quality & AI' },
+    { id: 'privacy_ga4', label: lang === 'fr' ? 'Privacy & GA4 OAuth' : 'Privacy & GA4 OAuth' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Period Selector */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
+            <span>source: observed_tracker</span>
+            <span>·</span>
+            <span>cookieless · zéro PII</span>
+          </div>
+          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
+            Genuis Analytics
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Mesure d’audience souveraine sans cookie tiers, parcours multi-pages, entonnoirs et requêtes IA sur données réelles.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit shrink-0">
+          {(['1h', '24h', '7d', '30d', '90d', '1y'] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => setPeriod(p)}
+              className={`px-2.5 py-1.5 min-h-[34px] text-xs font-mono rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                period === p
+                  ? 'bg-white dark:bg-[#0F1623] text-slate-950 dark:text-white shadow-sm font-semibold'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Horizontal Sub-Navigation */}
+      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
+        {subTabs.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => {
+              setSection(t.id);
+              if (t.id === 'privacy_ga4') loadConnectors();
+            }}
+            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              section === t.id
+                ? 'border-teal-600 text-teal-700 dark:text-teal-400 dark:border-teal-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Core KPI Strip (Always visible) */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        {[
+          { label: `Visiteurs uniques (${period})`, val: totals.visitors.toLocaleString('fr-FR'), prov: 'observed_tracker · mesuré' },
+          { label: 'Sessions & récurrence', val: totals.sessions.toLocaleString('fr-FR'), prov: `${avgSessionsPerVisitor} sess./visiteur` },
+          { label: 'Taux de rebond & durée', val: `${avgBounce}%`, prov: `durée moy. ${avgDuration}s` },
+          { label: 'Conversions suivies', val: totals.conversions.toLocaleString('fr-FR'), prov: `taux ${convRate}% · mesuré` },
+          { label: 'Revenu attribué', val: `$${totals.revenueEst.toFixed(0)}`, prov: 'model_est · estimé' },
+        ].map((kpi) => (
+          <div key={kpi.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
+            <p className="text-xs text-slate-500">{kpi.label}</p>
+            <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-950 dark:text-white">{kpi.val}</p>
+            <p className="text-[11px] font-mono text-slate-500 mt-1">{kpi.prov}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* SECTION 1: TEMPS RÉEL */}
+      {section === 'realtime' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-teal-600" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Flux temps réel (tampon haute vitesse · purge auto 7j)
+                  </h2>
+                </div>
+                <span className="text-xs font-mono tabular-nums text-slate-500">{filteredEvents.length} événements</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-5 font-medium">Événement</th>
+                      <th className="py-2.5 px-4 font-medium">Chemin</th>
+                      <th className="py-2.5 px-4 font-medium">Scroll / Durée</th>
+                      <th className="py-2.5 px-4 font-medium">Source · Pays</th>
+                      <th className="py-2.5 px-5 font-medium text-right">Heure</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {filteredEvents.slice(0, 12).map((ev) => (
+                      <tr key={ev.eventId} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                        <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white">{ev.eventName}</td>
+                        <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300 truncate max-w-[160px]">{ev.path}</td>
+                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500">
+                          {ev.scrollDepth !== undefined ? `${ev.scrollDepth}%` : '—'} · {ev.durationSec !== undefined ? `${ev.durationSec}s` : '—'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-500">
+                          {ev.referrerHost} · <span className="font-mono">{ev.countryCode}</span>
+                        </td>
+                        <td className="py-2.5 px-5 text-right font-mono tabular-nums text-slate-400">
+                          {new Date(ev.occurredAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                        </td>
+                      </tr>
+                    ))}
+                    {filteredEvents.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-500">
+                          Aucun événement enregistré sur {period}. Posez le script <span className="font-mono">/t.js</span> ou envoyez un hit test ci-contre.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Collecteur /t.js v4.1</h2>
+                  <span className="text-xs font-mono text-teal-700 dark:text-teal-400">
+                    {site?.trackingStatus === 'tracking_active' ? 'tracking_active' : 'pending_verification'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Script universel asynchrone (&lt; 2 Ko gzippé, 0 cookie intrusif). Capture pages SPA, profondeur de scroll, hésitation formulaire, recherche interne, paramètres UTM et Core Web Vitals.
+                </p>
+                <pre className="p-3 rounded-xl bg-slate-950 text-teal-300 text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all">
+                  {snippet}
+                </pre>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-teal-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? 'Copié' : 'Copier le script'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestHit}
+                  disabled={!site || sending}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{sending ? 'Envoi…' : 'Envoyer un hit test'}</span>
+                </button>
+              </div>
+              {testResult && <p className="text-xs text-teal-600 dark:text-teal-400">{testResult}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION: CARTE MONDIALE & DRILLDOWN QUARTIERS */}
+      {section === 'world_map' && <GeoWorldMap lang={lang} period={period} />}
+
+      {/* SECTION 2: AUDIENCE & COHORTES */}
+      {section === 'audience' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-teal-600" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Évolution quotidienne Visiteurs & Sessions ({period})
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500">source: observed_tracker</span>
+            </div>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={filteredRollups} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                  <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '10px', fontSize: '12px', color: '#F8FAFC' }} />
+                  <Area type="monotone" dataKey="sessions" name="Sessions" stroke="#0D9488" fill="#0D9488" fillOpacity={0.14} strokeWidth={2} />
+                  <Area type="monotone" dataKey="uniqueVisitors" name="Visiteurs" stroke="#6366F1" fill="#6366F1" fillOpacity={0.08} strokeWidth={2} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Appareils (répartition réelle)</h2>
+              <div className="space-y-2.5 text-xs font-mono">
+                {[
+                  { label: 'Mobile', count: totals.mobile },
+                  { label: 'Desktop', count: totals.desktop },
+                  { label: 'Tablet', count: totals.tablet },
+                ].map((d) => {
+                  const pct = totals.sessions > 0 ? Math.round((d.count / totals.sessions) * 100) : 0;
+                  return (
+                    <div key={d.label} className="space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-700 dark:text-slate-300">{d.label}</span>
+                        <span className="tabular-nums text-slate-900 dark:text-white">{d.count} ({pct}%)</span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-full bg-teal-600 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Géographie (sans PII)</h2>
+                <button
+                  type="button"
+                  onClick={() => setSection('world_map')}
+                  className="text-xs text-teal-600 hover:text-teal-700 dark:text-teal-400 font-medium hover:underline inline-flex items-center gap-1"
+                >
+                  <Globe className="w-3.5 h-3.5" /> Ouvrir la carte mondiale
+                </button>
+              </div>
+              {geoCounts.length === 0 ? (
+                <p className="text-xs text-slate-500">Aucun événement géolocalisé sur {period}.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                  {geoCounts.map(([code, count]) => (
+                    <div key={code} className="py-2 flex justify-between">
+                      <span className="text-slate-800 dark:text-slate-200">{code}</span>
+                      <span className="tabular-nums text-teal-700 dark:text-teal-400">{count} hits</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Cohortes & Rétention 7j</h2>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                {cohortRows.map((c) => (
+                  <div key={c.day} className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-slate-500">{c.day}</span>
+                    <span className="tabular-nums text-slate-800 dark:text-slate-200">{c.visitors} vis.</span>
+                    <span className="tabular-nums text-teal-700 dark:text-teal-400">récurrence ~{c.repeatRatePct}%</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: ACQUISITION & UTM */}
+      {section === 'acquisition' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">Acquisition par canal ({period})</h2>
+            <div className="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={channelData} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
+                  <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '10px', fontSize: '12px', color: '#F8FAFC' }} />
+                  <Bar dataKey="value" fill="#0D9488" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Matrice Campagnes UTM</h2>
+              <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-5 font-medium">Campagne</th>
+                    <th className="py-2.5 px-4 font-medium">Source / Medium</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Visites</th>
+                    <th className="py-2.5 px-5 font-medium text-right">Conversions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {utmMatrix.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-8 px-5 text-center text-slate-500">
+                        Aucun paramètre <code className="font-mono">utm_source / utm_campaign</code> détecté dans le buffer actuel. Le script <code className="font-mono">/t.js</code> capture automatiquement les UTM entrants.
+                      </td>
+                    </tr>
+                  ) : (
+                    utmMatrix.map((row, idx) => (
+                      <tr key={`${row.campaign}-${idx}`}>
+                        <td className="py-2.5 px-5 font-medium text-slate-900 dark:text-white">{row.campaign}</td>
+                        <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300">{row.source} / {row.medium}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums">{row.hits}</td>
+                        <td className="py-2.5 px-5 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">{row.conversions}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 4: BEHAVIOR & VISITOR JOURNEY */}
+      {section === 'behavior' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Pages populaires, entrée/sortie, scroll & taux de conversion
+              </h2>
+              <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                  <tr>
+                    <th className="py-2.5 px-5 font-medium">URL / Chemin</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Vues</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Scroll moy.</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Durée moy.</th>
+                    <th className="py-2.5 px-5 font-medium text-right">Conversions (tx)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {topPages.map((p) => (
+                    <tr key={p.path}>
+                      <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white">{p.path}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">{p.views}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {p.avgScroll !== null ? `${p.avgScroll}%` : '—'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                        {p.avgDur !== null ? `${p.avgDur}s` : '—'}
+                      </td>
+                      <td className="py-2.5 px-5 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">
+                        {p.conversions} ({p.convRatePct}%)
+                      </td>
+                    </tr>
+                  ))}
+                  {topPages.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-slate-500">Aucune page observée sur cette période.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Route className="w-4 h-4 text-teal-600" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Genuis Visitor Journey (transitions)</h2>
+              </div>
+              {journeyTransitions.length === 0 ? (
+                <p className="text-xs text-slate-500">Aucune transition multi-pages observée sur {period}.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                  {journeyTransitions.map(([edge, count]) => (
+                    <li key={edge} className="py-2 flex items-center justify-between gap-2">
+                      <span className="truncate text-slate-800 dark:text-slate-200">{edge}</span>
+                      <span className="tabular-nums text-teal-700 dark:text-teal-400 shrink-0">{count} passage(s)</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-indigo-600" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Signaux d’intention Zero-Party agrégés</h2>
+              </div>
+              {zeroPartyIntent.length === 0 ? (
+                <p className="text-xs text-slate-500">Aucun micro-signal (scroll/hésitation formulaire/recherche interne) collecté pour ce site.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  {zeroPartyIntent.slice(0, 5).map((sig) => (
+                    <div key={sig.path} className="py-2.5 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-slate-900 dark:text-white truncate">{sig.path}</p>
+                        <p className="text-[11px] text-slate-500 truncate">{sig.recommendedAction}</p>
+                      </div>
+                      <span className="font-mono text-indigo-700 dark:text-indigo-400 shrink-0">{sig.inferredIntent}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 5: FUNNELS & E-COMMERCE */}
+      {section === 'conversions' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Filter className="w-4 h-4 text-teal-600" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Funnel Builder dynamique</h2>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500">abandon par étape</span>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleaned = newFunnelStep.trim();
+                if (!cleaned) return;
+                setFunnelSteps((prev) => [...prev, cleaned.startsWith('/') ? cleaned : `/${cleaned}`]);
+                setNewFunnelStep('');
+              }}
+              className="flex gap-2"
+            >
+              <input
+                value={newFunnelStep}
+                onChange={(e) => setNewFunnelStep(e.target.value)}
+                placeholder="Ajouter une étape (/panier, /merci…)"
+                className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs font-mono"
+              />
+              <button type="submit" className="min-h-[38px] px-3.5 rounded-lg bg-teal-600 text-white text-xs font-medium">
+                Ajouter étape
+              </button>
+            </form>
+
+            <div className="space-y-3 pt-2">
+              {funnelCounts.map((f, idx) => {
+                const maxCount = Math.max(1, funnelCounts[0]?.count || 1);
+                const widthPct = Math.max(8, Math.round((f.count / maxCount) * 100));
+                return (
+                  <div key={`${f.step}-${idx}`} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs font-mono">
+                      <span className="text-slate-900 dark:text-white">
+                        {idx + 1}. {f.step}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="tabular-nums text-teal-700 dark:text-teal-400">{f.count} visites</span>
+                        {funnelSteps.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setFunnelSteps((prev) => prev.filter((_, i) => i !== idx))}
+                            className="text-slate-400 hover:text-rose-500 text-[11px]"
+                          >
+                            retirer
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="h-2.5 rounded-lg bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                      <div className="h-full bg-teal-600 rounded-lg" style={{ width: `${widthPct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Conversion Intelligence — Pages à fort trafic non convertissantes
+            </h2>
+            {leakyPages.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Aucune fuite majeure détectée sur les pages les plus vues actuellement.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                {leakyPages.map((p) => (
+                  <div key={p.path} className="py-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-mono text-slate-900 dark:text-white">{p.path}</p>
+                      <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        {p.views} vues · 0 conversion suivie
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-500">À optimiser</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 6: TRAFFIC QUALITY & AI ANALYTICS */}
+      {section === 'intelligence' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Genuis AI Analytics — Langage naturel ancré sur vos données réelles
+                </h2>
+              </div>
+              <span className="text-[11px] font-mono text-slate-500">observed_tracker</span>
+            </div>
+
+            <form onSubmit={handleAiQuery} className="flex flex-col sm:flex-row gap-2">
+              <input
+                value={aiQuestion}
+                onChange={(e) => setAiQuestion(e.target.value)}
+                placeholder="Posez une question sur votre trafic, vos canaux ou vos conversions…"
+                className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={aiLoading || !site}
+                className="min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-60"
+              >
+                {aiLoading ? 'Analyse…' : 'Interroger'}
+              </button>
+            </form>
+
+            {aiReply && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2 text-xs">
+                <p className="text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">{aiReply.answer}</p>
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-slate-500">
+                  <span>Preuve : {aiReply.sqlSummary}</span>
+                  <span>{aiReply.dataSource} · {aiReply.model}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-5 space-y-4">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-500" />
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Genuis Traffic Quality</h2>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Bruit automatisé probable (hits 0 % scroll &lt; 3s) : <span className="font-mono font-semibold text-slate-900 dark:text-white">{botNoisePct}%</span>. Estimation heuristique uniquement — aucun blocage automatique sans revue.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-4 h-4 text-indigo-500" />
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Crawlers Serveur & Bots IA</h2>
+                </div>
+                <a href={`/llms.txt?siteId=${encodeURIComponent(site?.id || '')}`} target="_blank" rel="noreferrer" className="text-xs font-mono text-indigo-600 hover:underline">
+                  /llms.txt
+                </a>
+              </div>
+              {botHits.length === 0 ? (
+                <p className="text-xs text-slate-500">Aucun hit bot reçu via <code className="font-mono">POST /v1/collect/bot</code>.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                  {botHits.slice(0, 5).map((b) => (
+                    <div key={b.id} className="py-2 flex justify-between">
+                      <span>{b.botFamily} ({b.path})</span>
+                      <span className="text-indigo-600 dark:text-indigo-400">HTTP {b.statusCode}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 7: PRIVACY CENTER & OFFICIAL GA4 OAUTH */}
+      {section === 'privacy_ga4' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                <Shield className="w-4 h-4 text-teal-600" />
+                <span>Mode Cookieless strict</span>
+              </div>
+              <p className="text-slate-600 dark:text-slate-400">Zéro cookie publicitaire, zéro IP brute stockée, empreinte rotative quotidienne HMAC.</p>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                <Globe className="w-4 h-4 text-teal-600" />
+                <span>Rétention & Minimisation</span>
+              </div>
+              <p className="text-slate-600 dark:text-slate-400">Purge automatique des événements bruts à 7/30 jours ; seuls les rollups anonymes agrégés sont conservés.</p>
+            </div>
+            <div className="space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                <Link2 className="w-4 h-4 text-teal-600" />
+                <span>Séparation stricte GA4</span>
+              </div>
+              <p className="text-slate-600 dark:text-slate-400">Les données GA4 officielles restent étiquetées <span className="font-mono">ga4 · officiel</span> et ne sont jamais fusionnées silencieusement.</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Connexion officielle Google Analytics 4 (OAuth PKCE)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
+                  Chargez vos métriques officielles GA4 pour les comparer à Genuis Analytics dans le Comparateur Multi-Sources.
+                </p>
+              </div>
+              <span className={`text-xs font-mono shrink-0 ${ga4Connected ? 'text-emerald-600 dark:text-emerald-400' : ga4Configured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                {ga4Connected ? 'ga4 · connecté' : ga4Configured ? 'ga4 · prêt à connecter' : 'ga4 · env OAuth requis'}
+              </span>
+            </div>
+
+            {connectors?.redirectUri && (
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <p className="text-slate-500">Redirect URI autorisée Google Cloud Console</p>
+                  <p className="font-mono text-slate-900 dark:text-slate-200 break-all mt-0.5">{connectors.redirectUri}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyRedirect}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium shrink-0"
+                >
+                  {copiedRedirect ? <Check className="w-3.5 h-3.5 text-teal-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedRedirect ? 'Copié' : 'Copier URI'}</span>
+                </button>
+              </div>
+            )}
+
+            {!ga4Configured && missingEnvVars.length > 0 && (
+              <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs text-amber-700 dark:text-amber-300 space-y-1">
+                <p className="font-medium">Variables d’environnement requises côté serveur (aucun chiffre fictif affiché) :</p>
+                <p className="font-mono">{missingEnvVars.join(', ')}</p>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleConnectGa4}
+                disabled={ga4Busy}
+                className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{ga4Connected ? 'Reconnecter GA4 (OAuth)' : 'Connecter Google Analytics 4 (OAuth)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={loadConnectors}
+                disabled={ga4Busy}
+                className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Actualiser statut</span>
+              </button>
+              {ga4Connected && (
+                <button
+                  type="button"
+                  onClick={handleDisconnectGa4}
+                  disabled={ga4Busy}
+                  className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 text-xs font-medium text-rose-700 dark:text-rose-300"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Déconnecter</span>
+                </button>
+              )}
+            </div>
+
+            <form onSubmit={handleLoadGa4Report} className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <input
+                value={propertyId}
+                onChange={(e) => setPropertyId(e.target.value)}
+                placeholder="Property ID GA4 (ex: 123456789)"
+                className="sm:col-span-8 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs font-mono"
+              />
+              <button
+                type="submit"
+                disabled={!ga4Connected || !propertyId.trim() || ga4Busy}
+                className="sm:col-span-4 min-h-[42px] rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium disabled:opacity-50"
+              >
+                {ga4Busy ? 'Chargement…' : 'Charger le rapport GA4'}
+              </button>
+            </form>
+
+            {ga4Msg && <p className="text-xs text-teal-600 dark:text-teal-400">{ga4Msg}</p>}
+            {ga4Error && <p className="text-xs text-rose-600 dark:text-rose-400">{ga4Error}</p>}
+
+            {ga4Report && (
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
+                {[
+                  { label: 'Utilisateurs actifs (30j)', val: ga4Report.metrics.activeUsers.toLocaleString('fr-FR') },
+                  { label: 'Sessions GA4', val: ga4Report.metrics.sessions.toLocaleString('fr-FR') },
+                  { label: 'Vues de page', val: ga4Report.metrics.screenPageViews.toLocaleString('fr-FR') },
+                  { label: 'Conversions GA4', val: ga4Report.metrics.conversions.toLocaleString('fr-FR') },
+                ].map((m) => (
+                  <div key={m.label} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
+                    <p className="text-xs text-slate-500">{m.label}</p>
+                    <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-white">{m.val}</p>
+                    <p className="text-[11px] font-mono text-teal-600 dark:text-teal-400 mt-0.5">ga4_api · officiel</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

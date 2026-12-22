@@ -1,0 +1,79 @@
+services:
+  - type: web
+    name: genius-seo
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: APP_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
+        sync: false
+      - key: B2_ENDPOINT
+        sync: false
+      - key: B2_REGION
+        sync: false
+      - key: B2_BUCKET_NAME
+        sync: false
+      - key: B2_KEY_ID
+        sync: false
+      - key: B2_APPLICATION_KEY
+        sync: false
+      - key: B2_PUBLIC_CDN_URL
+        sync: false
+      - key: GENIIS_BRIDGE_SECRET
+        generateValue: true
+      - key: GENUIS_BRIDGE_KEY_ID
+        value: genuis_bridge_k1
+      - key: GENUIS_WEBHOOK_URL
+        sync: false
+      - key: GENIIS_ALLOWED_ORIGIN
+        sync: false
+      - key: WHATSADS_API_URL
+        sync: false
+      - key: WHATSADS_BRIDGE_SECRET
+        sync: false
+      - key: WHATSADS_CLIENT_ID
+        value: geniis_native_bridge
+      - key: WHATSADS_OAUTH_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: BING_WEBMASTER_API_KEY
+        sync: false
+      - key: YANDEX_WEBMASTER_TOKEN
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false
+      - key: SESSION_SIGNING_SECRET
+        generateValue: true
+      - key: SUPABASE_DISK_BUDGET_MB
+        value: "500"
+      - key: SUPABASE_DISK_ALERT_PERCENT
+        value: "70"
+      - key: SUPABASE_EGRESS_BUDGET_GB
+        value: "5"
+      - key: RAW_EVENT_RETENTION_DAYS
+        value: "7"
+      - key: ROLLUP_RETENTION_DAYS
+        value: "365"

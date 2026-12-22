@@ -1,0 +1,765 @@
+export type Lang = 'fr' | 'en';
+export type SourceProduct = 'genius_seo' | 'whatsads' | 'geniis' | 'wordpress';
+export type AssetKind = 'website' | 'local_store' | 'landing_page' | 'domain';
+export type TrackingStatus = 'pending_verification' | 'tracking_active' | 'paused';
+export type SiteStatus = 'active' | 'archived' | 'revoked';
+export type PlanCode = 'free' | 'starter' | 'professional' | 'agency';
+export type DataStatus =
+  | 'measured'
+  | 'official'
+  | 'observed'
+  | 'calculated'
+  | 'estimated'
+  | 'predicted'
+  | 'unverified'
+  | 'unavailable';
+
+export type AutopilotMode = 'assisted' | 'safe_auto' | 'advanced';
+
+export interface Organization {
+  id: string;
+  name: string;
+  planCode: PlanCode;
+  creditsBalance: number;
+  dataNetworkOptIn: boolean;
+  dataNetworkScopes: string[];
+  dataNetworkVersion: number;
+  createdAt: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  organizationId: string;
+  name: string;
+  objective: string;
+  autopilotMode: AutopilotMode;
+  siteIds: string[];
+  createdAt: string;
+}
+
+export interface OwnershipVerification {
+  siteId: string;
+  method: 'dns' | 'html_tag' | 'file' | 'wordpress' | 'oauth';
+  challengeToken: string;
+  status: 'pending' | 'verified' | 'failed';
+  instruction: string;
+  verifiedAt?: string;
+}
+
+export interface SiteRecord {
+  id: string;
+  organizationId: string;
+  projectId?: string;
+  genuisSiteKey: string;
+  siteName: string;
+  normalizedDomain: string;
+  siteUrl: string;
+  assetKind: AssetKind;
+  provider: string;
+  language: string;
+  countryCode: string;
+  sourceProduct: SourceProduct;
+  externalOrgId?: string;
+  externalSiteId?: string;
+  ownershipVerified: boolean;
+  verificationMethod?: 'dns' | 'html_tag' | 'file' | 'wordpress' | 'oauth';
+  verificationToken?: string;
+  trackingStatus: TrackingStatus;
+  status: SiteStatus;
+  seoScore: number;
+  criticalIssuesCount: number;
+  estimatedTrafficUpsidePercent: number;
+  loadSpeedMs: number;
+  indexedPages: number;
+  monthlyVisitors: number;
+  rankedKeywords: number;
+  gdaScore?: number;
+  category?: string;
+  localProfile?: {
+    city: string;
+    serviceArea: string;
+    schemaType: string;
+    openGraphReady: boolean;
+    napVerified: boolean;
+    phone?: string;
+    openingHours?: string;
+    targetLocalKeywords: string[];
+  };
+  lastAuditAt?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface DailyRollup {
+  siteId: string;
+  day: string;
+  pageviews: number;
+  uniqueVisitors: number;
+  sessions: number;
+  avgDurationSec: number;
+  bounceRatePct: number;
+  conversions: number;
+  revenueEstimatedUsd?: number;
+  channels: Record<string, number>;
+  devices: Record<string, number>;
+}
+
+/** Exact 14-field event envelope from Cahier des charges §26.3 */
+export interface EventEnvelope {
+  event_id: string;
+  event_name: string;
+  event_version: string;
+  occurred_at: string;
+  received_at: string;
+  source_product: SourceProduct;
+  source_instance: string;
+  site_id: string;
+  tenant_id: string;
+  consent_state: 'minimal_rgpd' | 'granted' | 'revoked';
+  purpose: 'analytics' | 'conversion' | 'performance';
+  correlation_id: string;
+  deduplication_key: string;
+  payload_minimized: Record<string, string | number | boolean>;
+}
+
+export type DataSourceTag =
+  | 'observed_tracker'
+  | 'gsc_api'
+  | 'bing_api'
+  | 'yandex_api'
+  | 'crawler'
+  | 'serp_probe'
+  | 'network_agg'
+  | 'model_est'
+  | 'unverified';
+
+export interface TrackingEventBuffer {
+  eventId: string;
+  siteId: string;
+  eventName: string;
+  eventVersion: string;
+  path: string;
+  referrerHost: string;
+  deviceType: string;
+  countryCode: string;
+  deduplicationKey: string;
+  consentState: string;
+  sourceProduct: SourceProduct;
+  scrollDepth?: number;
+  durationSec?: number;
+  formHesitationMs?: number;
+  internalSearchTerm?: string;
+  utmSource?: string;
+  utmMedium?: string;
+  utmCampaign?: string;
+  revenueUsd?: number;
+  occurredAt: string;
+}
+
+export interface AuditIssue {
+  id: string;
+  auditId: string;
+  siteId: string;
+  category: 'technical' | 'metadata' | 'structure' | 'media' | 'performance' | 'schema' | 'local' | 'ecommerce';
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  targetUrl: string;
+  evidence: string;
+  consequence: string;
+  recommendation: string;
+  verificationMethod: string;
+  fixStatus: 'detected' | 'previewed' | 'pending_approval' | 'applied' | 'rolled_back';
+  requiresHumanApproval: boolean;
+  snapshotBefore?: string;
+  proposedPatch?: string;
+  createdAt: string;
+}
+
+export interface AuditReport {
+  id: string;
+  siteId: string;
+  auditType: 'express' | 'deep' | 'bridge';
+  seoScore: number;
+  loadSpeedMs: number;
+  indexedPagesCount: number;
+  criticalCount: number;
+  warningCount: number;
+  passedCount: number;
+  source: 'crawler_live' | 'diagnostic_heuristic';
+  summary: {
+    title: string;
+    metaDescription: string;
+    hasCanonical: boolean;
+    hasRobotsTxt: boolean;
+    hasSitemapXml: boolean;
+    hasSchemaJsonLd: boolean;
+    hasViewport: boolean;
+    hasOpenGraph: boolean;
+    h1Count: number;
+    imgCount: number;
+    imgMissingAlt: number;
+    internalLinks: number;
+    externalLinks: number;
+    htmlBytes: number;
+    httpsEnabled: boolean;
+    hreflangCount?: number;
+    fetchNote?: string;
+  };
+  reportB2Key?: string;
+  createdAt: string;
+  issues: AuditIssue[];
+}
+
+export interface CrawlPageSummary {
+  url: string;
+  httpStatus: number;
+  contentHash: string;
+  titleLength: number;
+  metaLength: number;
+  h1Count: number;
+  wordCount: number;
+  canonicalPresent: boolean;
+  hreflangCount: number;
+  isOrphan: boolean;
+  loadMs: number;
+}
+
+export interface CrawlJob {
+  id: string;
+  siteId: string;
+  status: 'completed' | 'failed';
+  maxUrls: number;
+  pagesCrawled: number;
+  orphanCount: number;
+  duplicateTitlesCount: number;
+  thinContentCount: number;
+  redirectChainsCount: number;
+  robotsTxtOk: boolean;
+  sitemapUrlsFound: number;
+  pages: CrawlPageSummary[];
+  reportB2Key: string;
+  createdAt: string;
+}
+
+export interface KeywordRecord {
+  id: string;
+  siteId: string;
+  term: string;
+  intent: 'informational' | 'commercial' | 'transactional' | 'local' | 'navigational';
+  cluster: string;
+  targetUrl: string;
+  volumeEst: number;
+  difficulty: number;
+  cpcUsd: number;
+  positionObserved: number | null;
+  positionDelta: number;
+  dataStatus: DataStatus;
+  source: string;
+  observedAt: string;
+}
+
+export interface SerpObservation {
+  id: string;
+  siteId: string;
+  term: string;
+  engine: 'google' | 'bing' | 'yandex';
+  countryCode: string;
+  language: string;
+  device: 'mobile' | 'desktop';
+  position: number | null;
+  urlRanked: string;
+  provider: string;
+  observedAt: string;
+}
+
+export interface B2MediaAsset {
+  id: string;
+  organizationId: string;
+  siteId?: string;
+  b2Bucket: string;
+  b2ObjectKey: string;
+  filename: string;
+  mimeType: string;
+  mediaKind: 'image' | 'video' | 'audio' | 'pdf' | 'zip' | 'other';
+  classification: 'informative' | 'decorative' | 'logo' | 'product' | 'document' | 'media';
+  sizeBytes: number;
+  sha256Hash: string;
+  altText: string;
+  dimensions?: string;
+  protectedWooCommerce?: boolean;
+  webpAvailable?: boolean;
+  transcriptStatus?: 'none' | 'authorized' | 'completed';
+  schemaJsonLd?: string;
+  seoStatus: 'optimized' | 'missing_alt' | 'needs_compression' | 'pending_review';
+  createdAt: string;
+}
+
+export interface IdeaAnalysis {
+  id: string;
+  siteId: string;
+  inputKind: 'text' | 'question' | 'topic' | 'url' | 'offer' | 'document' | 'image' | 'video';
+  inputPreview: string;
+  audience: string;
+  searchIntent: string;
+  differentiation: string;
+  potentialLabel: string;
+  cannibalizationRisk: 'low' | 'medium' | 'high';
+  briefSummary: string;
+  createdAt: string;
+}
+
+export interface CompetitorRecord {
+  id: string;
+  siteId: string;
+  domain: string;
+  displayName?: string;
+  country?: string;
+  countryCode?: string;
+  category?: string;
+  gdaScore?: number;
+  visibilityScore: number;
+  sharedKeywordsCount?: number;
+  keywordGapCount: number;
+  contentGapCount: number;
+  avgPosition?: number;
+  strengths?: string[];
+  weaknesses?: string[];
+  evolution?: Array<{ month: string; visibility: number; keywordsCount: number; top3Count: number }>;
+  recentKeywordsWon?: string[];
+  recentKeywordsLost?: string[];
+  addedBy?: 'auto_detection' | 'user';
+  changeSummary: string;
+  dataStatus: DataStatus;
+  lastCheckedAt: string;
+}
+
+export interface SemanticSurveillanceOpportunity {
+  id: string;
+  siteId: string;
+  country: string;
+  query: string;
+  intent: 'commercial' | 'informational' | 'transactional';
+  volumeMonthly: number;
+  growthPct: number;
+  targetUrl: string;
+  targetH2: string;
+  proposedParagraph: string;
+  proposedFaqSchema: { question: string; answer: string };
+  injectionMode: 'manual' | 'auto_safe';
+  status: 'detected' | 'injected' | 'dismissed';
+  injectedAt?: string;
+}
+
+export interface RecoveryIncident {
+  id: string;
+  siteId: string;
+  title: string;
+  dropPct: number;
+  probableCause: string;
+  causalityStatus: 'hypothesis' | 'verified';
+  status: 'investigating' | 'mitigating' | 'verified' | 'closed';
+  detectedAt: string;
+}
+
+export interface AgencyClient {
+  id: string;
+  clientName: string;
+  contactEmail: string;
+  sitesCount: number;
+  sitesQuota: number;
+  creditsQuota: number;
+  creditsUsed: number;
+  whiteLabelEnabled: boolean;
+  status: 'active' | 'paused';
+}
+
+export interface AgentPermission {
+  id: string;
+  agentName: string;
+  role: string;
+  siteId: string;
+  scopes: string[];
+  humanApprovalRequired: string[];
+  status: 'active' | 'revoked';
+  lastRunAt?: string;
+}
+
+export interface AiTaskLog {
+  id: string;
+  siteId?: string;
+  taskType: string;
+  provider: string;
+  model: string;
+  tokensEst: number;
+  creditsCharged: number;
+  refunded: boolean;
+  confidence: 'low' | 'medium' | 'high';
+  createdAt: string;
+}
+
+export interface IntegrationOutboxItem {
+  id: string;
+  targetProduct: 'whatsads' | 'geniis';
+  eventType: string;
+  canonicalAssetId: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  status: 'pending' | 'sent' | 'failed' | 'dead_letter';
+  attempts: number;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DlqItem {
+  id: string;
+  sourceProduct: 'whatsads' | 'geniis' | 'tracking';
+  eventType: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  errorReason: string;
+  attempts: number;
+  replayedAt?: string;
+  createdAt: string;
+}
+
+export interface IntegrationAuditLog {
+  id: string;
+  sourceProduct: string;
+  endpoint: string;
+  outcome: 'success' | 'rejected' | 'error' | 'rate_limited';
+  statusCode: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  actor: string;
+  action: string;
+  targetType: string;
+  diffSummary: string;
+  createdAt: string;
+}
+
+export interface AutopilotRun {
+  id: string;
+  siteId: string;
+  issueId?: string;
+  mode: AutopilotMode;
+  step: string;
+  actor: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface ResourceCostMetrics {
+  costPer1kEventsUsd: number;
+  costPer1kCrawlsUsd: number;
+  costPerSerpQueryUsd: number;
+  costPerKeywordTrackedUsd: number;
+  costPerAiTaskUsd: number;
+  costPerReportUsd: number;
+  costPerSiteUsd: number;
+  costPerTenantUsd: number;
+  computeUsd: number;
+  storageB2Usd: number;
+  bandwidthUsd: number;
+  tokensUsed30d: number;
+  cacheHitRatioPct: number;
+  providerTotalUsd: number;
+  estimatedMarginPct: number;
+  budgetAlertPct: number;
+}
+
+export interface InfrastructureMetrics {
+  storageMode: 'supabase_live' | 'local_sandbox_ready';
+  environmentLabel: 'production' | 'demo_sandbox';
+  supabase: {
+    configured: boolean;
+    authConfigured: boolean;
+    estimatedDiskBytes: number;
+    estimatedDiskMb: number;
+    diskBudgetMb: number;
+    diskUsagePct: number;
+    alertThresholdPct: number;
+    mediaBytesInSupabase: number;
+    rawEventsCount: number;
+    rawEventsRetentionDays: number;
+    rollupsCount: number;
+    estimatedMonthlyEgressMb: number;
+    egressBudgetGb: number;
+    tableBreakdown: Array<{ table: string; rows: number; estimatedKb: number; retentionPolicy: string }>;
+  };
+  backblazeB2: {
+    configured: boolean;
+    bucket: string;
+    endpoint: string;
+    totalAssets: number;
+    totalBytes: number;
+    totalMb: number;
+    cdnActive: boolean;
+  };
+  render: {
+    uptimeSeconds: number;
+    nodeVersion: string;
+    memoryMb: number;
+    region: string;
+    healthStatus: 'healthy';
+  };
+  gemini: {
+    configured: boolean;
+    defaultModel: string;
+  };
+  bridges: {
+    geniisConfigured: boolean;
+    whatsadsConfigured: boolean;
+    whatsadsApiUrl: string;
+    whatsadsOAuthReady: boolean;
+    spotifyConfigured: boolean;
+  };
+  resourceCosts: ResourceCostMetrics;
+}
+
+export interface CreditTransaction {
+  id: string;
+  action: string;
+  estimatedCredits: number;
+  actualCredits: number;
+  status: 'completed' | 'refunded';
+  model?: string;
+  createdAt: string;
+}
+
+export interface ContentDraft {
+  id: string;
+  siteId: string;
+  title: string;
+  kind: 'article' | 'landing' | 'product' | 'category' | 'service' | 'faq' | 'local_page' | 'multilingual';
+  targetKeyword: string;
+  version: number;
+  status: 'draft' | 'pending_validation' | 'approved';
+  duplicationScorePct: number;
+  wordCount: number;
+  body: string;
+  metaDescription: string;
+  createdAt: string;
+}
+
+export interface PlanConfig {
+  code: PlanCode;
+  version: number;
+  name: string;
+  audience: string;
+  priceMonthlyLabel: string;
+  sitesLimit: number;
+  crawlUrlsPerMonth: number;
+  eventsPerMonth: number;
+  keywordsLimit: number;
+  storageB2Gb: number;
+  creditsIncluded: number;
+}
+
+export interface BotHitRecord {
+  id: string;
+  siteId: string;
+  botFamily: string;
+  userAgent: string;
+  path: string;
+  statusCode: number;
+  source: string;
+  observedAt: string;
+}
+
+export interface MembershipRecord {
+  id: string;
+  organizationId: string;
+  userId: string;
+  role: 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
+  createdAt?: string;
+}
+
+export interface DataNetworkBenchmarkSummary {
+  thresholdMet: boolean;
+  contributorsCount: number;
+  minimumRequired: number;
+  reason?: string;
+  giveToGetCreditsUnlocked?: number;
+  benchmarks: {
+    avgSeoScore: number;
+    avgLoadSpeedMs: number;
+    avgBounceRatePct: number;
+    computedAt: string;
+    source: string;
+  } | null;
+}
+
+export interface GeoMentionRecord {
+  id: string;
+  siteId: string;
+  engine: 'ChatGPT' | 'Perplexity' | 'Claude' | 'Gemini' | 'Google AI Overview';
+  query: string;
+  brandMentioned: boolean;
+  citedUrl: string;
+  citationPosition: number | null;
+  sentiment: 'positive' | 'neutral' | 'absent';
+  aiReferrerVisits: number;
+  source: DataSourceTag;
+  observedAt: string;
+}
+
+export interface ProofOfIndexRow {
+  url: string;
+  botFamily: string;
+  botHits30d: number;
+  lastBotCrawlAt: string;
+  indexedObserved: boolean;
+  httpStatus: number;
+  visitors30d: number;
+  conversions30d: number;
+  estimatedRevenueUsd: number;
+  crawlWasteFlag: boolean;
+  recommendation: string;
+}
+
+export interface ZeroPartyIntentSignal {
+  path: string;
+  eventsCount: number;
+  avgScrollDepthPct: number;
+  avgDurationSec: number;
+  avgFormHesitationMs: number;
+  internalQueries: string[];
+  inferredIntent: 'discover' | 'compare' | 'high_intent' | 'friction_hesitating';
+  recommendedAction: string;
+}
+
+export interface SeoDiffGuardRecord {
+  id: string;
+  siteId: string;
+  issueId?: string;
+  changeType: 'title' | 'canonical' | 'content' | 'internal_links' | 'robots' | 'schema';
+  targetUrl: string;
+  summary: string;
+  beforeSnapshot: string;
+  afterSnapshot: string;
+  preWindowVisitors: number;
+  postWindowVisitors: number;
+  networkSeasonalDeltaPct: number;
+  causalVerdict: 'positive' | 'neutral' | 'regression_alert';
+  status: 'monitoring' | 'verified' | 'rolled_back';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type PaymentProvider = 'feexpay' | 'crypto_metamask' | 'crypto_trustwallet' | 'bank_transfer';
+export type PaymentStatus = 'confirmed' | 'pending' | 'failed' | 'expired' | 'duplicate' | 'refunded';
+
+export interface PaymentTransactionRecord {
+  id: string;
+  organizationId: string;
+  provider: PaymentProvider;
+  kind: 'subscription' | 'credits_pack';
+  planCode?: PlanCode;
+  creditsAmount?: number;
+  amountUsd: number;
+  amountXof: number;
+  currency: 'USD' | 'XOF' | 'EUR' | 'USDT';
+  referenceCode: string;
+  txHash?: string;
+  walletAddress?: string;
+  bankProofNote?: string;
+  status: PaymentStatus;
+  idempotencyKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WordPressPackageInfo {
+  version: string;
+  releasedAt: string;
+  filename: string;
+  sizeBytes: number;
+  sha256Checksum: string;
+  compatibility: string[];
+  changelog: Array<{ version: string; date: string; highlights: string[] }>;
+  publicDownloadUrl: string;
+}
+
+export interface GeoDetailedTrafficNode {
+  id: string;
+  continent: 'Europe' | 'Afrique' | 'Amériques' | 'Asie' | 'Océanie';
+  country: string;
+  countryCode: string;
+  city: string;
+  district: string;
+  lat: number;
+  lng: number;
+  impressionsCount: number;
+  rawVisitsCount: number;
+  realHumanVisitsCount: number;
+  botsCount: number;
+  blockedTrafficCount: number;
+  repeatVisitorsCount: number;
+  repeatRatePct: number;
+  realBounceRatePct: number;
+  avgDwellTimeSec: number;
+  quickExitReasons: Array<{ reason: string; sharePct: number; count: number }>;
+  demographics: {
+    ageGroups: Array<{ range: '18-24' | '25-34' | '35-44' | '45-54' | '55+'; pct: number }>;
+    topLanguages: string[];
+    deviceBreakdown: { mobilePct: number; desktopPct: number; tabletPct: number };
+  };
+  goalsAchieved: {
+    whatsappLeads: number;
+    quoteRequests: number;
+    ecommerceSales: number;
+    totalValueUsd: number;
+  };
+  topVisitedPages: Array<{ path: string; visits: number; convRatePct: number }>;
+}
+
+export interface GscCoverageCategory {
+  category:
+    | 'indexed_valid'
+    | 'crawled_not_indexed'
+    | 'discovered_not_indexed'
+    | 'redirect_page'
+    | 'noindex_excluded'
+    | 'robots_blocked'
+    | 'error_404'
+    | 'duplicate_no_canonical';
+  label: string;
+  count: number;
+  trendPct: number;
+  severity: 'good' | 'warning' | 'critical' | 'info';
+  simpleExplanation: string;
+  remediationAction: string;
+  actionType: 'one_click_fix' | 'content_boost' | 'verify' | 'redirect_builder';
+  affectedUrls: Array<{ url: string; lastCrawled: string; httpStatus: number; title: string }>;
+}
+
+export interface GscUrlInspectionResult {
+  url: string;
+  indexStatus:
+    | 'indexed_and_live'
+    | 'crawled_not_indexed'
+    | 'discovered_not_indexed'
+    | 'noindex_detected'
+    | 'redirect_loop'
+    | 'error_404';
+  lastCrawlDate: string;
+  crawlAgent: 'Googlebot Smartphone (Mobile-First)' | 'Googlebot Desktop';
+  httpResponseCode: number;
+  canonicalStatus: 'declared_and_matched' | 'google_selected_different' | 'missing';
+  mobileUsability: 'usable_mobile' | 'clickable_elements_too_close' | 'content_wider_than_screen';
+  coreWebVitals: {
+    lcpSec: number;
+    inpMs: number;
+    cls: number;
+    status: 'good' | 'needs_improvement' | 'poor';
+  };
+  structuredData: Array<{ type: string; valid: boolean; itemsFound: number; errorsCount: number }>;
+  referringSitemap: string;
+  actionSuggested: string;
+}
+
