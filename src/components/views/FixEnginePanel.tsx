@@ -34,6 +34,8 @@ import type {
   TitleExperimentRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { useLocale } from '../../lib/locale';
+import { formatMoneyConverted } from '../../../shared/worldData';
 
 interface FixEnginePanelProps {
   site?: SiteRecord;
@@ -97,6 +99,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
   lang,
   onRefreshAudit,
 }) => {
+  const { currency: localeCurrency } = useLocale();
   const [subTab, setSubTab] = useState<SubTab>('repairs');
   const [filter, setFilter] = useState<FilterMode>('all');
   const [state, setState] = useState<FixEngineStatePayload | null>(null);
@@ -1411,7 +1414,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                   <p className="text-xs text-slate-600 dark:text-slate-400">
                     {fr ? 'Estimation serveur' : 'Server estimate'} :{' '}
                     <span className="font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
-                      {estimatedQuote.priceUsd} $
+                      {formatMoneyConverted(estimatedQuote.priceUsd, 'USD', localeCurrency, lang)}
                     </span>{' '}
                     · {estimatedQuote.days} j · {estimatedQuote.issuesCount} {fr ? 'anomalie(s)' : 'issue(s)'} ({estimatedQuote.criticalCount} {fr ? 'critique(s)' : 'critical'})
                   </p>

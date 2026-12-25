@@ -82,7 +82,7 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFul
       <div
         role="dialog"
         aria-modal="true"
-        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 pb-safe space-y-5"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] shadow-2xl space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto sm:hidden" />

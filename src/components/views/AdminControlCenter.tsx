@@ -47,12 +47,38 @@ import type {
 import { api } from '../../lib/api';
 import { getBrandDisplayFlags, resolveBrandDisplayMode, resolveBrandAssetUrl } from '../../lib/branding';
 import { compressImageInBrowser, formatBytes } from '../../lib/mediaCompression';
-import { WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
+import { formatMoneyConverted, WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
+import { useLocale } from '../../lib/locale';
 import { AdminInfraView } from './AdminInfraView';
 import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
 
 type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'wp_plugin' | 'browser_ext';
+
+const VALID_ADMIN_TABS: AdminTab[] = [
+  'overview',
+  'users',
+  'identity',
+  'settings',
+  'pages',
+  'sites',
+  'billing',
+  'wp_plugin',
+  'browser_ext',
+];
+const ADMIN_TAB_STORAGE_KEY = 'gseo_admin_tab';
+
+function readInitialAdminTab(): AdminTab {
+  try {
+    const fromUrl = new URLSearchParams(window.location.search).get('adminTab') as AdminTab | null;
+    if (fromUrl && VALID_ADMIN_TABS.includes(fromUrl)) return fromUrl;
+    const fromStorage = sessionStorage.getItem(ADMIN_TAB_STORAGE_KEY) as AdminTab | null;
+    if (fromStorage && VALID_ADMIN_TABS.includes(fromStorage)) return fromStorage;
+  } catch {
+    // ignore storage/history errors
+  }
+  return 'overview';
+}
 
 interface AdminControlCenterProps {
   lang: Lang;
@@ -84,6 +110,10 @@ interface AdminControlCenterProps {
   onOpenWordPressPage?: () => void;
   onOpenExtensionPage?: () => void;
   onArchiveSite?: (siteId: string) => Promise<void>;
+  controlledTab?: AdminTab | 'extensions';
+  onOpenAccountCockpit?: (userId: string) => void;
+  onInspectSite?: (siteId: string) => void;
+  autoOpenNewUserToken?: number;
 }
 
 const ROLE_LABELS: Record<ManagedUserRole, string> = {
@@ -137,8 +167,40 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   onOpenWordPressPage,
   onOpenExtensionPage,
   onArchiveSite,
+  controlledTab,
+  onOpenAccountCockpit,
+  onInspectSite,
+  autoOpenNewUserToken = 0,
 }) => {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const { currency: localeCurrency } = useLocale();
+  const [extSubTab, setExtSubTab] = useState<'wp_plugin' | 'browser_ext'>('wp_plugin');
+  const [tab, setTab] = useState<AdminTab>(() => {
+    if (controlledTab === 'extensions') return 'wp_plugin';
+    return controlledTab || readInitialAdminTab();
+  });
+
+  useEffect(() => {
+    if (!controlledTab) return;
+    if (controlledTab === 'extensions') {
+      setTab(extSubTab);
+    } else {
+      setTab(controlledTab);
+    }
+  }, [controlledTab, extSubTab]);
+
+  useEffect(() => {
+    if (controlledTab) return;
+    try {
+      sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, tab);
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('adminTab') !== tab) {
+        params.set('adminTab', tab);
+        window.history.replaceState({}, document.title, `${window.location.pathname}?${params.toString()}`);
+      }
+    } catch {
+      // ignore storage/history errors
+    }
+  }, [controlledTab, tab]);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [identitySaveMsg, setIdentitySaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -166,6 +228,23 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState<'logo_light' | 'logo_dark' | 'favicon' | null>(null);
   const [assetSavings, setAssetSavings] = useState<Partial<Record<'logo_light' | 'logo_dark' | 'favicon', string>>>({});
+  const [b2RecoveryOpen, setB2RecoveryOpen] = useState(false);
+  const [b2RecoveryLoading, setB2RecoveryLoading] = useState(false);
+  const [b2RecoveryAttaching, setB2RecoveryAttaching] = useState<string | null>(null);
+  const [b2RecoveryBucket, setB2RecoveryBucket] = useState<string>('');
+  const [b2RecoveryError, setB2RecoveryError] = useState<string | null>(null);
+  const [b2RecoveryObjects, setB2RecoveryObjects] = useState<
+    Array<{
+      bucket: string;
+      key: string;
+      filename: string;
+      sizeBytes: number;
+      lastModified?: string;
+      suggestedField: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl';
+      mimeType: string;
+      publicUrl?: string;
+    }>
+  >([]);
   const lastSyncedIdentityRef = useRef<string>('');
   useEffect(() => {
     if (!siteIdentity) return;
@@ -306,6 +385,63 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       flash(msg, false);
     } finally {
       setUploadingAsset(null);
+    }
+  };
+
+  const handleLoadB2BrandingObjects = async () => {
+    setB2RecoveryOpen(true);
+    setB2RecoveryLoading(true);
+    setB2RecoveryError(null);
+    try {
+      const res = await api.listB2BrandingObjects();
+      setB2RecoveryBucket(res.bucket || '');
+      setB2RecoveryObjects(res.objects || []);
+      if (!res.configured) {
+        setB2RecoveryError('Backblaze B2 non configuré sur le serveur.');
+      } else if (res.error) {
+        setB2RecoveryError(res.error);
+      }
+    } catch (err) {
+      setB2RecoveryError(err instanceof Error ? err.message : 'Impossible de lister Backblaze B2');
+    } finally {
+      setB2RecoveryLoading(false);
+    }
+  };
+
+  const handleReattachB2Object = async (
+    obj: {
+      bucket: string;
+      key: string;
+      filename: string;
+      sizeBytes: number;
+      mimeType: string;
+    },
+    field: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl'
+  ) => {
+    setB2RecoveryAttaching(`${obj.key}:${field}`);
+    setIdentitySaveMsg(null);
+    try {
+      const res = await api.reattachB2Branding({
+        objectKey: obj.key,
+        bucket: obj.bucket,
+        field,
+        mimeType: obj.mimeType,
+        sizeBytes: obj.sizeBytes,
+      });
+      lastSyncedIdentityRef.current = JSON.stringify(res.identity);
+      setIdentityDraft(res.identity);
+      onIdentityUpdated(res.identity);
+      const label = field === 'faviconUrl' ? 'Favicon' : field === 'logoDarkUrl' ? 'Logo sombre' : 'Logo clair';
+      const msg = `${label} rattaché depuis Backblaze B2 (${obj.filename}) et synchronisé.`;
+      setIdentitySaveMsg({ ok: true, text: msg });
+      flash(msg, true);
+      onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Impossible de rattacher ce fichier B2';
+      setIdentitySaveMsg({ ok: false, text: msg });
+      flash(msg, false);
+    } finally {
+      setB2RecoveryAttaching(null);
     }
   };
 
@@ -480,7 +616,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Admin Header Banner */}
+      {/* Admin Header Banner (hidden when embedded via sidebar navigation) */}
+      {!controlledTab && (
       <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/25 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
@@ -511,6 +648,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           ))}
         </div>
       </div>
+      )}
 
       {/* Fixed Floating Feedback Toast (always visible regardless of scroll position) */}
       {toast && (
@@ -536,7 +674,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         </div>
       )}
 
-      {/* Navigation Tabs */}
+      {/* Navigation Tabs (hidden when controlled from sidebar) */}
+      {!controlledTab && (
       <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
         {tabs.map((t) => {
           const Icon = t.icon;
@@ -557,6 +696,37 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           );
         })}
       </div>
+      )}
+
+      {/* Extensions sub-switcher when controlled via sidebar */}
+      {controlledTab === 'extensions' && (
+        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+          <button
+            type="button"
+            onClick={() => setExtSubTab('wp_plugin')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+              extSubTab === 'wp_plugin'
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white dark:bg-[#0F1623] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+            }`}
+          >
+            <Plug className="w-3.5 h-3.5" />
+            <span>{lang === 'fr' ? 'Plugin WordPress' : 'WordPress Plugin'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setExtSubTab('browser_ext')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+              extSubTab === 'browser_ext'
+                ? 'bg-indigo-600 text-white border-indigo-600'
+                : 'bg-white dark:bg-[#0F1623] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+            }`}
+          >
+            <Puzzle className="w-3.5 h-3.5" />
+            <span>{lang === 'fr' ? 'Extension Navigateur' : 'Browser Extension'}</span>
+          </button>
+        </div>
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {tab === 'overview' && (
@@ -583,7 +753,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
               <p className="text-xs text-slate-500">Paiements confirmés</p>
-              <p className="mt-1 font-mono text-2xl font-bold text-slate-950 dark:text-white">${totalRevenueUsd.toFixed(0)}</p>
+              <p className="mt-1 font-mono text-2xl font-bold text-slate-950 dark:text-white">
+                {formatMoneyConverted(totalRevenueUsd, 'USD', localeCurrency, lang)}
+              </p>
               <p className="text-[11px] text-slate-500 mt-1">{paymentTransactions.length} transaction(s)</p>
             </div>
           </div>
@@ -622,6 +794,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           lang={lang}
           onRefresh={onRefresh}
           onNotify={(msg, isError) => flash(msg, !isError)}
+          onOpenAccountCockpit={onOpenAccountCockpit}
+          autoOpenNewUserToken={autoOpenNewUserToken}
         />
       )}
 
@@ -635,10 +809,79 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 <ImageIcon className="w-5 h-5 text-indigo-600" />
                 Logos (thème clair & thème sombre) et Favicon
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                Compression WebP/PNG → Bucket B2 privé + accès public permanent · 0 base64 dans Supabase
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleLoadB2BrandingObjects()}
+                  disabled={b2RecoveryLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${b2RecoveryLoading ? 'animate-spin' : ''}`} />
+                  Récupérer depuis Backblaze B2
+                </button>
+                <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Bucket B2 + accès public permanent
+                </span>
+              </div>
             </div>
+            {b2RecoveryOpen && (
+              <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Fichiers trouvés dans Backblaze B2 {b2RecoveryBucket ? `(${b2RecoveryBucket})` : ''}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setB2RecoveryOpen(false)}
+                    className="text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                {b2RecoveryLoading ? (
+                  <p className="text-xs text-slate-500">Recherche des logos dans le bucket...</p>
+                ) : b2RecoveryError ? (
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{b2RecoveryError}</p>
+                ) : b2RecoveryObjects.length === 0 ? (
+                  <p className="text-xs text-slate-500">Aucun logo ou favicon trouvé dans ce bucket.</p>
+                ) : (
+                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                    {b2RecoveryObjects.map((obj) => (
+                      <div
+                        key={obj.key}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{obj.filename}</p>
+                          <p className="text-[10px] font-mono text-slate-500 truncate">
+                            {formatBytes(obj.sizeBytes)}{obj.lastModified ? ` · ${new Date(obj.lastModified).toLocaleDateString('fr-FR')}` : ''} · {obj.key}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {(['logoLightUrl', 'logoDarkUrl', 'faviconUrl'] as const).map((field) => (
+                            <button
+                              key={field}
+                              type="button"
+                              disabled={Boolean(b2RecoveryAttaching)}
+                              onClick={() => void handleReattachB2Object(obj, field)}
+                              className="rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-700 dark:text-slate-200 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-300 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              {b2RecoveryAttaching === `${obj.key}:${field}`
+                                ? '...'
+                                : field === 'logoLightUrl'
+                                  ? 'Clair'
+                                  : field === 'logoDarkUrl'
+                                    ? 'Sombre'
+                                    : 'Favicon'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
               {/* Light Logo */}
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -1325,7 +1568,16 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-white">{s.seoScore}/100</td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap space-x-3">
+                      {onInspectSite && (
+                        <button
+                          type="button"
+                          onClick={() => onInspectSite(s.id)}
+                          className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold"
+                        >
+                          {lang === 'fr' ? 'Ouvrir' : 'Open'}
+                        </button>
+                      )}
                       {onArchiveSite && (
                         <button
                           type="button"

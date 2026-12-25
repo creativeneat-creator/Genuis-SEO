@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Ban,
@@ -47,6 +47,7 @@ import {
   WORLD_LANGUAGES,
 } from '../../../shared/worldData';
 import { api } from '../../lib/api';
+import { useLocale } from '../../lib/locale';
 
 interface AdminUsersPanelProps {
   users: ManagedUserRecord[];
@@ -55,6 +56,8 @@ interface AdminUsersPanelProps {
   onRefresh: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
   lang?: 'fr' | 'en';
+  onOpenAccountCockpit?: (userId: string) => void;
+  autoOpenNewUserToken?: number;
 }
 
 const ROLE_OPTIONS: Array<{ value: ManagedUserRole; label: string; color: string }> = [
@@ -177,7 +180,17 @@ function formatDateShort(iso?: string): string {
   }
 }
 
-export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNotify, lang = 'fr' }: AdminUsersPanelProps) {
+export function AdminUsersPanel({
+  users,
+  sites,
+  adminAuditLogs,
+  onRefresh,
+  onNotify,
+  lang = 'fr',
+  onOpenAccountCockpit,
+  autoOpenNewUserToken = 0,
+}: AdminUsersPanelProps) {
+  const { currency: detectedCurrency } = useLocale();
   const [search, setSearch] = useState('');
   const [filterRole, setFilterRole] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -189,6 +202,12 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    if (autoOpenNewUserToken > 0) {
+      setCreateOpen(true);
+    }
+  }, [autoOpenNewUserToken]);
   const [newUser, setNewUser] = useState({
     fullName: '',
     email: '',
@@ -275,7 +294,7 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
       continent: u.continent || cMeta?.continent || 'africa',
       countryCode: u.countryCode || 'BJ',
       preferredLanguage: u.preferredLanguage || cMeta?.lang || 'fr',
-      preferredCurrency: u.preferredCurrency || cMeta?.currency || 'EUR',
+      preferredCurrency: u.preferredCurrency || cMeta?.currency || detectedCurrency || 'XOF',
       creditsBalance: u.creditsBalance ?? 250,
       maxSitesQuota: u.maxSitesQuota ?? 5,
       monthlyAuditQuota: u.monthlyAuditQuota ?? 50,
@@ -481,17 +500,28 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
               <strong>{roleBadge(previewUser.role).label}</strong> · Forfait{' '}
               <strong>{previewUser.planCode}</strong> · Langue{' '}
               <strong>{(previewUser.preferredLanguage || 'fr').toUpperCase()}</strong> · Devise{' '}
-              <strong>{previewUser.preferredCurrency || 'EUR'}</strong> ·{' '}
+              <strong>{previewUser.preferredCurrency || detectedCurrency || 'XOF'}</strong> ·{' '}
               {(previewUser.assignedSiteIds?.length ?? previewUser.sitesCount)} site(s)
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setPreviewUser(null)}
-            className="px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-900 text-xs font-semibold cursor-pointer"
-          >
-            Quitter l’aperçu
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenAccountCockpit && (
+              <button
+                type="button"
+                onClick={() => onOpenAccountCockpit(previewUser.id)}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                {lang === 'fr' ? 'Ouvrir son tableau de bord' : 'Open workspace'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPreviewUser(null)}
+              className="px-2.5 py-1 rounded-lg bg-amber-200/80 hover:bg-amber-300 text-amber-900 text-xs font-semibold cursor-pointer"
+            >
+              Quitter l’aperçu
+            </button>
+          </div>
         </div>
       )}
 
@@ -685,7 +715,7 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
                   const sb = statusBadge(u.status);
                   const cMeta = getCountryByCode(u.countryCode);
                   const lMeta = getLanguageByCode(u.preferredLanguage || cMeta?.lang || 'fr');
-                  const curMeta = getCurrencyByCode(u.preferredCurrency || cMeta?.currency || 'EUR');
+                  const curMeta = getCurrencyByCode(u.preferredCurrency || cMeta?.currency || detectedCurrency || 'XOF');
                   const checked = selectedIds.includes(u.id);
                   return (
                     <tr
@@ -775,13 +805,24 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
                         className="py-3 px-3 text-right whitespace-nowrap"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <button
-                          type="button"
-                          onClick={() => openUserDetail(u)}
-                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
-                        >
-                          Détails & Édition
-                        </button>
+                        <div className="inline-flex items-center gap-1.5">
+                          {onOpenAccountCockpit && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenAccountCockpit(u.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold cursor-pointer"
+                            >
+                              {lang === 'fr' ? 'Ouvrir' : 'Open'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openUserDetail(u)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-700 dark:text-slate-200 text-[11px] font-semibold cursor-pointer"
+                          >
+                            Détails & Édition
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1193,7 +1234,7 @@ export function AdminUsersPanel({ users, sites, adminAuditLogs, onRefresh, onNot
                   <div>
                     <label className="font-semibold text-slate-700 dark:text-slate-300">Devise préférée</label>
                     <select
-                      value={draft.preferredCurrency || 'EUR'}
+                      value={draft.preferredCurrency || detectedCurrency || 'XOF'}
                       onChange={(e) => setDraft({ ...draft, preferredCurrency: e.target.value })}
                       className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white"
                     >

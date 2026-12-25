@@ -640,6 +640,34 @@ export function formatMoneyFromEur(
   }
 }
 
+export function convertCurrency(
+  amount: number,
+  fromCurrencyCode: string,
+  toCurrencyCode: string,
+  customRates?: Record<string, number>
+): number {
+  const fromCode = getCurrencyByCode(fromCurrencyCode).code;
+  const toCode = getCurrencyByCode(toCurrencyCode).code;
+  if (fromCode === toCode) return amount;
+  const fromRate = customRates?.[fromCode] ?? getCurrencyByCode(fromCode).rateFromEur;
+  const toRate = customRates?.[toCode] ?? getCurrencyByCode(toCode).rateFromEur;
+  if (!fromRate || !Number.isFinite(fromRate)) return amount;
+  return (amount / fromRate) * toRate;
+}
+
+export function formatMoneyConverted(
+  amount: number,
+  fromCurrencyCode: string,
+  toCurrencyCode: string,
+  localeCode = 'fr',
+  customRates?: Record<string, number>
+): string {
+  const fromCode = getCurrencyByCode(fromCurrencyCode).code;
+  const fromRate = customRates?.[fromCode] ?? getCurrencyByCode(fromCode).rateFromEur;
+  const amountEur = fromRate && Number.isFinite(fromRate) ? amount / fromRate : amount;
+  return formatMoneyFromEur(amountEur, toCurrencyCode, localeCode, customRates);
+}
+
 export function guessCountryFromTimezone(tz?: string): string {
   if (!tz) return '';
   const map: Record<string, string> = {

@@ -3,36 +3,54 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
+  Building2,
   Compass,
+  CreditCard,
   Database,
   Download,
+  FileText,
   GitCompare,
   Globe,
   HardDrive,
+  Layers,
   LayoutDashboard,
   Link2,
+  Palette,
+  Plug,
   Radar,
   RefreshCw,
   Search,
+  Settings,
+  Shield,
   ShieldCheck,
   Sparkles,
   Store,
   Swords,
   Trash2,
+  User,
+  UserCog,
+  Users,
   X,
 } from 'lucide-react';
-import type { Lang, SiteRecord } from '../../shared/types';
+import type { AgencyClient, Lang, ManagedUserRecord, SiteRecord } from '../../shared/types';
 import { getDict, type ViewId } from '../lib/i18n';
 
 interface CommandPaletteProps {
   open: boolean;
   lang: Lang;
   isAdmin?: boolean;
+  isAgency?: boolean;
+  agencyClients?: AgencyClient[];
+  hasActiveAgencyClient?: boolean;
+  managedUsers?: ManagedUserRecord[];
+  hasActiveAdminAccount?: boolean;
   canViewModule?: (id: ViewId) => boolean;
   sites: SiteRecord[];
   onClose: () => void;
   onNavigate: (view: ViewId) => void;
   onSelectSite: (siteId: string) => void;
+  onSelectAgencyClient?: (clientId: string) => void;
+  onSelectAdminAccount?: (userId: string) => void;
   onRunAudit: () => void;
   onPruneStorage: () => void;
 }
@@ -50,11 +68,18 @@ export function CommandPalette({
   open,
   lang,
   isAdmin = false,
+  isAgency = false,
+  agencyClients = [],
+  hasActiveAgencyClient = false,
+  managedUsers = [],
+  hasActiveAdminAccount = false,
   canViewModule,
   sites,
   onClose,
   onNavigate,
   onSelectSite,
+  onSelectAgencyClient,
+  onSelectAdminAccount,
   onRunAudit,
   onPruneStorage,
 }: CommandPaletteProps) {
@@ -96,19 +121,78 @@ export function CommandPalette({
       { id: 'v_intel', viewId: 'intelligence', label: t.nav.intelligence, icon: Bot },
       { id: 'v_spec', viewId: 'specialty', label: t.nav.specialty, icon: Store },
       { id: 'v_int', viewId: 'integrations', label: t.nav.integrations, icon: Link2 },
-      ...(isAdmin ? [{ id: 'v_admin', viewId: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
+      ...(isAdmin && !isAgency ? [] : []),
     ];
 
-    const list: CommandItem[] = [
-      ...moduleDefs
-        .filter((m) => !canViewModule || canViewModule(m.viewId))
-        .map((m) => ({
-          id: m.id,
-          group: modulesGroup,
-          label: m.label,
-          icon: m.icon,
-          action: () => onNavigate(m.viewId),
-        })),
+    const list: CommandItem[] = [];
+
+    if (isAdmin) {
+      const adminGroup = lang === 'fr' ? 'Administration Plateforme' : 'Platform Administration';
+      const accountsGroup = lang === 'fr' ? 'Inspecter un compte' : 'Inspect an account';
+      list.push(
+        { id: 'ad_home', group: adminGroup, label: t.nav.adminHome, icon: ShieldCheck, action: () => onNavigate('adminHome') },
+        { id: 'ad_users', group: adminGroup, label: t.nav.adminUsers, icon: Users, action: () => onNavigate('adminUsers') },
+        { id: 'ad_sites', group: adminGroup, label: t.nav.adminSites, icon: Layers, action: () => onNavigate('adminSites') },
+        { id: 'ad_billing', group: adminGroup, label: t.nav.adminBilling, icon: CreditCard, action: () => onNavigate('adminBilling') },
+        { id: 'ad_identity', group: adminGroup, label: t.nav.adminIdentity, icon: Palette, action: () => onNavigate('adminIdentity') },
+        { id: 'ad_pages', group: adminGroup, label: t.nav.adminPages, icon: FileText, action: () => onNavigate('adminPages') },
+        { id: 'ad_ext', group: adminGroup, label: t.nav.adminExtensions, icon: Plug, action: () => onNavigate('adminExtensions') },
+        { id: 'ad_settings', group: adminGroup, label: t.nav.adminSettings, icon: Settings, action: () => onNavigate('adminSettings') }
+      );
+      if (onSelectAdminAccount) {
+        for (const u of managedUsers) {
+          const Icon = u.role === 'agency' ? Building2 : u.role === 'admin' || u.role === 'owner' ? Shield : User;
+          list.push({
+            id: `ac_${u.id}`,
+            group: accountsGroup,
+            label: u.fullName || u.email,
+            subtitle: `${u.role} · ${u.assignedSiteIds?.length ?? u.sitesCount ?? 0} site(s) · ${u.email}`,
+            icon: Icon,
+            action: () => onSelectAdminAccount(u.id),
+          });
+        }
+      }
+    }
+
+    if (isAgency) {
+      const agencyGroup = lang === 'fr' ? 'Espace Agence' : 'Agency Workspace';
+      const clientsGroup = lang === 'fr' ? 'Ouvrir un client' : 'Open a client';
+      list.push(
+        { id: 'ag_home', group: agencyGroup, label: t.nav.agencyHome, icon: Building2, action: () => onNavigate('agencyHome') },
+        { id: 'ag_clients', group: agencyGroup, label: t.nav.agencyClients, icon: Users, action: () => onNavigate('agencyClients') },
+        { id: 'ag_billing', group: agencyGroup, label: t.nav.agencyBilling, icon: FileText, action: () => onNavigate('agencyBilling') },
+        { id: 'ag_team', group: agencyGroup, label: t.nav.agencyTeam, icon: UserCog, action: () => onNavigate('agencyTeam') },
+        { id: 'ag_branding', group: agencyGroup, label: t.nav.agencyBranding, icon: Palette, action: () => onNavigate('agencyBranding') }
+      );
+      if (onSelectAgencyClient) {
+        for (const c of agencyClients) {
+          list.push({
+            id: `cl_${c.id}`,
+            group: clientsGroup,
+            label: c.clientName,
+            subtitle: `${c.assignedSiteIds?.length || 0} site(s) · ${c.contactEmail || c.companyLegalName || ''}`.trim(),
+            icon: Building2,
+            action: () => onSelectAgencyClient(c.id),
+          });
+        }
+      }
+    }
+
+    if ((!isAgency || hasActiveAgencyClient) && (!isAdmin || hasActiveAdminAccount)) {
+      list.push(
+        ...moduleDefs
+          .filter((m) => m.viewId !== 'admin' && (!canViewModule || canViewModule(m.viewId)))
+          .map((m) => ({
+            id: m.id,
+            group: modulesGroup,
+            label: m.label,
+            icon: m.icon,
+            action: () => onNavigate(m.viewId),
+          }))
+      );
+    }
+
+    list.push(
       {
         id: 'a_audit',
         group: actionsGroup,
@@ -134,18 +218,20 @@ export function CommandPalette({
           link.download = 'genuis-seo-connector-1.0.0.zip';
           link.click();
         },
-      },
-    ];
+      }
+    );
 
-    for (const s of sites) {
-      list.push({
-        id: `s_${s.id}`,
-        group: sitesGroup,
-        label: s.siteName,
-        subtitle: `${s.normalizedDomain} · ${s.seoScore}/100`,
-        icon: Globe,
-        action: () => onSelectSite(s.id),
-      });
+    if ((!isAgency || hasActiveAgencyClient) && (!isAdmin || hasActiveAdminAccount)) {
+      for (const s of sites) {
+        list.push({
+          id: `s_${s.id}`,
+          group: sitesGroup,
+          label: s.siteName,
+          subtitle: `${s.normalizedDomain} · ${s.seoScore}/100`,
+          icon: Globe,
+          action: () => onSelectSite(s.id),
+        });
+      }
     }
 
     const q = query.trim().toLowerCase();
@@ -156,7 +242,7 @@ export function CommandPalette({
         item.group.toLowerCase().includes(q) ||
         (item.subtitle || '').toLowerCase().includes(q)
     );
-  }, [canViewModule, isAdmin, lang, onNavigate, onPruneStorage, onRunAudit, onSelectSite, query, sites, t.nav]);
+  }, [agencyClients, canViewModule, hasActiveAdminAccount, hasActiveAgencyClient, isAdmin, isAgency, lang, managedUsers, onNavigate, onPruneStorage, onRunAudit, onSelectAdminAccount, onSelectAgencyClient, onSelectSite, query, sites, t.nav]);
 
   if (!open) return null;
 

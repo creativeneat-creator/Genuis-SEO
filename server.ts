@@ -17,6 +17,7 @@ import {
   findB2ObjectByBasename,
   getB2Config,
   isAllowedMediaMime,
+  listB2BrandingObjects,
   MAX_UPLOAD_BYTES,
   readSandboxVaultFile,
   sanitizeFilename,
@@ -148,6 +149,7 @@ import type {
   PaymentStatus,
   PlanCode,
   PublicPageSlug,
+  SiteIdentityConfig,
   SiteRecord,
 } from './shared/types.js';
 import { getCountryByCode, getCurrencyByCode, getLanguageByCode, guessCountryFromTimezone } from './shared/worldData.js';
@@ -241,6 +243,13 @@ const telemetryLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 60, prefix
 // ==============================================================================
 // Health Check (Render)
 // ==============================================================================
+let lastBrandingRecovery: {
+  status: 'skipped' | 'ok' | 'none_found' | 'error';
+  foundCount: number;
+  recoveredFields: string[];
+  error?: string;
+} = { status: 'skipped', foundCount: 0, recoveredFields: [] };
+
 app.get('/api/health', (_req, res) => {
   const infra = store.getInfrastructureMetrics();
   res.json({
@@ -249,6 +258,7 @@ app.get('/api/health', (_req, res) => {
     storageMode: infra.storageMode,
     supabaseDiskUsagePct: infra.supabase.diskUsagePct,
     b2Configured: infra.backblazeB2.configured,
+    brandingRecovery: lastBrandingRecovery,
     uptimeSeconds: infra.render.uptimeSeconds,
     timestamp: new Date().toISOString(),
   });
@@ -1685,10 +1695,16 @@ app.post('/api/storage/b2/presign-upload', requireApiActor('editor'), async (req
       seoStatus: presign.mediaKind === 'image' && !parsed.data.altText ? 'missing_alt' : 'pending_review',
     });
     if (store.isAssetPubliclyAccessible(asset)) {
-      asset.publicUrl = presign.publicUrl || `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+      const nextUrl = presign.publicUrl || `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+      store.setB2AssetPublicUrl(asset.id, nextUrl);
     }
 
     store.invalidateCache('bootstrap');
+    if (store.getSupabaseClient()) {
+      store.pushStateToSupabase().catch((syncErr) => {
+        console.warn('[Supabase immediate sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+      });
+    }
     return res.json({ ok: true, deduplicated: false, ...presign, asset });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'b2_presign_failed' });
@@ -1883,8 +1899,15 @@ app.post(
       });
 
       const resolvedPublicUrl = uploaded.publicUrl || `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
-      asset.publicUrl = resolvedPublicUrl;
+      store.setB2AssetPublicUrl(asset.id, resolvedPublicUrl);
       store.invalidateCache('bootstrap');
+      if (isOfficialPlatformBranding || classification === 'logo') {
+        try {
+          await store.pushStateToSupabase();
+        } catch (syncErr) {
+          console.warn('[Supabase immediate branding sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+        }
+      }
 
       return res.json({
         ok: true,
@@ -3311,8 +3334,18 @@ app.get('/api/agency/profile', requireAgencyOrAdmin(), (req: AuthenticatedReques
   return res.json({ ok: true, profile: store.getAgencyProfile(isAdmin ? undefined : req.actor?.email) });
 });
 
-app.put('/api/agency/profile', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
-  const parsed = agencyProfilePatchSchema.safeParse(req.body || {});
+app.put('/api/agency/profile', requireAgencyOrAdmin(), async (req: AuthenticatedRequest, res) => {
+  const rawBody = (req.body || {}) as Record<string, unknown>;
+  const logoFields = [rawBody.logoLightUrl, rawBody.logoDarkUrl, rawBody.faviconUrl];
+  if (logoFields.some((v) => typeof v === 'string' && (/^data:/i.test(v.trim()) || /;base64,/i.test(v)))) {
+    store.recordBase64Blocked(1);
+    return res.status(400).json({
+      ok: false,
+      error: 'base64_media_forbidden',
+      message: 'Les médias en base64 sont strictement interdits. Tous les logos doivent être envoyés dans Backblaze B2.',
+    });
+  }
+  const parsed = agencyProfilePatchSchema.safeParse(rawBody);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: 'invalid_agency_profile', details: parsed.error.flatten() });
   }
@@ -3325,6 +3358,13 @@ app.put('/api/agency/profile', requireAgencyOrAdmin(), (req: AuthenticatedReques
   }
   const profile = store.updateAgencyProfile(safePatch, isAdmin ? undefined : req.actor?.email);
   store.invalidateCache('bootstrap');
+  if (store.getSupabaseClient()) {
+    try {
+      await store.pushStateToSupabase();
+    } catch (syncErr) {
+      console.warn('[Supabase immediate agency profile sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+    }
+  }
   return res.json({ ok: true, profile });
 });
 
@@ -4883,7 +4923,7 @@ app.patch('/api/admin/memberships/:id', requireApiActor('admin'), async (req: Au
 // ==============================================================================
 // Administration Complète : Identité, Logos/Favicon, Paramètres, Pages CMS, Utilisateurs
 // ==============================================================================
-app.put('/api/admin/identity', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.put('/api/admin/identity', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const body = req.body || {};
   const assetFields = [body.logoLightUrl, body.logoDarkUrl, body.faviconUrl];
   if (assetFields.some((val) => typeof val === 'string' && (/^data:/i.test(val.trim()) || /;base64,/i.test(val)))) {
@@ -4895,7 +4935,95 @@ app.put('/api/admin/identity', requireApiActor('admin'), (req: AuthenticatedRequ
     });
   }
   const identity = store.updateSiteIdentity(body, req.actor?.email || 'admin');
+  if (store.getSupabaseClient()) {
+    try {
+      await store.pushStateToSupabase();
+    } catch (syncErr) {
+      console.warn('[Supabase immediate identity sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+    }
+  }
   return res.json({ ok: true, identity });
+});
+
+app.get('/api/admin/storage/b2/branding-objects', requireApiActor('admin'), async (_req, res) => {
+  const org = store.getOrganization();
+  const result = await listB2BrandingObjects(org.id);
+  return res.json({ ok: true, ...result });
+});
+
+app.post('/api/admin/storage/b2/reattach-branding', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    objectKey: z.string().min(1).max(500),
+    bucket: z.string().min(1).max(160).optional(),
+    field: z.enum(['logoLightUrl', 'logoDarkUrl', 'faviconUrl']),
+    mimeType: z.string().min(1).max(80).optional(),
+    sizeBytes: z.number().int().min(0).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_payload', details: parsed.error.flatten() });
+  }
+  const cfg = getB2Config();
+  if (!cfg.configured) {
+    return res.status(400).json({ ok: false, error: 'b2_not_configured' });
+  }
+  const { objectKey, field, bucket, mimeType, sizeBytes } = parsed.data;
+  const targetBucket = bucket || cfg.bucket;
+  const exists = await checkB2ObjectExists(objectKey, targetBucket);
+  if (!exists) {
+    return res.status(404).json({ ok: false, error: 'b2_object_not_found' });
+  }
+
+  const org = store.getOrganization();
+  let asset = store.findB2AssetByObjectKey(objectKey);
+  if (!asset) {
+    const filename = sanitizeFilename(path.basename(objectKey));
+    const lower = filename.toLowerCase();
+    const resolvedMime =
+      mimeType ||
+      (lower.endsWith('.webp')
+        ? 'image/webp'
+        : lower.endsWith('.svg')
+          ? 'image/svg+xml'
+          : lower.endsWith('.ico')
+            ? 'image/x-icon'
+            : lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : lower.endsWith('.gif')
+                ? 'image/gif'
+                : 'image/png');
+    const hashSeed = crypto.createHash('sha256').update(`${targetBucket}:${objectKey}`).digest('hex');
+    asset = store.registerB2Asset({
+      organizationId: org.id,
+      b2Bucket: targetBucket,
+      b2ObjectKey: objectKey,
+      filename,
+      mimeType: resolvedMime,
+      mediaKind: 'image',
+      classification: 'logo',
+      isPublic: true,
+      sizeBytes: Math.max(1, sizeBytes || 1024),
+      sha256Hash: hashSeed,
+      altText: `Branding ${field === 'faviconUrl' ? 'favicon' : field === 'logoDarkUrl' ? 'logo_dark' : 'logo_light'}`,
+      seoStatus: 'optimized',
+    });
+  } else if (!asset.isPublic) {
+    store.updateB2AssetVisibility(asset.id, true);
+  }
+
+  const publicUrl = cfg.allowDirectCdnUrl
+    ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${objectKey}`
+    : `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+  store.setB2AssetPublicUrl(asset.id, publicUrl);
+  const identity = store.updateSiteIdentity({ [field]: publicUrl }, req.actor?.email || 'admin');
+  if (store.getSupabaseClient()) {
+    try {
+      await store.pushStateToSupabase();
+    } catch (syncErr) {
+      console.warn('[Supabase immediate reattach sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+    }
+  }
+  return res.json({ ok: true, identity, asset, publicUrl });
 });
 
 app.put('/api/admin/settings', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
@@ -6516,9 +6644,122 @@ async function ensureDatabaseMigrations() {
   }
 }
 
+function isDefaultBrandUrl(url?: string): boolean {
+  const clean = String(url || '').trim();
+  return !clean || clean === '/icon.svg';
+}
+
+async function autoRecoverBrandingFromB2() {
+  const cfg = getB2Config();
+  if (!cfg.configured) {
+    lastBrandingRecovery = { status: 'skipped', foundCount: 0, recoveredFields: [], error: 'b2_not_configured' };
+    return;
+  }
+  const identity = store.getSiteIdentity();
+  const needsLight = isDefaultBrandUrl(identity.logoLightUrl);
+  const needsDark = isDefaultBrandUrl(identity.logoDarkUrl);
+  const needsFavicon = isDefaultBrandUrl(identity.faviconUrl);
+
+  if (!needsLight && !needsDark && !needsFavicon) {
+    lastBrandingRecovery = { status: 'skipped', foundCount: 0, recoveredFields: [] };
+    return;
+  }
+
+  const org = store.getOrganization();
+  const listing = await listB2BrandingObjects(org.id);
+  if (listing.error) {
+    console.warn('[B2 Auto-Recovery Warning]', listing.error);
+    lastBrandingRecovery = {
+      status: 'error',
+      foundCount: 0,
+      recoveredFields: [],
+      error: listing.error,
+    };
+    return;
+  }
+  if (!listing.objects.length) {
+    lastBrandingRecovery = { status: 'none_found', foundCount: 0, recoveredFields: [] };
+    return;
+  }
+
+  const pickUrlForObject = (
+    obj: (typeof listing.objects)[number],
+    purposeLabel: 'logo_light' | 'logo_dark' | 'favicon'
+  ) => {
+    let asset = store.findB2AssetByObjectKey(obj.key);
+    if (!asset) {
+      const hashSeed = crypto.createHash('sha256').update(`${obj.bucket}:${obj.key}`).digest('hex');
+      asset = store.registerB2Asset({
+        organizationId: org.id,
+        b2Bucket: obj.bucket,
+        b2ObjectKey: obj.key,
+        filename: sanitizeFilename(obj.filename),
+        mimeType: obj.mimeType,
+        mediaKind: 'image',
+        classification: 'logo',
+        isPublic: true,
+        sizeBytes: Math.max(1, obj.sizeBytes || 1024),
+        sha256Hash: hashSeed,
+        altText: `Branding ${purposeLabel}`,
+        seoStatus: 'optimized',
+      });
+    } else if (!asset.isPublic) {
+      store.updateB2AssetVisibility(asset.id, true);
+    }
+    const publicUrl = cfg.allowDirectCdnUrl
+      ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${obj.key}`
+      : `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+    store.setB2AssetPublicUrl(asset.id, publicUrl);
+    return publicUrl;
+  };
+
+  const faviconObj = listing.objects.find((o) => o.suggestedField === 'faviconUrl');
+  const darkObj = listing.objects.find((o) => o.suggestedField === 'logoDarkUrl');
+  const lightObj =
+    listing.objects.find((o) => o.suggestedField === 'logoLightUrl') ||
+    listing.objects.find((o) => o.suggestedField !== 'faviconUrl');
+
+  const patch: Partial<SiteIdentityConfig> = {};
+  const recoveredFields: string[] = [];
+
+  if (needsLight && lightObj) {
+    patch.logoLightUrl = pickUrlForObject(lightObj, 'logo_light');
+    recoveredFields.push('logoLightUrl');
+  }
+  if (needsDark && (darkObj || lightObj)) {
+    patch.logoDarkUrl = pickUrlForObject(darkObj || lightObj!, 'logo_dark');
+    recoveredFields.push('logoDarkUrl');
+  }
+  if (needsFavicon && faviconObj) {
+    patch.faviconUrl = pickUrlForObject(faviconObj, 'favicon');
+    recoveredFields.push('faviconUrl');
+  }
+
+  if (recoveredFields.length > 0) {
+    store.updateSiteIdentity(patch, 'system:b2-auto-recovery');
+    if (store.getSupabaseClient()) {
+      try {
+        await store.pushStateToSupabase();
+      } catch (syncErr) {
+        console.warn('[Supabase branding auto-recovery sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
+      }
+    }
+    console.log(`[Genuis SEO] Backblaze B2 branding auto-recovered: ${recoveredFields.join(', ')}`);
+  }
+
+  lastBrandingRecovery = {
+    status: recoveredFields.length > 0 ? 'ok' : 'none_found',
+    foundCount: listing.objects.length,
+    recoveredFields,
+  };
+}
+
 async function startServer() {
   await ensureDatabaseMigrations();
   await store.initSupabaseSync();
+  await autoRecoverBrandingFromB2().catch((err) => {
+    console.warn('[B2 Auto-Recovery Error]', err instanceof Error ? err.message : err);
+  });
   app.all('/api/*', (_req, res) => {
     return res.status(404).json({ ok: false, error: 'not_found' });
   });

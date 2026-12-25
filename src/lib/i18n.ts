@@ -14,7 +14,20 @@ export type ViewId =
   | 'intelligence'
   | 'specialty'
   | 'integrations'
-  | 'admin';
+  | 'admin'
+  | 'adminHome'
+  | 'adminUsers'
+  | 'adminSites'
+  | 'adminBilling'
+  | 'adminIdentity'
+  | 'adminPages'
+  | 'adminExtensions'
+  | 'adminSettings'
+  | 'agencyHome'
+  | 'agencyClients'
+  | 'agencyBilling'
+  | 'agencyTeam'
+  | 'agencyBranding';
 
 export const DICT = {
   fr: {
@@ -41,6 +54,19 @@ export const DICT = {
       specialty: 'Métiers & Agence',
       integrations: 'WordPress & Connecteurs',
       admin: 'Paiements, Coûts & Admin',
+      adminHome: 'Vue globale Admin',
+      adminUsers: 'Utilisateurs & Agences',
+      adminSites: 'Tous les sites',
+      adminBilling: 'Forfaits & Paiements',
+      adminIdentity: 'Identité & Logos',
+      adminPages: 'Pages légales & À propos',
+      adminExtensions: 'Plugins & Extensions',
+      adminSettings: 'Paramètres généraux',
+      agencyHome: 'Vue globale Agence',
+      agencyClients: 'Gestion des clients',
+      agencyBilling: 'Factures & Devis',
+      agencyTeam: 'Équipe & Rôles',
+      agencyBranding: 'Marque blanche & Tarifs',
     },
     mobileNav: {
       overview: 'Accueil',
@@ -104,6 +130,19 @@ export const DICT = {
       specialty: 'Specialties & Agency',
       integrations: 'WordPress & Connectors',
       admin: 'Payments, Costs & Admin',
+      adminHome: 'Admin Overview',
+      adminUsers: 'Users & Agencies',
+      adminSites: 'All Sites',
+      adminBilling: 'Plans & Billing',
+      adminIdentity: 'Identity & Logos',
+      adminPages: 'Legal & About Pages',
+      adminExtensions: 'Plugins & Extensions',
+      adminSettings: 'General Settings',
+      agencyHome: 'Agency Overview',
+      agencyClients: 'Client Management',
+      agencyBilling: 'Invoices & Quotes',
+      agencyTeam: 'Team & Roles',
+      agencyBranding: 'White-label & Pricing',
     },
     mobileNav: {
       overview: 'Home',

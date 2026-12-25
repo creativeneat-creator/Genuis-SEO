@@ -2,26 +2,35 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Bot,
+  Building2,
   Compass,
+  CreditCard,
   Database,
+  FileText,
   GitCompare,
   Globe,
   HardDrive,
   Home,
+  Layers,
   LayoutDashboard,
   Link2,
   LogOut,
   Menu,
   Moon,
+  Palette,
+  Plug,
   Radar,
   RefreshCw,
   Search,
+  Settings,
   ShieldCheck,
   Sparkles,
   Store,
   Sun,
   Swords,
   User,
+  UserCog,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -67,7 +76,16 @@ import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
 import { IntegrationsView } from './components/views/IntegrationsView';
 import { AdminControlCenter } from './components/views/AdminControlCenter';
+import { AgencyStudioPanel } from './components/views/AgencyStudioPanel';
 import { PublicClientPortal } from './components/views/PublicClientPortal';
+import { AgencyClientSwitcher } from './components/agency/AgencyClientSwitcher';
+import { AgencyContextBanner } from './components/agency/AgencyContextBanner';
+import { AgencyHomeView } from './components/agency/AgencyHomeView';
+import { AgencyNoSiteState } from './components/agency/AgencyNoSiteState';
+import { AdminAccountSwitcher } from './components/admin/AdminAccountSwitcher';
+import { AdminContextBanner } from './components/admin/AdminContextBanner';
+import { AdminHomeView } from './components/admin/AdminHomeView';
+import { AdminNoSiteState } from './components/admin/AdminNoSiteState';
 
 type AppSurface = 'landing' | 'wordpress' | 'extension' | 'extensionFeedback' | 'info' | 'auth' | 'portal' | 'workspace';
 
@@ -86,6 +104,39 @@ const VALID_VIEWS: ViewId[] = [
   'specialty',
   'integrations',
   'admin',
+  'adminHome',
+  'adminUsers',
+  'adminSites',
+  'adminBilling',
+  'adminIdentity',
+  'adminPages',
+  'adminExtensions',
+  'adminSettings',
+  'agencyHome',
+  'agencyClients',
+  'agencyBilling',
+  'agencyTeam',
+  'agencyBranding',
+];
+
+const AGENCY_GLOBAL_VIEWS: ViewId[] = [
+  'agencyHome',
+  'agencyClients',
+  'agencyBilling',
+  'agencyTeam',
+  'agencyBranding',
+];
+
+const ADMIN_GLOBAL_VIEWS: ViewId[] = [
+  'admin',
+  'adminHome',
+  'adminUsers',
+  'adminSites',
+  'adminBilling',
+  'adminIdentity',
+  'adminPages',
+  'adminExtensions',
+  'adminSettings',
 ];
 
 export default function App() {
@@ -145,6 +196,17 @@ export default function App() {
   });
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [activeSiteId, setActiveSiteId] = useState<string | undefined>(undefined);
+  const [selectedAgencyClientId, setSelectedAgencyClientId] = useState<string | null>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('client');
+    return fromUrl ? fromUrl : null;
+  });
+  const [selectedAdminAccountId, setSelectedAdminAccountId] = useState<string | null>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('account');
+    return fromUrl ? fromUrl : null;
+  });
+  const [agencyNewClientToken, setAgencyNewClientToken] = useState(0);
+  const [agencyNewQuoteToken, setAgencyNewQuoteToken] = useState(0);
+  const [adminNewAccountToken, setAdminNewAccountToken] = useState(0);
   const [loading, setLoading] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState('');
@@ -254,8 +316,9 @@ export default function App() {
 
   const canViewModule = useCallback(
     (id: ViewId): boolean => {
+      if (ADMIN_GLOBAL_VIEWS.includes(id)) return isAdminRole;
+      if (AGENCY_GLOBAL_VIEWS.includes(id)) return isAgencyRole;
       if (isAdminRole) return true;
-      if (id === 'admin') return false;
       if (!actorPermissions) return true;
       const map: Partial<Record<ViewId, keyof UserModulePermissions>> = {
         analytics: 'analytics',
@@ -270,18 +333,24 @@ export default function App() {
       if (!key) return true;
       return actorPermissions[key] !== false;
     },
-    [isAdminRole, actorPermissions]
+    [isAdminRole, isAgencyRole, actorPermissions]
   );
 
-  // Ensure non-admins / restricted users cannot remain on forbidden routes
+  // Ensure restricted roles stay in their permitted views, and Admin/Agency land cleanly on their global overview
   useEffect(() => {
     if (!data) return;
-    if (view === 'admin' && !isAdminRole) {
-      setView('overview');
+    if (ADMIN_GLOBAL_VIEWS.includes(view) && !isAdminRole) {
+      setView(isAgencyRole ? 'agencyHome' : 'overview');
+    } else if (AGENCY_GLOBAL_VIEWS.includes(view) && !isAgencyRole) {
+      setView(isAdminRole ? 'adminHome' : 'overview');
     } else if (!canViewModule(view)) {
-      setView('overview');
+      setView(isAdminRole ? 'adminHome' : isAgencyRole ? 'agencyHome' : 'overview');
+    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view)) {
+      setView('agencyHome');
+    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view)) {
+      setView('adminHome');
     }
-  }, [data, view, isAdminRole, canViewModule]);
+  }, [data, view, isAdminRole, isAgencyRole, selectedAgencyClientId, selectedAdminAccountId, canViewModule]);
 
   useEffect(() => {
     let mounted = true;
@@ -445,6 +514,16 @@ export default function App() {
       params.set('page', 'workspace');
       params.set('tab', view);
       if (activeSiteId) params.set('site', activeSiteId);
+      if (isAgencyRole && selectedAgencyClientId) {
+        params.set('client', selectedAgencyClientId);
+      } else {
+        params.delete('client');
+      }
+      if (isAdminRole && selectedAdminAccountId) {
+        params.set('account', selectedAdminAccountId);
+      } else {
+        params.delete('account');
+      }
       window.history.replaceState({}, document.title, `${window.location.pathname}?${params.toString()}`);
       return;
     }
@@ -466,7 +545,7 @@ export default function App() {
     if (surface === 'auth') {
       window.history.replaceState({}, document.title, `${window.location.pathname}?page=auth&mode=${encodeURIComponent(authInitialMode)}`);
     }
-  }, [surface, view, activeSiteId, activeInfoSlug, authInitialMode]);
+  }, [surface, view, activeSiteId, activeInfoSlug, authInitialMode, isAgencyRole, selectedAgencyClientId, isAdminRole, selectedAdminAccountId]);
 
   const handleEnterWorkspace = (initialTab?: ViewId) => {
     if (!authUser && !data?.actor?.authenticated) {
@@ -481,8 +560,8 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (initialTab && (initialTab !== 'admin' || isAdminRole)) {
-      setView(initialTab);
+    if (initialTab && (!ADMIN_GLOBAL_VIEWS.includes(initialTab) || isAdminRole)) {
+      setView(initialTab === 'admin' ? 'adminHome' : initialTab);
     }
     setSurface('workspace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -510,7 +589,19 @@ export default function App() {
         role: res.actor.role,
       });
       setSurface('workspace');
-      setView(accountType === 'admin' ? 'admin' : accountType === 'agency' ? 'specialty' : 'overview');
+      if (accountType === 'agency') {
+        setSelectedAgencyClientId(null);
+        setSelectedAdminAccountId(null);
+        setView('agencyHome');
+      } else if (accountType === 'admin') {
+        setSelectedAdminAccountId(null);
+        setSelectedAgencyClientId(null);
+        setView('adminHome');
+      } else {
+        setSelectedAdminAccountId(null);
+        setSelectedAgencyClientId(null);
+        setView('overview');
+      }
       showToast(
         accountType === 'admin'
           ? lang === 'fr'
@@ -540,7 +631,7 @@ export default function App() {
   const handleSelectSite = async (siteId: string) => {
     setActiveSiteId(siteId);
     setMoreSheetOpen(false);
-    await loadBootstrap(siteId);
+    await loadBootstrap(siteId, { silent: Boolean(data) });
   };
 
   const handleRunAudit = async (auditType: 'express' | 'deep' = 'express') => {
@@ -553,7 +644,7 @@ export default function App() {
           ? `Audit ${auditType === 'deep' ? 'complet & dynamique' : 'express'} terminé : ${res.report.seoScore}/100 (${res.report.criticalCount} critique(s)).`
           : `${auditType === 'deep' ? 'Deep' : 'Express'} audit complete: ${res.report.seoScore}/100 (${res.report.criticalCount} critical).`
       );
-      await loadBootstrap(activeSiteId);
+      await loadBootstrap(activeSiteId, { silent: true });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Audit impossible');
     } finally {
@@ -569,6 +660,31 @@ export default function App() {
     city?: string;
   }) => {
     const res = await api.createSite(payload);
+    // When creating a site inside an active agency client cockpit, automatically assign it to that client
+    if (isAgencyRole && selectedAgencyClientId) {
+      const targetClient = (data?.agencyClients || []).find((c) => c.id === selectedAgencyClientId);
+      if (targetClient) {
+        const currentIds = targetClient.assignedSiteIds || [];
+        if (!currentIds.includes(res.site.id)) {
+          await api
+            .updateAgencyClient(targetClient.id, { assignedSiteIds: [...currentIds, res.site.id] })
+            .catch(() => {});
+        }
+      }
+    }
+    // When creating a site inside an inspected Admin account cockpit, automatically assign it to that account
+    if (isAdminRole && selectedAdminAccountId) {
+      const targetUser = (data?.managedUsers || []).find((u) => u.id === selectedAdminAccountId);
+      if (targetUser) {
+        const currentIds = targetUser.assignedSiteIds || [];
+        if (!currentIds.includes(res.site.id)) {
+          const nextIds = [...currentIds, res.site.id];
+          await api
+            .updateManagedUser(targetUser.id, { assignedSiteIds: nextIds, sitesCount: nextIds.length })
+            .catch(() => {});
+        }
+      }
+    }
     const isBridgeAuto = res.site.sourceProduct === 'whatsads' || res.site.sourceProduct === 'geniis';
     const gdaNote =
       typeof res.gdaScore === 'number'
@@ -581,10 +697,88 @@ export default function App() {
         ? `Site « ${res.site.siteName} » ajouté${gdaNote}.${isBridgeAuto ? '' : ' Installez le script unique pour activer les mesures.'}`
         : `Site "${res.site.siteName}" added${gdaNote}.${isBridgeAuto ? '' : ' Install the unique script to unlock metrics.'}`
     );
-    await loadBootstrap(res.site.id);
+    await loadBootstrap(res.site.id, { silent: true });
     if (!isBridgeAuto) {
       setActivationSite(res.site);
     }
+  };
+
+  const handleSelectAgencyClient = async (clientId: string) => {
+    const target = (data?.agencyClients || []).find((c) => c.id === clientId);
+    setSelectedAgencyClientId(clientId);
+    setMoreSheetOpen(false);
+    setView('overview');
+    const firstSiteId = target?.assignedSiteIds?.[0];
+    if (firstSiteId) {
+      setActiveSiteId(firstSiteId);
+      await loadBootstrap(firstSiteId, { silent: true });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExitAgencyClient = () => {
+    setSelectedAgencyClientId(null);
+    setMoreSheetOpen(false);
+    setView('agencyHome');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickNewAgencyClient = () => {
+    setSelectedAgencyClientId(null);
+    setView('agencyClients');
+    setAgencyNewClientToken((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickNewAgencyQuote = () => {
+    setSelectedAgencyClientId(null);
+    setView('agencyBilling');
+    setAgencyNewQuoteToken((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSelectAdminAccount = async (userId: string) => {
+    const target = (data?.managedUsers || []).find((u) => u.id === userId);
+    setSelectedAdminAccountId(userId);
+    setMoreSheetOpen(false);
+    setView('overview');
+    const isPriv = target?.role === 'admin' || target?.role === 'owner';
+    const firstSiteId = target?.assignedSiteIds?.[0] || (isPriv ? data?.sites?.[0]?.id : undefined);
+    if (firstSiteId) {
+      setActiveSiteId(firstSiteId);
+      await loadBootstrap(firstSiteId, { silent: true });
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExitAdminAccount = () => {
+    setSelectedAdminAccountId(null);
+    setMoreSheetOpen(false);
+    setView('adminHome');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickNewAdminAccount = () => {
+    setSelectedAdminAccountId(null);
+    setView('adminUsers');
+    setAdminNewAccountToken((n) => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAdminInspectSite = async (siteId: string) => {
+    const usersList = data?.managedUsers || [];
+    const owner =
+      usersList.find((u) => u.role !== 'admin' && u.role !== 'owner' && (u.assignedSiteIds || []).includes(siteId)) ||
+      usersList.find((u) => (u.assignedSiteIds || []).includes(siteId)) ||
+      usersList.find((u) => u.role === 'owner' || u.role === 'admin') ||
+      null;
+    if (owner) {
+      setSelectedAdminAccountId(owner.id);
+    }
+    setActiveSiteId(siteId);
+    setView('overview');
+    await loadBootstrap(siteId, { silent: true });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleLogout = useCallback(async () => {
@@ -595,6 +789,8 @@ export default function App() {
     setAuthUser(null);
     setData(null);
     setActiveSiteId(undefined);
+    setSelectedAgencyClientId(null);
+    setSelectedAdminAccountId(null);
     setMoreSheetOpen(false);
     setSurface('landing');
     window.history.replaceState({}, document.title, '/');
@@ -619,7 +815,7 @@ export default function App() {
     const res = await api.archiveSite(siteId);
     showToast(lang === 'fr' ? `Site « ${res.site.siteName} » archivé.` : `Site "${res.site.siteName}" archived.`);
     const nextSite = data?.sites.find((s) => s.id !== siteId);
-    await loadBootstrap(nextSite?.id);
+    await loadBootstrap(nextSite?.id, { silent: true });
   };
 
   const handlePruneStorage = async () => {
@@ -630,7 +826,7 @@ export default function App() {
           ? `Purge terminée : ${res.removedEvents} événement(s) et ${res.removedExpiredTokens} jeton(s) supprimés.`
           : `Prune complete: ${res.removedEvents} event(s) and ${res.removedExpiredTokens} token(s) removed.`
       );
-      await loadBootstrap(activeSiteId);
+      await loadBootstrap(activeSiteId, { silent: true });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Purge impossible');
     }
@@ -692,15 +888,22 @@ export default function App() {
             setAuthUser(nextUser);
             const isAdminNext = nextUser.role === 'admin' || nextUser.role === 'owner';
             const targetView =
-              pendingViewAfterAuth && (pendingViewAfterAuth !== 'admin' || isAdminNext)
-                ? pendingViewAfterAuth
-                : redirectView ||
-                  (isAdminNext
-                    ? 'admin'
+              pendingViewAfterAuth && (!ADMIN_GLOBAL_VIEWS.includes(pendingViewAfterAuth) || isAdminNext)
+                ? pendingViewAfterAuth === 'admin'
+                  ? 'adminHome'
+                  : pendingViewAfterAuth
+                : redirectView
+                  ? redirectView === 'admin'
+                    ? 'adminHome'
+                    : redirectView
+                  : isAdminNext
+                    ? 'adminHome'
                     : nextUser.role === 'agency'
-                      ? 'specialty'
-                      : 'overview');
+                      ? 'agencyHome'
+                      : 'overview';
             setPendingViewAfterAuth(null);
+            if (nextUser.role === 'agency') setSelectedAgencyClientId(null);
+            if (isAdminNext) setSelectedAdminAccountId(null);
             setSurface('workspace');
             setView(targetView);
             showToast(
@@ -721,7 +924,19 @@ export default function App() {
             });
             setPendingViewAfterAuth(null);
             setSurface('workspace');
-            setView(accountType === 'admin' ? 'admin' : accountType === 'agency' ? 'specialty' : 'overview');
+            if (accountType === 'agency') {
+              setSelectedAgencyClientId(null);
+              setSelectedAdminAccountId(null);
+              setView('agencyHome');
+            } else if (accountType === 'admin') {
+              setSelectedAdminAccountId(null);
+              setSelectedAgencyClientId(null);
+              setView('adminHome');
+            } else {
+              setSelectedAdminAccountId(null);
+              setSelectedAgencyClientId(null);
+              setView('overview');
+            }
             showToast(
               accountType === 'admin'
                 ? lang === 'fr'
@@ -885,7 +1100,6 @@ export default function App() {
       items: [
         { id: 'specialty', label: t.nav.specialty, icon: Store },
         { id: 'integrations', label: t.nav.integrations, icon: Link2 },
-        ...(isAdminRole ? [{ id: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
       ],
     },
   ];
@@ -893,8 +1107,60 @@ export default function App() {
     .map((group) => ({ ...group, items: group.items.filter((item) => canViewModule(item.id)) }))
     .filter((group) => group.items.length > 0);
 
-  const activeSite = data?.sites.find((s) => s.id === activeSiteId) || data?.sites[0];
+  const activeAgencyClient =
+    isAgencyRole && selectedAgencyClientId
+      ? (data?.agencyClients || []).find((c) => c.id === selectedAgencyClientId) || null
+      : null;
+  const activeAdminAccount =
+    isAdminRole && selectedAdminAccountId
+      ? (data?.managedUsers || []).find((u) => u.id === selectedAdminAccountId) || null
+      : null;
+  const scopedSites = !data?.sites
+    ? []
+    : isAgencyRole && activeAgencyClient
+      ? data.sites.filter((s) => (activeAgencyClient.assignedSiteIds || []).includes(s.id))
+      : isAdminRole && activeAdminAccount
+        ? (activeAdminAccount.assignedSiteIds || []).length > 0
+          ? data.sites.filter((s) => (activeAdminAccount.assignedSiteIds || []).includes(s.id))
+          : activeAdminAccount.role === 'admin' || activeAdminAccount.role === 'owner'
+            ? data.sites
+            : []
+        : data.sites;
+  const isAgencyGlobalView = isAgencyRole && AGENCY_GLOBAL_VIEWS.includes(view);
+  const isAdminGlobalView = isAdminRole && ADMIN_GLOBAL_VIEWS.includes(view);
+  const activeSite = scopedSites.find((s) => s.id === activeSiteId) || scopedSites[0];
   const activeProject = data?.projects.find((p) => p.id === activeSite?.projectId) || data?.projects[0];
+  const agencyPortalUrl =
+    activeAgencyClient && data?.appUrl
+      ? `${data.appUrl.replace(/\/$/, '')}/portal/${encodeURIComponent(activeAgencyClient.id)}${
+          data.agencyPortalTokens?.[activeAgencyClient.id]
+            ? `?t=${encodeURIComponent(data.agencyPortalTokens[activeAgencyClient.id])}`
+            : ''
+        }`
+      : undefined;
+
+  const agencyTopNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'agencyHome', label: t.nav.agencyHome, icon: Building2 },
+    { id: 'agencyClients', label: t.nav.agencyClients, icon: Users },
+  ];
+  const agencyBottomNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'agencyBilling', label: t.nav.agencyBilling, icon: FileText },
+    { id: 'agencyTeam', label: t.nav.agencyTeam, icon: UserCog },
+    { id: 'agencyBranding', label: t.nav.agencyBranding, icon: Palette },
+  ];
+
+  const adminTopNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'adminHome', label: t.nav.adminHome, icon: ShieldCheck },
+    { id: 'adminUsers', label: t.nav.adminUsers, icon: Users },
+  ];
+  const adminBottomNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'adminSites', label: t.nav.adminSites, icon: Layers },
+    { id: 'adminBilling', label: t.nav.adminBilling, icon: CreditCard },
+    { id: 'adminIdentity', label: t.nav.adminIdentity, icon: Palette },
+    { id: 'adminPages', label: t.nav.adminPages, icon: FileText },
+    { id: 'adminExtensions', label: t.nav.adminExtensions, icon: Plug },
+    { id: 'adminSettings', label: t.nav.adminSettings, icon: Settings },
+  ];
 
   const go = (next: ViewId) => {
     setView(next);
@@ -902,7 +1168,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  if (loading) {
+  if (loading && !data) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-[#090D16] p-6">
         <div className="text-center space-y-3">
@@ -1096,25 +1362,24 @@ export default function App() {
           )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
-          {navGroups.map((group) => (
-            <div key={group.label}>
-              <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                {group.label}
-              </p>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5 gseo-scroll">
+          {isAdminRole ? (
+            <>
+              {/* 1. Admin Global Header Navigation */}
+              <div className="space-y-1">
+                <p className="px-3 mb-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                  {lang === 'fr' ? 'Supervision Plateforme' : 'Platform Oversight'}
+                </p>
+                {adminTopNavItems.map((item) => {
                   const Icon = item.icon;
-                  const active = view === item.id;
+                  const active = view === item.id || (item.id === 'adminHome' && view === 'admin');
                   return (
                     <button
                       key={item.id}
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
-                          ? item.id === 'admin'
-                            ? 'bg-indigo-600/12 text-indigo-700 dark:text-indigo-300'
-                            : 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
+                          ? 'bg-indigo-600/15 text-indigo-800 dark:text-indigo-200'
                           : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
                       }`}
                     >
@@ -1124,8 +1389,222 @@ export default function App() {
                   );
                 })}
               </div>
-            </div>
-          ))}
+
+              {/* 2. Quick Account Switcher directly in the sidebar */}
+              <div className="-mx-3">
+                <AdminAccountSwitcher
+                  lang={lang}
+                  accounts={data.managedUsers || []}
+                  activeAccount={activeAdminAccount}
+                  onSelectAccount={handleSelectAdminAccount}
+                  onExitAccount={handleExitAdminAccount}
+                  onNewAccount={handleQuickNewAdminAccount}
+                />
+              </div>
+
+              {/* 3. Full User Modules scoped to the inspected account */}
+              {activeAdminAccount ? (
+                <div className="space-y-4 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+                  {navGroups.map((group) => (
+                    <div key={group.label}>
+                      <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        {group.label}
+                      </p>
+                      <div className="space-y-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = view === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => go(item.id)}
+                              className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
+                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4 shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mx-1 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 text-center">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {lang === 'fr'
+                      ? 'Sélectionnez un utilisateur ou une agence ci-dessus pour ouvrir son tableau de bord complet.'
+                      : 'Pick a user or agency above to open their full workspace.'}
+                  </p>
+                </div>
+              )}
+
+              {/* 4. Pinned Bottom Platform Administration */}
+              <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-0.5">
+                <p className="px-3 mb-1.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                  {lang === 'fr' ? 'Administration Plateforme' : 'Platform Admin'}
+                </p>
+                {adminBottomNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = view === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-indigo-600/15 text-indigo-800 dark:text-indigo-200'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : isAgencyRole ? (
+            <>
+              {/* 1. Agency Global Header Navigation */}
+              <div className="space-y-1">
+                <p className="px-3 mb-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  {lang === 'fr' ? 'Pilotage Agence' : 'Agency Workspace'}
+                </p>
+                {agencyTopNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = view === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 2. Quick Client Switcher directly in the sidebar */}
+              <div className="-mx-3">
+                <AgencyClientSwitcher
+                  lang={lang}
+                  clients={data.agencyClients || []}
+                  activeClient={activeAgencyClient}
+                  primaryColor={data.agencyProfile?.primaryColor}
+                  onSelectClient={handleSelectAgencyClient}
+                  onExitClient={handleExitAgencyClient}
+                  onNewClient={handleQuickNewAgencyClient}
+                />
+              </div>
+
+              {/* 3. Full User Modules scoped strictly to the selected client */}
+              {activeAgencyClient ? (
+                <div className="space-y-4 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+                  {navGroups.map((group) => (
+                    <div key={group.label}>
+                      <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                        {group.label}
+                      </p>
+                      <div className="space-y-0.5">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const active = view === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              onClick={() => go(item.id)}
+                              className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                                active
+                                  ? 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
+                                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4 shrink-0" />
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mx-1 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 text-center">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {lang === 'fr'
+                      ? 'Sélectionnez un client ci-dessus pour ouvrir son tableau de bord complet.'
+                      : 'Pick a client above to unlock their full dashboard.'}
+                  </p>
+                </div>
+              )}
+
+              {/* 4. Pinned Bottom Agency Management */}
+              <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-0.5">
+                <p className="px-3 mb-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  {lang === 'fr' ? 'Gestion de l’Agence' : 'Agency Management'}
+                </p>
+                {agencyBottomNavItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = view === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            navGroups.map((group) => (
+              <div key={group.label}>
+                <p className="px-3 mb-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                  {group.label}
+                </p>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = view === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => go(item.id)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? item.id === 'admin'
+                              ? 'bg-indigo-600/12 text-indigo-700 dark:text-indigo-300'
+                              : 'bg-teal-600/12 text-teal-700 dark:text-teal-300'
+                            : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))
+          )}
         </nav>
 
         <div className="p-4 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
@@ -1193,13 +1672,26 @@ export default function App() {
               />
             )}
             <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">
-              {view === 'admin' ? lt.adminCenter : (lt.nav[view] || t.nav[view])}
+              {view === 'admin'
+                ? t.nav.adminHome
+                : ADMIN_GLOBAL_VIEWS.includes(view)
+                  ? t.nav[view]
+                  : AGENCY_GLOBAL_VIEWS.includes(view)
+                    ? t.nav[view]
+                    : (lt.nav[view as keyof typeof lt.nav] || t.nav[view])}
             </span>
-            {view === 'admin' ? (
+            {isAdminGlobalView ? (
               <>
                 <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
                 <span className="hidden md:inline text-sm font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
                   {lt.globalPlatform}
+                </span>
+              </>
+            ) : isAgencyGlobalView ? (
+              <>
+                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                <span className="hidden md:inline text-sm font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                  {data.agencyProfile?.agencyName || (lang === 'fr' ? 'Portefeuille Agence' : 'Agency Portfolio')}
                 </span>
               </>
             ) : (
@@ -1211,7 +1703,7 @@ export default function App() {
                   onChange={(e) => handleSelectSite(e.target.value)}
                   className="hidden md:block max-w-[230px] bg-transparent text-sm text-slate-600 dark:text-slate-300 focus:outline-none truncate cursor-pointer"
                 >
-                  {data.sites.map((s) => (
+                  {scopedSites.map((s) => (
                     <option key={s.id} value={s.id} className="bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white">
                       {s.siteName}
                     </option>
@@ -1233,7 +1725,7 @@ export default function App() {
                 ⌘K
               </kbd>
             </button>
-            {view !== 'admin' && (
+            {!isAdminGlobalView && !isAgencyGlobalView && activeSite && (
               <button
                 onClick={() => handleRunAudit('express')}
                 disabled={!activeSite || auditing}
@@ -1289,11 +1781,212 @@ export default function App() {
         </div>
 
         <main className="flex-1 px-4 lg:px-8 py-4 pb-24 lg:pb-12 max-w-7xl w-full mx-auto">
+          {/* Persistent Admin Context Banner when Admin inspects a specific account */}
+          {isAdminRole && activeAdminAccount && !isAdminGlobalView && (
+            <AdminContextBanner
+              lang={lang}
+              account={activeAdminAccount}
+              accountSites={scopedSites}
+              activeSiteId={activeSite?.id}
+              onSelectSite={handleSelectSite}
+              onOpenUsersManager={() => {
+                setSelectedAdminAccountId(null);
+                setView('adminUsers');
+              }}
+              onExitToAdmin={handleExitAdminAccount}
+            />
+          )}
+
+          {/* Persistent Client Context Banner when an Agency inspects a client's full dashboard */}
+          {isAgencyRole && activeAgencyClient && !isAgencyGlobalView && (
+            <AgencyContextBanner
+              lang={lang}
+              client={activeAgencyClient}
+              clientSites={scopedSites}
+              activeSiteId={activeSite?.id}
+              portalUrl={agencyPortalUrl}
+              primaryColor={data.agencyProfile?.primaryColor}
+              onSelectSite={handleSelectSite}
+              onOpenClients={() => {
+                setSelectedAgencyClientId(null);
+                setView('agencyClients');
+              }}
+              onExitToAgency={handleExitAgencyClient}
+            />
+          )}
+
+          {/* Dedicated Admin Views */}
+          {isAdminRole && (view === 'adminHome' || view === 'admin') && (
+            <AdminHomeView
+              lang={lang}
+              identity={liveIdentity}
+              users={data.managedUsers || []}
+              sites={data.sites}
+              paymentTransactions={data.paymentTransactions || []}
+              publicPages={livePages}
+              onOpenAccount={handleSelectAdminAccount}
+              onNavigateSection={(section) => go(section)}
+              onQuickNewAccount={handleQuickNewAdminAccount}
+            />
+          )}
+
+          {isAdminRole &&
+            (view === 'adminUsers' ||
+              view === 'adminSites' ||
+              view === 'adminBilling' ||
+              view === 'adminIdentity' ||
+              view === 'adminPages' ||
+              view === 'adminExtensions' ||
+              view === 'adminSettings') && (
+              <AdminControlCenter
+                lang={lang}
+                sites={data.sites}
+                activeSite={activeSite}
+                organization={data.organization}
+                infra={data.infrastructure}
+                plans={data.plans}
+                featureFlags={data.featureFlags}
+                creditTransactions={data.creditTransactions}
+                paymentTransactions={data.paymentTransactions || []}
+                adminAuditLogs={data.adminAuditLogs}
+                adaptersStatus={data.adaptersStatus}
+                managedUsers={data.managedUsers || []}
+                siteIdentity={liveIdentity}
+                generalSettings={liveSettings}
+                publicPages={livePages}
+                controlledTab={
+                  view === 'adminUsers'
+                    ? 'users'
+                    : view === 'adminSites'
+                      ? 'sites'
+                      : view === 'adminBilling'
+                        ? 'billing'
+                        : view === 'adminIdentity'
+                          ? 'identity'
+                          : view === 'adminPages'
+                            ? 'pages'
+                            : view === 'adminExtensions'
+                              ? 'extensions'
+                              : 'settings'
+                }
+                autoOpenNewUserToken={adminNewAccountToken}
+                onOpenAccountCockpit={handleSelectAdminAccount}
+                onInspectSite={handleAdminInspectSite}
+                onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+                onIdentityUpdated={(identity) => {
+                  setData((prev) => (prev ? { ...prev, siteIdentity: identity } : prev));
+                  setPublicConfig((prev) =>
+                    prev
+                      ? { ...prev, identity }
+                      : liveSettings
+                        ? { ok: true, identity, settings: liveSettings, pages: livePages }
+                        : null
+                  );
+                }}
+                onSettingsUpdated={(settings) => {
+                  setData((prev) => (prev ? { ...prev, generalSettings: settings } : prev));
+                  setPublicConfig((prev) => (prev ? { ...prev, settings } : prev));
+                }}
+                onPagesUpdated={(pages) => {
+                  setData((prev) => (prev ? { ...prev, publicPages: pages } : prev));
+                  setPublicConfig((prev) => (prev ? { ...prev, pages } : prev));
+                }}
+                onOpenPublicPage={handleOpenPublicPage}
+                onOpenWordPressPage={() => setSurface('wordpress')}
+                onOpenExtensionPage={() => setSurface('extension')}
+                onArchiveSite={handleArchiveSite}
+              />
+            )}
+
+          {/* Dedicated Agency Views */}
+          {isAgencyRole && view === 'agencyHome' && (
+            <AgencyHomeView
+              lang={lang}
+              profile={data.agencyProfile}
+              clients={data.agencyClients || []}
+              sites={data.sites}
+              quotes={data.agencyQuotes || []}
+              invoices={data.agencyInvoices || []}
+              team={data.agencyTeam || []}
+              portalTokens={data.agencyPortalTokens}
+              appUrl={data.appUrl}
+              onOpenClient={handleSelectAgencyClient}
+              onNavigateSection={(section) => go(section)}
+              onQuickNewClient={handleQuickNewAgencyClient}
+              onQuickNewQuote={handleQuickNewAgencyQuote}
+            />
+          )}
+
+          {isAgencyRole &&
+            (view === 'agencyClients' ||
+              view === 'agencyBilling' ||
+              view === 'agencyTeam' ||
+              view === 'agencyBranding') &&
+            data.agencyProfile && (
+              <AgencyStudioPanel
+                lang={lang}
+                profile={data.agencyProfile}
+                clients={data.agencyClients || []}
+                quotes={data.agencyQuotes || []}
+                invoices={data.agencyInvoices || []}
+                team={data.agencyTeam || []}
+                sites={data.sites}
+                keywords={data.agencyKeywords || data.keywords}
+                audits={data.agencyAudits || data.audits}
+                rollups={data.rollups}
+                portalTokens={data.agencyPortalTokens}
+                isAdmin={isAdminRole}
+                controlledTab={
+                  view === 'agencyClients'
+                    ? 'clients'
+                    : view === 'agencyBilling'
+                      ? 'billing'
+                      : view === 'agencyTeam'
+                        ? 'team'
+                        : 'branding'
+                }
+                autoOpenNewClientToken={agencyNewClientToken}
+                autoOpenNewQuoteToken={agencyNewQuoteToken}
+                onOpenClientCockpit={handleSelectAgencyClient}
+                onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+                onNotify={(msg) => showToast(msg)}
+              />
+            )}
+
+          {/* Empty State if Admin inspects an account with 0 assigned sites yet */}
+          {isAdminRole && activeAdminAccount && !isAdminGlobalView && scopedSites.length === 0 ? (
+            <AdminNoSiteState
+              lang={lang}
+              account={activeAdminAccount}
+              onCreateSiteForAccount={async (payload) => {
+                await handleCreateSite(payload);
+              }}
+              onOpenUsersManager={() => {
+                setSelectedAdminAccountId(null);
+                setView('adminUsers');
+              }}
+              onExitToAdmin={handleExitAdminAccount}
+            />
+          ) : isAgencyRole && activeAgencyClient && !isAgencyGlobalView && scopedSites.length === 0 ? (
+            <AgencyNoSiteState
+              lang={lang}
+              client={activeAgencyClient}
+              onCreateSiteForClient={async (payload) => {
+                await handleCreateSite(payload);
+              }}
+              onOpenClientsManager={() => {
+                setSelectedAgencyClientId(null);
+                setView('agencyClients');
+              }}
+              onExitToAgency={handleExitAgencyClient}
+            />
+          ) : (
+            <>
           {view === 'overview' && (
             <OverviewView
               lang={lang}
               isAdmin={isAdminRole}
-              sites={data.sites}
+              sites={scopedSites}
               activeSite={activeSite}
               rollups={data.rollups}
               eventsBuffer={data.eventsBuffer}
@@ -1320,7 +2013,7 @@ export default function App() {
               botHits={data.botHits || []}
               zeroPartyIntent={data.zeroPartyIntent || []}
               appUrl={data.appUrl}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
             />
           )}
@@ -1335,7 +2028,7 @@ export default function App() {
               botHits={data.botHits || []}
               eventsBuffer={data.eventsBuffer}
               incidents={data.recoveryIncidents}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
             />
           )}
@@ -1359,7 +2052,7 @@ export default function App() {
               zeroPartyIntent={data.zeroPartyIntent || []}
               seoDiffGuards={data.seoDiffGuards || []}
               botHits={data.botHits || []}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'competitors' && (
@@ -1369,7 +2062,7 @@ export default function App() {
               organization={data.organization}
               plans={data.plans}
               competitors={data.competitors || []}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenSurveillance={() => go('surveillance')}
             />
           )}
@@ -1385,7 +2078,7 @@ export default function App() {
               socialChannels={data.socialChannels || []}
               socialComments={data.socialComments || []}
               seoDiffGuards={data.seoDiffGuards || []}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenAdmin={() => go('admin')}
             />
           )}
@@ -1401,7 +2094,7 @@ export default function App() {
               auditing={auditing}
               isAdmin={isAdminRole}
               onRunAudit={handleRunAudit}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'keywords' && (
@@ -1416,7 +2109,7 @@ export default function App() {
               organization={data.organization}
               plans={data.plans}
               featureFlags={data.featureFlags}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'media' && (
@@ -1428,7 +2121,7 @@ export default function App() {
               ideaAnalyses={data.ideaAnalyses}
               infra={data.infrastructure}
               creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'intelligence' && (
@@ -1443,14 +2136,14 @@ export default function App() {
               rollups={data.rollups}
               creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
               geminiConfigured={data.infrastructure.gemini.configured}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'specialty' && (
             <SpecialtyAgencyView
               lang={lang}
               site={activeSite}
-              sites={data.sites}
+              sites={scopedSites}
               agencyClients={data.agencyClients}
               agencyProfile={data.agencyProfile}
               agencyQuotes={data.agencyQuotes || []}
@@ -1468,7 +2161,7 @@ export default function App() {
               agencyAudits={data.agencyAudits}
               agencyPortalTokens={data.agencyPortalTokens}
               organization={data.organization}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'integrations' && (
@@ -1483,50 +2176,10 @@ export default function App() {
               whatsadsOAuthSpecs={data.whatsadsOAuthSpecs}
               infra={data.infrastructure}
               appUrl={data.appUrl}
-              onRefresh={() => loadBootstrap(activeSiteId)}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
-          {view === 'admin' && isAdminRole && (
-            <AdminControlCenter
-              lang={lang}
-              sites={data.sites}
-              activeSite={activeSite}
-              organization={data.organization}
-              infra={data.infrastructure}
-              plans={data.plans}
-              featureFlags={data.featureFlags}
-              creditTransactions={data.creditTransactions}
-              paymentTransactions={data.paymentTransactions || []}
-              adminAuditLogs={data.adminAuditLogs}
-              adaptersStatus={data.adaptersStatus}
-              managedUsers={data.managedUsers || []}
-              siteIdentity={liveIdentity}
-              generalSettings={liveSettings}
-              publicPages={livePages}
-              onRefresh={() => loadBootstrap(activeSiteId)}
-              onIdentityUpdated={(identity) => {
-                setData((prev) => (prev ? { ...prev, siteIdentity: identity } : prev));
-                setPublicConfig((prev) =>
-                  prev
-                    ? { ...prev, identity }
-                    : liveSettings
-                      ? { ok: true, identity, settings: liveSettings, pages: livePages }
-                      : null
-                );
-              }}
-              onSettingsUpdated={(settings) => {
-                setData((prev) => (prev ? { ...prev, generalSettings: settings } : prev));
-                setPublicConfig((prev) => (prev ? { ...prev, settings } : prev));
-              }}
-              onPagesUpdated={(pages) => {
-                setData((prev) => (prev ? { ...prev, publicPages: pages } : prev));
-                setPublicConfig((prev) => (prev ? { ...prev, pages } : prev));
-              }}
-              onOpenPublicPage={handleOpenPublicPage}
-              onOpenWordPressPage={() => setSurface('wordpress')}
-              onOpenExtensionPage={() => setSurface('extension')}
-              onArchiveSite={handleArchiveSite}
-            />
+            </>
           )}
         </main>
       </div>
@@ -1537,12 +2190,27 @@ export default function App() {
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md pb-safe"
       >
         <div className="grid grid-cols-5 h-[58px]">
-          {([
-            { id: 'overview' as const, label: t.mobileNav.overview, icon: LayoutDashboard },
-            { id: 'analytics' as const, label: t.mobileNav.analytics, icon: BarChart3 },
-            { id: 'searchControl' as const, label: t.mobileNav.searchControl, icon: Compass },
-            { id: 'innovations' as const, label: t.mobileNav.innovations, icon: Sparkles },
-          ]).map((tab) => {
+          {(isAdminRole && !activeAdminAccount
+            ? [
+                { id: 'adminHome' as const, label: 'Admin', icon: ShieldCheck },
+                { id: 'adminUsers' as const, label: lang === 'fr' ? 'Comptes' : 'Accounts', icon: Users },
+                { id: 'adminBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: CreditCard },
+                { id: 'adminIdentity' as const, label: lang === 'fr' ? 'Identité' : 'Brand', icon: Palette },
+              ]
+            : isAgencyRole && !activeAgencyClient
+              ? [
+                  { id: 'agencyHome' as const, label: lang === 'fr' ? 'Agence' : 'Agency', icon: Building2 },
+                  { id: 'agencyClients' as const, label: lang === 'fr' ? 'Clients' : 'Clients', icon: Users },
+                  { id: 'agencyBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: FileText },
+                  { id: 'agencyBranding' as const, label: lang === 'fr' ? 'Marque' : 'Brand', icon: Palette },
+                ]
+              : [
+                  { id: 'overview' as const, label: t.mobileNav.overview, icon: LayoutDashboard },
+                  { id: 'analytics' as const, label: t.mobileNav.analytics, icon: BarChart3 },
+                  { id: 'searchControl' as const, label: t.mobileNav.searchControl, icon: Compass },
+                  { id: 'innovations' as const, label: t.mobileNav.innovations, icon: Sparkles },
+                ]
+          ).map((tab) => {
             const Icon = tab.icon;
             const active = view === tab.id && !moreSheetOpen;
             return (
@@ -1562,7 +2230,7 @@ export default function App() {
             onClick={() => setMoreSheetOpen(true)}
             className={`flex flex-col items-center justify-center min-h-[44px] transition-colors ${
               moreSheetOpen ||
-              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'media', 'intelligence', 'specialty', 'integrations', 'admin'].includes(view)
+              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
                 ? 'text-teal-600 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
@@ -1577,7 +2245,7 @@ export default function App() {
       {moreSheetOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-sm">
           <div className="flex-1" onClick={() => setMoreSheetOpen(false)} />
-          <div className="rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 pb-safe max-h-[82vh] overflow-y-auto space-y-5">
+          <div className="rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[82vh] overflow-y-auto space-y-5">
             <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
             <div className="flex items-center justify-between">
               <span className="font-display font-semibold text-base text-slate-900 dark:text-white">
@@ -1592,20 +2260,51 @@ export default function App() {
               </button>
             </div>
 
-            <div>
-              <label className="block text-xs text-slate-500 mb-1.5">Site actif</label>
-              <select
-                value={activeSite?.id || ''}
-                onChange={(e) => handleSelectSite(e.target.value)}
-                className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
-              >
-                {data.sites.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.siteName} ({s.seoScore}/100)
-                  </option>
-                ))}
-              </select>
-            </div>
+            {isAdminRole ? (
+              <div className="space-y-2">
+                <AdminAccountSwitcher
+                  lang={lang}
+                  accounts={data.managedUsers || []}
+                  activeAccount={activeAdminAccount}
+                  onSelectAccount={handleSelectAdminAccount}
+                  onExitAccount={handleExitAdminAccount}
+                  onNewAccount={() => {
+                    setMoreSheetOpen(false);
+                    handleQuickNewAdminAccount();
+                  }}
+                />
+              </div>
+            ) : isAgencyRole ? (
+              <div className="space-y-2">
+                <AgencyClientSwitcher
+                  lang={lang}
+                  clients={data.agencyClients || []}
+                  activeClient={activeAgencyClient}
+                  primaryColor={data.agencyProfile?.primaryColor}
+                  onSelectClient={handleSelectAgencyClient}
+                  onExitClient={handleExitAgencyClient}
+                  onNewClient={() => {
+                    setMoreSheetOpen(false);
+                    handleQuickNewAgencyClient();
+                  }}
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block text-xs text-slate-500 mb-1.5">Site actif</label>
+                <select
+                  value={activeSite?.id || ''}
+                  onChange={(e) => handleSelectSite(e.target.value)}
+                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
+                >
+                  {scopedSites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.siteName} ({s.seoScore}/100)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             <button
               onClick={() => {
@@ -1619,30 +2318,58 @@ export default function App() {
             </button>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {([
-                { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
-                { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
-                { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
-                { id: 'audit' as const, label: t.nav.audit, icon: ShieldCheck },
-                { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
-                { id: 'media' as const, label: t.nav.media, icon: HardDrive },
-                { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
-                { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
-                { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
-                ...(isAdminRole ? [{ id: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
-              ] as const).filter((item) => canViewModule(item.id)).map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => go(item.id)}
-                    className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-slate-800 dark:text-slate-200"
-                  >
-                    <Icon className="w-4 h-4 text-teal-500" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+              {isAdminRole &&
+                [...adminTopNavItems, ...adminBottomNavItems].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-indigo-800 dark:text-indigo-200"
+                    >
+                      <Icon className="w-4 h-4 text-indigo-500" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              {isAgencyRole &&
+                [...agencyTopNavItems, ...agencyBottomNavItems].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-amber-800 dark:text-amber-200"
+                    >
+                      <Icon className="w-4 h-4 text-amber-500" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              {(!isAgencyRole || activeAgencyClient) && (!isAdminRole || activeAdminAccount) &&
+                ([
+                  { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
+                  { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
+                  { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
+                  { id: 'audit' as const, label: t.nav.audit, icon: ShieldCheck },
+                  { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
+                  { id: 'media' as const, label: t.nav.media, icon: HardDrive },
+                  { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
+                  { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
+                  { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
+                ] as const).filter((item) => canViewModule(item.id)).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => go(item.id)}
+                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-slate-800 dark:text-slate-200"
+                    >
+                      <Icon className="w-4 h-4 text-teal-500" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
             </div>
 
             <button
@@ -1702,11 +2429,18 @@ export default function App() {
         open={cmdOpen}
         lang={lang}
         isAdmin={isAdminRole}
+        isAgency={isAgencyRole}
+        agencyClients={data.agencyClients || []}
+        hasActiveAgencyClient={Boolean(activeAgencyClient)}
+        managedUsers={data.managedUsers || []}
+        hasActiveAdminAccount={Boolean(activeAdminAccount)}
         canViewModule={canViewModule}
-        sites={data.sites}
+        sites={scopedSites}
         onClose={() => setCmdOpen(false)}
         onNavigate={go}
         onSelectSite={handleSelectSite}
+        onSelectAgencyClient={handleSelectAgencyClient}
+        onSelectAdminAccount={handleSelectAdminAccount}
         onRunAudit={handleRunAudit}
         onPruneStorage={handlePruneStorage}
       />
@@ -1725,9 +2459,17 @@ export default function App() {
           setAuthUser(nextUser);
           if (!nextUser) {
             setSurface('landing');
+            setSelectedAgencyClientId(null);
+            setSelectedAdminAccountId(null);
           } else if (nextUser.role === 'admin' || nextUser.role === 'owner') {
-            setView('admin');
-          } else if (view === 'admin') {
+            setSelectedAdminAccountId(null);
+            setSelectedAgencyClientId(null);
+            setView('adminHome');
+          } else if (nextUser.role === 'agency') {
+            setSelectedAgencyClientId(null);
+            setSelectedAdminAccountId(null);
+            setView('agencyHome');
+          } else if (ADMIN_GLOBAL_VIEWS.includes(view) || AGENCY_GLOBAL_VIEWS.includes(view)) {
             setView('overview');
           }
           showToast(
@@ -1739,7 +2481,7 @@ export default function App() {
                 ? 'Déconnecté.'
                 : 'Signed out.'
           );
-          loadBootstrap(activeSiteId);
+          loadBootstrap(activeSiteId, { silent: Boolean(data) });
         }}
         testAccountsEnabled={effectiveTestAccountsEnabled}
       />
@@ -1757,7 +2499,7 @@ export default function App() {
               ? `Site « ${updatedSite.siteName} » autorisé ! Les mesures en direct et Search Control sont actifs.`
               : `Site "${updatedSite.siteName}" authorized! Live metrics and Search Control are active.`
           );
-          loadBootstrap(updatedSite.id);
+          loadBootstrap(updatedSite.id, { silent: true });
         }}
       />
 

@@ -16,6 +16,8 @@ import type {
   SiteRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { useLocale } from '../../lib/locale';
+import { formatMoneyConverted } from '../../../shared/worldData';
 
 interface AdminInfraViewProps {
   lang: Lang;
@@ -50,6 +52,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   adaptersStatus,
   onRefresh,
 }) => {
+  const { currency: localeCurrency, formatPlanPriceLabel } = useLocale();
   const [subTab, setSubTab] = useState<'infra' | 'costs' | 'security' | 'billing' | 'report'>('infra');
   const [pruneMsg, setPruneMsg] = useState('');
   const [pruning, setPruning] = useState(false);
@@ -672,7 +675,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                     <span className="font-mono">v{p.version}</span>
                   </div>
                   <h3 className="text-lg font-semibold text-slate-900 dark:text-white mt-1">{p.name}</h3>
-                  <p className="font-mono text-xl font-semibold text-teal-600 dark:text-teal-400 mt-2">{p.priceMonthlyLabel}</p>
+                  <p className="font-mono text-xl font-semibold text-teal-600 dark:text-teal-400 mt-2">{formatPlanPriceLabel(p.priceMonthlyLabel)}</p>
                   <ul className="mt-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
                     <li>{p.sitesLimit} sites</li>
                     <li>{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} URL crawl/mois</li>
@@ -953,7 +956,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                           <p className="text-[11px] text-slate-500 font-mono">{tx.referenceCode}</p>
                         </td>
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                          {tx.planCode || 'Crédits'} · ${tx.amountUsd} ({tx.creditsAmount || 0} cr.)
+                          {tx.planCode || 'Crédits'} · {formatMoneyConverted(tx.amountUsd, 'USD', localeCurrency, lang)} ({tx.creditsAmount || 0} cr.)
                         </td>
                         <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
                           {tx.idempotencyKey}

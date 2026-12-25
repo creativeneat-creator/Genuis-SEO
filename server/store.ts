@@ -902,7 +902,7 @@ function buildDemoSeedState(): StoreState {
         baseWholesaleEur: 120,
         markupPct: 40,
         customMonthlyPriceEur: 168,
-        currency: 'EUR',
+        currency: 'XOF',
         billingCycle: 'monthly',
         assignedSiteIds: [site1Id],
         notes: 'Client historique e-commerce & mode locale. Priorité sur la vitesse mobile et le référencement local.',
@@ -925,7 +925,7 @@ function buildDemoSeedState(): StoreState {
         baseWholesaleEur: 180,
         markupPct: 50,
         customMonthlyPriceEur: 320,
-        currency: 'EUR',
+        currency: 'XOF',
         billingCycle: 'monthly',
         assignedSiteIds: [site3Id],
         notes: 'Marque blanche totale activée. Rapports mensuels envoyés au responsable digital.',
@@ -1705,11 +1705,7 @@ class GeniusSeoStore {
     return seed;
   }
 
-  private saveLocal(next?: StoreState) {
-    if (next) this.state = next;
-    if (this.responseCache) {
-      this.invalidateCache('bootstrap');
-    }
+  private writeLocalOnly() {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
@@ -1718,6 +1714,14 @@ class GeniusSeoStore {
     } catch {
       // Non-fatal in read-only runtimes
     }
+  }
+
+  private saveLocal(next?: StoreState) {
+    if (next) this.state = next;
+    if (this.responseCache) {
+      this.invalidateCache('bootstrap');
+    }
+    this.writeLocalOnly();
     this.scheduleSupabasePersist();
   }
 
@@ -1779,16 +1783,40 @@ class GeniusSeoStore {
   public async initSupabaseSync(): Promise<void> {
     if (!this.supabase) return;
     try {
-      const { data: snap } = await this.supabase
+      const { data: snap, error: snapErr } = await this.supabase
         .from('genius_seo_state_snapshot')
         .select('payload')
         .eq('organization_id', DEFAULT_ORG_UUID)
         .maybeSingle();
 
+      // CRITICAL GUARD: Never overwrite Supabase with local demo seed on a transient read error
+      if (snapErr) {
+        console.error(
+          '[Supabase init warning] Snapshot read failed; refusing to overwrite cloud state:',
+          snapErr.message
+        );
+        return;
+      }
+
       if (snap?.payload && typeof snap.payload === 'object') {
         const snapPayload = snap.payload as Partial<StoreState>;
         if (isProductionSeedBlocked() && this.isSeedSnapshot(snapPayload)) {
-          this.state = buildEmptyProductionState();
+          const emptyProd = buildEmptyProductionState();
+          // Preserve custom platform branding & logo metadata even when scrubbing demo seed sites
+          const customBrandingAssets = (snapPayload.b2Assets || []).filter(
+            (a) =>
+              a.classification === 'logo' ||
+              String(a.b2ObjectKey || '').includes('platform-branding') ||
+              /^Branding\b/i.test(a.altText || '')
+          );
+          this.state = this.hydrateDefaults({
+            ...emptyProd,
+            siteIdentity: snapPayload.siteIdentity || emptyProd.siteIdentity,
+            generalSettings: snapPayload.generalSettings || emptyProd.generalSettings,
+            publicPages: snapPayload.publicPages?.length ? snapPayload.publicPages : emptyProd.publicPages,
+            b2Assets: customBrandingAssets,
+          });
+          this.writeLocalOnly();
           await this.pushStateToSupabase();
         } else {
           // Restore encrypted vault credentials/tokens safely and merge with local secrets
@@ -1833,6 +1861,12 @@ class GeniusSeoStore {
               ...preservedWpSecrets,
             },
           });
+          this.writeLocalOnly();
+          const hydratedCompact = this.buildCompactSupabaseSnapshot();
+          this.lastSupabaseSnapshotHash = crypto
+            .createHash('sha256')
+            .update(JSON.stringify(hydratedCompact))
+            .digest('hex');
         }
       } else {
         await this.pushStateToSupabase();
@@ -3257,7 +3291,9 @@ class GeniusSeoStore {
 
   public registerB2Asset(asset: Omit<B2MediaAsset, 'id' | 'createdAt' | 'classification'> & { classification?: B2MediaAsset['classification'] }): B2MediaAsset {
     const duplicate = this.state.b2Assets.find(
-      (a) => a.organizationId === asset.organizationId && a.sha256Hash === asset.sha256Hash
+      (a) =>
+        (a.organizationId === asset.organizationId && a.sha256Hash === asset.sha256Hash) ||
+        (Boolean(asset.b2ObjectKey) && a.b2ObjectKey === asset.b2ObjectKey)
     );
     if (duplicate) return duplicate;
     const classification =
@@ -3277,6 +3313,20 @@ class GeniusSeoStore {
     this.state.b2Assets.unshift(record);
     this.saveLocal();
     return record;
+  }
+
+  public setB2AssetPublicUrl(assetId: string, publicUrl: string): B2MediaAsset | null {
+    const asset = this.state.b2Assets.find((a) => a.id === assetId);
+    if (!asset) return null;
+    if (asset.publicUrl === publicUrl) return asset;
+    asset.publicUrl = publicUrl;
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return asset;
+  }
+
+  public findB2AssetByObjectKey(b2ObjectKey: string): B2MediaAsset | undefined {
+    return this.state.b2Assets.find((a) => a.b2ObjectKey === b2ObjectKey);
   }
 
   public isAssetPubliclyAccessible(asset: B2MediaAsset): boolean {
@@ -5013,7 +5063,7 @@ class GeniusSeoStore {
       preferredCurrency:
         input.preferredCurrency?.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) ||
         countryMeta?.currency ||
-        'EUR',
+        'XOF',
       creditsBalance: typeof input.creditsBalance === 'number' ? Math.max(0, Math.round(input.creditsBalance)) : 250,
       maxSitesQuota: typeof input.maxSitesQuota === 'number' ? Math.max(0, Math.round(input.maxSitesQuota)) : 5,
       monthlyAuditQuota: typeof input.monthlyAuditQuota === 'number' ? Math.max(0, Math.round(input.monthlyAuditQuota)) : 50,
@@ -5231,7 +5281,7 @@ class GeniusSeoStore {
       registrationNumber: 'RCCM RB/COT/26 B 00123',
       taxNumber: 'IFU 3202600012345',
       bankDetails: 'IBAN / Mobile Money / Wave disponibles sur facture',
-      defaultCurrency: 'EUR',
+      defaultCurrency: 'XOF',
       defaultMarkupPct: 35,
       adminWholesaleDiscountPct: 25,
       defaultPaymentTermsDays: 15,
@@ -5696,7 +5746,7 @@ class GeniusSeoStore {
       number: num,
       clientId: input.clientId,
       clientName: client?.clientName || 'Client Agence',
-      currency: input.currency || prof.defaultCurrency || 'EUR',
+      currency: input.currency || prof.defaultCurrency || 'XOF',
       status: 'draft',
       issueDate: now.slice(0, 10),
       validUntil: input.validUntil || new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
@@ -5793,7 +5843,7 @@ class GeniusSeoStore {
       quoteId: input.quoteId,
       clientId: input.clientId,
       clientName: input.clientName || client?.clientName || 'Client Agence',
-      currency: input.currency || prof.defaultCurrency || 'EUR',
+      currency: input.currency || prof.defaultCurrency || 'XOF',
       status: 'draft',
       issueDate: now.slice(0, 10),
       dueDate: input.dueDate || new Date(Date.now() + 15 * 86_400_000).toISOString().slice(0, 10),

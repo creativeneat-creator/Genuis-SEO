@@ -301,15 +301,16 @@ export async function uploadBufferToB2(params: {
       const awsErr = b2Err as { name?: string; Code?: string; message?: string; $metadata?: { httpStatusCode?: number } };
       const status = awsErr?.$metadata?.httpStatusCode;
       b2Error = [awsErr?.Code || awsErr?.name, status ? `HTTP ${status}` : '', awsErr?.message].filter(Boolean).join(' · ') || 'b2_put_failed';
-      console.warn('[B2 Upload fallback to sandbox]', b2Error);
+      console.error('[B2 Upload failed]', b2Error);
+      throw new Error(
+        `Envoi vers Backblaze B2 refusé (${b2Error}). Aucun média n’a été enregistré dans Supabase ni en stockage temporaire.`
+      );
     }
   }
 
   if (process.env.NODE_ENV === 'production') {
     throw new Error(
-      b2Error
-        ? `Stockage Backblaze B2 indisponible (${b2Error}). Upload refusé en production pour éviter toute perte de fichier.`
-        : 'Backblaze B2 non configuré en production. Définissez B2_ENDPOINT, B2_KEY_ID, B2_APPLICATION_KEY et B2_BUCKET_NAME.'
+      'Backblaze B2 non configuré en production. Définissez B2_ENDPOINT, B2_KEY_ID, B2_APPLICATION_KEY et B2_BUCKET_NAME.'
     );
   }
 
@@ -598,6 +599,104 @@ export async function deleteB2Object(
     return { deletedRemote: true };
   } catch (err) {
     return { deletedRemote: false, reason: err instanceof Error ? err.message : 'delete_failed' };
+  }
+}
+
+export interface B2BrandingObjectSummary {
+  bucket: string;
+  key: string;
+  filename: string;
+  sizeBytes: number;
+  lastModified?: string;
+  suggestedField: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl';
+  mimeType: string;
+  publicUrl?: string;
+}
+
+function guessBrandingMime(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.ico')) return 'image/x-icon';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  return 'image/png';
+}
+
+function inferBrandingFieldFromKey(key: string): 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl' {
+  const lower = key.toLowerCase();
+  if (lower.includes('favicon') || lower.endsWith('.ico')) return 'faviconUrl';
+  if (lower.includes('dark') || lower.includes('sombre')) return 'logoDarkUrl';
+  return 'logoLightUrl';
+}
+
+export async function listB2BrandingObjects(
+  organizationId?: string
+): Promise<{ configured: boolean; bucket: string; objects: B2BrandingObjectSummary[]; error?: string }> {
+  const cfg = getB2Config();
+  const client = createB2Client();
+  if (!client) {
+    return { configured: false, bucket: cfg.bucket, objects: [], error: 'b2_not_configured' };
+  }
+  try {
+    const resolved = await resolveActiveB2Bucket(client, cfg);
+    const activeBucket = resolved.bucket;
+    const prefix = organizationId ? `orgs/${organizationId}/platform-branding/` : '';
+    let contents: Array<{ Key?: string; Size?: number; LastModified?: Date }> = [];
+
+    if (prefix) {
+      const scoped = await client.send(
+        new ListObjectsV2Command({ Bucket: activeBucket, Prefix: prefix, MaxKeys: 200 })
+      );
+      contents = scoped.Contents || [];
+    }
+
+    // Broaden search if nothing found under platform-branding/ (covers legacy keys or other org prefixes)
+    if (contents.length === 0) {
+      const full = await client.send(
+        new ListObjectsV2Command({ Bucket: activeBucket, MaxKeys: 500 })
+      );
+      contents = (full.Contents || []).filter((item) => {
+        const key = String(item.Key || '').toLowerCase();
+        if (!/\.(png|jpe?g|webp|gif|svg|ico|avif)$/i.test(key)) return false;
+        return (
+          key.includes('platform-branding') ||
+          key.includes('logo') ||
+          key.includes('favicon') ||
+          key.includes('brand')
+        );
+      });
+    }
+
+    const objects: B2BrandingObjectSummary[] = contents
+      .filter((item) => Boolean(item.Key))
+      .sort((a, b) => (b.LastModified?.getTime() || 0) - (a.LastModified?.getTime() || 0))
+      .slice(0, 60)
+      .map((item) => {
+        const key = String(item.Key);
+        const filename = path.basename(key);
+        return {
+          bucket: activeBucket,
+          key,
+          filename,
+          sizeBytes: Number(item.Size || 0),
+          lastModified: item.LastModified ? item.LastModified.toISOString() : undefined,
+          suggestedField: inferBrandingFieldFromKey(key),
+          mimeType: guessBrandingMime(filename),
+          publicUrl: cfg.allowDirectCdnUrl ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${key}` : undefined,
+        };
+      });
+
+    return { configured: true, bucket: activeBucket, objects };
+  } catch (err) {
+    return {
+      configured: true,
+      bucket: cfg.bucket,
+      objects: [],
+      error: err instanceof Error ? err.message : 'b2_list_failed',
+    };
   }
 }
 

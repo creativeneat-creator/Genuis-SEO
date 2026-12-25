@@ -11,8 +11,11 @@ import {
   AlertTriangle,
   Archive,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   Gauge,
+  Globe,
+  MapPin,
   Plus,
   Radar,
   RefreshCw,
@@ -137,6 +140,15 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       // ignore storage errors
     }
   }, [detectedCountry]);
+
+  useEffect(() => {
+    if (!showAdd) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) setShowAdd(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showAdd, saving]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -667,108 +679,206 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Add Site Modal / Bottom Sheet on mobile */}
       {showAdd && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm sm:p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm sm:p-4"
+          onClick={() => {
+            if (!saving) setShowAdd(false);
+          }}
+        >
           <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-site-modal-title"
             onSubmit={handleCreate}
-            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 pb-safe"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] shadow-2xl max-h-[90vh] flex flex-col overflow-hidden"
           >
-            <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4 sm:hidden" />
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{t.addSite}</h3>
+            {/* Mobile drag handle */}
+            <div className="pt-3 sm:hidden flex justify-center shrink-0">
+              <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full" />
+            </div>
+
+            {/* Header */}
+            <div className="px-6 pt-4 pb-4 sm:pt-5 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-4 shrink-0">
+              <div className="flex items-start gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/70 dark:border-teal-800/60 flex items-center justify-center shrink-0">
+                  <Globe className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="add-site-modal-title"
+                    className="font-display text-lg font-semibold leading-tight text-slate-900 dark:text-white"
+                  >
+                    {t.addSite}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {lang === 'fr'
+                      ? 'Ajoutez votre domaine pour démarrer le diagnostic SEO et générer son script de suivi.'
+                      : 'Add your domain to launch SEO diagnostics and generate its tracking script.'}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setShowAdd(false)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                onClick={() => !saving && setShowAdd(false)}
+                disabled={saving}
+                aria-label={t.common.cancel}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="space-y-3">
+
+            {/* Body */}
+            <div className="px-6 py-5 overflow-y-auto gseo-scroll space-y-4">
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                <label
+                  htmlFor="add-site-name"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
                   {lang === 'fr' ? 'Nom du site ou de la vitrine' : 'Site or store name'}
                 </label>
                 <input
+                  id="add-site-name"
                   required
                   value={siteName}
                   onChange={(e) => setSiteName(e.target.value)}
                   placeholder="Ex: Ma Boutique Cotonou"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 transition-colors"
                 />
               </div>
+
               <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  URL publique (HTTPS recommandé)
+                <label
+                  htmlFor="add-site-url"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  {lang === 'fr' ? 'URL publique' : 'Public URL'}
                 </label>
                 <input
+                  id="add-site-url"
                   required
                   type="text"
                   inputMode="url"
                   value={siteUrl}
                   onChange={(e) => setSiteUrl(e.target.value)}
                   placeholder="exemple.com ou https://exemple.com"
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 px-3.5 text-sm font-mono text-slate-900 dark:text-white placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 transition-colors"
                 />
+                <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  {lang === 'fr'
+                    ? 'HTTPS ajouté automatiquement si omis. Un script unique vous sera fourni après création.'
+                    : 'HTTPS is added automatically if omitted. A unique tracking script follows after creation.'}
+                </p>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Type</label>
-                  <select
-                    value={assetKind}
-                    onChange={(e) => setAssetKind(e.target.value as 'website' | 'local_store' | 'landing_page')}
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
+                  <label
+                    htmlFor="add-site-kind"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
-                    <option value="website">Site web</option>
-                    <option value="local_store">Vitrine locale</option>
-                    <option value="landing_page">Landing page</option>
-                  </select>
+                    {lang === 'fr' ? 'Type de projet' : 'Project type'}
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="add-site-kind"
+                      value={assetKind}
+                      onChange={(e) => setAssetKind(e.target.value as 'website' | 'local_store' | 'landing_page')}
+                      className="w-full min-h-[44px] appearance-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 pl-3.5 pr-9 text-sm text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 transition-colors cursor-pointer"
+                    >
+                      <option value="website">{lang === 'fr' ? 'Site web' : 'Website'}</option>
+                      <option value="local_store">{lang === 'fr' ? 'Vitrine locale' : 'Local store'}</option>
+                      <option value="landing_page">Landing page</option>
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Pays</label>
-                  <select
-                    value={countryCode}
-                    onChange={(e) => setCountryCode(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
+                  <label
+                    htmlFor="add-site-country"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                   >
-                    {getCountriesGroupedByContinent(lang).map(({ continent, countries }) => (
-                      <optgroup key={continent.id} label={lang === 'fr' ? continent.nameFr : continent.nameEn}>
-                        {countries.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {lang === 'fr' ? c.nameFr : c.nameEn} ({c.code})
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                    {lang === 'fr' ? 'Pays cible' : 'Target country'}
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="add-site-country"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="w-full min-h-[44px] appearance-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 pl-3.5 pr-9 text-sm text-slate-900 dark:text-white focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 transition-colors cursor-pointer"
+                    >
+                      {getCountriesGroupedByContinent(lang).map(({ continent, countries }) => (
+                        <optgroup key={continent.id} label={lang === 'fr' ? continent.nameFr : continent.nameEn}>
+                          {countries.map((c) => (
+                            <option key={c.code} value={c.code}>
+                              {lang === 'fr' ? c.nameFr : c.nameEn} ({c.code})
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
                 </div>
               </div>
+
               {assetKind === 'local_store' && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Ville</label>
-                  <input
-                    value={city}
-                    onChange={(e) => setCity(e.target.value)}
-                    placeholder="Cotonou, Dakar, Abidjan…"
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
-                  />
+                  <label
+                    htmlFor="add-site-city"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                  >
+                    {lang === 'fr' ? 'Ville' : 'City'}
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-4 h-4 text-slate-400 pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="add-site-city"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="Cotonou, Dakar, Abidjan…"
+                      className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/80 pl-10 pr-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500 transition-colors"
+                    />
+                  </div>
                 </div>
               )}
-              {formErr && <p className="text-xs text-rose-500">{formErr}</p>}
+
+              {formErr && (
+                <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{formErr}</span>
+                </div>
+              )}
             </div>
-            <div className="mt-5 flex gap-2.5">
+
+            {/* Footer */}
+            <div className="px-6 py-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/40 flex items-center gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAdd(false)}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 text-sm font-medium text-slate-700 dark:text-slate-300"
+                disabled={saving}
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors disabled:opacity-50"
               >
                 {t.common.cancel}
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="flex-1 min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium disabled:opacity-60"
+                className="flex-1 min-h-[44px] rounded-xl bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white text-sm font-semibold shadow-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
               >
-                {saving ? '…' : t.common.save}
+                {saving ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>{lang === 'fr' ? 'Enregistrement…' : 'Saving…'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4" />
+                    <span>{t.common.save}</span>
+                  </>
+                )}
               </button>
             </div>
           </form>

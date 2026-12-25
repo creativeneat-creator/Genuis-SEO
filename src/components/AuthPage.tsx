@@ -24,7 +24,7 @@ import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import type { AuthSessionUser } from './AuthModal';
-import authWelcomeImg from '../assets/images/auth_welcome_illustration_1798053138084.jpg';
+import authWelcomeImg from '../assets/images/auth_seo_workspace_1798241049981.jpg';
 
 export type AuthPageMode = 'login' | 'signup' | 'forgot' | 'otp_signup' | 'otp_reset';
 
@@ -592,9 +592,9 @@ export function AuthPage({
               <div className="relative overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-gradient-to-br from-teal-50 via-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800 aspect-[4/3]">
                 <img
                   src={authWelcomeImg}
-                  alt={isFr ? 'Espace de travail calme et analytique sur bureau lumineux' : 'Calm sunlit workspace with analytics laptop'}
+                  alt={isFr ? 'Stratège digitale analysant la croissance SEO et les performances web sur son tableau de bord' : 'Digital strategist analyzing SEO growth and web performance on her dashboard'}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover object-center"
                 />
               </div>
 

@@ -370,6 +370,39 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
+  listB2BrandingObjects: () =>
+    apiJson<{
+      ok: boolean;
+      configured: boolean;
+      bucket: string;
+      objects: Array<{
+        bucket: string;
+        key: string;
+        filename: string;
+        sizeBytes: number;
+        lastModified?: string;
+        suggestedField: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl';
+        mimeType: string;
+        publicUrl?: string;
+      }>;
+      error?: string;
+    }>('/api/admin/storage/b2/branding-objects'),
+
+  reattachB2Branding: (payload: {
+    objectKey: string;
+    bucket?: string;
+    field: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl';
+    mimeType?: string;
+    sizeBytes?: number;
+  }) =>
+    apiJson<{ ok: boolean; identity: SiteIdentityConfig; publicUrl: string }>(
+      '/api/admin/storage/b2/reattach-branding',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
   updateGeneralSettings: (patch: Partial<GeneralSettingsConfig>) =>
     apiJson<{ ok: boolean; settings: GeneralSettingsConfig }>('/api/admin/settings', {
       method: 'PUT',
