@@ -297,7 +297,7 @@ export function IntelligenceHubView({
               <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
                 {lang === 'fr' ? 'Agents IA Geniis autorisés' : 'Authorized Geniis AI Agents'}
               </h3>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 gseo-scroll max-h-[380px] pr-1">
                 {agents.map((ag) => (
                   <div key={ag.id} className="py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -377,7 +377,7 @@ export function IntelligenceHubView({
             {competitors.length === 0 ? (
               <p className="text-sm text-slate-500 py-8 text-center">Aucun concurrent suivi pour ce site.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-sm text-left">
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
@@ -454,7 +454,7 @@ export function IntelligenceHubView({
               <p className="text-sm">Aucun incident de baisse organique détecté sur ce site.</p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 gseo-scroll max-h-[380px] pr-1">
               {incidents.map((inc) => (
                 <div key={inc.id} className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="space-y-1">

@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import dns from 'dns/promises';
+import fs from 'fs';
 import net from 'net';
+import path from 'path';
 import type { Request, Response, NextFunction } from 'express';
 
 const REPLAY_WINDOW_MS = 5 * 60 * 1000; // 5 minutes anti-replay window
@@ -8,7 +10,57 @@ const NONCE_TTL_MS = 10 * 60 * 1000; // 10 minutes nonce replay cache
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 const seenBridgeNonces = new Map<string, number>();
 
-const EPHEMERAL_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
+const DATA_DIR = path.resolve(process.env.GENIUS_SEO_DATA_DIR || path.join(process.cwd(), 'data'));
+const RUNTIME_SECRETS_PATH = path.join(DATA_DIR, '.runtime-secrets.json');
+const runtimeSecretCache = new Map<string, string>();
+let warnedMissingSecret = false;
+
+export function getOrCreateRuntimeSecret(envVarNames: string[], purposeKey: string): string {
+  for (const name of envVarNames) {
+    const val = String(process.env[name] || '').trim();
+    if (val) return val;
+  }
+  const cached = runtimeSecretCache.get(purposeKey);
+  if (cached) return cached;
+
+  try {
+    if (fs.existsSync(RUNTIME_SECRETS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(RUNTIME_SECRETS_PATH, 'utf8')) as Record<string, string>;
+      if (parsed && typeof parsed[purposeKey] === 'string' && parsed[purposeKey].length >= 32) {
+        runtimeSecretCache.set(purposeKey, parsed[purposeKey]);
+        return parsed[purposeKey];
+      }
+    }
+  } catch {
+    // Regenerate below if unreadable
+  }
+
+  if (process.env.NODE_ENV === 'production' && !warnedMissingSecret) {
+    warnedMissingSecret = true;
+    console.warn(`[GENIUS SEO SECURITY] ${envVarNames[0]} missing in production; using persisted runtime secret.`);
+  }
+
+  const generated = crypto.randomBytes(32).toString('hex');
+  runtimeSecretCache.set(purposeKey, generated);
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    let current: Record<string, string> = {};
+    if (fs.existsSync(RUNTIME_SECRETS_PATH)) {
+      try {
+        current = JSON.parse(fs.readFileSync(RUNTIME_SECRETS_PATH, 'utf8')) as Record<string, string>;
+      } catch {
+        current = {};
+      }
+    }
+    const next = { ...current, [purposeKey]: generated };
+    const tmpPath = `${RUNTIME_SECRETS_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(next), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, RUNTIME_SECRETS_PATH);
+  } catch {
+    // Non-fatal in read-only filesystem
+  }
+  return generated;
+}
 
 export function getGeniisBridgeSecret(): string {
   return process.env.GENUIS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || '';
@@ -23,7 +75,10 @@ export function getWhatsAdsBridgeSecret(): string {
 }
 
 export function getSessionSecret(): string {
-  return process.env.SESSION_SIGNING_SECRET || EPHEMERAL_SESSION_SECRET;
+  return getOrCreateRuntimeSecret(
+    ['SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+    'session_signing'
+  );
 }
 
 /**

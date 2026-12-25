@@ -20,6 +20,10 @@ import {
 } from 'lucide-react';
 import type {
   AgencyClient,
+  AgencyInvoiceRecord,
+  AgencyProfileConfig,
+  AgencyQuoteRecord,
+  AgencyTeamMember,
   AuditReport,
   B2MediaAsset,
   DailyRollup,
@@ -31,11 +35,19 @@ import type {
   SocialCommentInsight,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { AgencyStudioPanel } from './AgencyStudioPanel';
+import { LocalSeoPanel } from './LocalSeoPanel';
 
 interface SpecialtyAgencyViewProps {
   lang: Lang;
   site?: SiteRecord;
+  sites?: SiteRecord[];
   agencyClients: AgencyClient[];
+  agencyProfile?: AgencyProfileConfig;
+  agencyQuotes?: AgencyQuoteRecord[];
+  agencyInvoices?: AgencyInvoiceRecord[];
+  agencyTeam?: AgencyTeamMember[];
+  isAdmin?: boolean;
   spotifyConfigured: boolean;
   onRefresh: () => void;
   socialChannels?: SocialChannelRecord[];
@@ -44,18 +56,10 @@ interface SpecialtyAgencyViewProps {
   keywords?: KeywordRecord[];
   rollups?: DailyRollup[];
   audits?: AuditReport[];
+  agencyKeywords?: KeywordRecord[];
+  agencyAudits?: AuditReport[];
+  agencyPortalTokens?: Record<string, string>;
   organization?: Organization;
-}
-
-interface LocalBranch {
-  id: string;
-  name: string;
-  city: string;
-  district: string;
-  phone: string;
-  address: string;
-  napOk: boolean;
-  gbpConnected: boolean;
 }
 
 const ROLE_MATRIX = [
@@ -68,7 +72,13 @@ const ROLE_MATRIX = [
 export function SpecialtyAgencyView({
   lang,
   site,
+  sites = [],
   agencyClients,
+  agencyProfile,
+  agencyQuotes = [],
+  agencyInvoices = [],
+  agencyTeam = [],
+  isAdmin = false,
   spotifyConfigured,
   onRefresh,
   socialChannels = [],
@@ -77,49 +87,19 @@ export function SpecialtyAgencyView({
   keywords = [],
   rollups = [],
   audits = [],
+  agencyKeywords,
+  agencyAudits,
+  agencyPortalTokens = {},
   organization,
 }: SpecialtyAgencyViewProps) {
-  const [tab, setTab] = useState<'local' | 'ecommerce' | 'video' | 'agency' | 'spotify'>('local');
-
-  // --- SEO Local state ---
-  const [copiedSchema, setCopiedSchema] = useState(false);
-  const [autoSchemaEnabled, setAutoSchemaEnabled] = useState(true);
-  const [branches, setBranches] = useState<LocalBranch[]>(() => [
-    {
-      id: 'br_main',
-      name: site?.siteName || 'Établissement principal',
-      city: site?.localProfile?.city || 'Cotonou',
-      district: site?.localProfile?.serviceArea || 'Centre-ville',
-      phone: site?.localProfile?.phone || '+229 01 00 00 00 00',
-      address: site?.localProfile?.city ? `Quartier principal, ${site.localProfile.city}` : 'Adresse à compléter',
-      napOk: Boolean(site?.localProfile?.phone && site?.localProfile?.city),
-      gbpConnected: Boolean(site?.localProfile?.openingHours),
-    },
-  ]);
-  const [newBranchName, setNewBranchName] = useState('');
-  const [newBranchCity, setNewBranchCity] = useState('');
-  const [newBranchDistrict, setNewBranchDistrict] = useState('');
-  const [newBranchPhone, setNewBranchPhone] = useState('');
-  const [localPages, setLocalPages] = useState<Array<{ city: string; district: string; title: string; status: string }>>([
-    {
-      city: site?.localProfile?.city || 'Cotonou',
-      district: 'Haie Vive',
-      title: `${site?.siteName || 'Votre entreprise'} à Haie Vive (${site?.localProfile?.city || 'Cotonou'})`,
-      status: 'Prête',
-    },
-  ]);
-  const [lpCity, setLpCity] = useState('');
-  const [lpDistrict, setLpDistrict] = useState('');
-
-  // --- Agency state ---
-  const [clientName, setClientName] = useState('');
-  const [contactEmail, setContactEmail] = useState('');
-  const [whiteLabel, setWhiteLabel] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [activeClientId, setActiveClientId] = useState<string>('all');
-  const [agencyBrandName, setAgencyBrandName] = useState(organization?.name || 'Votre Agence SEO');
-  const [agencyBrandColor, setAgencyBrandColor] = useState('#0D9488');
-  const [agencyCustomDomain, setAgencyCustomDomain] = useState('rapports.votre-agence.com');
+  const [tab, setTab] = useState<'local' | 'ecommerce' | 'video' | 'agency' | 'spotify'>(
+    agencyProfile ? 'agency' : 'local'
+  );
+  const [panelToast, setPanelToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const notifyPanel = (msg: string, isError?: boolean) => {
+    setPanelToast({ msg, isError });
+    setTimeout(() => setPanelToast(null), 3500);
+  };
 
   // --- Audio / Spotify state ---
   const [spotifyQuery, setSpotifyQuery] = useState('');
@@ -131,25 +111,6 @@ export function SpecialtyAgencyView({
     shows: Array<{ id: string; name: string; publisher: string; totalEpisodes: number | null; url: string }>;
   } | null>(null);
 
-  const localJsonLd = JSON.stringify(
-    {
-      '@context': 'https://schema.org',
-      '@type': site?.localProfile?.schemaType || 'LocalBusiness',
-      name: site?.siteName || 'Établissement local',
-      url: site?.siteUrl || 'https://example.com',
-      telephone: site?.localProfile?.phone || '+229 01 00 00 00 00',
-      address: {
-        '@type': 'PostalAddress',
-        addressLocality: site?.localProfile?.city || 'Cotonou',
-        addressCountry: site?.countryCode || 'BJ',
-      },
-      openingHours: site?.localProfile?.openingHours || 'Mo-Sa 09:00-20:00',
-      areaServed: site?.localProfile?.serviceArea || site?.countryCode || 'BJ',
-    },
-    null,
-    2
-  );
-
   // Derived E-commerce metrics from real site/assets/rollups/keywords
   const ecommerceStats = useMemo(() => {
     const productAssets = assets.filter((a) => a.classification === 'product');
@@ -157,7 +118,7 @@ export function SpecialtyAgencyView({
     const latestAudit = audits[0];
     const totalVisitors = rollups.reduce((s, r) => s + r.uniqueVisitors, 0);
     const totalConversions = rollups.reduce((s, r) => s + r.conversions, 0);
-    const catalogPages = latestAudit?.indexedPagesCount || Math.max(12, keywords.length * 2);
+    const catalogPages = latestAudit?.indexedPagesCount ?? 0;
     const outOfStockAlerts = latestAudit?.issues?.filter((i) => /404|rupture|stock|redirect/i.test(i.title)).length || 0;
     const duplicateVariants = latestAudit?.issues?.filter((i) => /dupli|canonical|variante|filtre/i.test(i.title)).length || 0;
     const thinDescriptions = latestAudit?.issues?.filter((i) => /court|thin|meta|titre|description/i.test(i.title)).length || 0;
@@ -165,7 +126,7 @@ export function SpecialtyAgencyView({
       productAssetsCount: productAssets.length,
       missingAltProducts,
       catalogPages,
-      indexedEstimate: Math.max(0, catalogPages - outOfStockAlerts - duplicateVariants),
+      indexedEstimate: catalogPages > 0 ? Math.max(0, catalogPages - outOfStockAlerts - duplicateVariants) : 0,
       outOfStockAlerts,
       duplicateVariants,
       thinDescriptions,
@@ -174,25 +135,25 @@ export function SpecialtyAgencyView({
     };
   }, [assets, audits, keywords, rollups]);
 
-  // Derived profitability X-ray rows from keywords & rollups
+  // Real keyword rows for e-commerce priority tracking (no fabricated visits/carts/sales)
   const productRows = useMemo(() => {
     const topKeywords = keywords.slice(0, 6);
     if (topKeywords.length === 0) return [];
-    return topKeywords.map((kw, idx) => {
-      const visits = Math.max(8, Math.round((ecommerceStats.totalVisitors || 240) * (0.28 - idx * 0.03)));
-      const carts = Math.max(1, Math.round(visits * (0.14 - idx * 0.01)));
-      const sales = Math.max(0, Math.round(carts * 0.36));
-      return {
-        id: kw.id,
-        label: kw.term,
-        pos: kw.positionObserved ?? '—',
-        visits,
-        carts,
-        sales,
-        potential: idx < 2 ? 'Priorité forte' : sales > 0 ? 'Rentable' : 'À retravailler',
-      };
-    });
-  }, [keywords, ecommerceStats.totalVisitors]);
+    return topKeywords.map((kw) => ({
+      id: kw.id,
+      label: kw.term,
+      pos: kw.positionObserved ?? '—',
+      volume: kw.volumeEst > 0 ? kw.volumeEst : null,
+      difficulty: kw.difficulty > 0 ? kw.difficulty : null,
+      intent: kw.intent,
+      potential:
+        kw.positionObserved && kw.positionObserved <= 3
+          ? 'Top 3 actif'
+          : kw.positionObserved && kw.positionObserved <= 10
+            ? 'Priorité forte'
+            : 'À suivre',
+    }));
+  }, [keywords]);
 
   // Derived Video SEO inventory from real socialChannels + assets + socialComments
   const videoInventory = useMemo(() => {
@@ -238,77 +199,6 @@ export function SpecialtyAgencyView({
       .slice(0, 4);
   }, [socialComments]);
 
-  const napReliability = useMemo(() => {
-    if (branches.length === 0) return 0;
-    const valid = branches.filter((b) => b.napOk).length;
-    return Math.round((valid / branches.length) * 100);
-  }, [branches]);
-
-  const handleCopySchema = () => {
-    navigator.clipboard?.writeText(localJsonLd).catch(() => {});
-    setCopiedSchema(true);
-    setTimeout(() => setCopiedSchema(false), 1800);
-  };
-
-  const handleAddBranch = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newBranchName.trim() || !newBranchCity.trim()) return;
-    setBranches((prev) => [
-      ...prev,
-      {
-        id: `br_${Date.now()}`,
-        name: newBranchName.trim(),
-        city: newBranchCity.trim(),
-        district: newBranchDistrict.trim() || 'Centre',
-        phone: newBranchPhone.trim() || 'À compléter',
-        address: `${newBranchDistrict.trim() || 'Centre'}, ${newBranchCity.trim()}`,
-        napOk: Boolean(newBranchPhone.trim()),
-        gbpConnected: false,
-      },
-    ]);
-    setNewBranchName('');
-    setNewBranchCity('');
-    setNewBranchDistrict('');
-    setNewBranchPhone('');
-  };
-
-  const handleAddLocalPage = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!lpCity.trim() || !lpDistrict.trim()) return;
-    setLocalPages((prev) => [
-      ...prev,
-      {
-        city: lpCity.trim(),
-        district: lpDistrict.trim(),
-        title: `${site?.siteName || 'Votre entreprise'} à ${lpDistrict.trim()} (${lpCity.trim()})`,
-        status: 'Planifiée',
-      },
-    ]);
-    setLpCity('');
-    setLpDistrict('');
-  };
-
-  const handleAddClient = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clientName.trim() || adding) return;
-    setAdding(true);
-    try {
-      await api.addAgencyClient({
-        clientName: clientName.trim(),
-        contactEmail: contactEmail.trim(),
-        sitesQuota: 3,
-        creditsQuota: 100,
-        whiteLabelEnabled: whiteLabel,
-      });
-      setClientName('');
-      setContactEmail('');
-      setWhiteLabel(false);
-      onRefresh();
-    } finally {
-      setAdding(false);
-    }
-  };
-
   const handleSpotifySearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!spotifyQuery.trim()) return;
@@ -334,8 +224,6 @@ export function SpecialtyAgencyView({
       setSpotifyBusy(false);
     }
   };
-
-  const activeClient = agencyClients.find((c) => c.id === activeClientId);
 
   return (
     <div className="space-y-6">
@@ -377,193 +265,25 @@ export function SpecialtyAgencyView({
         </div>
       </div>
 
-      {/* TAB 1: SEO LOCAL (§21.2) */}
-      {tab === 'local' && (
-        <div className="space-y-6">
-          {/* Top KPIs */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">Fiabilité coordonnées (NAP)</p>
-              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-teal-600 dark:text-teal-400">
-                {napReliability}%
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Nom, adresse et téléphone cohérents</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">Établissements suivis</p>
-              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {branches.length}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Agences, boutiques ou points de vente</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-slate-500">Fiche Google & Bing</p>
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-teal-700 dark:text-teal-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={autoSchemaEnabled}
-                    onChange={(e) => setAutoSchemaEnabled(e.target.checked)}
-                    className="accent-teal-600"
-                  />
-                  <span>Balisage auto</span>
-                </label>
-              </div>
-              <p className="text-xs font-medium text-slate-800 dark:text-slate-200 mt-1">
-                {autoSchemaEnabled
-                  ? 'Les informations locales sont appliquées automatiquement sans copier-coller.'
-                  : 'Mode manuel activé.'}
-              </p>
-            </div>
-          </div>
+      {panelToast && (
+        <div
+          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
+            panelToast.isError
+              ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200'
+          }`}
+        >
+          {panelToast.msg}
+        </div>
+      )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Multi-location manager */}
-            <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Gestion multi-établissements & cohérence locale
-              </h2>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                {branches.map((b) => (
-                  <div key={b.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-slate-900 dark:text-white">{b.name}</p>
-                      <p className="text-slate-500 mt-0.5">{b.district}, {b.city} · {b.phone}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                          b.napOk
-                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                        }`}
-                      >
-                        {b.napOk ? 'Coordonnées vérifiées' : 'Téléphone manquant'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                        {b.gbpConnected ? 'Google & Bing prêts' : 'À relier'}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <form onSubmit={handleAddBranch} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                <input
-                  value={newBranchName}
-                  onChange={(e) => setNewBranchName(e.target.value)}
-                  placeholder="Nom de l’établissement"
-                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <input
-                  value={newBranchCity}
-                  onChange={(e) => setNewBranchCity(e.target.value)}
-                  placeholder="Ville (ex: Abidjan)"
-                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <input
-                  value={newBranchDistrict}
-                  onChange={(e) => setNewBranchDistrict(e.target.value)}
-                  placeholder="Quartier (ex: Le Plateau)"
-                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <input
-                  value={newBranchPhone}
-                  onChange={(e) => setNewBranchPhone(e.target.value)}
-                  placeholder="Téléphone officiel"
-                  className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <button
-                  type="submit"
-                  className="sm:col-span-2 min-h-[40px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Ajouter un établissement</span>
-                </button>
-              </form>
-            </div>
-
-            {/* Checklist GBP / Bing + Local Landing Pages */}
-            <div className="lg:col-span-5 space-y-5">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Checklist Google Business & Bing Places
-                </h2>
-                <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                  {[
-                    { ok: Boolean(site?.localProfile?.city), label: 'Ville et zone de service renseignées' },
-                    { ok: Boolean(site?.localProfile?.phone), label: 'Téléphone identique sur le site et les fiches' },
-                    { ok: Boolean(site?.localProfile?.openingHours), label: 'Horaires d’ouverture complets et à jour' },
-                    { ok: autoSchemaEnabled, label: 'Carte d’identité locale transmise aux moteurs' },
-                  ].map((item) => (
-                    <li key={item.label} className="flex items-center gap-2">
-                      {item.ok ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
-                      )}
-                      <span>{item.label}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Pages locales anti-duplication
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  Créez des pages uniques par ville et quartier sans contenu dupliqué entre zones.
-                </p>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                  {localPages.map((lp, idx) => (
-                    <div key={`${lp.city}-${lp.district}-${idx}`} className="py-2 flex items-center justify-between gap-2">
-                      <span className="truncate text-slate-800 dark:text-slate-200">{lp.title}</span>
-                      <span className="text-[11px] font-medium text-teal-600 dark:text-teal-400 shrink-0">{lp.status}</span>
-                    </div>
-                  ))}
-                </div>
-                <form onSubmit={handleAddLocalPage} className="flex gap-2">
-                  <input
-                    value={lpCity}
-                    onChange={(e) => setLpCity(e.target.value)}
-                    placeholder="Ville"
-                    className="w-1/3 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 text-xs"
-                  />
-                  <input
-                    value={lpDistrict}
-                    onChange={(e) => setLpDistrict(e.target.value)}
-                    placeholder="Quartier"
-                    className="flex-1 min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 text-xs"
-                  />
-                  <button type="submit" className="min-h-[36px] px-3 rounded-lg bg-slate-900 dark:bg-teal-600 text-white text-xs font-medium">
-                    Créer
-                  </button>
-                </form>
-              </div>
-            </div>
-          </div>
-
-          <details className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 text-xs">
-            <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-400">
-              Aperçu optionnel de la fiche structurée locale (automatique via WordPress)
-            </summary>
-            <div className="mt-3 space-y-2">
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={handleCopySchema}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs"
-                >
-                  {copiedSchema ? <Check className="w-3.5 h-3.5 text-teal-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedSchema ? 'Copié' : 'Copier'}</span>
-                </button>
-              </div>
-              <pre className="p-3 rounded-xl bg-slate-950 text-teal-300 font-mono text-[11px] overflow-x-auto">
-                {localJsonLd}
-              </pre>
-            </div>
-          </details>
+      {/* TAB 1: SEO LOCAL AUTONOME (Sans obligation Google Business) */}
+      {tab === 'local' && site && (
+        <LocalSeoPanel activeSite={site} onNotify={notifyPanel} />
+      )}
+      {tab === 'local' && !site && (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] p-8 text-center text-xs text-slate-500">
+          Sélectionnez ou ajoutez un site pour activer la suite SEO Local autonome (établissements, pages locales, avis, citations NAP & radar géo-grille).
         </div>
       )}
 
@@ -624,34 +344,40 @@ export function SpecialtyAgencyView({
                   Ajoutez des mots-clés produits dans Genuis Keyword pour afficher votre radiographie de rentabilité.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                   <table className="w-full text-left text-xs">
                     <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                       <tr>
                         <th className="py-2 pr-3 font-medium">Produit / Requête</th>
                         <th className="py-2 px-3 font-medium text-right">Position</th>
-                        <th className="py-2 px-3 font-medium text-right">Visites</th>
-                        <th className="py-2 px-3 font-medium text-right">Paniers</th>
-                        <th className="py-2 px-3 font-medium text-right">Ventes</th>
-                        <th className="py-2 pl-3 font-medium text-right">Priorité</th>
+                        <th className="py-2 px-3 font-medium text-right">Volume / mois</th>
+                        <th className="py-2 px-3 font-medium text-right">Difficulté</th>
+                        <th className="py-2 px-3 font-medium text-right">Intention</th>
+                        <th className="py-2 pl-3 font-medium text-right">Statut</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                       {productRows.map((row) => (
                         <tr key={row.id}>
                           <td className="py-3 pr-3 font-medium text-slate-900 dark:text-white">{row.label}</td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">#{row.pos}</td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">{row.visits}</td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums">{row.carts}</td>
-                          <td className="py-3 px-3 text-right font-mono tabular-nums font-semibold text-teal-600 dark:text-teal-400">{row.sales}</td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                            {row.pos === '—' ? '—' : `#${row.pos}`}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums">
+                            {row.volume !== null ? row.volume.toLocaleString('fr-FR') : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono tabular-nums">
+                            {row.difficulty !== null ? `${row.difficulty}/100` : '—'}
+                          </td>
+                          <td className="py-3 px-3 text-right capitalize text-slate-500">{row.intent}</td>
                           <td className="py-3 pl-3 text-right">
                             <span
                               className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                                row.potential === 'Priorité forte'
-                                  ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                                  : row.potential === 'Rentable'
+                                row.potential === 'Top 3 actif'
                                   ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                  : row.potential === 'Priorité forte'
+                                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                               }`}
                             >
                               {row.potential}
@@ -663,6 +389,9 @@ export function SpecialtyAgencyView({
                   </table>
                 </div>
               )}
+              <p className="text-[11px] text-slate-500 pt-2">
+                Les ventes et paniers par requête s’afficheront automatiquement dès la connexion de GA4 ou de votre boutique WooCommerce.
+              </p>
             </div>
 
             {/* Bulk checks & Platform coexistence */}
@@ -729,7 +458,7 @@ export function SpecialtyAgencyView({
                   <p>Ajoutez votre chaîne YouTube dans Veille & Injection ou téléversez une vidéo dans Studio & Médias.</p>
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                   {videoInventory.map((v) => (
                     <div key={v.id} className="py-3.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
@@ -803,228 +532,33 @@ export function SpecialtyAgencyView({
         </div>
       )}
 
-      {/* TAB 4: ESPACE AGENCE MULTI-CLIENTS (§22) */}
-      {tab === 'agency' && (
-        <div className="space-y-6">
-          {/* Agency KPIs + Switcher */}
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">Clients gérés</p>
-              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {agencyClients.length}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Espaces strictement isolés</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">Forfait actif</p>
-              <p className="mt-1 text-lg font-bold capitalize text-teal-600 dark:text-teal-400">
-                {organization?.planCode || 'Growth'}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Facturation à jour</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">Crédits restants</p>
-              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {organization?.creditsBalance ?? 0}
-              </p>
-              <p className="text-[11px] text-slate-500 mt-0.5">Partagés selon vos règles</p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between">
-              <label className="text-xs text-slate-500">Vue portefeuille</label>
-              <select
-                value={activeClientId}
-                onChange={(e) => setActiveClientId(e.target.value)}
-                className="mt-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 text-xs font-medium"
-              >
-                <option value="all">Tous les clients ({agencyClients.length})</option>
-                {agencyClients.map((c) => (
-                  <option key={c.id} value={c.id}>{c.clientName}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Client Portfolio + Create Form */}
-            <div className="lg:col-span-7 space-y-5">
-              <form
-                onSubmit={handleAddClient}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 grid grid-cols-1 sm:grid-cols-12 gap-3"
-              >
-                <input
-                  value={clientName}
-                  onChange={(e) => setClientName(e.target.value)}
-                  placeholder="Nom du client ou de la marque"
-                  className="sm:col-span-5 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <input
-                  value={contactEmail}
-                  onChange={(e) => setContactEmail(e.target.value)}
-                  placeholder="Email du client (optionnel)"
-                  className="sm:col-span-4 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
-                />
-                <button
-                  type="submit"
-                  disabled={!clientName.trim() || adding}
-                  className="sm:col-span-3 min-h-[42px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Ajouter</span>
-                </button>
-                <label className="sm:col-span-12 inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={whiteLabel}
-                    onChange={(e) => setWhiteLabel(e.target.checked)}
-                    className="w-4 h-4 accent-teal-600"
-                  />
-                  <span>Activer les rapports en marque blanche pour ce client</span>
-                </label>
-              </form>
-
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Portefeuille clients</h2>
-                  <span className="text-xs text-slate-500">Isolation stricte active</span>
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {agencyClients.length === 0 ? (
-                    <p className="p-6 text-xs text-slate-500">Aucun client enregistré pour le moment.</p>
-                  ) : (
-                    agencyClients
-                      .filter((c) => activeClientId === 'all' || c.id === activeClientId)
-                      .map((c) => (
-                        <div key={c.id} className="px-5 py-3.5 flex items-center justify-between gap-3 text-xs">
-                          <div>
-                            <p className="font-semibold text-slate-900 dark:text-white">{c.clientName}</p>
-                            <p className="text-slate-500">{c.contactEmail || 'Email non renseigné'}</p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium">
-                              {c.whiteLabelEnabled ? 'Marque blanche' : 'Standard'}
-                            </span>
-                            <span className="text-emerald-600 dark:text-emerald-400 font-medium">Actif</span>
-                          </div>
-                        </div>
-                      ))
-                  )}
-                </div>
-              </div>
-
-              {/* Team Roles & Permissions Matrix */}
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-teal-500" />
-                  <span>Équipe, rôles & permissions</span>
-                </h2>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
-                      <tr>
-                        <th className="py-2 pr-3 font-medium">Rôle</th>
-                        <th className="py-2 px-2 text-center font-medium">Voir</th>
-                        <th className="py-2 px-2 text-center font-medium">Éditer</th>
-                        <th className="py-2 px-2 text-center font-medium">Publier</th>
-                        <th className="py-2 pl-2 text-center font-medium">Facturation</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                      {ROLE_MATRIX.map((r) => (
-                        <tr key={r.role}>
-                          <td className="py-2.5 pr-3">
-                            <p className="font-semibold text-slate-900 dark:text-white">{r.role}</p>
-                            <p className="text-[11px] text-slate-500">{r.desc}</p>
-                          </td>
-                          {[r.view, r.edit, r.publish, r.billing].map((ok, i) => (
-                            <td key={i} className="py-2.5 px-2 text-center">
-                              {ok ? (
-                                <CheckCircle2 className="w-4 h-4 text-emerald-500 mx-auto" />
-                              ) : (
-                                <span className="text-slate-300 dark:text-slate-700">—</span>
-                              )}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-
-            {/* White-label Report Builder & Preview */}
-            <div className="lg:col-span-5 space-y-4">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Rapport client marque blanche
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Exporter PDF</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-2.5 text-xs">
-                  <input
-                    value={agencyBrandName}
-                    onChange={(e) => setAgencyBrandName(e.target.value)}
-                    placeholder="Nom affiché de votre agence"
-                    className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3"
-                  />
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={agencyCustomDomain}
-                      onChange={(e) => setAgencyCustomDomain(e.target.value)}
-                      placeholder="rapports.votre-agence.com"
-                      className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3"
-                    />
-                    <input
-                      type="color"
-                      value={agencyBrandColor}
-                      onChange={(e) => setAgencyBrandColor(e.target.value)}
-                      className="w-10 h-9 rounded-lg border border-slate-300 dark:border-slate-700 cursor-pointer"
-                      aria-label="Couleur de votre marque"
-                    />
-                  </div>
-                </div>
-
-                {/* Live Report Preview */}
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                  <div className="p-4 text-white" style={{ backgroundColor: agencyBrandColor }}>
-                    <p className="text-[11px] opacity-80">{agencyCustomDomain}</p>
-                    <p className="text-base font-bold">{agencyBrandName || 'Votre Agence'}</p>
-                    <p className="text-xs opacity-90 mt-0.5">
-                      Rapport de performance — {activeClient?.clientName || site?.siteName || 'Client'}
-                    </p>
-                  </div>
-                  <div className="p-4 bg-slate-50 dark:bg-slate-900/50 space-y-2 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Score santé SEO</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">{audits[0]?.seoScore ?? 78} / 100</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Visiteurs uniques</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">{ecommerceStats.totalVisitors}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-500">Mots-clés suivis</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">{keywords.length}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 text-[11px] text-slate-500">
-                  <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0" />
-                  <span>Journal d’activité client actif : chaque export et modification est horodaté.</span>
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* TAB 4: ESPACE AGENCE PRO MARQUE BLANCHE */}
+      {tab === 'agency' && agencyProfile && (
+        <AgencyStudioPanel
+          profile={agencyProfile}
+          clients={agencyClients}
+          quotes={agencyQuotes}
+          invoices={agencyInvoices}
+          team={agencyTeam}
+          sites={sites}
+          isAdmin={isAdmin}
+          onRefresh={onRefresh}
+          onNotify={notifyPanel}
+          keywords={agencyKeywords?.length ? agencyKeywords : keywords}
+          audits={agencyAudits?.length ? agencyAudits : audits}
+          rollups={rollups}
+          portalTokens={agencyPortalTokens}
+          lang={lang}
+        />
+      )}
+      {tab === 'agency' && !agencyProfile && (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-8 text-center space-y-2">
+          <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+            Espace Agence Pro réservé aux comptes Agence & Admin
+          </h2>
+          <p className="text-xs text-amber-800/80 dark:text-amber-300/80 max-w-lg mx-auto">
+            Connectez-vous avec le compte test <strong>Agence</strong> (non-admin) ou <strong>Admin</strong> pour gérer les clients, devis, factures, marque blanche, marges et équipe.
+          </p>
         </div>
       )}
 

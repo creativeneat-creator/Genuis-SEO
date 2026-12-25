@@ -230,3 +230,124 @@ Réponds uniquement à partir des chiffres ci-dessus et signale toute donnée ma
     source: 'observed_tracker' as const,
   };
 }
+
+export function isStudioGenerationAvailable(): boolean {
+  return Boolean(process.env.GEMINI_API_KEY);
+}
+
+export async function generateStudioFixVariants(params: {
+  siteName: string;
+  domain: string;
+  targetUrl: string;
+  category: string;
+  fieldLabel: string;
+  currentValue: string;
+  guidelineTitle: string;
+  guidelineRequirement: string;
+  keywords: string[];
+  lang: 'fr' | 'en';
+}) {
+  const ai = getAiClient();
+  if (!ai) {
+    throw new Error('STUDIO_UNAVAILABLE');
+  }
+
+  const safeCurrent = sanitizeForPrompt(params.currentValue || '', 1200);
+  const safeField = sanitizeForPrompt(params.fieldLabel, 120);
+  const safeUrl = sanitizeForPrompt(params.targetUrl, 240);
+  const safeKw = params.keywords.slice(0, 5).map((k) => sanitizeForPrompt(k, 60)).join(', ');
+
+  const interaction = await ai.interactions.create({
+    model: DEFAULT_MODEL,
+    system_instruction:
+      params.lang === 'fr'
+        ? `Tu es un rédacteur et stratège senior en référencement naturel. Respecte STRICTEMENT les recommandations officielles Google Search Central :
+- Zéro bourrage de mots-clés, zéro promesse trompeuse, zéro contenu artificiel.
+- Titres uniques, naturels, lisibles (~50 à 60 caractères).
+- Méta-descriptions claires, orientées bénéfice utilisateur (~125 à 155 caractères).
+- Attributs alt descriptifs et factuels.
+- Retourne uniquement du JSON strict.`
+        : `You are a senior organic search editor. Strictly obey official Google Search Central guidelines: no keyword stuffing, no clickbait, natural unique titles (~50-60 chars), helpful meta descriptions (~125-155 chars), factual alt text. Return strict JSON only.`,
+    input: `Site : ${params.siteName} (${params.domain})
+URL : ${safeUrl}
+Catégorie : ${params.category}
+Champ : ${safeField}
+Règle Google : ${params.guidelineTitle} — ${params.guidelineRequirement}
+Mots-clés contextuels : ${safeKw || 'aucun'}
+Contenu actuel : "${safeCurrent || '(absent)'}"
+
+Produis 3 variantes prêtes à publier + une recommandation visuelle complète (nom de fichier SEO, texte alternatif, format WebP/AVIF, dimensions et cadrage).`,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          variants: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                title: { type: 'string' },
+                metaDescription: { type: 'string' },
+                contentSnippet: { type: 'string' },
+                altText: { type: 'string' },
+                rationale: { type: 'string' },
+              },
+              required: ['label', 'rationale'],
+            },
+          },
+          visualBrief: {
+            type: 'object',
+            properties: {
+              recommendedAlt: { type: 'string' },
+              recommendedFilename: { type: 'string' },
+              formatAdvice: { type: 'string' },
+              dimensionsAdvice: { type: 'string' },
+              compositionNote: { type: 'string' },
+            },
+            required: ['recommendedAlt', 'recommendedFilename', 'formatAdvice', 'dimensionsAdvice', 'compositionNote'],
+          },
+        },
+        required: ['variants', 'visualBrief'],
+      },
+    },
+  });
+
+  const raw = interaction.output_text?.trim() || '{}';
+  const parsed = JSON.parse(raw) as {
+    variants: Array<{
+      label: string;
+      title?: string;
+      metaDescription?: string;
+      contentSnippet?: string;
+      altText?: string;
+      rationale: string;
+    }>;
+    visualBrief: {
+      recommendedAlt: string;
+      recommendedFilename: string;
+      formatAdvice: string;
+      dimensionsAdvice: string;
+      compositionNote: string;
+    };
+  };
+
+  return {
+    variants: (parsed.variants || []).slice(0, 3).map((v, idx) => ({
+      id: `var_${Date.now()}_${idx}`,
+      label: v.label || `Variante ${String.fromCharCode(65 + idx)}`,
+      title: v.title,
+      metaDescription: v.metaDescription,
+      contentSnippet: v.contentSnippet,
+      altText: v.altText,
+      rationale: v.rationale,
+      googleCompliant: true,
+    })),
+    visualBrief: parsed.visualBrief,
+    tokensEst: Math.round(raw.length / 3.2),
+  };
+}
+

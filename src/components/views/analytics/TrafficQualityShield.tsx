@@ -90,6 +90,7 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
     let spamReferrers = 0;
     let headlessSignals = 0;
     let datacenterSignals = 0;
+    let totalSuspectEvents = 0;
 
     const quarantined: QuarantinedItem[] = [];
     const sourceStats = new Map<string, { total: number; suspect: number }>();
@@ -171,18 +172,21 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
       if (evSuspect) cEntry.suspect += 1;
       countryStats.set(country, cEntry);
 
-      if (evSuspect && quarantined.length < 40) {
-        quarantined.push({
-          id: ev.eventId,
-          occurredAt: ev.occurredAt,
-          path: ev.path,
-          source: src,
-          country,
-          category: evCat,
-          reason: evReason,
-          confidencePct: evConf,
-          severity: evSev,
-        });
+      if (evSuspect) {
+        totalSuspectEvents += 1;
+        if (quarantined.length < 40) {
+          quarantined.push({
+            id: ev.eventId,
+            occurredAt: ev.occurredAt,
+            path: ev.path,
+            source: src,
+            country,
+            category: evCat,
+            reason: evReason,
+            confidencePct: evConf,
+            severity: evSev,
+          });
+        }
       }
     }
 
@@ -214,7 +218,6 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
       }
     }
 
-    const totalSuspectEvents = quarantined.filter((q) => !q.id.startsWith('bot_')).length;
     const suspectRatePct = totalEvents > 0 ? Math.min(100, Math.round((totalSuspectEvents / totalEvents) * 100)) : 0;
     const goodBotRatePct =
       totalEvents + botHits.length > 0 ? Math.round((goodBots / (totalEvents + botHits.length)) * 100) : 0;
@@ -631,7 +634,7 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
                     <tr>

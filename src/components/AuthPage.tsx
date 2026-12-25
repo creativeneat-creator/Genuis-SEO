@@ -1,0 +1,1228 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Lock,
+  Mail,
+  Moon,
+  RefreshCw,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+  User,
+} from 'lucide-react';
+import type { Lang, SiteIdentityConfig } from '../../shared/types';
+import { WORLD_COUNTRIES } from '../../shared/worldData';
+import { api } from '../lib/api';
+import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
+import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
+import { LocaleSwitcher } from './LocaleSwitcher';
+import type { AuthSessionUser } from './AuthModal';
+import authWelcomeImg from '../assets/images/auth_welcome_illustration_1798053138084.jpg';
+
+export type AuthPageMode = 'login' | 'signup' | 'forgot' | 'otp_signup' | 'otp_reset';
+
+interface AuthPageProps {
+  lang: Lang;
+  theme: 'light' | 'dark';
+  identity?: SiteIdentityConfig;
+  initialMode?: 'login' | 'signup';
+  user: AuthSessionUser | null;
+  onToggleTheme: () => void;
+  onBackHome: () => void;
+  onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin') => void;
+  onQuickTestLogin: (accountType: 'user' | 'agency' | 'admin', password?: string) => Promise<void>;
+  testAccountsEnabled?: boolean;
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.09.73-2.49 1.16-4.22 1.16-3.24 0-5.99-2.19-6.97-5.14H1.02v3.14C3.05 21.18 7.21 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.03 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.02C.37 7.55 0 9.02 0 10.7s.37 3.15 1.02 4.45l4.01-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.79 0 3.4.62 4.67 1.83l3.5-3.5C18.07 1.19 15.29 0 12 0 7.21 0 3.05 2.82 1.02 6.85l4.01 3.14c.98-2.95 3.73-5.24 6.97-5.24Z"
+      />
+    </svg>
+  );
+}
+
+function XIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0 fill-current" aria-hidden="true">
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+    </svg>
+  );
+}
+
+function FacebookIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#1877F2"
+        d="M24 12.073C24 5.405 18.627 0 12 0S0 5.405 0 12.073C0 18.1 4.388 23.094 10.125 24v-8.437H7.078v-3.49h3.047V9.41c0-3.025 1.792-4.697 4.533-4.697 1.312 0 2.686.236 2.686.236v2.97h-1.513c-1.491 0-1.956.93-1.956 1.886v2.268h3.328l-.532 3.49h-2.796V24C19.612 23.094 24 18.1 24 12.073Z"
+      />
+    </svg>
+  );
+}
+
+function evaluatePasswordScore(password: string): { score: number; hasUpper: boolean; hasLower: boolean; hasDigit: boolean; hasSymbol: boolean } {
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasDigit = /\d/.test(password);
+  const hasSymbol = /[^a-zA-Z0-9]/.test(password);
+  const classes = [hasUpper, hasLower, hasDigit, hasSymbol].filter(Boolean).length;
+  const lenBonus = password.length >= 12 ? 1 : 0;
+  const score = password.length === 0 ? 0 : Math.min(4, Math.max(1, classes + lenBonus - (password.length < 8 ? 1 : 0)));
+  return { score, hasUpper, hasLower, hasDigit, hasSymbol };
+}
+
+export function AuthPage({
+  lang,
+  theme,
+  identity,
+  initialMode = 'login',
+  user,
+  onToggleTheme,
+  onBackHome,
+  onAuthSuccess,
+  onQuickTestLogin,
+  testAccountsEnabled = false,
+}: AuthPageProps) {
+  const isFr = lang === 'fr';
+  const [mode, setMode] = useState<AuthPageMode>(initialMode);
+  const [busy, setBusy] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState<'' | 'google' | 'twitter' | 'facebook'>('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [shakeOtp, setShakeOtp] = useState(false);
+
+  // Fields
+  const [fullName, setFullName] = useState('');
+  const [countryCode, setCountryCode] = useState('BJ');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+
+  // Live email security check
+  const [emailCheckBusy, setEmailCheckBusy] = useState(false);
+  const [emailCheck, setEmailCheck] = useState<{
+    email: string;
+    valid: boolean;
+    message: string;
+    suggestedEmail?: string;
+    mxValid?: boolean;
+  } | null>(null);
+
+  // 6-digit OTP Challenge State
+  const [challengeId, setChallengeId] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [expiresSec, setExpiresSec] = useState(0);
+  const [resendCooldownSec, setResendCooldownSec] = useState(0);
+  const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  // Test password state if TEST_*_PASSWORD env is set
+  const [testPassword, setTestPassword] = useState('');
+  const [requireTestPwd, setRequireTestPwd] = useState(false);
+
+  // Live countdown timers for OTP expiry and resend cooldown
+  useEffect(() => {
+    if (expiresSec <= 0 && resendCooldownSec <= 0) return;
+    const timer = setInterval(() => {
+      setExpiresSec((s) => (s > 0 ? s - 1 : 0));
+      setResendCooldownSec((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [expiresSec > 0, resendCooldownSec > 0]);
+
+  // Surface OAuth provider errors returned in query string or hash
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+    const errDesc = params.get('error_description') || hashParams.get('error_description');
+    if (errDesc) {
+      setError(decodeURIComponent(errDesc.replace(/\+/g, ' ')));
+      window.history.replaceState({}, document.title, `${window.location.pathname}?page=auth`);
+    }
+  }, []);
+
+  // Debounced server-side anti-disposable & DNS/MX email check during signup
+  useEffect(() => {
+    if (mode !== 'signup') return;
+    const trimmed = email.trim();
+    if (!trimmed || !trimmed.includes('@') || trimmed.split('@')[1]?.indexOf('.') === -1) {
+      setEmailCheck(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setEmailCheckBusy(true);
+      try {
+        const res = await api.checkEmailSecurity(trimmed);
+        if (!cancelled) {
+          setEmailCheck({
+            email: trimmed,
+            valid: res.valid,
+            message: isFr ? res.messageFr : res.messageEn,
+            suggestedEmail: res.suggestedEmail,
+            mxValid: res.mxValid,
+          });
+        }
+      } catch {
+        if (!cancelled) setEmailCheck(null);
+      } finally {
+        if (!cancelled) setEmailCheckBusy(false);
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [email, mode, isFr]);
+
+  const activeLogo =
+    theme === 'dark'
+      ? identity?.logoDarkUrl || identity?.logoLightUrl || '/icon.svg'
+      : identity?.logoLightUrl || identity?.logoDarkUrl || '/icon.svg';
+  const versionedLogo = resolveBrandAssetUrl(activeLogo, identity?.updatedAt);
+  const brandName = identity?.siteName || 'Genuis SEO';
+  const { showLogo, showText } = getBrandDisplayFlags(identity);
+
+  const pwdStats = evaluatePasswordScore(mode === 'otp_reset' ? newPassword : password);
+  const otpString = otpDigits.join('');
+
+  const triggerOtpShake = () => {
+    setShakeOtp(false);
+    requestAnimationFrame(() => setShakeOtp(true));
+    setTimeout(() => setShakeOtp(false), 380);
+  };
+
+  const handleOtpInput = (idx: number, raw: string) => {
+    const clean = raw.replace(/\D/g, '');
+    if (clean.length > 1) {
+      const next = [...otpDigits];
+      for (let i = 0; i < 6 && idx + i < 6; i++) {
+        next[idx + i] = clean[i] || '';
+      }
+      setOtpDigits(next);
+      const focusIdx = Math.min(5, idx + clean.length);
+      otpRefs.current[focusIdx]?.focus();
+      return;
+    }
+    const next = [...otpDigits];
+    next[idx] = clean;
+    setOtpDigits(next);
+    if (clean && idx < 5) {
+      otpRefs.current[idx + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
+      otpRefs.current[idx - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && idx > 0) {
+      otpRefs.current[idx - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && idx < 5) {
+      otpRefs.current[idx + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent) => {
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (pasted.length > 0) {
+      e.preventDefault();
+      const next = ['', '', '', '', '', ''];
+      for (let i = 0; i < pasted.length; i++) next[i] = pasted[i];
+      setOtpDigits(next);
+      otpRefs.current[Math.min(5, pasted.length - 1)]?.focus();
+    }
+  };
+
+  const handleOAuthLogin = async (provider: 'google' | 'twitter' | 'facebook') => {
+    setError('');
+    setNotice('');
+    setOauthBusy(provider);
+    try {
+      const supabase = await getSupabaseBrowserClient();
+      if (!supabase) {
+        throw new Error(
+          isFr
+            ? `La connexion avec ${provider === 'twitter' ? 'X' : provider} n’est pas encore activée sur cet espace.`
+            : `${provider === 'twitter' ? 'X' : provider} sign-in is not enabled yet.`
+        );
+      }
+      const redirectTo = `${window.location.origin}/?page=auth&oauth_provider=${provider}`;
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider,
+        options: { redirectTo },
+      });
+      if (oauthErr) throw new Error(oauthErr.message);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connexion impossible');
+      setOauthBusy('');
+    }
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await api.loginWithPassword({ email: email.trim(), password, lang });
+      if (!res.ok || !res.token || !res.actor) {
+        triggerOtpShake();
+        throw new Error(res.message || res.error || (isFr ? 'E-mail ou mot de passe incorrect.' : 'Invalid email or password.'));
+      }
+      setInMemoryAccessToken(res.token);
+      const role = res.actor.role;
+      const targetView = role === 'admin' || role === 'owner' ? 'admin' : role === 'agency' ? 'specialty' : 'overview';
+      onAuthSuccess(res.actor, targetView);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur de connexion');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignupRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    if (!(pwdStats.hasUpper && pwdStats.hasLower && pwdStats.hasDigit && pwdStats.hasSymbol && password.length >= 8)) {
+      setError(
+        isFr
+          ? 'Utilisez au moins 8 caractères avec une majuscule, une minuscule, un chiffre et un caractère spécial.'
+          : 'Use at least 8 characters with uppercase, lowercase, a digit, and a symbol.'
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.requestSignupOtp({
+        email: email.trim(),
+        password,
+        fullName: fullName.trim(),
+        countryCode,
+        lang,
+      });
+      if (!res.ok || !res.challengeId) {
+        if (res.suggestedEmail) {
+          setEmailCheck({
+            email: email.trim(),
+            valid: false,
+            message: res.message || '',
+            suggestedEmail: res.suggestedEmail,
+          });
+        }
+        throw new Error(res.message || res.error || (isFr ? 'Impossible d’envoyer le code.' : 'Unable to send code.'));
+      }
+      setChallengeId(res.challengeId);
+      setMaskedEmail(res.maskedEmail || email.trim());
+      setExpiresSec(res.expiresInSec || 300);
+      setResendCooldownSec(res.resendCooldownSec || 45);
+      setRemainingAttempts(5);
+      if (res.sandboxCode) {
+        const digits = res.sandboxCode.split('').slice(0, 6);
+        setOtpDigits(digits);
+        setNotice(
+          isFr
+            ? `Code de vérification (mode aperçu) : ${res.sandboxCode}`
+            : `Verification code (preview mode): ${res.sandboxCode}`
+        );
+      } else {
+        setOtpDigits(['', '', '', '', '', '']);
+      }
+      setMode('otp_signup');
+      setTimeout(() => otpRefs.current[0]?.focus(), 100);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur d’inscription');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleVerifySignupOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpString.length !== 6) {
+      triggerOtpShake();
+      setError(isFr ? 'Saisissez les 6 chiffres du code de vérification.' : 'Enter all 6 digits of your code.');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.verifySignupOtp({ challengeId, code: otpString, lang });
+      if (!res.ok || !res.token || !res.actor) {
+        if (typeof res.remainingAttempts === 'number') {
+          setRemainingAttempts(res.remainingAttempts);
+        }
+        triggerOtpShake();
+        throw new Error(res.message || res.error || (isFr ? 'Code invalide.' : 'Invalid verification code.'));
+      }
+      setInMemoryAccessToken(res.token);
+      onAuthSuccess(res.actor, 'overview');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Échec de vérification');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleForgotRequestOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setNotice('');
+    setBusy(true);
+    try {
+      const res = await api.requestPasswordResetOtp({ email: email.trim(), lang });
+      if (!res.ok || !res.challengeId) {
+        throw new Error(res.message || res.error || 'Erreur');
+      }
+      setChallengeId(res.challengeId);
+      setMaskedEmail(res.maskedEmail || email.trim());
+      setExpiresSec(res.expiresInSec || 300);
+      setResendCooldownSec(res.resendCooldownSec || 45);
+      if (res.sandboxCode) {
+        setOtpDigits(res.sandboxCode.split('').slice(0, 6));
+        setNotice(
+          isFr
+            ? `Code de réinitialisation (mode aperçu) : ${res.sandboxCode}`
+            : `Reset code (preview mode): ${res.sandboxCode}`
+        );
+      } else {
+        setOtpDigits(['', '', '', '', '', '']);
+      }
+      setNewPassword('');
+      setMode('otp_reset');
+      setTimeout(() => otpRefs.current[0]?.focus(), 100);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur réinitialisation');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmResetOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpString.length !== 6) {
+      triggerOtpShake();
+      setError(isFr ? 'Code à 6 chiffres requis.' : '6-digit code required.');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.confirmPasswordResetOtp({
+        challengeId,
+        code: otpString,
+        newPassword,
+        lang,
+      });
+      if (!res.ok) {
+        triggerOtpShake();
+        throw new Error(res.message || res.error || 'Réinitialisation refusée');
+      }
+      setPassword('');
+      setNewPassword('');
+      setNotice(
+        isFr
+          ? 'Mot de passe mis à jour avec succès. Connectez-vous avec votre nouveau mot de passe.'
+          : 'Password updated successfully. Please sign in with your new password.'
+      );
+      setMode('login');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Échec réinitialisation');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    if (!challengeId || resendCooldownSec > 0 || busy) return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await api.resendOtp({ challengeId, lang });
+      if (!res.ok) {
+        if (res.retryAfterSec) setResendCooldownSec(res.retryAfterSec);
+        throw new Error(res.message || res.error || 'Renvoi impossible');
+      }
+      setExpiresSec(res.expiresInSec || 300);
+      setResendCooldownSec(res.resendCooldownSec || 90);
+      if (res.sandboxCode) {
+        setOtpDigits(res.sandboxCode.split('').slice(0, 6));
+        setNotice(
+          isFr
+            ? `Nouveau code (mode aperçu) : ${res.sandboxCode}`
+            : `New code (preview mode): ${res.sandboxCode}`
+        );
+      } else {
+        setOtpDigits(['', '', '', '', '', '']);
+        setNotice(isFr ? 'Un nouveau code à 6 chiffres vient d’être envoyé.' : 'A new 6-digit code has been sent.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors du renvoi du code de vérification');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestShortcut = async (accountType: 'user' | 'agency' | 'admin') => {
+    setError('');
+    setBusy(true);
+    try {
+      await onQuickTestLogin(accountType, testPassword || undefined);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Accès test indisponible';
+      if (msg === 'password_required' || msg === 'invalid_credentials') {
+        setRequireTestPwd(true);
+        setError(
+          msg === 'invalid_credentials'
+            ? isFr ? 'Mot de passe du compte test incorrect.' : 'Invalid test account password.'
+            : isFr ? 'Ce compte test exige un mot de passe.' : 'Password required for this test account.'
+        );
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const formatTimer = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#080C14] text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Clean 3-Zone Top Navigation with Full-Scale Brand Logo */}
+      <header className="h-24 sm:h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md sticky top-0 z-30">
+        <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
+          <button
+            type="button"
+            onClick={onBackHome}
+            className="flex items-center gap-3.5 min-w-0 whitespace-nowrap shrink-0 text-left group"
+          >
+            {showLogo && (
+              <img
+                src={versionedLogo}
+                alt={brandName}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                }}
+                className={`${showText ? 'h-20 sm:h-24 max-w-[340px]' : 'h-20 sm:h-24 max-w-[380px]'} w-auto rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.02] shrink-0`}
+              />
+            )}
+            {showText && (
+              <span className="font-display font-bold text-lg sm:text-xl tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+                {brandName}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{isFr ? 'Retour accueil' : 'Back home'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <LocaleSwitcher compact />
+          </div>
+        </div>
+      </header>
+
+      {/* Main Split Portal */}
+      <main className="flex-1 flex items-center justify-center px-4 py-8 lg:py-12">
+        <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
+          {/* Left Showcase Column with Editorial Illustration & Plain Language Benefits */}
+          <section className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-6 lg:p-7 flex flex-col justify-between gap-6 gseo-auth-panel-in">
+            <div className="space-y-5">
+              <div className="space-y-2.5">
+                <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
+                  {isFr ? 'Espace personnel & équipes' : 'Personal & Team Workspace'}
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight [text-wrap:balance]">
+                  {isFr
+                    ? 'Accédez à votre espace en toute sérénité.'
+                    : 'Sign in to your workspace with ease.'}
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                  {isFr
+                    ? 'Retrouvez vos sites, vos analyses et vos collaborateurs au même endroit avec votre e-mail ou votre compte Google, X ou Facebook.'
+                    : 'Access your websites, insights, and team in one place using your email or your Google, X, or Facebook account.'}
+                </p>
+              </div>
+
+              {/* Curated Editorial Illustration */}
+              <div className="relative overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-gradient-to-br from-teal-50 via-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800 aspect-[4/3]">
+                <img
+                  src={authWelcomeImg}
+                  alt={isFr ? 'Espace de travail calme et analytique sur bureau lumineux' : 'Calm sunlit workspace with analytics laptop'}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+
+              <div className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800/90">
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center shrink-0">
+                    <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {isFr ? 'Comptes authentiques uniquement' : 'Real verified accounts only'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {isFr
+                        ? 'Les adresses jetables ou invalides sont automatiquement refusées pour garder un environnement fiable.'
+                        : 'Temporary or invalid email addresses are automatically filtered out to keep every workspace trustworthy.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center shrink-0">
+                    <KeyRound className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {isFr ? 'Confirmation par code à 6 chiffres' : '6-digit email confirmation'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {isFr
+                        ? 'Un code unique valable 5 minutes confirme votre inscription ou la récupération de votre mot de passe.'
+                        : 'A single-use 5-minute code confirms your sign-up or password recovery safely.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-3">
+                  <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center shrink-0">
+                    <Globe className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                      {isFr ? 'Vos données et médias restent privés' : 'Private workspace & media protection'}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      {isFr
+                        ? 'Vos sites, rapports et visuels restent sauvegardés et protégés pour vous et votre équipe.'
+                        : 'Your sites, reports, and brand visuals remain securely saved for you and your team.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {user && (
+              <div className="relative pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-slate-500">{isFr ? 'Session active' : 'Active session'}</p>
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">{user.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onAuthSuccess(user, 'overview')}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors"
+                >
+                  {isFr ? 'Ouvrir mon espace' : 'Open Workspace'}
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* Right Interactive Auth Panel */}
+          <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-6 sm:p-8 flex flex-col justify-between gseo-auth-panel-in">
+            <div className="space-y-6">
+              {/* Top Mode Switcher (when in login / signup / forgot) */}
+              {(mode === 'login' || mode === 'signup' || mode === 'forgot') && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setError('');
+                        setNotice('');
+                      }}
+                      className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+                        mode === 'login'
+                          ? 'bg-white dark:bg-[#161F33] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {isFr ? 'Connexion' : 'Sign In'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('signup');
+                        setError('');
+                        setNotice('');
+                      }}
+                      className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+                        mode === 'signup'
+                          ? 'bg-white dark:bg-[#161F33] text-slate-900 dark:text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {isFr ? 'Créer un compte' : 'Create Account'}
+                    </button>
+                  </div>
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    {mode === 'signup'
+                      ? isFr
+                        ? 'Confirmation par e-mail'
+                        : 'Email confirmation'
+                      : mode === 'forgot'
+                        ? isFr
+                          ? 'Récupération de compte'
+                          : 'Account recovery'
+                        : isFr
+                          ? 'Accès protégé'
+                          : 'Protected access'}
+                  </span>
+                </div>
+              )}
+
+              {/* Social OAuth Providers Row (Google · X · Facebook) */}
+              {(mode === 'login' || mode === 'signup') && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(oauthBusy)}
+                      onClick={() => handleOAuthLogin('google')}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                    >
+                      {oauthBusy === 'google' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <GoogleIcon />}
+                      <span>Google</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(oauthBusy)}
+                      onClick={() => handleOAuthLogin('twitter')}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                    >
+                      {oauthBusy === 'twitter' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <XIcon />}
+                      <span>X / Twitter</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(oauthBusy)}
+                      onClick={() => handleOAuthLogin('facebook')}
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                    >
+                      {oauthBusy === 'facebook' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FacebookIcon />}
+                      <span>Facebook</span>
+                    </button>
+                  </div>
+
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                    <span className="px-3 text-xs text-slate-400">
+                      {isFr ? 'ou avec votre adresse e-mail vérifiée' : 'or with your verified email'}
+                    </span>
+                    <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
+                  </div>
+                </div>
+              )}
+
+              {/* Alert / Notice Feedback */}
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5 gseo-auth-step-in"
+                >
+                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+              {notice && (
+                <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50 dark:bg-teal-950/35 px-4 py-3 text-xs text-teal-800 dark:text-teal-300 flex items-start gap-2.5 gseo-auth-step-in">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              {/* MODE 1: LOGIN */}
+              {mode === 'login' && (
+                <form key="step-login" onSubmit={handleLoginSubmit} className={`space-y-4 gseo-auth-step-in ${shakeOtp ? 'gseo-auth-shake' : ''}`}>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {isFr ? 'Adresse e-mail' : 'Email address'}
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="nom@entreprise.com"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {isFr ? 'Mot de passe' : 'Password'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('forgot');
+                          setError('');
+                          setNotice('');
+                        }}
+                        className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                      >
+                        {isFr ? 'Mot de passe oublié ?' : 'Forgot password?'}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type={showPwd ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPwd((v) => !v)}
+                        aria-label={showPwd ? 'Masquer' : 'Afficher'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                      >
+                        {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                  >
+                    {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
+                    <span>{isFr ? 'Se connecter à mon espace' : 'Sign in to workspace'}</span>
+                  </button>
+                </form>
+              )}
+
+              {/* MODE 2: SIGNUP */}
+              {mode === 'signup' && (
+                <form key="step-signup" onSubmit={handleSignupRequestOtp} className="space-y-4 gseo-auth-step-in">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {isFr ? 'Nom complet' : 'Full name'}
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder={isFr ? 'Ex. Nadia Kora' : 'Ex. Nadia Kora'}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {isFr ? 'Pays' : 'Country'}
+                      </label>
+                      <select
+                        value={countryCode}
+                        onChange={(e) => setCountryCode(e.target.value)}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      >
+                        {WORLD_COUNTRIES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.code} · {isFr ? c.nameFr : c.nameEn}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        {isFr ? 'Adresse e-mail' : 'Email address'}
+                      </label>
+                      {emailCheckBusy && (
+                        <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                          <RefreshCw className="w-3 h-3 animate-spin" />
+                          <span>{isFr ? 'Vérification…' : 'Checking…'}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="prenom@entreprise.com"
+                        className={`w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 transition-colors ${
+                          emailCheck && !emailCheck.valid
+                            ? 'border-rose-400 dark:border-rose-700 focus:ring-rose-500/30'
+                            : emailCheck?.valid
+                              ? 'border-emerald-400 dark:border-emerald-700 focus:ring-emerald-500/30'
+                              : 'border-slate-300 dark:border-slate-700 focus:ring-teal-500/40'
+                        }`}
+                      />
+                    </div>
+                    {emailCheck && (
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span
+                          className={
+                            emailCheck.valid ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                          }
+                        >
+                          {emailCheck.message}
+                        </span>
+                        {emailCheck.suggestedEmail && (
+                          <button
+                            type="button"
+                            onClick={() => setEmail(emailCheck.suggestedEmail!)}
+                            className="font-semibold text-teal-700 dark:text-teal-400 hover:underline"
+                          >
+                            {isFr ? `Corriger → ${emailCheck.suggestedEmail}` : `Use ${emailCheck.suggestedEmail}`}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {isFr ? 'Mot de passe (8 caractères minimum)' : 'Password (8 characters minimum)'}
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type={showPwd ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        autoComplete="new-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Ex: Genuis!2026#Seo"
+                        className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPwd((v) => !v)}
+                        aria-label={showPwd ? 'Masquer' : 'Afficher'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                      >
+                        {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {/* 4-segment Password Strength Indicator */}
+                    <div className="mt-2 space-y-1.5">
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[1, 2, 3, 4].map((lvl) => (
+                          <div
+                            key={lvl}
+                            className={`h-1.5 rounded-full transition-colors duration-200 ${
+                              pwdStats.score >= lvl
+                                ? pwdStats.score >= 3
+                                  ? 'bg-emerald-500'
+                                  : pwdStats.score === 2
+                                    ? 'bg-amber-500'
+                                    : 'bg-rose-500'
+                                : 'bg-slate-200 dark:bg-slate-800'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isFr
+                          ? 'Requis : majuscule, minuscule, chiffre et caractère spécial.'
+                          : 'Required: uppercase, lowercase, digit, and special symbol.'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy || Boolean(emailCheck && !emailCheck.valid)}
+                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                  >
+                    {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                    <span>{isFr ? 'Recevoir mon code à 6 chiffres' : 'Send 6-digit verification code'}</span>
+                  </button>
+                </form>
+              )}
+
+              {/* MODE 3: FORGOT PASSWORD REQUEST */}
+              {mode === 'forgot' && (
+                <form key="step-forgot" onSubmit={handleForgotRequestOtp} className="space-y-4 gseo-auth-step-in">
+                  <div className="space-y-1">
+                    <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
+                      {isFr ? 'Réinitialiser votre mot de passe' : 'Reset your password'}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {isFr
+                        ? 'Entrez votre adresse e-mail vérifiée pour recevoir un code à 6 chiffres sécurisé.'
+                        : 'Enter your verified email address to receive a secure 6-digit reset code.'}
+                    </p>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {isFr ? 'Adresse e-mail' : 'Email address'}
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="nom@entreprise.com"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
+                    >
+                      {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                      <span>{isFr ? 'Envoyer le code à 6 chiffres' : 'Send 6-digit code'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setError('');
+                      }}
+                      className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      {isFr ? 'Retour connexion' : 'Back to sign in'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* MODE 4 & 5: 6-DIGIT OTP VERIFICATION (SIGNUP OR PASSWORD RESET) */}
+              {(mode === 'otp_signup' || mode === 'otp_reset') && (
+                <form
+                  key={`step-${mode}`}
+                  onSubmit={mode === 'otp_signup' ? handleVerifySignupOtp : handleConfirmResetOtp}
+                  className="space-y-5 gseo-auth-step-in"
+                >
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode(mode === 'otp_signup' ? 'signup' : 'forgot');
+                        setError('');
+                        setNotice('');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{isFr ? 'Modifier l’adresse e-mail' : 'Change email address'}</span>
+                    </button>
+                    <h2 className="font-display font-bold text-xl text-slate-950 dark:text-white">
+                      {isFr ? 'Vérification par code à 6 chiffres' : '6-digit verification code'}
+                    </h2>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {isFr ? 'Code envoyé à' : 'Code sent to'}{' '}
+                      <strong className="font-mono text-slate-900 dark:text-white">{maskedEmail || email}</strong> ·{' '}
+                      <span className="font-mono tabular-nums text-teal-700 dark:text-teal-400">
+                        {expiresSec > 0 ? formatTimer(expiresSec) : isFr ? 'Expiré' : 'Expired'}
+                      </span>
+                    </p>
+                  </div>
+
+                  {/* 6-Digit Animated OTP Inputs */}
+                  <div
+                    className={`grid grid-cols-6 gap-2 sm:gap-3 ${shakeOtp ? 'gseo-auth-shake' : ''}`}
+                    onPaste={handleOtpPaste}
+                  >
+                    {otpDigits.map((digit, idx) => (
+                      <input
+                        key={idx}
+                        ref={(el) => {
+                          otpRefs.current[idx] = el;
+                        }}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                        maxLength={1}
+                        aria-label={`${isFr ? 'Chiffre' : 'Digit'} ${idx + 1}`}
+                        value={digit}
+                        onChange={(e) => handleOtpInput(idx, e.target.value)}
+                        onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                        className={`h-14 sm:h-16 text-center font-mono text-2xl font-bold tabular-nums rounded-xl border bg-slate-50 dark:bg-slate-900 text-slate-950 dark:text-white focus:outline-none focus:ring-2 transition-all duration-150 ${
+                          digit
+                            ? 'border-teal-500 ring-teal-500/25 gseo-otp-pop'
+                            : 'border-slate-300 dark:border-slate-700 focus:border-teal-500 focus:ring-teal-500/30'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  {mode === 'otp_reset' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {isFr ? 'Nouveau mot de passe sécurisé' : 'New strong password'}
+                      </label>
+                      <input
+                        type={showPwd ? 'text' : 'password'}
+                        required
+                        minLength={8}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span>
+                      {remainingAttempts !== null
+                        ? isFr
+                          ? `Tentatives restantes : ${remainingAttempts}`
+                          : `Attempts left: ${remainingAttempts}`
+                        : isFr
+                          ? 'Code à usage unique valable 5 minutes'
+                          : 'Single-use code valid for 5 minutes'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resendCooldownSec > 0 || busy}
+                      onClick={handleResendCode}
+                      className="font-semibold text-teal-700 dark:text-teal-400 hover:underline disabled:text-slate-400 disabled:no-underline"
+                    >
+                      {resendCooldownSec > 0
+                        ? isFr
+                          ? `Renvoyer dans ${resendCooldownSec}s`
+                          : `Resend in ${resendCooldownSec}s`
+                        : isFr
+                          ? 'Renvoyer un code'
+                          : 'Resend code'}
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy || otpString.length !== 6}
+                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                  >
+                    {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                    <span>
+                      {mode === 'otp_signup'
+                        ? isFr
+                          ? 'Valider et activer mon compte'
+                          : 'Verify & activate account'
+                        : isFr
+                          ? 'Valider et changer le mot de passe'
+                          : 'Verify & update password'}
+                    </span>
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {testAccountsEnabled && (
+              <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-medium">
+                    {isFr ? 'Accès test rapide (3 comptes : User · Agence · Admin)' : 'Quick test access (User · Agency · Admin)'}
+                  </span>
+                </div>
+                {requireTestPwd && (
+                  <input
+                    type="password"
+                    value={testPassword}
+                    onChange={(e) => setTestPassword(e.target.value)}
+                    placeholder={isFr ? 'Mot de passe du compte test' : 'Test account password'}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
+                  />
+                )}
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTestShortcut('user')}
+                    className="min-h-[40px] px-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20 hover:border-teal-500 text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span>User</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTestShortcut('agency')}
+                    className="min-h-[40px] px-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-500 text-xs font-semibold text-amber-800 dark:text-amber-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>{isFr ? 'Agence' : 'Agency'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleTestShortcut('admin')}
+                    className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20 hover:border-indigo-500 text-xs font-semibold text-indigo-800 dark:text-indigo-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <Shield className="w-3.5 h-3.5 shrink-0" />
+                    <span>Admin</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}

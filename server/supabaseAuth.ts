@@ -1,22 +1,132 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
-import { parseCookieHeader, verifySsoSessionCookie } from './security.js';
+import { getOrCreateRuntimeSecret, parseCookieHeader, verifySsoSessionCookie } from './security.js';
 import { store } from './store.js';
-import type { MembershipRecord } from '../shared/types.js';
+import { USER_SESSION_PREFIX, verifySignedUserSessionToken } from './otpAuthService.js';
+import type { MembershipRecord, UserModulePermissions } from '../shared/types.js';
 
 export const DEFAULT_ORG_UUID = '00000000-0000-4000-8000-000000000001';
 
-const DEMO_TOKEN_SECRET = process.env.DEMO_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const DEMO_TOKEN_PREFIX = 'gdemo_v1.';
+// Persistent revocation registry for logged-out bearer tokens (TTL 24h)
+const DATA_DIR = path.resolve(process.env.GENIUS_SEO_DATA_DIR || path.join(process.cwd(), 'data'));
+const REVOKED_TOKENS_PATH = path.join(DATA_DIR, 'revoked-tokens.json');
+const revokedTokenHashes = new Map<string, number>();
+const REVOCATION_TTL_MS = 24 * 60 * 60 * 1000;
 
-export type ActorRole = 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
+function loadRevokedTokens() {
+  try {
+    if (!fs.existsSync(REVOKED_TOKENS_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(REVOKED_TOKENS_PATH, 'utf8')) as Record<string, number>;
+    const now = Date.now();
+    for (const [k, exp] of Object.entries(raw || {})) {
+      if (typeof exp === 'number' && exp > now) {
+        revokedTokenHashes.set(k, exp);
+      }
+    }
+  } catch {
+    // Ignore corrupt cache file
+  }
+}
+
+function persistRevokedTokens() {
+  try {
+    const now = Date.now();
+    const out: Record<string, number> = {};
+    for (const [k, exp] of revokedTokenHashes.entries()) {
+      if (exp > now) out[k] = exp;
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const tmpPath = `${REVOKED_TOKENS_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(out), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpPath, REVOKED_TOKENS_PATH);
+  } catch {
+    // Non-fatal in read-only runtimes
+  }
+}
+
+loadRevokedTokens();
+
+function hashTokenForRevocation(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export function revokeSessionToken(token: string): void {
+  if (!token || token.length < 16) return;
+  const now = Date.now();
+  for (const [k, exp] of revokedTokenHashes.entries()) {
+    if (exp <= now) revokedTokenHashes.delete(k);
+  }
+  revokedTokenHashes.set(hashTokenForRevocation(token), now + REVOCATION_TTL_MS);
+  persistRevokedTokens();
+}
+
+export function isSessionTokenRevoked(token: string): boolean {
+  if (!token) return false;
+  const hash = hashTokenForRevocation(token);
+  const exp = revokedTokenHashes.get(hash);
+  if (!exp) return false;
+  if (exp <= Date.now()) {
+    revokedTokenHashes.delete(hash);
+    persistRevokedTokens();
+    return false;
+  }
+  return true;
+}
+
+export function getTestAccountsAvailability(): {
+  enabled: boolean;
+  requirePasswords: { user: boolean; agency: boolean; admin: boolean };
+} {
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
+  const reqUser = Boolean(String(process.env.TEST_USER_PASSWORD || '').trim());
+  const reqAgency = Boolean(String(process.env.TEST_AGENCY_PASSWORD || '').trim());
+  const reqAdmin = Boolean(String(process.env.TEST_ADMIN_PASSWORD || '').trim());
+  const enabled = !isProd || allowInProd || reqUser || reqAgency || reqAdmin;
+  return {
+    enabled,
+    requirePasswords: { user: reqUser, agency: reqAgency, admin: reqAdmin },
+  };
+}
+
+const getTestTokenSecret = () =>
+  getOrCreateRuntimeSecret(['TEST_SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'], 'session_signing');
+const TEST_TOKEN_PREFIX = 'gtest_v1.';
+const VALID_ACTOR_ROLES: ActorRole[] = ['owner', 'admin', 'agency', 'editor', 'analyst', 'viewer'];
+
+export type TestAccountType = 'user' | 'agency' | 'admin';
+export type ActorRole = 'owner' | 'admin' | 'agency' | 'editor' | 'analyst' | 'viewer';
 
 export const ROLE_RANK: Record<ActorRole, number> = {
   viewer: 1,
   analyst: 2,
   editor: 3,
+  agency: 3,
   admin: 4,
   owner: 5,
+};
+
+export const TEST_ACCOUNTS: Record<TestAccountType, { userId: string; email: string; role: ActorRole; envVar: string }> = {
+  user: {
+    userId: 'usr_test_user',
+    email: 'user@genuis-seo.test',
+    role: 'editor',
+    envVar: 'TEST_USER_PASSWORD',
+  },
+  agency: {
+    userId: 'usr_test_agency',
+    email: 'agence@genuis-seo.test',
+    role: 'agency',
+    envVar: 'TEST_AGENCY_PASSWORD',
+  },
+  admin: {
+    userId: 'usr_test_admin',
+    email: 'admin@genuis-seo.test',
+    role: 'admin',
+    envVar: 'TEST_ADMIN_PASSWORD',
+  },
 };
 
 export interface VerifiedActor {
@@ -25,8 +135,8 @@ export interface VerifiedActor {
   email: string;
   role: ActorRole;
   organizationId: string;
-  source: 'supabase_auth' | 'geniis_sso' | 'demo_session' | 'local_degraded';
-  demoMode?: 'user' | 'admin';
+  source: 'supabase_auth' | 'geniis_sso' | 'test_account' | 'local_degraded';
+  testAccountType?: TestAccountType;
   ssoSiteId?: string;
 }
 
@@ -35,66 +145,100 @@ export interface AuthenticatedRequest extends Request {
   rawBody?: string;
 }
 
-export function createDemoSessionToken(mode: 'user' | 'admin'): { token: string; actor: VerifiedActor } {
-  const role: ActorRole = mode === 'admin' ? 'admin' : 'editor';
-  const email = mode === 'admin' ? 'admin.demo@genuis-seo.com' : 'user.demo@genuis-seo.com';
-  const userId = mode === 'admin' ? 'usr_demo_admin' : 'usr_demo_user';
+function hashPasswordScrypt(password: string, salt: Buffer): Buffer {
+  return crypto.scryptSync(password, salt, 32);
+}
+
+export function verifyTestAccountPassword(
+  accountType: TestAccountType,
+  suppliedPassword: string | undefined
+): { ok: true } | { ok: false; status: number; error: string } {
+  const meta = TEST_ACCOUNTS[accountType];
+  const configuredPassword = String(process.env[meta.envVar] || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
+
+  if (configuredPassword) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const salt = crypto.createHash('sha256').update(`genuis_test_salt:${accountType}`).digest();
+    const expectedHash = hashPasswordScrypt(configuredPassword, salt);
+    const suppliedHash = hashPasswordScrypt(suppliedPassword.trim(), salt);
+    if (expectedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
+  // No env password configured: allow direct test-account login in non-prod or when explicitly enabled
+  if (isProd && !allowTestAccountsInProd) {
+    return { ok: false, status: 403, error: 'test_accounts_disabled_in_production' };
+  }
+  return { ok: true };
+}
+
+export function createTestAccountToken(accountType: TestAccountType): { token: string; actor: VerifiedActor } {
+  const meta = TEST_ACCOUNTS[accountType];
+  const managed = store.getManagedUsers().find((u) => u.email.toLowerCase() === meta.email.toLowerCase());
+  const effectiveRole: ActorRole = (managed?.role as ActorRole) || meta.role;
   const payload = Buffer.from(
     JSON.stringify({
-      m: mode,
-      r: role,
-      e: email,
-      u: userId,
+      t: accountType,
+      r: effectiveRole,
+      e: meta.email,
+      u: managed?.id || meta.userId,
       exp: Date.now() + 12 * 60 * 60 * 1000,
     }),
     'utf8'
   ).toString('base64url');
-  const sig = crypto.createHmac('sha256', DEMO_TOKEN_SECRET).update(payload).digest('base64url');
-  const token = `${DEMO_TOKEN_PREFIX}${payload}.${sig}`;
+  const sig = crypto.createHmac('sha256', getTestTokenSecret()).update(payload).digest('base64url');
+  const token = `${TEST_TOKEN_PREFIX}${payload}.${sig}`;
   return {
     token,
     actor: {
       authenticated: true,
-      userId,
-      email,
-      role,
+      userId: managed?.id || meta.userId,
+      email: meta.email,
+      role: effectiveRole,
       organizationId: DEFAULT_ORG_UUID,
-      source: 'demo_session',
-      demoMode: mode,
+      source: 'test_account',
+      testAccountType: accountType,
     },
   };
 }
 
-export function verifyDemoSessionToken(token: string): VerifiedActor | null {
-  if (!token || !token.startsWith(DEMO_TOKEN_PREFIX)) return null;
-  const rest = token.slice(DEMO_TOKEN_PREFIX.length);
+export function verifyTestAccountToken(token: string): VerifiedActor | null {
+  if (!token || !token.startsWith(TEST_TOKEN_PREFIX)) return null;
+  const rest = token.slice(TEST_TOKEN_PREFIX.length);
   const dot = rest.indexOf('.');
   if (dot <= 0) return null;
   const payload = rest.slice(0, dot);
   const sig = rest.slice(dot + 1);
-  const expected = crypto.createHmac('sha256', DEMO_TOKEN_SECRET).update(payload).digest('base64url');
+  const expected = crypto.createHmac('sha256', getTestTokenSecret()).update(payload).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
-      m?: 'user' | 'admin';
+      t?: TestAccountType;
       r?: ActorRole;
       e?: string;
       u?: string;
       exp?: number;
     };
     if (!parsed.exp || Date.now() > parsed.exp) return null;
-    if (parsed.m !== 'user' && parsed.m !== 'admin') return null;
-    const role: ActorRole = parsed.m === 'admin' ? 'admin' : 'editor';
+    if (parsed.t !== 'user' && parsed.t !== 'agency' && parsed.t !== 'admin') return null;
+    const meta = TEST_ACCOUNTS[parsed.t];
+    const effectiveRole: ActorRole = parsed.r && VALID_ACTOR_ROLES.includes(parsed.r) ? parsed.r : meta.role;
     return {
       authenticated: true,
-      userId: parsed.u || (parsed.m === 'admin' ? 'usr_demo_admin' : 'usr_demo_user'),
-      email: parsed.e || (parsed.m === 'admin' ? 'admin.demo@genuis-seo.com' : 'user.demo@genuis-seo.com'),
-      role,
+      userId: parsed.u || meta.userId,
+      email: parsed.e || meta.email,
+      role: effectiveRole,
       organizationId: DEFAULT_ORG_UUID,
-      source: 'demo_session',
-      demoMode: parsed.m,
+      source: 'test_account',
+      testAccountType: parsed.t,
     };
   } catch {
     return null;
@@ -144,22 +288,99 @@ export async function verifySupabaseBearerToken(req: Request): Promise<VerifiedA
   };
 }
 
+function applyManagedUserPolicy(
+  actor: VerifiedActor
+): { ok: true; actor: VerifiedActor } | { ok: false; status: number; error: string } {
+  if (!actor.email) return { ok: true, actor };
+  const managed = store
+    .getManagedUsers()
+    .find((u) => u.email.toLowerCase() === actor.email.toLowerCase());
+  if (!managed) return { ok: true, actor };
+
+  if (managed.status === 'suspended') {
+    return { ok: false, status: 403, error: 'account_suspended' };
+  }
+  if (managed.accountLocked) {
+    return { ok: false, status: 403, error: 'account_locked' };
+  }
+  if (managed.forcePasswordReset) {
+    return { ok: false, status: 403, error: 'force_password_reset' };
+  }
+  const effectiveRole: ActorRole = (managed.role as ActorRole) || actor.role;
+  return { ok: true, actor: { ...actor, role: effectiveRole, userId: managed.id || actor.userId } };
+}
+
+function isSameOriginSsoMutationSafe(req: Request, actor: VerifiedActor): boolean {
+  if (actor.source !== 'geniis_sso') return true;
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return true;
+  const secFetchSite = req.get('sec-fetch-site');
+  if (secFetchSite && secFetchSite === 'cross-site') return false;
+  const origin = req.get('origin');
+  const referer = req.get('referer');
+  const expectedHost = (req.get('host') || '').toLowerCase();
+  const allowedHosts = new Set<string>(expectedHost ? [expectedHost] : []);
+  for (const rawUrl of [process.env.APP_URL, process.env.GENIIS_ALLOWED_ORIGIN]) {
+    if (!rawUrl) continue;
+    try {
+      allowedHosts.add(new URL(rawUrl).host.toLowerCase());
+    } catch {
+      // ignore invalid config URL
+    }
+  }
+  const candidate = origin || referer;
+  if (candidate) {
+    try {
+      const host = new URL(candidate).host.toLowerCase();
+      return allowedHosts.has(host);
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function getActorPlan(actor?: VerifiedActor) {
+  const isAdmin = actor?.role === 'owner' || actor?.role === 'admin';
+  if (actor && !isAdmin && actor.authenticated) {
+    const managed = store
+      .getManagedUsers()
+      .find(
+        (u) =>
+          u.id === actor.userId ||
+          (actor.email && u.email.toLowerCase() === actor.email.toLowerCase())
+      );
+    if (managed?.planCode) {
+      const found = store.getPlans().find((p) => p.code === managed.planCode);
+      if (found) return found;
+    }
+  }
+  return store.getActivePlan();
+}
+
 export async function resolveApiActor(
   req: Request
 ): Promise<{ ok: true; actor: VerifiedActor } | { ok: false; status: number; error: string }> {
-  // 1. Explicit Authorization: Bearer header (signed demo token OR Supabase JWT)
+  // 1. Explicit Authorization: Bearer header (signed test-account token OR Supabase JWT)
   if (hasBearerAuthorizationHeader(req)) {
     const rawToken = extractBearerToken(req);
-    if (rawToken && rawToken.startsWith(DEMO_TOKEN_PREFIX)) {
-      const demoActor = verifyDemoSessionToken(rawToken);
-      if (!demoActor) return { ok: false, status: 401, error: 'invalid_demo_token' };
-      return { ok: true, actor: demoActor };
+    if (rawToken && isSessionTokenRevoked(rawToken)) {
+      return { ok: false, status: 401, error: 'session_revoked' };
+    }
+    if (rawToken && rawToken.startsWith(TEST_TOKEN_PREFIX)) {
+      const testActor = verifyTestAccountToken(rawToken);
+      if (!testActor) return { ok: false, status: 401, error: 'invalid_session_token' };
+      return applyManagedUserPolicy(testActor);
+    }
+    if (rawToken && rawToken.startsWith(USER_SESSION_PREFIX)) {
+      const userActor = verifySignedUserSessionToken(rawToken);
+      if (!userActor) return { ok: false, status: 401, error: 'invalid_session_token' };
+      return applyManagedUserPolicy(userActor);
     }
     const verified = await verifySupabaseBearerToken(req);
     if (!verified) {
       return { ok: false, status: 401, error: 'invalid_token' };
     }
-    return { ok: true, actor: verified };
+    return applyManagedUserPolicy(verified);
   }
 
   // 2. Signed HttpOnly SSO session cookie from Geniis single-use code exchange
@@ -190,9 +411,9 @@ export async function resolveApiActor(
     ok: true,
     actor: {
       authenticated: false,
-      userId: 'usr_owner_local',
-      email: 'owner@genius-seo.local',
-      role: 'owner',
+      userId: 'usr_editor_local',
+      email: 'editor@genius-seo.local',
+      role: 'editor',
       organizationId: DEFAULT_ORG_UUID,
       source: 'local_degraded',
     },
@@ -207,6 +428,12 @@ export function requireApiActor(minRole: ActorRole = 'viewer') {
     }
 
     const { actor } = resolved;
+    if (!isSameOriginSsoMutationSafe(req, actor)) {
+      return res.status(403).json({ ok: false, error: 'csrf_origin_mismatch' });
+    }
+    if (ROLE_RANK[minRole] >= ROLE_RANK.admin && !actor.authenticated) {
+      return res.status(401).json({ ok: false, error: 'auth_required' });
+    }
     const currentOrgId = store.getOrganization().id;
     if (actor.organizationId !== DEFAULT_ORG_UUID && actor.organizationId !== currentOrgId) {
       return res.status(403).json({ ok: false, error: 'tenant_isolation_violation' });
@@ -220,7 +447,114 @@ export function requireApiActor(minRole: ActorRole = 'viewer') {
         currentRole: actor.role,
       });
     }
+    (req as AuthenticatedRequest).actor = actor;
+    return next();
+  };
+}
 
+export function getActorAllowedSiteIds(actor?: VerifiedActor): string[] | null {
+  if (!actor) return [];
+  if (actor.role === 'owner' || actor.role === 'admin') return null; // unrestricted
+  const allSites = store.getSites(false);
+  const managed = store
+    .getManagedUsers()
+    .find((u) => u.id === actor.userId || (actor.email && u.email.toLowerCase() === actor.email.toLowerCase()));
+  if (managed && Array.isArray(managed.assignedSiteIds) && managed.assignedSiteIds.length > 0) {
+    return managed.assignedSiteIds;
+  }
+  if (actor.role === 'agency') {
+    const ids = new Set<string>();
+    for (const c of store.getAgencyClients(actor.email, false)) {
+      for (const sid of c.assignedSiteIds || []) ids.add(sid);
+    }
+    return [...ids];
+  }
+  if (actor.email) {
+    const clientMatch = store
+      .getAgencyClients()
+      .find((c) => c.contactEmail?.toLowerCase() === actor.email.toLowerCase());
+    if (clientMatch && Array.isArray(clientMatch.assignedSiteIds) && clientMatch.assignedSiteIds.length > 0) {
+      return clientMatch.assignedSiteIds;
+    }
+  }
+  if (actor.userId === 'usr_test_user') {
+    const firstClient = store.getAgencyClients()[0];
+    if (firstClient?.assignedSiteIds?.length) return [...firstClient.assignedSiteIds];
+    return allSites[0]?.id ? [allSites[0].id] : [];
+  }
+  if (actor.source === 'local_degraded' || actor.userId === 'usr_editor_local') {
+    return allSites.map((s) => s.id);
+  }
+  if (actor.source === 'geniis_sso' && actor.ssoSiteId) {
+    return [actor.ssoSiteId];
+  }
+  return [];
+}
+
+export function canActorAccessSite(actor: VerifiedActor | undefined, siteId: string | undefined): boolean {
+  if (!actor || !siteId) return false;
+  const allowed = getActorAllowedSiteIds(actor);
+  if (allowed === null) return true;
+  return allowed.includes(siteId);
+}
+
+export function getActorEffectivePermissions(actor?: VerifiedActor): Partial<UserModulePermissions> | null {
+  if (!actor) return null;
+  if (actor.role === 'owner' || actor.role === 'admin') return null; // unrestricted
+  const managed = store
+    .getManagedUsers()
+    .find((u) => u.id === actor.userId || (actor.email && u.email.toLowerCase() === actor.email.toLowerCase()));
+  return managed?.permissions ? { ...managed.permissions } : null;
+}
+
+export function hasActorModulePermission(
+  actor: VerifiedActor | undefined,
+  permissionKey: keyof UserModulePermissions
+): boolean {
+  if (!actor) return false;
+  if (actor.role === 'owner' || actor.role === 'admin') return true;
+  const perms = getActorEffectivePermissions(actor);
+  if (!perms || perms[permissionKey] === undefined) return true; // default allow when no explicit override
+  return Boolean(perms[permissionKey]);
+}
+
+export function requireModulePermission(permissionKey: keyof UserModulePermissions) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    if (!hasActorModulePermission(req.actor, permissionKey)) {
+      return res.status(403).json({
+        ok: false,
+        error: 'module_permission_denied',
+        permission: permissionKey,
+      });
+    }
+    return next();
+  };
+}
+
+export function requireAgencyOrAdmin() {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const resolved = await resolveApiActor(req);
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ ok: false, error: resolved.error });
+    }
+    const { actor } = resolved;
+    if (!isSameOriginSsoMutationSafe(req, actor)) {
+      return res.status(403).json({ ok: false, error: 'csrf_origin_mismatch' });
+    }
+    if (!actor.authenticated) {
+      return res.status(401).json({ ok: false, error: 'auth_required' });
+    }
+    const currentOrgId = store.getOrganization().id;
+    if (actor.organizationId !== DEFAULT_ORG_UUID && actor.organizationId !== currentOrgId) {
+      return res.status(403).json({ ok: false, error: 'tenant_isolation_violation' });
+    }
+    if (actor.role !== 'agency' && actor.role !== 'admin' && actor.role !== 'owner') {
+      return res.status(403).json({
+        ok: false,
+        error: 'agency_or_admin_required',
+        currentRole: actor.role,
+      });
+    }
     (req as AuthenticatedRequest).actor = actor;
     return next();
   };
@@ -265,7 +599,8 @@ export async function ensureUserMembership(userId: string, email: string): Promi
     .select('id', { count: 'exact', head: true })
     .eq('organization_id', DEFAULT_ORG_UUID);
 
-  const assignedRole: ActorRole = (count ?? 0) === 0 ? 'owner' : 'editor';
+  const allowFirstOwner = process.env.ALLOW_FIRST_USER_OWNER === 'true';
+  const assignedRole: ActorRole = allowFirstOwner && (count ?? 0) === 0 ? 'owner' : 'editor';
 
   const { error: insertError } = await supabase.from('seo_memberships').insert({
     organization_id: DEFAULT_ORG_UUID,

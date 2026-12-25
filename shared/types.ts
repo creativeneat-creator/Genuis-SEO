@@ -154,6 +154,7 @@ export interface TrackingEventBuffer {
   utmMedium?: string;
   utmCampaign?: string;
   revenueUsd?: number;
+  sessionHint?: string;
   occurredAt: string;
 }
 
@@ -344,6 +345,7 @@ export interface B2MediaAsset {
   compressionSavedPct?: number;
   compressionMethod?: string;
   publicUrl?: string;
+  isPublic?: boolean;
   sha256Hash: string;
   altText: string;
   dimensions?: string;
@@ -488,14 +490,29 @@ export interface RecoveryIncident {
 
 export interface AgencyClient {
   id: string;
+  ownerAgencyEmail?: string;
   clientName: string;
   contactEmail: string;
+  contactPhone?: string;
+  companyLegalName?: string;
+  address?: string;
+  countryCode?: string;
+  city?: string;
   sitesCount: number;
   sitesQuota: number;
   creditsQuota: number;
   creditsUsed: number;
   whiteLabelEnabled: boolean;
+  pricingMode?: 'markup_pct' | 'custom_price';
+  baseWholesaleEur?: number;
+  markupPct?: number;
+  customMonthlyPriceEur?: number;
+  currency?: string;
+  billingCycle?: 'monthly' | 'annual';
+  assignedSiteIds?: string[];
+  notes?: string;
   status: 'active' | 'paused';
+  createdAt?: string;
 }
 
 export interface AgentPermission {
@@ -603,6 +620,7 @@ export interface InfrastructureMetrics {
   supabase: {
     configured: boolean;
     authConfigured: boolean;
+    diagnosticHint?: string;
     estimatedDiskBytes: number;
     estimatedDiskMb: number;
     diskBudgetMb: number;
@@ -621,6 +639,7 @@ export interface InfrastructureMetrics {
   };
   backblazeB2: {
     configured: boolean;
+    diagnosticHint?: string;
     bucket: string;
     endpoint: string;
     totalAssets: number;
@@ -711,7 +730,7 @@ export interface MembershipRecord {
   id: string;
   organizationId: string;
   userId: string;
-  role: 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
+  role: 'owner' | 'admin' | 'agency' | 'editor' | 'analyst' | 'viewer';
   createdAt?: string;
 }
 
@@ -794,7 +813,7 @@ export interface PaymentTransactionRecord {
   id: string;
   organizationId: string;
   provider: PaymentProvider;
-  kind: 'subscription' | 'credits_pack';
+  kind: 'subscription' | 'credits_pack' | 'expert_mission';
   planCode?: PlanCode;
   creditsAmount?: number;
   amountUsd: number;
@@ -899,8 +918,21 @@ export interface GscUrlInspectionResult {
   actionSuggested: string;
 }
 
-export type ManagedUserRole = 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer';
+export type ManagedUserRole = 'owner' | 'admin' | 'agency' | 'editor' | 'analyst' | 'viewer';
 export type ManagedUserStatus = 'active' | 'invited' | 'suspended';
+
+export interface UserModulePermissions {
+  analytics: boolean;
+  searchControl: boolean;
+  audits: boolean;
+  mediaStudio: boolean;
+  wordpress: boolean;
+  competitors: boolean;
+  exports: boolean;
+  billing: boolean;
+  apiAccess: boolean;
+  adminAccess: boolean;
+}
 
 export interface ManagedUserRecord {
   id: string;
@@ -909,17 +941,46 @@ export interface ManagedUserRecord {
   role: ManagedUserRole;
   status: ManagedUserStatus;
   planCode: PlanCode;
+  avatarUrl?: string;
+  jobTitle?: string;
+  bio?: string;
   company?: string;
   phone?: string;
+  whatsapp?: string;
+  continent?: string;
   countryCode?: string;
+  city?: string;
+  address?: string;
+  timezone?: string;
+  preferredLanguage?: string;
+  preferredCurrency?: string;
+  creditsBalance?: number;
+  maxSitesQuota?: number;
+  monthlyAuditQuota?: number;
+  storageQuotaMb?: number;
+  billingCycle?: 'monthly' | 'annual' | 'custom';
+  paymentMethod?: string;
+  twoFactorEnabled?: boolean;
+  forcePasswordReset?: boolean;
+  emailVerified?: boolean;
+  accountLocked?: boolean;
+  assignedSiteIds?: string[];
+  permissions?: Partial<UserModulePermissions>;
+  tags?: string[];
   sitesCount: number;
   lastLoginAt?: string;
+  lastIpCountry?: string;
   createdAt: string;
+  updatedAt?: string;
   notes?: string;
 }
 
+export type BrandDisplayMode = 'logo_only' | 'text_only' | 'logo_and_text';
+
 export interface SiteIdentityConfig {
   siteName: string;
+  brandDisplayMode?: BrandDisplayMode;
+  showSiteNameWithLogo?: boolean;
   tagline: string;
   shortDescription: string;
   logoLightUrl: string;
@@ -947,8 +1008,8 @@ export interface SiteIdentityConfig {
 }
 
 export interface GeneralSettingsConfig {
-  defaultLanguage: Lang;
-  currency: 'EUR' | 'USD' | 'XOF';
+  defaultLanguage: string;
+  currency: string;
   timezone: string;
   maintenanceMode: boolean;
   maintenanceMessage: string;
@@ -983,4 +1044,522 @@ export interface PublicSiteConfigPayload {
   identity: SiteIdentityConfig;
   settings: GeneralSettingsConfig;
   pages: PublicPageRecord[];
+}
+
+// ============================================================================
+// Scheduled Audits
+// ============================================================================
+export type ScheduledAuditFrequency = 'once' | 'daily' | 'weekly' | 'monthly';
+export type ScheduledAuditKind = 'express' | 'deep' | 'pagespeed' | 'images';
+
+export interface ScheduledAuditRecord {
+  id: string;
+  siteId: string;
+  siteName: string;
+  label: string;
+  kind: ScheduledAuditKind;
+  strategy: 'mobile' | 'desktop' | 'both';
+  frequency: ScheduledAuditFrequency;
+  scheduledAt: string; // ISO datetime for next run
+  timezone: string;
+  status: 'active' | 'paused' | 'completed';
+  alertDropThresholdPts: number;
+  lastRunAt?: string;
+  lastScore?: number;
+  previousScore?: number;
+  lastStatus?: 'ok' | 'regression_alert' | 'error';
+  lastNote?: string;
+  runCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ============================================================================
+// Official Google PageSpeed Insights v5 + Deep Image Audit
+// ============================================================================
+export interface PageSpeedAuditOpportunity {
+  id: string;
+  title: string;
+  displayValue?: string;
+  savingsMs?: number;
+  savingsBytes?: number;
+  score: number | null;
+}
+
+export interface PageSpeedStrategyResult {
+  strategy: 'mobile' | 'desktop';
+  source: 'google_psi_official' | 'heuristic_unavailable';
+  fetchedAt: string;
+  url: string;
+  scores: {
+    performance: number | null;
+    accessibility: number | null;
+    bestPractices: number | null;
+    seo: number | null;
+  };
+  labMetrics: {
+    lcpMs: number | null;
+    cls: number | null;
+    inpMs: number | null;
+    fcpMs: number | null;
+    ttfbMs: number | null;
+    speedIndexMs: number | null;
+    tbtMs: number | null;
+  };
+  fieldCrux?: {
+    overallCategory?: string;
+    lcpMs: number | null;
+    inpMs: number | null;
+    cls: number | null;
+    fcpMs: number | null;
+  } | null;
+  opportunities: PageSpeedAuditOpportunity[];
+  diagnosticsCount: number;
+  notice?: string;
+}
+
+export interface ImageAuditItem {
+  id: string;
+  src: string;
+  filename: string;
+  format: string;
+  alt: string;
+  hasAlt: boolean;
+  altDuplicate: boolean;
+  hasDimensions: boolean;
+  widthAttr?: string;
+  heightAttr?: string;
+  loadingAttr: string;
+  fetchPriorityAttr: string;
+  isAboveFoldCandidate: boolean;
+  lazyLoadedHeroRisk: boolean;
+  isModernFormat: boolean;
+  isMixedContent: boolean;
+  descriptiveFilename: boolean;
+  httpStatus: number | null;
+  contentLengthBytes: number | null;
+  blockedByRobots: boolean;
+  seoIssues: string[];
+  estimatedSavingsKb: number;
+  severity: 'good' | 'warning' | 'critical';
+  recommendation: string;
+}
+
+export interface ImageAuditReport {
+  siteId: string;
+  url: string;
+  scannedAt: string;
+  totalImages: number;
+  brokenCount: number;
+  missingAltCount: number;
+  heavyCount: number;
+  nonModernCount: number;
+  missingDimensionsCount: number;
+  lazyHeroCount: number;
+  totalBytesSampled: number;
+  estimatedSavingsKb: number;
+  hasOgImage: boolean;
+  ogImageUrl: string;
+  robotsDisallowsImages: boolean;
+  healthScore: number;
+  items: ImageAuditItem[];
+}
+
+// ============================================================================
+// Agency Pro White-Label Suite (non-admin dedicated role)
+// ============================================================================
+export interface AgencyProfileConfig {
+  ownerAgencyEmail?: string;
+  agencyName: string;
+  tagline: string;
+  logoLightUrl: string;
+  logoDarkUrl: string;
+  faviconUrl: string;
+  primaryColor: string;
+  customDomain: string;
+  contactEmail: string;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  city: string;
+  countryCode: string;
+  legalName: string;
+  registrationNumber: string;
+  taxNumber: string;
+  bankDetails: string;
+  defaultCurrency: string;
+  defaultMarkupPct: number;
+  adminWholesaleDiscountPct: number;
+  defaultPaymentTermsDays: number;
+  legalClauses: string;
+  reportFooterNote: string;
+  updatedAt: string;
+}
+
+export interface AgencyDocumentLine {
+  id: string;
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  wholesaleUnitCost?: number;
+  taxPct?: number;
+}
+
+export interface AgencyQuoteRecord {
+  id: string;
+  ownerAgencyEmail?: string;
+  number: string;
+  clientId: string;
+  clientName: string;
+  currency: string;
+  status: 'draft' | 'sent' | 'accepted' | 'rejected' | 'converted';
+  issueDate: string;
+  validUntil: string;
+  lines: AgencyDocumentLine[];
+  subtotal: number;
+  taxTotal: number;
+  total: number;
+  estimatedMargin: number;
+  clauses: string;
+  notes?: string;
+  convertedInvoiceId?: string;
+  createdAt: string;
+}
+
+export interface AgencyInvoiceRecord {
+  id: string;
+  ownerAgencyEmail?: string;
+  number: string;
+  quoteId?: string;
+  clientId: string;
+  clientName: string;
+  currency: string;
+  status: 'draft' | 'sent' | 'paid' | 'overdue' | 'cancelled';
+  issueDate: string;
+  dueDate: string;
+  paidAt?: string;
+  paymentMethod?: string;
+  lines: AgencyDocumentLine[];
+  subtotal: number;
+  taxTotal: number;
+  total: number;
+  estimatedMargin: number;
+  clauses: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export interface AgencyTeamMember {
+  id: string;
+  ownerAgencyEmail?: string;
+  fullName: string;
+  email: string;
+  role: 'manager' | 'seo_lead' | 'editor' | 'analyst' | 'viewer';
+  assignedClientIds: string[];
+  status: 'active' | 'invited' | 'suspended';
+  createdAt: string;
+}
+
+// ============================================================================
+// Autonomous Local SEO Suite (Zero Google Business Dependency Required)
+// ============================================================================
+export interface LocalBranchRecord {
+  id: string;
+  siteId: string;
+  name: string;
+  category: string;
+  address: string;
+  district: string;
+  city: string;
+  postalCode?: string;
+  countryCode: string;
+  phone: string;
+  whatsapp?: string;
+  email?: string;
+  openingHours: string;
+  serviceArea: string;
+  lat?: number;
+  lng?: number;
+  websiteUrl?: string;
+  napVerified: boolean;
+  googleBusinessLinked: boolean;
+  googleBusinessPlaceId?: string;
+  bingPlacesLinked: boolean;
+  schemaType: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocalPageRecord {
+  id: string;
+  siteId: string;
+  branchId?: string;
+  city: string;
+  district: string;
+  targetKeyword: string;
+  slug: string;
+  title: string;
+  metaDescription: string;
+  h1: string;
+  bodyParagraph: string;
+  faqQuestion: string;
+  faqAnswer: string;
+  status: 'draft' | 'ready' | 'injected';
+  createdAt: string;
+}
+
+export interface LocalReviewRecord {
+  id: string;
+  siteId: string;
+  branchId: string;
+  authorName: string;
+  rating: number; // 1..5
+  source: 'direct_site' | 'whatsapp' | 'google_optional' | 'facebook' | 'directory';
+  comment: string;
+  reply?: string;
+  repliedAt?: string;
+  sentiment: 'positive' | 'neutral' | 'negative';
+  createdAt: string;
+}
+
+export interface LocalCitationRecord {
+  id: string;
+  siteId: string;
+  branchId: string;
+  directoryName: string;
+  listingUrl?: string;
+  napMatchStatus: 'consistent' | 'mismatch' | 'missing';
+  mismatchNote?: string;
+  lastCheckedAt: string;
+}
+
+// ============================================================================
+// Genuis Fix Engine (3-Tier Google-Compliant Repair, Shield & Experts)
+// ============================================================================
+export type FixTier = 'standard_auto' | 'studio_advanced' | 'human_expert';
+export type FixCategory =
+  | 'title_meta'
+  | 'canonical_index'
+  | 'crawl_redirects'
+  | 'structured_data'
+  | 'images_media'
+  | 'core_web_vitals'
+  | 'security_headers'
+  | 'content_links';
+export type FixItemStatus = 'proposed' | 'approved' | 'applied' | 'rolled_back' | 'escalated';
+export type FixDeployPlatform =
+  | 'cloudflare_worker'
+  | 'shopify'
+  | 'webflow'
+  | 'nextjs'
+  | 'nginx'
+  | 'apache'
+  | 'html_gtm'
+  | 'csv_json';
+
+export interface GoogleGuidelineRef {
+  code: string;
+  domain: string;
+  title: string;
+  requirement: string;
+  officialUrl: string;
+  policyNote: string;
+}
+
+export interface FixVariant {
+  id: string;
+  label: string;
+  title?: string;
+  metaDescription?: string;
+  contentSnippet?: string;
+  altText?: string;
+  rationale: string;
+  googleCompliant: boolean;
+}
+
+export interface FixItemRecord {
+  id: string;
+  siteId: string;
+  auditId?: string;
+  issueId?: string;
+  tier: FixTier;
+  category: FixCategory;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  targetUrl: string;
+  fieldLabel: string;
+  beforeValue: string;
+  afterValue: string;
+  rollbackValue: string;
+  estimatedScoreGainPts: number;
+  creditCost: number;
+  status: FixItemStatus;
+  selectedVariantId?: string;
+  variants?: FixVariant[];
+  visualBrief?: {
+    recommendedAlt: string;
+    recommendedFilename: string;
+    formatAdvice: string;
+    dimensionsAdvice: string;
+    compositionNote: string;
+  };
+  visualAssetId?: string;
+  visualAssetUrl?: string;
+  guideline: GoogleGuidelineRef;
+  sourceLabel: string;
+  appliedAt?: string;
+  rolledBackAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SiteSeoBaseline {
+  siteId: string;
+  auditId: string;
+  lockedAt: string;
+  lockedBy: string;
+  seoScore: number;
+  httpsEnabled: boolean;
+  hasCanonical: boolean;
+  hasViewport: boolean;
+  hasRobotsTxt: boolean;
+  hasSitemapXml: boolean;
+  h1Count: number;
+  titleText: string;
+  metaDescription: string;
+  robotsDirectives: string;
+  schemaTypes: string[];
+}
+
+export interface RegressionAlert {
+  id: string;
+  field: string;
+  label: string;
+  expected: string;
+  observed: string;
+  severity: 'critical' | 'warning';
+  guideline: GoogleGuidelineRef;
+}
+
+export interface TitleExperimentRecord {
+  id: string;
+  siteId: string;
+  targetUrl: string;
+  variantA: string;
+  variantB: string;
+  durationDays: number;
+  status: 'scheduled' | 'running_a' | 'running_b' | 'completed' | 'rolled_back';
+  clicksA: number;
+  impressionsA: number;
+  clicksB: number;
+  impressionsB: number;
+  winner?: 'A' | 'B' | 'tie';
+  startedAt: string;
+  endsAt: string;
+  updatedAt: string;
+}
+
+export type ExpertMissionScope =
+  | 'technical_urgency'
+  | 'editorial_refonte'
+  | 'ecommerce_pack'
+  | 'full_audit_remediation';
+export type ExpertMissionStatus =
+  | 'requested'
+  | 'assigned'
+  | 'in_progress'
+  | 'qa_audit'
+  | 'delivered';
+
+export interface ExpertMissionMilestone {
+  key: ExpertMissionStatus;
+  label: string;
+  completedAt?: string;
+  note?: string;
+}
+
+export interface ExpertMissionNote {
+  id: string;
+  author: string;
+  authorRole: 'client' | 'expert';
+  body: string;
+  createdAt: string;
+}
+
+export interface ExpertMissionRecord {
+  id: string;
+  siteId: string;
+  siteName: string;
+  scope: ExpertMissionScope;
+  scopeLabel: string;
+  status: ExpertMissionStatus;
+  issueIds: string[];
+  issuesCount: number;
+  criticalCount: number;
+  quotedPriceUsd: number;
+  estimatedDeliveryDays: number;
+  paymentTransactionId?: string;
+  paymentStatus?: PaymentStatus;
+  assignedExpertName?: string;
+  videoSummaryUrl?: string;
+  followUpAuditDueAt?: string;
+  j30VerifiedAt?: string;
+  j30ScoreBefore?: number;
+  j30ScoreAfter?: number;
+  milestones: ExpertMissionMilestone[];
+  notes: ExpertMissionNote[];
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UniversalDeployPack {
+  siteId: string;
+  platform: FixDeployPlatform;
+  platformLabel: string;
+  filename: string;
+  language: string;
+  appliedItemsCount: number;
+  previewOnly?: boolean;
+  installSteps: string[];
+  googleComplianceNote: string;
+  code: string;
+  generatedAt: string;
+}
+
+export interface SearchSitemapRecord {
+  id: string;
+  siteId: string;
+  url: string;
+  type: string;
+  submittedAt: string;
+  lastCheckedAt: string;
+  httpStatus: number | null;
+  status: 'ok' | 'unreachable' | 'invalid_xml';
+  urlsDiscovered: number;
+}
+
+export interface FixEngineStatePayload {
+  siteId: string;
+  items: FixItemRecord[];
+  baseline: SiteSeoBaseline | null;
+  regressions: RegressionAlert[];
+  experiments: TitleExperimentRecord[];
+  expertMissions: ExpertMissionRecord[];
+  studioAvailable: boolean;
+  creditsBalance: number;
+  pricing: {
+    standardAuto: number;
+    studioCopyCredits: number;
+    studioVisualCredits: number;
+    expertScopes: Array<{
+      scope: ExpertMissionScope;
+      label: string;
+      description: string;
+      baseUsd: number;
+      perCriticalUsd: number;
+      deliveryDays: number;
+    }>;
+  };
+  guidelinesCount: number;
 }

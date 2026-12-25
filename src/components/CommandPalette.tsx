@@ -28,6 +28,7 @@ interface CommandPaletteProps {
   open: boolean;
   lang: Lang;
   isAdmin?: boolean;
+  canViewModule?: (id: ViewId) => boolean;
   sites: SiteRecord[];
   onClose: () => void;
   onNavigate: (view: ViewId) => void;
@@ -49,6 +50,7 @@ export function CommandPalette({
   open,
   lang,
   isAdmin = false,
+  canViewModule,
   sites,
   onClose,
   onNavigate,
@@ -80,21 +82,33 @@ export function CommandPalette({
     const sitesGroup = lang === 'fr' ? 'Sites actifs' : 'Active sites';
     const actionsGroup = lang === 'fr' ? 'Actions rapides' : 'Quick actions';
 
+    const moduleDefs: Array<{ id: string; viewId: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+      { id: 'v_overview', viewId: 'overview', label: t.nav.overview, icon: LayoutDashboard },
+      { id: 'v_analytics', viewId: 'analytics', label: t.nav.analytics, icon: BarChart3 },
+      { id: 'v_searchControl', viewId: 'searchControl', label: t.nav.searchControl, icon: Compass },
+      { id: 'v_comparator', viewId: 'comparator', label: t.nav.comparator, icon: GitCompare },
+      { id: 'v_innovations', viewId: 'innovations', label: t.nav.innovations, icon: Sparkles },
+      { id: 'v_competitors', viewId: 'competitors', label: t.nav.competitors, icon: Swords },
+      { id: 'v_surveillance', viewId: 'surveillance', label: t.nav.surveillance, icon: Radar },
+      { id: 'v_audit', viewId: 'audit', label: t.nav.audit, icon: ShieldCheck },
+      { id: 'v_keywords', viewId: 'keywords', label: t.nav.keywords, icon: Search },
+      { id: 'v_media', viewId: 'media', label: t.nav.media, icon: HardDrive },
+      { id: 'v_intel', viewId: 'intelligence', label: t.nav.intelligence, icon: Bot },
+      { id: 'v_spec', viewId: 'specialty', label: t.nav.specialty, icon: Store },
+      { id: 'v_int', viewId: 'integrations', label: t.nav.integrations, icon: Link2 },
+      ...(isAdmin ? [{ id: 'v_admin', viewId: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
+    ];
+
     const list: CommandItem[] = [
-      { id: 'v_overview', group: modulesGroup, label: t.nav.overview, icon: LayoutDashboard, action: () => onNavigate('overview') },
-      { id: 'v_analytics', group: modulesGroup, label: t.nav.analytics, icon: BarChart3, action: () => onNavigate('analytics') },
-      { id: 'v_searchControl', group: modulesGroup, label: t.nav.searchControl, icon: Compass, action: () => onNavigate('searchControl') },
-      { id: 'v_comparator', group: modulesGroup, label: t.nav.comparator, icon: GitCompare, action: () => onNavigate('comparator') },
-      { id: 'v_innovations', group: modulesGroup, label: t.nav.innovations, icon: Sparkles, action: () => onNavigate('innovations') },
-      { id: 'v_competitors', group: modulesGroup, label: t.nav.competitors, icon: Swords, action: () => onNavigate('competitors') },
-      { id: 'v_surveillance', group: modulesGroup, label: t.nav.surveillance, icon: Radar, action: () => onNavigate('surveillance') },
-      { id: 'v_audit', group: modulesGroup, label: t.nav.audit, icon: ShieldCheck, action: () => onNavigate('audit') },
-      { id: 'v_keywords', group: modulesGroup, label: t.nav.keywords, icon: Search, action: () => onNavigate('keywords') },
-      { id: 'v_media', group: modulesGroup, label: t.nav.media, icon: HardDrive, action: () => onNavigate('media') },
-      { id: 'v_intel', group: modulesGroup, label: t.nav.intelligence, icon: Bot, action: () => onNavigate('intelligence') },
-      { id: 'v_spec', group: modulesGroup, label: t.nav.specialty, icon: Store, action: () => onNavigate('specialty') },
-      { id: 'v_int', group: modulesGroup, label: t.nav.integrations, icon: Link2, action: () => onNavigate('integrations') },
-      ...(isAdmin ? [{ id: 'v_admin', group: modulesGroup, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database, action: () => onNavigate('admin') }] : []),
+      ...moduleDefs
+        .filter((m) => !canViewModule || canViewModule(m.viewId))
+        .map((m) => ({
+          id: m.id,
+          group: modulesGroup,
+          label: m.label,
+          icon: m.icon,
+          action: () => onNavigate(m.viewId),
+        })),
       {
         id: 'a_audit',
         group: actionsGroup,
@@ -142,7 +156,7 @@ export function CommandPalette({
         item.group.toLowerCase().includes(q) ||
         (item.subtitle || '').toLowerCase().includes(q)
     );
-  }, [isAdmin, lang, onNavigate, onPruneStorage, onRunAudit, onSelectSite, query, sites, t.nav]);
+  }, [canViewModule, isAdmin, lang, onNavigate, onPruneStorage, onRunAudit, onSelectSite, query, sites, t.nav]);
 
   if (!open) return null;
 

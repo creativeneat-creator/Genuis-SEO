@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { validateSafePublicUrl } from './security.js';
 import { store } from './store.js';
 
@@ -6,6 +8,7 @@ export type GoogleService = 'ga4' | 'gsc';
 
 interface PendingOAuthState {
   service: GoogleService;
+  actorKey: string;
   codeVerifier: string;
   redirectUri: string;
   expiresAt: number;
@@ -22,8 +25,56 @@ interface StoredGoogleToken {
   lastSyncAt?: string;
 }
 
+const OAUTH_STATES_PATH = path.resolve(process.cwd(), 'data', 'google-oauth-states.json');
 const pendingStates = new Map<string, PendingOAuthState>();
-const tokenVault = new Map<GoogleService, StoredGoogleToken>();
+
+function loadPendingStates() {
+  try {
+    if (!fs.existsSync(OAUTH_STATES_PATH)) return;
+    const raw = JSON.parse(fs.readFileSync(OAUTH_STATES_PATH, 'utf8')) as Record<string, PendingOAuthState>;
+    const now = Date.now();
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (v && v.expiresAt > now) pendingStates.set(k, v);
+    }
+  } catch {
+    // Ignore corrupt temp file
+  }
+}
+
+function savePendingStates() {
+  try {
+    fs.mkdirSync(path.dirname(OAUTH_STATES_PATH), { recursive: true });
+    const obj: Record<string, PendingOAuthState> = {};
+    const now = Date.now();
+    for (const [k, v] of pendingStates.entries()) {
+      if (v.expiresAt > now) obj[k] = v;
+    }
+    const tmp = `${OAUTH_STATES_PATH}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(obj), 'utf8');
+    fs.renameSync(tmp, OAUTH_STATES_PATH);
+  } catch {
+    // Non-fatal in read-only runtimes
+  }
+}
+
+loadPendingStates();
+
+function scopedTokenKey(service: GoogleService, actorKey = 'local'): string {
+  const safeActor = (actorKey || 'local').trim().toLowerCase().replace(/[^a-z0-9_.@-]/g, '_') || 'local';
+  return `${service}::${safeActor}`;
+}
+
+function getToken(service: GoogleService, actorKey = 'local'): StoredGoogleToken | undefined {
+  return store.getStoredGoogleToken(scopedTokenKey(service, actorKey)) as StoredGoogleToken | undefined;
+}
+
+function setToken(service: GoogleService, token: StoredGoogleToken, actorKey = 'local'): void {
+  store.setStoredGoogleToken(scopedTokenKey(service, actorKey), token);
+}
+
+function deleteToken(service: GoogleService, actorKey = 'local'): void {
+  store.deleteStoredGoogleToken(scopedTokenKey(service, actorKey));
+}
 
 const GOOGLE_SCOPES: Record<GoogleService, string> = {
   ga4: 'https://www.googleapis.com/auth/analytics.readonly',
@@ -45,11 +96,11 @@ export function getGoogleRedirectUri(appUrl: string): string {
   return `${appUrl.replace(/\/$/, '')}/api/connectors/google/callback`;
 }
 
-export function getConnectorsStatus(appUrl: string) {
+export function getConnectorsStatus(appUrl: string, actorKey = 'local') {
   const gCfg = getGoogleOAuthConfig();
   const redirectUri = getGoogleRedirectUri(appUrl);
-  const ga4Token = tokenVault.get('ga4');
-  const gscToken = tokenVault.get('gsc');
+  const ga4Token = getToken('ga4', actorKey);
+  const gscToken = getToken('gsc', actorKey);
   const bingConfigured = Boolean(process.env.BING_WEBMASTER_API_KEY);
   const yandexConfigured = Boolean(process.env.YANDEX_WEBMASTER_TOKEN);
 
@@ -86,7 +137,7 @@ export function getConnectorsStatus(appUrl: string) {
   };
 }
 
-export function createGoogleAuthorizeUrl(service: GoogleService, appUrl: string) {
+export function createGoogleAuthorizeUrl(service: GoogleService, appUrl: string, actorKey = 'local') {
   const cfg = getGoogleOAuthConfig();
   const redirectUri = getGoogleRedirectUri(appUrl);
   if (!cfg.configured) {
@@ -111,10 +162,12 @@ export function createGoogleAuthorizeUrl(service: GoogleService, appUrl: string)
 
   pendingStates.set(state, {
     service,
+    actorKey: actorKey || 'local',
     codeVerifier,
     redirectUri,
     expiresAt: now + 10 * 60_000,
   });
+  savePendingStates();
 
   const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id', cfg.clientId);
@@ -138,6 +191,7 @@ export function createGoogleAuthorizeUrl(service: GoogleService, appUrl: string)
 export async function handleGoogleOAuthCallback(code: string, state: string) {
   const pending = pendingStates.get(state);
   pendingStates.delete(state); // One-time CSRF state consumption
+  savePendingStates();
 
   if (!pending || Date.now() > pending.expiresAt) {
     return { ok: false as const, error: 'invalid_or_expired_oauth_state' };
@@ -176,21 +230,25 @@ export async function handleGoogleOAuthCallback(code: string, state: string) {
     return { ok: false as const, service: pending.service, error: json.error || 'oauth_token_exchange_failed' };
   }
 
-  tokenVault.set(pending.service, {
-    service: pending.service,
-    accessToken: json.access_token,
-    refreshToken: json.refresh_token,
-    expiresAt: Date.now() + (json.expires_in || 3500) * 1000,
-    scope: json.scope || GOOGLE_SCOPES[pending.service],
-    connectedAt: new Date().toISOString(),
-  });
+  setToken(
+    pending.service,
+    {
+      service: pending.service,
+      accessToken: json.access_token,
+      refreshToken: json.refresh_token,
+      expiresAt: Date.now() + (json.expires_in || 3500) * 1000,
+      scope: json.scope || GOOGLE_SCOPES[pending.service],
+      connectedAt: new Date().toISOString(),
+    },
+    pending.actorKey
+  );
 
-  store.logAdminAction(`oauth.${pending.service}.connected`, 'connector', `PKCE vérifié, scope=${GOOGLE_SCOPES[pending.service]}`);
+  store.logAdminAction(`oauth.${pending.service}.connected`, 'connector', `PKCE vérifié, scope=${GOOGLE_SCOPES[pending.service]}`, pending.actorKey);
   return { ok: true as const, service: pending.service };
 }
 
-async function getValidAccessToken(service: GoogleService): Promise<string | null> {
-  const token = tokenVault.get(service);
+async function getValidAccessToken(service: GoogleService, actorKey = 'local'): Promise<string | null> {
+  const token = getToken(service, actorKey);
   if (!token) return null;
 
   if (Date.now() < token.expiresAt - 60_000) {
@@ -199,7 +257,7 @@ async function getValidAccessToken(service: GoogleService): Promise<string | nul
 
   const cfg = getGoogleOAuthConfig();
   if (!token.refreshToken || !cfg.configured) {
-    tokenVault.delete(service);
+    deleteToken(service, actorKey);
     return null;
   }
 
@@ -216,34 +274,34 @@ async function getValidAccessToken(service: GoogleService): Promise<string | nul
 
   const json = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number };
   if (!res.ok || !json.access_token) {
-    tokenVault.delete(service);
+    deleteToken(service, actorKey);
     return null;
   }
 
   token.accessToken = json.access_token;
   token.expiresAt = Date.now() + (json.expires_in || 3500) * 1000;
-  tokenVault.set(service, token);
+  setToken(service, token, actorKey);
   return token.accessToken;
 }
 
-export async function disconnectGoogleConnector(service: GoogleService) {
-  const token = tokenVault.get(service);
-  tokenVault.delete(service);
+export async function disconnectGoogleConnector(service: GoogleService, actorKey = 'local') {
+  const token = getToken(service, actorKey);
+  deleteToken(service, actorKey);
   if (token?.accessToken) {
     await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token.accessToken)}`, {
       method: 'POST',
-    }).catch(() => {});
+    }).catch((err) => console.warn(`[oauth] ${service} revoke failed:`, err instanceof Error ? err.message : String(err)));
   }
-  store.logAdminAction(`oauth.${service}.revoked`, 'connector', 'Jeton supprimé côté serveur');
+  store.logAdminAction(`oauth.${service}.revoked`, 'connector', 'Jeton supprimé côté serveur', actorKey);
   return { ok: true };
 }
 
-export async function fetchGa4Report(propertyId: string) {
+export async function fetchGa4Report(propertyId: string, actorKey = 'local') {
   if (!/^\d{5,20}$/.test(propertyId.trim())) {
     return { ok: false as const, status: 400, error: 'invalid_ga4_property_id' };
   }
 
-  const accessToken = await getValidAccessToken('ga4');
+  const accessToken = await getValidAccessToken('ga4', actorKey);
   if (!accessToken) {
     return { ok: false as const, status: 401, error: 'ga4_not_connected' };
   }
@@ -275,11 +333,11 @@ export async function fetchGa4Report(propertyId: string) {
   }
 
   const values = data.rows?.[0]?.metricValues || [];
-  const token = tokenVault.get('ga4');
+  const token = getToken('ga4', actorKey);
   if (token) {
     token.lastPropertyOrSite = propertyId.trim();
     token.lastSyncAt = new Date().toISOString();
-    tokenVault.set('ga4', token);
+    setToken('ga4', token, actorKey);
   }
 
   return {
@@ -298,7 +356,7 @@ export async function fetchGa4Report(propertyId: string) {
   };
 }
 
-export async function fetchSearchConsoleReport(siteUrl: string) {
+export async function fetchSearchConsoleReport(siteUrl: string, actorKey = 'local') {
   const trimmed = (siteUrl || '').trim();
   let propertyKey = '';
 
@@ -317,7 +375,7 @@ export async function fetchSearchConsoleReport(siteUrl: string) {
     propertyKey = safe.parsed.pathname === '/' ? `${safe.normalizedUrl}/` : safe.normalizedUrl;
   }
 
-  const accessToken = await getValidAccessToken('gsc');
+  const accessToken = await getValidAccessToken('gsc', actorKey);
   if (!accessToken) {
     return { ok: false as const, status: 401, error: 'gsc_not_connected' };
   }
@@ -349,11 +407,11 @@ export async function fetchSearchConsoleReport(siteUrl: string) {
     return { ok: false as const, status: res.status, error: data.error?.message || `GSC HTTP ${res.status}` };
   }
 
-  const token = tokenVault.get('gsc');
+  const token = getToken('gsc', actorKey);
   if (token) {
     token.lastPropertyOrSite = propertyKey;
     token.lastSyncAt = new Date().toISOString();
-    tokenVault.set('gsc', token);
+    setToken('gsc', token, actorKey);
   }
 
   return {

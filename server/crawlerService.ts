@@ -72,7 +72,7 @@ export async function safeFetchWithRedirectGuard(
         redirect: 'manual',
         signal: ctrl.signal,
         headers: {
-          'User-Agent': options.userAgent || 'GeniusSEO-Crawler/4.0 (+https://genius-seo.onrender.com)',
+          'User-Agent': options.userAgent || 'GenuisSEO-Crawler/1.0 (+https://genius-seo.onrender.com)',
           Accept: options.accept || 'text/html,application/xhtml+xml,text/plain,application/xml',
         },
       });
@@ -151,7 +151,7 @@ export async function runRealSeoAudit(
       timeoutMs: FETCH_TIMEOUT_MS,
       maxBytes: MAX_HTML_BYTES,
       accept: 'text/html,application/xhtml+xml',
-      userAgent: 'GeniusSEO-Crawler/4.2 (+https://genius-seo.onrender.com)',
+      userAgent: 'GenuisSEO-Crawler/1.0 (+https://genius-seo.onrender.com)',
     });
     loadSpeedMs = Date.now() - t0;
     httpStatus = fetched.res.status;
@@ -190,6 +190,12 @@ export async function runRealSeoAudit(
     ? extractMatch(html, /<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i) ||
       extractMatch(html, /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']description["']/i)
     : '';
+  const metaRobots = fetchSuccess
+    ? extractMatch(html, /<meta[^>]+name=["']robots["'][^>]+content=["']([^"']*)["']/i) ||
+      extractMatch(html, /<meta[^>]+content=["']([^"']*)["'][^>]+name=["']robots["']/i)
+    : '';
+  const xRobotsTag = (resHeaders.get('x-robots-tag') || '').trim();
+  const pageRobotsDirectives = [metaRobots, xRobotsTag].filter(Boolean).join(' · ') || (fetchSuccess ? 'index, follow' : '');
   const hasCanonical = fetchSuccess && /<link[^>]+rel=["']canonical["']/i.test(html);
   const hasSchemaJsonLd = fetchSuccess && /application\/ld\+json/i.test(html);
   const schemaTypes = fetchSuccess
@@ -565,6 +571,26 @@ export async function runRealSeoAudit(
     }
 
     // 3. Indexability & Crawl
+    if (!/\bnoindex\b/i.test(pageRobotsDirectives)) {
+      passCheck('indexability');
+    } else {
+      pushIssue({
+        category: 'technical',
+        pillar: 'indexability',
+        severity: 'critical',
+        impactScore: 99,
+        effortLevel: 'low',
+        title: 'Directive noindex active sur la page analysée',
+        targetUrl: finalUrl,
+        evidence: `Directives détectées : ${pageRobotsDirectives}`,
+        consequence: 'Google exclut entièrement cette page de l’index de recherche.',
+        recommendation: 'Retirer noindex de <meta name="robots"> et X-Robots-Tag si la page doit être indexée.',
+        verificationMethod: 'Inspection URL en direct.',
+        requiresHumanApproval: true,
+        proposedPatch: '<meta name="robots" content="index, follow" />',
+      });
+    }
+
     if (hasCanonical) passCheck('indexability');
     else {
       pushIssue({
@@ -876,7 +902,7 @@ export async function runRealSeoAudit(
       fetchNote,
       titleWidthPxEst,
       wordCount,
-      robotsDirectives: robotsDirectives || undefined,
+      robotsDirectives: pageRobotsDirectives || undefined,
       sitemapUrlsCount,
       schemaTypes,
     },
@@ -961,7 +987,7 @@ export async function runMultiPageCrawl(site: SiteRecord, maxUrls = 8): Promise<
       const fetched = await safeFetchWithRedirectGuard(check.normalizedUrl!, {
         timeoutMs: 5000,
         maxBytes: 600_000,
-        userAgent: 'GeniusSEO-Crawler/4.0',
+        userAgent: 'GenuisSEO-Crawler/1.0',
       });
       if (fetched.redirectHops > 0) redirectChainsCount += 1;
       const html = new TextDecoder('utf-8', { fatal: false }).decode(fetched.bytes);

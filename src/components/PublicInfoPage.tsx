@@ -18,6 +18,8 @@ import type {
   PublicPageSlug,
   SiteIdentityConfig,
 } from '../../shared/types';
+import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
+import { LocaleSwitcher } from './LocaleSwitcher';
 
 interface PublicInfoPageProps {
   slug: PublicPageSlug;
@@ -25,6 +27,7 @@ interface PublicInfoPageProps {
   theme: 'light' | 'dark';
   identity: SiteIdentityConfig;
   pages: PublicPageRecord[];
+  isAuthenticated?: boolean;
   onToggleTheme: () => void;
   onSelectPage: (slug: PublicPageSlug) => void;
   onBackHome: () => void;
@@ -44,6 +47,7 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
   theme,
   identity,
   pages,
+  isAuthenticated = false,
   onToggleTheme,
   onSelectPage,
   onBackHome,
@@ -53,24 +57,39 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
   const title = page ? (lang === 'fr' ? page.titleFr : page.titleEn) : SLUG_META[slug][lang];
   const subtitle = page ? (lang === 'fr' ? page.subtitleFr : page.subtitleEn) : '';
   const sections = page ? (lang === 'fr' ? page.sectionsFr : page.sectionsEn) : [];
-  const activeLogo = theme === 'dark' ? identity.logoDarkUrl || identity.logoLightUrl : identity.logoLightUrl || identity.logoDarkUrl;
+  const activeLogo = resolveBrandAssetUrl(
+    theme === 'dark' ? identity.logoDarkUrl || identity.logoLightUrl : identity.logoLightUrl || identity.logoDarkUrl,
+    identity.updatedAt
+  );
+  const { showLogo, showText } = getBrandDisplayFlags(identity);
   const Icon = SLUG_META[slug].icon;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Header */}
-      <header className="sticky top-0 z-30 h-16 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-28 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onBackHome}
-            className="flex items-center gap-2.5 text-sm font-semibold text-slate-900 dark:text-white hover:opacity-85"
+            className="flex items-center gap-3.5 text-sm font-semibold text-slate-900 dark:text-white hover:opacity-85 shrink-0"
           >
-            <img src={activeLogo || '/icon.svg'} alt={identity.siteName} className="w-7 h-7 rounded-lg object-contain shrink-0" />
-            <span className="truncate">{identity.siteName}</span>
+            {showLogo && (
+              <img
+                key={`info-${activeLogo}`}
+                src={activeLogo}
+                alt={identity.siteName}
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                }}
+                className={`${showText ? 'h-20 sm:h-24 max-w-[340px]' : 'h-24 sm:h-[104px] max-w-[400px]'} w-auto rounded-lg object-contain shrink-0`}
+              />
+            )}
+            {showText && <span className="truncate text-lg font-bold">{identity.siteName}</span>}
           </button>
 
           <div className="flex items-center gap-2">
+            <LocaleSwitcher compact />
             <button
               type="button"
               onClick={onToggleTheme}
@@ -92,7 +111,9 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
               onClick={onEnterWorkspace}
               className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
             >
-              {lang === 'fr' ? 'Ouvrir l’espace' : 'Open app'}
+              {isAuthenticated
+                ? lang === 'fr' ? 'Ouvrir l’espace' : 'Open app'
+                : lang === 'fr' ? 'Se connecter' : 'Sign in'}
             </button>
           </div>
         </div>

@@ -639,7 +639,7 @@ export const SurveillanceView: React.FC<SurveillanceViewProps> = ({
                   : 'No semantic injection snapshots saved for this site yet.'}
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70 gseo-scroll max-h-[380px] pr-1">
                 {injectedGuards.map((g) => (
                   <div
                     key={g.id}

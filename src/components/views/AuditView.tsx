@@ -12,6 +12,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import type {
   AuditIssue,
@@ -21,9 +22,12 @@ import type {
   CrawlJob,
   Lang,
   ProjectRecord,
+  ScheduledAuditRecord,
   SiteRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { AuditExtrasPanel } from './AuditExtrasPanel';
+import { FixEnginePanel } from './FixEnginePanel';
 
 interface AuditViewProps {
   lang: Lang;
@@ -32,7 +36,9 @@ interface AuditViewProps {
   audits: AuditReport[];
   crawlJobs: CrawlJob[];
   autopilotRuns: AutopilotRun[];
+  scheduledAudits?: ScheduledAuditRecord[];
   auditing: boolean;
+  isAdmin?: boolean;
   onRunAudit: (auditType?: 'express' | 'deep') => void;
   onRefresh: () => void;
 }
@@ -50,11 +56,13 @@ export const AuditView: React.FC<AuditViewProps> = ({
   audits,
   crawlJobs,
   autopilotRuns,
+  scheduledAudits = [],
   auditing,
+  isAdmin = false,
   onRunAudit,
   onRefresh,
 }) => {
-  const [tab, setTab] = useState<'static' | 'dynamic' | 'pages' | 'crawler' | 'autopilot'>('static');
+  const [tab, setTab] = useState<'static' | 'repairs' | 'dynamic' | 'pages' | 'crawler' | 'autopilot' | 'pagespeed' | 'images' | 'scheduled'>('static');
   const [filter, setFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [pillarFilter, setPillarFilter] = useState<string>('all');
   const [busyIssueId, setBusyIssueId] = useState<string | null>(null);
@@ -177,26 +185,32 @@ export const AuditView: React.FC<AuditViewProps> = ({
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 print:hidden">
-        {([
-          { id: 'static', label: lang === 'fr' ? 'Audit Statique (7 Piliers)' : 'Static Audit (7 Pillars)' },
-          { id: 'dynamic', label: lang === 'fr' ? 'Audit Dynamique & JS' : 'Dynamic & JS Audit' },
-          { id: 'pages', label: lang === 'fr' ? `Pages Échantillonnées (${dyn?.sampledPages?.length || 0})` : `Sampled Pages (${dyn?.sampledPages?.length || 0})` },
-          { id: 'crawler', label: lang === 'fr' ? 'Search Crawler multi-URL' : 'Search Crawler' },
-          { id: 'autopilot', label: lang === 'fr' ? 'Autopilot (11 étapes)' : 'Autopilot (11 steps)' },
-        ] as const).map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setTab(item.id)}
-            className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap ${
-              tab === item.id
-                ? 'bg-teal-600 text-white'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+      <div className="overflow-x-auto -mx-1 px-1 pb-1 print:hidden">
+        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 min-w-max">
+          {([
+            { id: 'static', label: lang === 'fr' ? 'Audit Statique (7 Piliers)' : 'Static Audit (7 Pillars)' },
+            { id: 'repairs', label: lang === 'fr' ? 'Réparations & Experts' : 'Fixes & Experts' },
+            { id: 'dynamic', label: lang === 'fr' ? 'Audit Dynamique & JS' : 'Dynamic & JS Audit' },
+            { id: 'pagespeed', label: lang === 'fr' ? 'PageSpeed Officiel' : 'Official PageSpeed' },
+            { id: 'images', label: lang === 'fr' ? 'Audit Images' : 'Image Audit' },
+            { id: 'scheduled', label: lang === 'fr' ? 'Audits Programmés' : 'Scheduled Audits' },
+            { id: 'pages', label: lang === 'fr' ? `Pages Échantillonnées (${dyn?.sampledPages?.length || 0})` : `Sampled Pages (${dyn?.sampledPages?.length || 0})` },
+            { id: 'crawler', label: lang === 'fr' ? 'Search Crawler multi-URL' : 'Search Crawler' },
+            { id: 'autopilot', label: lang === 'fr' ? 'Autopilot (11 étapes)' : 'Autopilot (11 steps)' },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              onClick={() => setTab(item.id)}
+              className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                tab === item.id
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Top Executive Summary (shown on static/dynamic/pages) */}
@@ -244,6 +258,14 @@ export const AuditView: React.FC<AuditViewProps> = ({
               >
                 <Download className="w-3 h-3" />
                 <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('repairs')}
+                className="inline-flex items-center gap-1.5 min-h-[34px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11px] font-medium text-white whitespace-nowrap transition-colors"
+              >
+                <Wrench className="w-3 h-3" />
+                <span>{lang === 'fr' ? 'Corriger maintenant' : 'Fix now'}</span>
               </button>
               <button
                 type="button"
@@ -390,7 +412,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
                     {lang === 'fr' ? 'En-têtes de sécurité HTTP' : 'HTTP Security Headers'}
                   </h2>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                   <table className="w-full text-left text-xs">
                     <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                       <tr>
@@ -674,7 +696,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
             <span className="text-xs font-mono text-slate-500">{dyn?.sampledPages?.length || 0} URL</span>
           </div>
           {dyn?.sampledPages && dyn.sampledPages.length > 0 ? (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
@@ -772,7 +794,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
                 <span>·</span>
                 <span>Chaînes redirect : {latestCrawl.redirectChainsCount}</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
@@ -845,7 +867,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Historique d’exécution Autopilot</h3>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs gseo-scroll max-h-[380px] pr-1">
               {autopilotRuns.length === 0 ? (
                 <p className="p-5 text-slate-500">Aucune transition enregistrée pour ce site.</p>
               ) : (
@@ -863,6 +885,25 @@ export const AuditView: React.FC<AuditViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {tab === 'repairs' && (
+        <FixEnginePanel
+          site={site}
+          latestAudit={latest}
+          isAdmin={isAdmin}
+          lang={lang}
+          onRefreshAudit={onRefresh}
+        />
+      )}
+
+      {(tab === 'pagespeed' || tab === 'images' || tab === 'scheduled') && site && (
+        <AuditExtrasPanel
+          site={site}
+          mode={tab}
+          initialScheduled={scheduledAudits}
+          onRefreshBootstrap={onRefresh}
+        />
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminAuditEntry,
+  BrandDisplayMode,
   CreditTransaction,
   GeneralSettingsConfig,
   InfrastructureMetrics,
@@ -41,8 +42,11 @@ import type {
   SiteRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { getBrandDisplayFlags, resolveBrandDisplayMode, resolveBrandAssetUrl } from '../../lib/branding';
 import { compressImageInBrowser, formatBytes } from '../../lib/mediaCompression';
+import { WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
 import { AdminInfraView } from './AdminInfraView';
+import { AdminUsersPanel } from './AdminUsersPanel';
 
 type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing';
 
@@ -79,6 +83,7 @@ interface AdminControlCenterProps {
 const ROLE_LABELS: Record<ManagedUserRole, string> = {
   owner: 'Propriétaire',
   admin: 'Administrateur',
+  agency: 'Agence (Marque Blanche)',
   editor: 'Utilisateur / Éditeur',
   analyst: 'Analyste',
   viewer: 'Lecteur',
@@ -127,10 +132,14 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [identitySaveMsg, setIdentitySaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [brandModeSaving, setBrandModeSaving] = useState(false);
 
   const flash = (text: string, ok = true) => {
     setToast({ ok, text });
-    setTimeout(() => setToast(null), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
   };
 
   // Users CRUD state
@@ -149,8 +158,14 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [savingIdentity, setSavingIdentity] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState<'logo_light' | 'logo_dark' | 'favicon' | null>(null);
   const [assetSavings, setAssetSavings] = useState<Partial<Record<'logo_light' | 'logo_dark' | 'favicon', string>>>({});
+  const lastSyncedIdentityRef = useRef<string>('');
   useEffect(() => {
-    if (siteIdentity) setIdentityDraft(siteIdentity);
+    if (!siteIdentity) return;
+    const serialized = JSON.stringify(siteIdentity);
+    if (serialized !== lastSyncedIdentityRef.current) {
+      lastSyncedIdentityRef.current = serialized;
+      setIdentityDraft(siteIdentity);
+    }
   }, [siteIdentity]);
 
   // General settings state
@@ -233,8 +248,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     purpose: 'logo_light' | 'logo_dark' | 'favicon',
     file: File
   ) => {
-    if (!/^image\/(png|jpeg|jpg|webp|x-icon|vnd\.microsoft\.icon|gif)$/i.test(file.type)) {
-      flash('Format non pris en charge (utilisez PNG, JPG, WebP, GIF ou ICO).', false);
+    const label = purpose === 'favicon' ? 'Favicon' : purpose === 'logo_dark' ? 'Logo sombre' : 'Logo clair';
+    const isIcoExt = /\.ico$/i.test(file.name);
+    if (!isIcoExt && !/^image\/(png|jpeg|jpg|webp|x-icon|vnd\.microsoft\.icon|gif|svg\+xml)$/i.test(file.type)) {
+      flash('Format non pris en charge (utilisez PNG, JPG, WebP, GIF, SVG ou ICO).', false);
       return;
     }
     if (file.size > 15 * 1024 * 1024) {
@@ -242,22 +259,43 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       return;
     }
     setUploadingAsset(purpose);
+    setIdentitySaveMsg(null);
     try {
       const pre = await compressImageInBrowser(file, { preset: 'balanced', purpose });
       const uploaded = await api.compressAndUploadB2Media(pre.file, {
-        siteId: activeSite?.id,
         preset: 'balanced',
         purpose,
         classification: 'logo',
+        isPublic: true,
         originalSizeBytes: pre.originalBytes,
       });
-      setIdentityDraft((d) => (d ? { ...d, [field]: uploaded.publicUrl } : d));
+
+      const saved = await api.updateSiteIdentity({ [field]: uploaded.publicUrl });
+      lastSyncedIdentityRef.current = JSON.stringify(saved.identity);
+      setIdentityDraft(saved.identity);
+      onIdentityUpdated(saved.identity);
+
       const summary = `${formatBytes(uploaded.compression.originalBytes)} → ${formatBytes(uploaded.compression.compressedBytes)} (-${uploaded.compression.savedPct}%)`;
       setAssetSavings((prev) => ({ ...prev, [purpose]: summary }));
-      flash(`Image compressée (${summary}) et envoyée vers Backblaze B2 (0 base64 en DB).`);
+
+      if (uploaded.storedIn === 'backblaze_b2') {
+        const msg = `${label} compressé (${summary}), envoyé dans Backblaze B2 et appliqué en direct !`;
+        setIdentitySaveMsg({ ok: true, text: msg });
+        flash(msg, true);
+      } else if (uploaded.b2Error) {
+        const msg = `${label} appliqué via le coffre de secours local (${summary}), mais NON envoyé sur Backblaze B2 : ${uploaded.b2Error}`;
+        setIdentitySaveMsg({ ok: false, text: msg });
+        flash(msg, false);
+      } else {
+        const msg = `${label} compressé (${summary}) et appliqué en direct.`;
+        setIdentitySaveMsg({ ok: true, text: msg });
+        flash(msg, true);
+      }
       onRefresh();
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Erreur compression / envoi vers Backblaze B2', false);
+      const msg = err instanceof Error ? err.message : 'Erreur compression / envoi vers Backblaze B2';
+      setIdentitySaveMsg({ ok: false, text: msg });
+      flash(msg, false);
     } finally {
       setUploadingAsset(null);
     }
@@ -283,16 +321,58 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       return;
     }
     setSavingIdentity(true);
+    setIdentitySaveMsg(null);
     try {
       const res = await api.updateSiteIdentity(identityDraft);
+      lastSyncedIdentityRef.current = JSON.stringify(res.identity);
       setIdentityDraft(res.identity);
       onIdentityUpdated(res.identity);
-      flash('Identité du site, logos, favicon et contacts mis à jour en direct !');
+      const okText = 'Identité du site, logos, favicon et contacts enregistrés avec succès !';
+      setIdentitySaveMsg({ ok: true, text: okText });
+      flash(okText, true);
       onRefresh();
     } catch (err) {
-      flash(err instanceof Error ? err.message : 'Erreur mise à jour identité', false);
+      const errText = err instanceof Error ? err.message : 'Erreur mise à jour identité';
+      setIdentitySaveMsg({ ok: false, text: errText });
+      flash(errText, false);
     } finally {
       setSavingIdentity(false);
+    }
+  };
+
+  const handleSelectBrandDisplayMode = async (nextMode: BrandDisplayMode) => {
+    if (!identityDraft || brandModeSaving) return;
+    const prevMode = resolveBrandDisplayMode(identityDraft);
+    setBrandModeSaving(true);
+    setIdentitySaveMsg(null);
+    setIdentityDraft((prev) =>
+      prev ? { ...prev, brandDisplayMode: nextMode, showSiteNameWithLogo: nextMode !== 'logo_only' } : prev
+    );
+    try {
+      const res = await api.updateSiteIdentity({
+        brandDisplayMode: nextMode,
+        showSiteNameWithLogo: nextMode !== 'logo_only',
+      });
+      lastSyncedIdentityRef.current = JSON.stringify(res.identity);
+      setIdentityDraft(res.identity);
+      onIdentityUpdated(res.identity);
+      const labels: Record<BrandDisplayMode, string> = {
+        logo_only: 'Mode activé : Logo seul (le nom texte est masqué).',
+        text_only: 'Mode activé : Texte seul (le logo est masqué).',
+        logo_and_text: 'Mode activé : Logo + Texte.',
+      };
+      setIdentitySaveMsg({ ok: true, text: labels[nextMode] });
+      flash(labels[nextMode], true);
+      onRefresh();
+    } catch (err) {
+      setIdentityDraft((prev) =>
+        prev ? { ...prev, brandDisplayMode: prevMode, showSiteNameWithLogo: prevMode !== 'logo_only' } : prev
+      );
+      const errText = err instanceof Error ? err.message : 'Impossible de mettre à jour le mode d’affichage';
+      setIdentitySaveMsg({ ok: false, text: errText });
+      flash(errText, false);
+    } finally {
+      setBrandModeSaving(false);
     }
   };
 
@@ -405,17 +485,27 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         </div>
       </div>
 
-      {/* Feedback Toast */}
+      {/* Fixed Floating Feedback Toast (always visible regardless of scroll position) */}
       {toast && (
         <div
-          className={`rounded-xl border px-4 py-3 text-xs font-medium flex items-center gap-2 ${
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl flex items-center gap-2.5 backdrop-blur-md ${
             toast.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
-              : 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200'
+              ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/95 dark:text-emerald-100'
+              : 'border-rose-300 bg-rose-50/95 text-rose-950 dark:border-rose-700 dark:bg-rose-950/95 dark:text-rose-100'
           }`}
         >
           <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{toast.text}</span>
+          <span className="flex-1">{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Fermer"
+            className="opacity-70 hover:opacity-100 p-0.5"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -494,255 +584,16 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         </div>
       )}
 
-      {/* TAB 2: USERS & PROFILES CRUD */}
+      {/* TAB 2: 360° USERS & PROFILES MANAGEMENT */}
       {tab === 'users' && (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={userSearch}
-                  onChange={(e) => setUserSearch(e.target.value)}
-                  placeholder="Rechercher un utilisateur…"
-                  className="pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white w-60"
-                />
-              </div>
-              <select
-                value={userRoleFilter}
-                onChange={(e) => setUserRoleFilter(e.target.value as 'all' | ManagedUserRole)}
-                className="py-2 px-3 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white"
-              >
-                <option value="all">Tous les rôles</option>
-                <option value="admin">Administrateurs</option>
-                <option value="editor">Utilisateurs / Éditeurs</option>
-                <option value="analyst">Analystes</option>
-                <option value="viewer">Lecteurs</option>
-              </select>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setEditingUser({
-                  fullName: '',
-                  email: '',
-                  role: 'editor',
-                  status: 'active',
-                  planCode: 'starter',
-                  countryCode: 'BJ',
-                })
-              }
-              className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Ajouter un utilisateur</span>
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
-                  <tr>
-                    <th className="py-3 px-4 font-medium">Profil</th>
-                    <th className="py-3 px-4 font-medium">Entreprise / Contact</th>
-                    <th className="py-3 px-4 font-medium">Rôle</th>
-                    <th className="py-3 px-4 font-medium">Forfait</th>
-                    <th className="py-3 px-4 font-medium">Statut</th>
-                    <th className="py-3 px-4 font-medium text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900 dark:text-white">{u.fullName}</p>
-                        <p className="text-[11px] text-slate-500">{u.email}</p>
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                        <p>{u.company || '—'}</p>
-                        <p className="text-[11px] text-slate-400">{u.phone || u.countryCode || '—'}</p>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
-                            u.role === 'admin' || u.role === 'owner'
-                              ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                              : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
-                        >
-                          {ROLE_LABELS[u.role]}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-mono uppercase text-[11px] text-slate-600 dark:text-slate-300">
-                        {u.planCode}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
-                            u.status === 'active'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : u.status === 'suspended'
-                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                                : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'
-                          }`}
-                        >
-                          {STATUS_LABELS[u.status]}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setEditingUser(u)}
-                          className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
-                        >
-                          Modifier
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteUser(u.id)}
-                          className="text-rose-600 dark:text-rose-400 hover:underline inline-flex items-center"
-                          title="Supprimer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredUsers.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-500">
-                        Aucun utilisateur trouvé.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {editingUser && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
-              <form
-                onSubmit={handleSaveUser}
-                className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-4 shadow-2xl"
-              >
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-slate-950 dark:text-white">
-                    {editingUser.id ? 'Modifier le profil utilisateur' : 'Nouvel utilisateur'}
-                  </h3>
-                  <button type="button" onClick={() => setEditingUser(null)} className="text-slate-400 hover:text-slate-700">
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Nom complet</span>
-                    <input
-                      required
-                      value={editingUser.fullName || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, fullName: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Adresse e-mail</span>
-                    <input
-                      required
-                      type="email"
-                      value={editingUser.email || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Rôle</span>
-                    <select
-                      value={editingUser.role || 'editor'}
-                      onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as ManagedUserRole })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    >
-                      <option value="editor">Utilisateur / Éditeur</option>
-                      <option value="admin">Administrateur</option>
-                      <option value="analyst">Analyste</option>
-                      <option value="viewer">Lecteur</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Statut</span>
-                    <select
-                      value={editingUser.status || 'active'}
-                      onChange={(e) => setEditingUser({ ...editingUser, status: e.target.value as ManagedUserStatus })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    >
-                      <option value="active">Actif</option>
-                      <option value="invited">Invité</option>
-                      <option value="suspended">Suspendu</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Forfait</span>
-                    <select
-                      value={editingUser.planCode || 'starter'}
-                      onChange={(e) => setEditingUser({ ...editingUser, planCode: e.target.value as PlanCode })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    >
-                      <option value="free">Gratuit (Free)</option>
-                      <option value="starter">Starter</option>
-                      <option value="professional">Professionnel</option>
-                      <option value="agency">Agence</option>
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Téléphone</span>
-                    <input
-                      value={editingUser.phone || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, phone: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    />
-                  </label>
-                  <label className="space-y-1 sm:col-span-2">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Entreprise / Organisation</span>
-                    <input
-                      value={editingUser.company || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, company: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    />
-                  </label>
-                  <label className="space-y-1 sm:col-span-2">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">Notes internes</span>
-                    <textarea
-                      rows={2}
-                      value={editingUser.notes || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, notes: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
-                    />
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingUser(null)}
-                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200"
-                  >
-                    Annuler
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={savingUser}
-                    className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{savingUser ? 'Enregistrement…' : 'Enregistrer'}</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-        </div>
+        <AdminUsersPanel
+          users={users}
+          sites={sites}
+          adminAuditLogs={adminAuditLogs}
+          lang={lang}
+          onRefresh={onRefresh}
+          onNotify={(msg, isError) => flash(msg, !isError)}
+        />
       )}
 
       {/* TAB 3: FULL SITE IDENTITY (LIGHT LOGO, DARK LOGO, FAVICON, CONTACTS, SOCIALS) */}
@@ -756,7 +607,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 Logos (thème clair & thème sombre) et Favicon
               </h2>
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                Compression WebP/PNG auto → Backblaze B2 · 0 base64 & 0 média dans Supabase
+                Compression WebP/PNG → Bucket B2 privé + accès public permanent · 0 base64 dans Supabase
               </span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -772,8 +623,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 </div>
                 <div className="h-20 rounded-lg border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center p-2">
                   <img
-                    src={identityDraft.logoLightUrl || '/icon.svg'}
-                    alt="Aperçu logo clair"
+                    key={`light-card-${resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}`}
+                    src={resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}
+                    alt="Logo clair"
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                    }}
                     className="max-h-14 max-w-full object-contain"
                   />
                 </div>
@@ -813,8 +668,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 </div>
                 <div className="h-20 rounded-lg border border-dashed border-slate-700 bg-slate-900/70 flex items-center justify-center p-2">
                   <img
-                    src={identityDraft.logoDarkUrl || '/icon.svg'}
-                    alt="Aperçu logo sombre"
+                    key={`dark-card-${resolveBrandAssetUrl(identityDraft.logoDarkUrl, identityDraft.updatedAt)}`}
+                    src={resolveBrandAssetUrl(identityDraft.logoDarkUrl, identityDraft.updatedAt)}
+                    alt="Logo sombre"
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                    }}
                     className="max-h-14 max-w-full object-contain"
                   />
                 </div>
@@ -852,13 +711,33 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                     </span>
                   )}
                 </div>
-                <div className="h-20 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 flex items-center justify-center gap-3 p-2">
-                  <img
-                    src={identityDraft.faviconUrl || '/icon.svg'}
-                    alt="Aperçu favicon"
-                    className="w-10 h-10 object-contain rounded"
-                  />
-                  <span className="text-[11px] text-slate-500">URL Backblaze B2</span>
+                <div className="h-20 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 flex items-center justify-between gap-3 px-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <img
+                      key={`fav-lg-${resolveBrandAssetUrl(identityDraft.faviconUrl, identityDraft.updatedAt)}`}
+                      src={resolveBrandAssetUrl(identityDraft.faviconUrl, identityDraft.updatedAt)}
+                      alt="Favicon"
+                      onError={(e) => {
+                        if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                      }}
+                      className="w-10 h-10 object-contain rounded shrink-0"
+                    />
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 px-2.5 py-1.5 flex items-center gap-1.5 max-w-[150px] shadow-xs">
+                      <img
+                        key={`fav-sm-${resolveBrandAssetUrl(identityDraft.faviconUrl, identityDraft.updatedAt)}`}
+                        src={resolveBrandAssetUrl(identityDraft.faviconUrl, identityDraft.updatedAt)}
+                        alt=""
+                        onError={(e) => {
+                          if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                        }}
+                        className="w-3.5 h-3.5 object-contain rounded-sm shrink-0"
+                      />
+                      <span className="text-[10px] font-medium text-slate-700 dark:text-slate-200 truncate">
+                        {identityDraft.siteName || 'Genuis SEO'}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-slate-400 shrink-0 hidden sm:inline">Onglet</span>
                 </div>
                 <input
                   type="text"
@@ -872,7 +751,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   <span>{uploadingAsset === 'favicon' ? 'Compression & envoi B2…' : 'Compresser & envoyer vers B2'}</span>
                   <input
                     type="file"
-                    accept="image/png,image/x-icon,image/jpeg,image/webp"
+                    accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp,.ico"
                     disabled={uploadingAsset !== null}
                     className="hidden"
                     onChange={(e) => {
@@ -883,6 +762,113 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   />
                 </label>
               </div>
+            </div>
+
+            {/* 3-Mode Selector: Logo seul / Texte seul / Logo + Texte + Aperçu en direct */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/50 p-4 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Mode d’affichage de la marque dans l’en-tête et le pied de page
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Choisissez exactement ce qui s’affiche : Logo seul, Texte seul ou Logo + Texte. Le changement est enregistré immédiatement.
+                  </p>
+                </div>
+                {brandModeSaving && (
+                  <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400 shrink-0">
+                    Enregistrement…
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5" role="radiogroup" aria-label="Mode d'affichage de la marque">
+                {(
+                  [
+                    { id: 'logo_only', label: 'Logo seul', hint: 'Idéal si le nom est déjà dans votre logo' },
+                    { id: 'text_only', label: 'Texte seul', hint: 'Affiche uniquement le nom du site' },
+                    { id: 'logo_and_text', label: 'Logo + Texte', hint: 'Affiche le logo suivi du nom du site' },
+                  ] as Array<{ id: BrandDisplayMode; label: string; hint: string }>
+                ).map((opt) => {
+                  const active = resolveBrandDisplayMode(identityDraft) === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={brandModeSaving}
+                      onClick={() => void handleSelectBrandDisplayMode(opt.id)}
+                      className={`text-left rounded-xl border px-3.5 py-3 transition-all ${
+                        active
+                          ? 'bg-indigo-600 border-indigo-600 text-white shadow-sm'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-indigo-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold">{opt.label}</span>
+                        <span
+                          className={`w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center ${
+                            active ? 'border-white bg-white/25' : 'border-slate-300 dark:border-slate-500'
+                          }`}
+                        >
+                          {active && <span className="w-1.5 h-1.5 rounded-full bg-white" />}
+                        </span>
+                      </div>
+                      <p className={`text-[11px] mt-1 ${active ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'}`}>
+                        {opt.hint}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Aperçu en direct du rendu */}
+              {(() => {
+                const { showLogo, showText } = getBrandDisplayFlags(identityDraft);
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center gap-3 min-h-[124px]">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mr-1 shrink-0">Clair</span>
+                      {showLogo && (
+                        <img
+                          key={`preview-light-${resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}`}
+                          src={resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}
+                          alt={identityDraft.siteName}
+                          onError={(e) => {
+                            if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                          }}
+                          className={`${showText ? 'h-20 max-w-[300px]' : 'h-24 max-w-[360px]'} w-auto object-contain shrink-0`}
+                        />
+                      )}
+                      {showText && (
+                        <span className="font-display font-bold text-lg text-slate-900 whitespace-nowrap truncate">
+                          {identityDraft.siteName || 'Genuis SEO'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-[#0B0F19] px-4 py-3 flex items-center gap-3 min-h-[124px]">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mr-1 shrink-0">Sombre</span>
+                      {showLogo && (
+                        <img
+                          key={`preview-dark-${resolveBrandAssetUrl(identityDraft.logoDarkUrl || identityDraft.logoLightUrl, identityDraft.updatedAt)}`}
+                          src={resolveBrandAssetUrl(identityDraft.logoDarkUrl || identityDraft.logoLightUrl, identityDraft.updatedAt)}
+                          alt={identityDraft.siteName}
+                          onError={(e) => {
+                            if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                          }}
+                          className={`${showText ? 'h-20 max-w-[300px]' : 'h-24 max-w-[360px]'} w-auto object-contain shrink-0`}
+                        />
+                      )}
+                      {showText && (
+                        <span className="font-display font-bold text-lg text-white whitespace-nowrap truncate">
+                          {identityDraft.siteName || 'Genuis SEO'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 
@@ -955,11 +941,24 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-3">
+            {identitySaveMsg && (
+              <div
+                role="status"
+                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold ${
+                  identitySaveMsg.ok
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                    : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{identitySaveMsg.text}</span>
+              </div>
+            )}
             <button
               type="submit"
               disabled={savingIdentity}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold"
+              className="inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-sm font-semibold shrink-0"
             >
               <Save className="w-4 h-4" />
               <span>{savingIdentity ? 'Enregistrement…' : 'Enregistrer l’identité du site'}</span>
@@ -977,28 +976,33 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           <h2 className="text-base font-bold text-slate-950 dark:text-white">Paramètres généraux de la plateforme</h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             <label className="space-y-1">
-              <span className="font-medium text-slate-700 dark:text-slate-300">Langue par défaut</span>
+              <span className="font-medium text-slate-700 dark:text-slate-300">Langue par défaut (monde entier)</span>
               <select
                 value={settingsDraft.defaultLanguage}
-                onChange={(e) => setSettingsDraft({ ...settingsDraft, defaultLanguage: e.target.value as Lang })}
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, defaultLanguage: e.target.value })}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
               >
-                <option value="fr">Français</option>
-                <option value="en">English</option>
+                {[...WORLD_LANGUAGES]
+                  .sort((a, b) => Number(b.builtIn) - Number(a.builtIn) || a.name.localeCompare(b.name))
+                  .map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.nativeName} — {l.name} ({l.code.toUpperCase()}){l.builtIn ? ' ★' : ''}
+                    </option>
+                  ))}
               </select>
             </label>
             <label className="space-y-1">
-              <span className="font-medium text-slate-700 dark:text-slate-300">Devise principale</span>
+              <span className="font-medium text-slate-700 dark:text-slate-300">Devise principale (monde entier)</span>
               <select
                 value={settingsDraft.currency}
-                onChange={(e) =>
-                  setSettingsDraft({ ...settingsDraft, currency: e.target.value as GeneralSettingsConfig['currency'] })
-                }
+                onChange={(e) => setSettingsDraft({ ...settingsDraft, currency: e.target.value })}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
               >
-                <option value="EUR">EUR (€)</option>
-                <option value="USD">USD ($)</option>
-                <option value="XOF">XOF (FCFA)</option>
+                {WORLD_CURRENCIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} ({c.symbol}) — {c.name}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="space-y-1">
@@ -1209,7 +1213,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       {/* TAB 6: ALL SITES */}
       {tab === 'sites' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
                 <tr>

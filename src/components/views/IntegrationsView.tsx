@@ -9,6 +9,7 @@ import type {
   SiteRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { UniversalDeployPanel } from './UniversalDeployPanel';
 
 interface IntegrationsViewProps {
   lang: Lang;
@@ -286,7 +287,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
         {pullMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{pullMsg}</p>}
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto gseo-scroll max-h-[420px]">
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
               <tr>
@@ -322,7 +323,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         {dlq.length === 0 ? (
           <p className="text-xs text-slate-500">{lang === 'fr' ? 'Aucune synchronisation en échec actuellement.' : 'No failed sync items right now.'}</p>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
             {dlq.map((item) => (
               <div key={item.id} className="py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -384,6 +385,9 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         </div>
       </section>
 
+      {/* Universal Multi-Technology Deploy Hub (Cloudflare, Shopify, Webflow, Next.js, Nginx, Apache, HTML/GTM, JSON) */}
+      <UniversalDeployPanel site={site} lang={lang} />
+
       {/* Sanitized Integration Audit Logs */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
@@ -391,7 +395,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             Journal d’audit des ponts (jetons & signatures jamais journalisés)
           </h2>
         </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs gseo-scroll max-h-[380px] pr-1">
           {auditLogs.slice(0, 10).map((log) => (
             <div key={log.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
               <div className="min-w-0">

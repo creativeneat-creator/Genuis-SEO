@@ -10,6 +10,7 @@ import {
   Home,
   LayoutDashboard,
   Link2,
+  LogOut,
   Menu,
   Moon,
   Radar,
@@ -31,11 +32,20 @@ import type {
   PublicSiteConfigPayload,
   SiteIdentityConfig,
   SiteRecord,
+  UserModulePermissions,
 } from '../shared/types';
 import { api, type BootstrapPayload } from './lib/api';
+import { getBrandDisplayFlags, resolveBrandAssetUrl } from './lib/branding';
 import { getDict, type ViewId } from './lib/i18n';
-import { getSupabaseBrowserClient, setInMemoryAccessToken } from './lib/supabaseClient';
+import { useLocale } from './lib/locale';
+import {
+  getInMemoryAccessToken,
+  getSupabaseBrowserClient,
+  setInMemoryAccessToken,
+} from './lib/supabaseClient';
 import { AuthModal, type AuthSessionUser } from './components/AuthModal';
+import { AuthPage } from './components/AuthPage';
+import { LocaleSwitcher } from './components/LocaleSwitcher';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { CommandPalette } from './components/CommandPalette';
 import { LandingPage } from './components/LandingPage';
@@ -56,8 +66,9 @@ import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
 import { IntegrationsView } from './components/views/IntegrationsView';
 import { AdminControlCenter } from './components/views/AdminControlCenter';
+import { PublicClientPortal } from './components/views/PublicClientPortal';
 
-type AppSurface = 'landing' | 'wordpress' | 'info' | 'workspace';
+type AppSurface = 'landing' | 'wordpress' | 'info' | 'auth' | 'portal' | 'workspace';
 
 const VALID_VIEWS: ViewId[] = [
   'overview',
@@ -77,28 +88,61 @@ const VALID_VIEWS: ViewId[] = [
 ];
 
 export default function App() {
-  const [lang, setLang] = useState<Lang>('fr');
+  const { baseLang: lang, setLanguage, t: lt } = useLocale();
+  const setLang = (next: Lang) => setLanguage(next);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
-  const [surface, setSurface] = useState<AppSurface>(() => {
+  const [portalRoute, setPortalRoute] = useState<{ clientId: string; token?: string } | null>(() => {
+    const pathMatch = window.location.pathname.match(/^\/portal\/([^/]+)\/?$/);
     const params = new URLSearchParams(window.location.search);
+    const clientId = pathMatch?.[1] ? decodeURIComponent(pathMatch[1]) : params.get('portal') || '';
+    if (!clientId) return null;
+    return { clientId, token: params.get('t') || undefined };
+  });
+  const [surface, setSurface] = useState<AppSurface>(() => {
+    const pathMatch = window.location.pathname.match(/^\/portal\/([^/]+)\/?$/);
+    const params = new URLSearchParams(window.location.search);
+    if (pathMatch?.[1] || params.get('portal')) return 'portal';
     const p = params.get('page');
+    const hasOAuthCallback =
+      Boolean(params.get('oauth_provider')) ||
+      /access_token=|refresh_token=|error_description=/i.test(window.location.hash || '');
+    if (p === 'auth' || hasOAuthCallback) return 'auth';
     if (p === 'wordpress') return 'wordpress';
     if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return 'info';
-    if (params.get('site') || params.get('tab') || params.get('sso') || params.get('app') === '1') {
+    if (params.get('sso')) {
       return 'workspace';
     }
     return 'landing';
   });
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>(() => {
+    const m = new URLSearchParams(window.location.search).get('mode');
+    return m === 'signup' ? 'signup' : 'login';
+  });
+  const [pendingViewAfterAuth, setPendingViewAfterAuth] = useState<ViewId | null>(null);
   const [activeInfoSlug, setActiveInfoSlug] = useState<PublicPageSlug>(() => {
     const p = new URLSearchParams(window.location.search).get('page');
     if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return p;
     return 'about';
   });
   const [publicConfig, setPublicConfig] = useState<PublicSiteConfigPayload | null>(null);
-  const [view, setView] = useState<ViewId>('overview');
+  const [view, setView] = useState<ViewId>(() => {
+    const rawTab = new URLSearchParams(window.location.search).get('tab');
+    const tabMap: Record<string, ViewId> = {
+      ai: 'intelligence',
+      search_console: 'searchControl',
+      war_room: 'audit',
+      setup: 'integrations',
+      comparator: 'comparator',
+      innovations: 'innovations',
+      competitors: 'competitors',
+      surveillance: 'surveillance',
+    };
+    const mapped = rawTab ? tabMap[rawTab] || rawTab : null;
+    return mapped && VALID_VIEWS.includes(mapped as ViewId) ? (mapped as ViewId) : 'overview';
+  });
   const [data, setData] = useState<BootstrapPayload | null>(null);
   const [activeSiteId, setActiveSiteId] = useState<string | undefined>(undefined);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -107,6 +151,7 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [activationSite, setActivationSite] = useState<SiteRecord | null>(null);
+  const [testAccountsEnabled, setTestAccountsEnabled] = useState(false);
 
   const t = getDict(lang);
 
@@ -127,6 +172,16 @@ export default function App() {
       .catch(() => {
         // Fallback gracefully if offline
       });
+    api
+      .getAuthConfig()
+      .then((cfg) => {
+        if (active && typeof cfg?.testAccounts?.enabled === 'boolean') {
+          setTestAccountsEnabled(cfg.testAccounts.enabled);
+        }
+      })
+      .catch(() => {
+        // Leave test accounts hidden if config cannot be fetched
+      });
     return () => {
       active = false;
     };
@@ -144,42 +199,168 @@ export default function App() {
       : liveIdentity.siteName;
     if (nextTitle) document.title = nextTitle;
     if (liveIdentity.faviconUrl) {
+      const rawFav = liveIdentity.faviconUrl;
+      const favUrl = resolveBrandAssetUrl(rawFav, liveIdentity.updatedAt);
+      const lowerFav = rawFav.toLowerCase().split('?')[0];
+      const detectedType = lowerFav.endsWith('.svg')
+        ? 'image/svg+xml'
+        : lowerFav.endsWith('.ico')
+          ? 'image/x-icon'
+          : lowerFav.endsWith('.webp')
+            ? 'image/webp'
+            : lowerFav.endsWith('.jpg') || lowerFav.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : 'image/png';
+
       let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
       if (!link) {
         link = document.createElement('link');
         link.rel = 'icon';
         document.head.appendChild(link);
       }
-      link.href = liveIdentity.faviconUrl;
+      link.type = detectedType;
+      link.href = favUrl;
+
+      let shortcut = document.querySelector<HTMLLinkElement>("link[rel='shortcut icon']");
+      if (!shortcut) {
+        shortcut = document.createElement('link');
+        shortcut.rel = 'shortcut icon';
+        document.head.appendChild(shortcut);
+      }
+      shortcut.type = detectedType;
+      shortcut.href = favUrl;
+
+      const apple = document.querySelector<HTMLLinkElement>("link[rel='apple-touch-icon']");
+      if (apple && !lowerFav.endsWith('.ico')) {
+        apple.href = favUrl;
+      }
     }
   }, [liveIdentity]);
 
-  const isAdminRole = !authUser
-    ? data?.actor?.role === 'admin' || data?.actor?.role === 'owner'
-    : authUser.role === 'admin' || authUser.role === 'owner';
+  const currentRole = authUser?.role || (data?.actor?.authenticated ? data.actor.role : undefined);
+  const isAdminRole = currentRole === 'admin' || currentRole === 'owner';
+  const isAgencyRole = currentRole === 'agency';
+  const actorPermissions: Partial<UserModulePermissions> | null = data?.actorPermissions ?? null;
+  const effectiveTestAccountsEnabled =
+    typeof data?.testAccounts?.enabled === 'boolean' ? data.testAccounts.enabled : testAccountsEnabled;
+  const isTestSession = Boolean(
+    data?.actor?.testAccountType ||
+      data?.actor?.source === 'test_account' ||
+      authUser?.userId?.startsWith('usr_test_')
+  );
 
-  // Ensure non-admins cannot remain on the admin route
+  const canViewModule = useCallback(
+    (id: ViewId): boolean => {
+      if (isAdminRole) return true;
+      if (id === 'admin') return false;
+      if (!actorPermissions) return true;
+      const map: Partial<Record<ViewId, keyof UserModulePermissions>> = {
+        analytics: 'analytics',
+        searchControl: 'searchControl',
+        keywords: 'searchControl',
+        audit: 'audits',
+        competitors: 'competitors',
+        surveillance: 'competitors',
+        media: 'mediaStudio',
+      };
+      const key = map[id];
+      if (!key) return true;
+      return actorPermissions[key] !== false;
+    },
+    [isAdminRole, actorPermissions]
+  );
+
+  // Ensure non-admins / restricted users cannot remain on forbidden routes
   useEffect(() => {
-    if (data && view === 'admin' && !isAdminRole) {
+    if (!data) return;
+    if (view === 'admin' && !isAdminRole) {
+      setView('overview');
+    } else if (!canViewModule(view)) {
       setView('overview');
     }
-  }, [data, view, isAdminRole]);
+  }, [data, view, isAdminRole, canViewModule]);
 
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const supabase = await getSupabaseBrowserClient();
-      if (!supabase || !mounted) return;
-      const { data: sess } = await supabase.auth.getSession();
-      if (sess.session?.access_token && mounted) {
-        setInMemoryAccessToken(sess.session.access_token);
+      const params = new URLSearchParams(window.location.search);
+      const oauthProvider = params.get('oauth_provider') || '';
+      const hasOAuthHash = /access_token=|refresh_token=/i.test(window.location.hash || '');
+      const storedToken = getInMemoryAccessToken();
+
+      const verifyStoredToken = async (token: string) => {
         const res = await fetch('/api/auth/status', {
-          headers: { Authorization: `Bearer ${sess.session.access_token}` },
+          headers: { Authorization: `Bearer ${token}` },
         }).catch(() => null);
         if (res && res.ok) {
           const json = (await res.json()) as { authenticated?: boolean; actor?: AuthSessionUser };
           if (json.authenticated && json.actor && mounted) {
             setAuthUser(json.actor);
+            return true;
+          }
+        }
+        if (res && res.status === 401 && mounted) {
+          setInMemoryAccessToken(null);
+        }
+        return false;
+      };
+
+      const supabase = await getSupabaseBrowserClient();
+      if (!mounted) return;
+
+      if (supabase) {
+        const { data: sess } = await supabase.auth.getSession();
+        if (sess.session?.access_token && mounted) {
+          setInMemoryAccessToken(sess.session.access_token);
+          if (oauthProvider || hasOAuthHash) {
+            try {
+              const fullNameMeta =
+                typeof sess.session.user?.user_metadata?.full_name === 'string'
+                  ? sess.session.user.user_metadata.full_name
+                  : typeof sess.session.user?.user_metadata?.name === 'string'
+                    ? sess.session.user.user_metadata.name
+                    : undefined;
+              const normalizedProvider: 'google' | 'twitter' | 'facebook' =
+                oauthProvider === 'twitter' || oauthProvider === 'facebook' ? oauthProvider : 'google';
+              const syncRes = await api.syncOAuthSession(
+                sess.session.access_token,
+                normalizedProvider,
+                fullNameMeta
+              );
+              if (syncRes.ok && syncRes.actor && mounted) {
+                setAuthUser(syncRes.actor);
+                const target =
+                  syncRes.actor.role === 'admin' || syncRes.actor.role === 'owner'
+                    ? 'admin'
+                    : syncRes.actor.role === 'agency'
+                      ? 'specialty'
+                      : 'overview';
+                setView(target);
+                setSurface('workspace');
+                window.history.replaceState({}, document.title, `/?page=workspace&tab=${encodeURIComponent(target)}`);
+                const refreshed = await api.bootstrap().catch(() => null);
+                if (refreshed && mounted) {
+                  setData(refreshed);
+                  setActiveSiteId(refreshed.activeSiteId);
+                }
+              }
+            } catch {
+              // Fall through to status check
+            }
+            return;
+          }
+
+          await verifyStoredToken(sess.session.access_token);
+          return;
+        }
+      }
+
+      if (storedToken && mounted) {
+        const ok = await verifyStoredToken(storedToken);
+        if (ok && mounted) {
+          const p = params.get('page');
+          if (p === 'workspace') {
+            setSurface('workspace');
           }
         }
       }
@@ -205,45 +386,91 @@ export default function App() {
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3800);
   }, []);
 
-  const loadBootstrap = useCallback(async (siteId?: string) => {
+  const loadBootstrap = useCallback(async (siteId?: string, opts?: { silent?: boolean }) => {
     try {
-      setError('');
+      if (!opts?.silent) {
+        setLoading(true);
+        setError('');
+      }
       const payload = await api.bootstrap(siteId);
       setData(payload);
+      if (typeof payload.testAccounts?.enabled === 'boolean') {
+        setTestAccountsEnabled(payload.testAccounts.enabled);
+      }
       setActiveSiteId(payload.activeSiteId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de chargement API');
+      if (!opts?.silent) {
+        setError(err instanceof Error ? err.message : 'Erreur de chargement API');
+      }
     } finally {
-      setLoading(false);
+      if (!opts?.silent) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const deepSite = params.get('site') || undefined;
-    const rawTab = params.get('tab');
-    const tabMap: Record<string, ViewId> = {
-      ai: 'intelligence',
-      search_console: 'searchControl',
-      war_room: 'audit',
-      setup: 'integrations',
-      comparator: 'comparator',
-      innovations: 'innovations',
-      competitors: 'competitors',
-      surveillance: 'surveillance',
-    };
-    const mappedTab = rawTab ? tabMap[rawTab] || rawTab : null;
     const sso = params.get('sso');
-    if (mappedTab && VALID_VIEWS.includes(mappedTab as ViewId)) {
-      setView(mappedTab as ViewId);
-    }
     if (sso === 'geniis') {
       showToast('Connexion SSO Geniis réussie (jeton à usage unique consommé).');
+      loadBootstrap(deepSite);
     }
-    loadBootstrap(deepSite);
   }, [loadBootstrap, showToast]);
 
+  // Load workspace data when user enters workspace or restores an authenticated session
+  useEffect(() => {
+    if (surface === 'workspace' && !data && !loading && !error) {
+      const deepSite = new URLSearchParams(window.location.search).get('site') || undefined;
+      loadBootstrap(activeSiteId || deepSite);
+    }
+  }, [surface, data, loading, error, activeSiteId, loadBootstrap]);
+
+  // Keep URL query synchronized with active surface & view for F5/back navigation
+  useEffect(() => {
+    if (surface === 'portal') return;
+    const params = new URLSearchParams(window.location.search);
+    if (/access_token=|refresh_token=|error_description=/i.test(window.location.hash || '')) return;
+    if (surface === 'landing') {
+      if (window.location.search) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      return;
+    }
+    if (surface === 'workspace') {
+      params.set('page', 'workspace');
+      params.set('tab', view);
+      if (activeSiteId) params.set('site', activeSiteId);
+      window.history.replaceState({}, document.title, `${window.location.pathname}?${params.toString()}`);
+      return;
+    }
+    if (surface === 'wordpress') {
+      window.history.replaceState({}, document.title, `${window.location.pathname}?page=wordpress`);
+      return;
+    }
+    if (surface === 'info') {
+      window.history.replaceState({}, document.title, `${window.location.pathname}?page=${encodeURIComponent(activeInfoSlug)}`);
+      return;
+    }
+    if (surface === 'auth') {
+      window.history.replaceState({}, document.title, `${window.location.pathname}?page=auth&mode=${encodeURIComponent(authInitialMode)}`);
+    }
+  }, [surface, view, activeSiteId, activeInfoSlug, authInitialMode]);
+
   const handleEnterWorkspace = (initialTab?: ViewId) => {
+    if (!authUser && !data?.actor?.authenticated) {
+      setPendingViewAfterAuth(initialTab || 'overview');
+      setAuthInitialMode('login');
+      setSurface('auth');
+      showToast(
+        lang === 'fr'
+          ? 'Connectez-vous ou créez un compte pour accéder à la plateforme.'
+          : 'Please sign in or create an account to open the platform.'
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (initialTab && (initialTab !== 'admin' || isAdminRole)) {
       setView(initialTab);
     }
@@ -257,9 +484,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDemoLogin = async (mode: 'user' | 'admin') => {
+  const handleOpenAuth = (mode: 'login' | 'signup' = 'login') => {
+    setAuthInitialMode(mode);
+    setSurface('auth');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDemoLogin = async (accountType: 'user' | 'agency' | 'admin') => {
     try {
-      const res = await api.createDemoSession(mode);
+      const res = await api.loginTestAccount(accountType);
       setInMemoryAccessToken(res.token);
       setAuthUser({
         userId: res.actor.userId,
@@ -267,20 +500,30 @@ export default function App() {
         role: res.actor.role,
       });
       setSurface('workspace');
-      setView(mode === 'admin' ? 'admin' : 'overview');
+      setView(accountType === 'admin' ? 'admin' : accountType === 'agency' ? 'specialty' : 'overview');
       showToast(
-        mode === 'admin'
+        accountType === 'admin'
           ? lang === 'fr'
-            ? 'Mode Démo Administrateur activé — accès complet débloqué.'
-            : 'Admin Demo mode activated — full control unlocked.'
-          : lang === 'fr'
-            ? 'Mode Démo Utilisateur activé — tableau de bord client.'
-            : 'User Demo mode activated — client workspace.'
+            ? 'Connecté : compte test Admin.'
+            : 'Signed in: Admin test account.'
+          : accountType === 'agency'
+            ? lang === 'fr'
+              ? 'Connecté : compte test Agence Pro (non-admin).'
+              : 'Signed in: Agency Pro test account (non-admin).'
+            : lang === 'fr'
+              ? 'Connecté : compte test User.'
+              : 'Signed in: User test account.'
       );
       await loadBootstrap(activeSiteId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Accès démo indisponible');
+      const msg = err instanceof Error ? err.message : 'Accès test indisponible';
+      if (msg === 'password_required') {
+        setAuthOpen(true);
+        showToast(lang === 'fr' ? 'Entrez le mot de passe du compte test.' : 'Enter the test account password.');
+      } else {
+        showToast(msg);
+      }
     }
   };
 
@@ -334,18 +577,33 @@ export default function App() {
     }
   };
 
+  const handleLogout = useCallback(async () => {
+    await api.logout().catch(() => {});
+    const supabase = await getSupabaseBrowserClient();
+    if (supabase) await supabase.auth.signOut().catch(() => {});
+    setInMemoryAccessToken(null);
+    setAuthUser(null);
+    setData(null);
+    setActiveSiteId(undefined);
+    setMoreSheetOpen(false);
+    setSurface('landing');
+    window.history.replaceState({}, document.title, '/');
+    showToast(lang === 'fr' ? 'Déconnexion réussie.' : 'Signed out.');
+  }, [lang, showToast]);
+
+  const activeSiteForPolling = data?.sites.find((s) => s.id === activeSiteId) || data?.sites[0];
+  const isPollingAuthorized = Boolean(data) && isSiteTrackingAuthorized(activeSiteForPolling);
+
   // Lightweight live activity polling (20s) when workspace is visible and active site is authorized
   useEffect(() => {
-    if (surface !== 'workspace' || !activeSiteId || !data) return;
-    const currentSite = data.sites.find((s) => s.id === activeSiteId) || data.sites[0];
-    if (!isSiteTrackingAuthorized(currentSite)) return;
+    if (surface !== 'workspace' || !activeSiteId || !isPollingAuthorized) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadBootstrap(activeSiteId);
+        loadBootstrap(activeSiteId, { silent: true });
       }
     }, 20_000);
     return () => window.clearInterval(timer);
-  }, [surface, activeSiteId, data, loadBootstrap]);
+  }, [surface, activeSiteId, isPollingAuthorized, loadBootstrap]);
 
   const handleArchiveSite = async (siteId: string) => {
     const res = await api.archiveSite(siteId);
@@ -368,6 +626,12 @@ export default function App() {
     }
   };
 
+  const toastNode = toast ? (
+    <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-3 text-xs font-medium shadow-xl">
+      {toast}
+    </div>
+  ) : null;
+
   if (surface === 'landing') {
     return (
       <>
@@ -376,6 +640,7 @@ export default function App() {
           theme={theme}
           identity={liveIdentity}
           settings={liveSettings}
+          isAuthenticated={Boolean(authUser)}
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           onToggleLang={() => setLang(lang === 'fr' ? 'en' : 'fr')}
           onEnterWorkspace={handleEnterWorkspace}
@@ -384,8 +649,83 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onOpenPublicPage={handleOpenPublicPage}
+          onOpenAuth={handleOpenAuth}
           onDemoLogin={handleDemoLogin}
+          testAccountsEnabled={effectiveTestAccountsEnabled}
         />
+        {toastNode}
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
+  if (surface === 'auth') {
+    return (
+      <>
+        <AuthPage
+          lang={lang}
+          theme={theme}
+          identity={liveIdentity}
+          initialMode={authInitialMode}
+          user={authUser}
+          onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onBackHome={() => {
+            setSurface('landing');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onAuthSuccess={async (nextUser, redirectView) => {
+            setAuthUser(nextUser);
+            const isAdminNext = nextUser.role === 'admin' || nextUser.role === 'owner';
+            const targetView =
+              pendingViewAfterAuth && (pendingViewAfterAuth !== 'admin' || isAdminNext)
+                ? pendingViewAfterAuth
+                : redirectView ||
+                  (isAdminNext
+                    ? 'admin'
+                    : nextUser.role === 'agency'
+                      ? 'specialty'
+                      : 'overview');
+            setPendingViewAfterAuth(null);
+            setSurface('workspace');
+            setView(targetView);
+            showToast(
+              lang === 'fr'
+                ? `Bienvenue ${nextUser.email}.`
+                : `Welcome ${nextUser.email}.`
+            );
+            await loadBootstrap(activeSiteId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onQuickTestLogin={async (accountType, testPwd) => {
+            const res = await api.loginTestAccount(accountType, testPwd);
+            setInMemoryAccessToken(res.token);
+            setAuthUser({
+              userId: res.actor.userId,
+              email: res.actor.email,
+              role: res.actor.role,
+            });
+            setPendingViewAfterAuth(null);
+            setSurface('workspace');
+            setView(accountType === 'admin' ? 'admin' : accountType === 'agency' ? 'specialty' : 'overview');
+            showToast(
+              accountType === 'admin'
+                ? lang === 'fr'
+                  ? 'Connecté : compte test Admin.'
+                  : 'Signed in: Admin test account.'
+                : accountType === 'agency'
+                  ? lang === 'fr'
+                    ? 'Connecté : compte test Agence Pro.'
+                    : 'Signed in: Agency Pro test account.'
+                  : lang === 'fr'
+                    ? 'Connecté : compte test User.'
+                    : 'Signed in: User test account.'
+            );
+            await loadBootstrap(activeSiteId);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          testAccountsEnabled={effectiveTestAccountsEnabled}
+        />
+        {toastNode}
         <OfflineIndicator lang={lang} />
       </>
     );
@@ -396,12 +736,40 @@ export default function App() {
       <>
         <PublicWordPressPage
           lang={lang}
+          theme={theme}
+          identity={liveIdentity}
+          isAuthenticated={Boolean(authUser)}
           onBackHome={() => {
             setSurface('landing');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onEnterWorkspace={() => handleEnterWorkspace('integrations')}
         />
+        {toastNode}
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
+  if (surface === 'portal' && portalRoute) {
+    return (
+      <>
+        <PublicClientPortal
+          clientId={portalRoute.clientId}
+          shareToken={portalRoute.token}
+          onExit={() => {
+            setPortalRoute(null);
+            window.history.replaceState({}, document.title, '/');
+            setSurface(authUser ? 'workspace' : 'landing');
+          }}
+          onOpenLogin={() => {
+            setPortalRoute(null);
+            window.history.replaceState({}, document.title, '/?page=auth');
+            setAuthInitialMode('login');
+            setSurface('auth');
+          }}
+        />
+        {toastNode}
         <OfflineIndicator lang={lang} />
       </>
     );
@@ -416,6 +784,7 @@ export default function App() {
           theme={theme}
           identity={liveIdentity}
           pages={livePages}
+          isAuthenticated={Boolean(authUser)}
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           onSelectPage={handleOpenPublicPage}
           onBackHome={() => {
@@ -424,12 +793,13 @@ export default function App() {
           }}
           onEnterWorkspace={() => handleEnterWorkspace('overview')}
         />
+        {toastNode}
         <OfflineIndicator lang={lang} />
       </>
     );
   }
 
-  const navGroups: Array<{
+  const rawNavGroups: Array<{
     label: string;
     items: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }>;
   }> = [
@@ -468,6 +838,9 @@ export default function App() {
       ],
     },
   ];
+  const navGroups = rawNavGroups
+    .map((group) => ({ ...group, items: group.items.filter((item) => canViewModule(item.id)) }))
+    .filter((group) => group.items.length > 0);
 
   const activeSite = data?.sites.find((s) => s.id === activeSiteId) || data?.sites[0];
   const activeProject = data?.projects.find((p) => p.id === activeSite?.projectId) || data?.projects[0];
@@ -519,18 +892,28 @@ export default function App() {
             >
               {lang === 'fr' ? 'Connexion à votre compte' : 'Sign In'}
             </button>
-            <button
-              onClick={() => handleDemoLogin('user')}
-              className="min-h-[44px] px-4 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 text-sm font-medium hover:bg-teal-100"
-            >
-              {lang === 'fr' ? 'Démo Utilisateur' : 'User Demo'}
-            </button>
-            <button
-              onClick={() => handleDemoLogin('admin')}
-              className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100"
-            >
-              {lang === 'fr' ? 'Démo Admin' : 'Admin Demo'}
-            </button>
+            {effectiveTestAccountsEnabled && (
+              <>
+                <button
+                  onClick={() => handleDemoLogin('user')}
+                  className="min-h-[44px] px-4 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 text-sm font-medium hover:bg-teal-100"
+                >
+                  Test User
+                </button>
+                <button
+                  onClick={() => handleDemoLogin('agency')}
+                  className="min-h-[44px] px-4 rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm font-medium hover:bg-amber-100"
+                >
+                  {lang === 'fr' ? 'Test Agence' : 'Test Agency'}
+                </button>
+                <button
+                  onClick={() => handleDemoLogin('admin')}
+                  className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100"
+                >
+                  Test Admin
+                </button>
+              </>
+            )}
             <button
               onClick={() => loadBootstrap(activeSiteId)}
               className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -545,6 +928,10 @@ export default function App() {
           user={authUser}
           authConfigured={true}
           onClose={() => setAuthOpen(false)}
+          onOpenFullAuth={(mode) => {
+            setAuthOpen(false);
+            handleOpenAuth(mode || 'login');
+          }}
           onAuthChanged={(nextUser) => {
             setAuthUser(nextUser);
             if (nextUser && (nextUser.role === 'admin' || nextUser.role === 'owner')) {
@@ -552,6 +939,7 @@ export default function App() {
             }
             loadBootstrap(activeSiteId);
           }}
+          testAccountsEnabled={effectiveTestAccountsEnabled}
         />
       </div>
     );
@@ -561,65 +949,100 @@ export default function App() {
     theme === 'dark'
       ? liveIdentity?.logoDarkUrl || liveIdentity?.logoLightUrl || '/icon.svg'
       : liveIdentity?.logoLightUrl || liveIdentity?.logoDarkUrl || '/icon.svg';
+  const versionedLogo = resolveBrandAssetUrl(activeLogo, liveIdentity?.updatedAt);
   const brandName = liveIdentity?.siteName || t.brand;
+  const { showLogo, showText } = getBrandDisplayFlags(liveIdentity);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
-        <div className="h-16 px-5 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <img src={activeLogo} alt={brandName} className="w-7 h-7 rounded-lg object-contain shrink-0" />
-            <span className="font-display font-bold tracking-tight text-base text-slate-900 dark:text-white whitespace-nowrap truncate">
-              {brandName}
-            </span>
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 border-r rtl:border-r-0 rtl:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
+        <div className="h-24 px-3 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 overflow-hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+            {showLogo && (
+              <img
+                key={versionedLogo}
+                src={versionedLogo}
+                alt={brandName}
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                }}
+                className={`${showText ? 'h-14 max-w-[140px]' : 'h-20 max-w-[186px]'} w-auto rounded-lg object-contain object-left shrink-0`}
+              />
+            )}
+            {showText && (
+              <span className="font-display font-bold tracking-tight text-sm text-slate-900 dark:text-white whitespace-nowrap truncate">
+                {brandName}
+              </span>
+            )}
           </div>
           <button
             type="button"
             onClick={() => setSurface('landing')}
             title={lang === 'fr' ? 'Accueil public' : 'Public Home'}
-            className="p-2 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-2 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
           >
             <Home className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Distinct Role Indicator & Instant Demo Switcher */}
+        {/* Distinct Role Indicator & 3 Test Account Switcher */}
         <div className="px-3 pt-3 pb-1 space-y-2">
           <div
             className={`px-3 py-2 rounded-xl border text-[11px] font-medium flex items-center justify-between gap-2 ${
               isAdminRole
                 ? 'border-indigo-300/60 dark:border-indigo-500/40 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200'
-                : 'border-teal-300/60 dark:border-teal-500/40 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200'
+                : isAgencyRole
+                  ? 'border-amber-300/60 dark:border-amber-500/40 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200'
+                  : 'border-teal-300/60 dark:border-teal-500/40 bg-teal-50/70 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200'
             }`}
           >
-            <span>{isAdminRole ? (lang === 'fr' ? 'Tableau Admin' : 'Admin Dashboard') : lang === 'fr' ? 'Tableau Utilisateur' : 'User Dashboard'}</span>
+            <span>
+              {isAdminRole
+                ? lang === 'fr' ? 'Espace Admin' : 'Admin Workspace'
+                : isAgencyRole
+                  ? lang === 'fr' ? 'Espace Agence' : 'Agency Workspace'
+                  : lang === 'fr' ? 'Espace User' : 'User Workspace'}
+            </span>
             <span className="font-mono text-[10px] uppercase opacity-80">V1.0</span>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('user')}
-              className={`min-h-[30px] rounded-lg text-[11px] font-medium border transition-colors ${
-                !isAdminRole
-                  ? 'bg-teal-600 text-white border-teal-600'
-                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {lang === 'fr' ? 'Démo User' : 'User Demo'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDemoLogin('admin')}
-              className={`min-h-[30px] rounded-lg text-[11px] font-medium border transition-colors ${
-                isAdminRole
-                  ? 'bg-indigo-600 text-white border-indigo-600'
-                  : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {lang === 'fr' ? 'Démo Admin' : 'Admin Demo'}
-            </button>
-          </div>
+          {effectiveTestAccountsEnabled && (!authUser || isTestSession) && (
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => handleDemoLogin('user')}
+                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
+                  !isAdminRole && !isAgencyRole
+                    ? 'bg-teal-600 text-white border-teal-600'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                User
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoLogin('agency')}
+                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
+                  isAgencyRole
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {lang === 'fr' ? 'Agence' : 'Agency'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDemoLogin('admin')}
+                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
+                  isAdminRole
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                Admin
+              </button>
+            </div>
+          )}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5">
@@ -655,15 +1078,28 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200/80 dark:border-slate-800/80 space-y-3">
-          <button
-            onClick={() => setAuthOpen(true)}
-            className="w-full min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F1623] hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 text-left transition-colors"
-          >
-            <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-              {authUser ? authUser.email : lang === 'fr' ? 'Connexion / Démo' : 'Sign In / Demo'}
-            </span>
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => setAuthOpen(true)}
+              className="flex-1 min-w-0 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F1623] hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition-colors"
+            >
+              <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                {authUser ? authUser.email : lang === 'fr' ? 'Connexion' : 'Sign In'}
+              </span>
+            </button>
+            {authUser && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                title={lang === 'fr' ? 'Se déconnecter' : 'Sign out'}
+                aria-label={lang === 'fr' ? 'Se déconnecter' : 'Sign out'}
+                className="min-h-[40px] min-w-[40px] rounded-xl border border-rose-200 dark:border-rose-900/70 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center shrink-0 transition-colors"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
           <PWAInstallButton lang={lang} />
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -680,43 +1116,58 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
             >
               {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-              <span>{theme === 'dark' ? 'Clair' : 'Sombre'}</span>
+              <span>{theme === 'dark' ? lt.lightTheme : lt.darkTheme}</span>
             </button>
-            <button
-              onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Globe className="w-3.5 h-3.5" />
-              <span>{lang.toUpperCase()}</span>
-            </button>
+            <LocaleSwitcher compact className="flex-1 min-h-[38px]" />
           </div>
         </div>
       </aside>
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
-        <header className="sticky top-0 z-30 h-[52px] lg:h-16 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
+      <div className="flex-1 flex flex-col min-w-0 lg:pl-64 rtl:lg:pl-0 rtl:lg:pr-64">
+        <header className="sticky top-0 z-30 h-24 lg:h-28 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
-            <img src={activeLogo} alt={brandName} className="w-6 h-6 rounded-md object-contain lg:hidden shrink-0" />
+            {showLogo && (
+              <img
+                key={`mob-${versionedLogo}`}
+                src={versionedLogo}
+                alt={brandName}
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                }}
+                className="h-16 w-auto max-w-[200px] rounded-md object-contain lg:hidden shrink-0"
+              />
+            )}
             <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">
-              {view === 'admin' ? (lang === 'fr' ? 'Centre Admin' : 'Admin Center') : t.nav[view]}
+              {view === 'admin' ? lt.adminCenter : (lt.nav[view] || t.nav[view])}
             </span>
-            <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
-            <select
-              aria-label="Site actif"
-              value={activeSite?.id || ''}
-              onChange={(e) => handleSelectSite(e.target.value)}
-              className="hidden md:block max-w-[230px] bg-transparent text-sm text-slate-600 dark:text-slate-300 focus:outline-none truncate cursor-pointer"
-            >
-              {data.sites.map((s) => (
-                <option key={s.id} value={s.id} className="bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white">
-                  {s.siteName}
-                </option>
-              ))}
-            </select>
+            {view === 'admin' ? (
+              <>
+                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                <span className="hidden md:inline text-sm font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                  {lt.globalPlatform}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                <select
+                  aria-label="Site actif"
+                  value={activeSite?.id || ''}
+                  onChange={(e) => handleSelectSite(e.target.value)}
+                  className="hidden md:block max-w-[230px] bg-transparent text-sm text-slate-600 dark:text-slate-300 focus:outline-none truncate cursor-pointer"
+                >
+                  {data.sites.map((s) => (
+                    <option key={s.id} value={s.id} className="bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white">
+                      {s.siteName}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -731,15 +1182,17 @@ export default function App() {
                 ⌘K
               </kbd>
             </button>
-            <button
-              onClick={() => handleRunAudit('express')}
-              disabled={!activeSite || auditing}
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[40px] px-3.5 lg:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">{auditing ? t.auditing : t.runAudit}</span>
-              <span className="sm:hidden">{auditing ? '…' : 'Audit'}</span>
-            </button>
+            {view !== 'admin' && (
+              <button
+                onClick={() => handleRunAudit('express')}
+                disabled={!activeSite || auditing}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[40px] px-3.5 lg:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{auditing ? t.auditing : t.runAudit}</span>
+                <span className="sm:hidden">{auditing ? '…' : 'Audit'}</span>
+              </button>
+            )}
           </div>
         </header>
 
@@ -753,7 +1206,7 @@ export default function App() {
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.demoNotice}
             {' · '}
-            {data.organization.creditsBalance} {t.common.credits.toLowerCase()}
+            {data.actorCreditsBalance ?? data.organization.creditsBalance} {t.common.credits.toLowerCase()}
           </p>
           <div className="flex flex-wrap items-center gap-3 text-[11px]">
             <button
@@ -761,7 +1214,7 @@ export default function App() {
               onClick={() => setSurface('wordpress')}
               className="text-teal-700 dark:text-teal-400 hover:underline"
             >
-              {lang === 'fr' ? 'Plugin WordPress V1.0' : 'WordPress Plugin V1.0'}
+              {lang === 'fr' ? 'Plugin WordPress V1.0.0' : 'WordPress Plugin V1.0.0'}
             </button>
             <button
               type="button"
@@ -903,7 +1356,9 @@ export default function App() {
               audits={data.audits}
               crawlJobs={data.crawlJobs}
               autopilotRuns={data.autopilotRuns}
+              scheduledAudits={data.scheduledAudits || []}
               auditing={auditing}
+              isAdmin={isAdminRole}
               onRunAudit={handleRunAudit}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
@@ -931,7 +1386,7 @@ export default function App() {
               drafts={data.contentDrafts}
               ideaAnalyses={data.ideaAnalyses}
               infra={data.infrastructure}
-              creditsBalance={data.organization.creditsBalance}
+              creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
           )}
@@ -945,7 +1400,7 @@ export default function App() {
               competitors={data.competitors}
               incidents={data.recoveryIncidents}
               rollups={data.rollups}
-              creditsBalance={data.organization.creditsBalance}
+              creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
               geminiConfigured={data.infrastructure.gemini.configured}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
@@ -954,7 +1409,13 @@ export default function App() {
             <SpecialtyAgencyView
               lang={lang}
               site={activeSite}
+              sites={data.sites}
               agencyClients={data.agencyClients}
+              agencyProfile={data.agencyProfile}
+              agencyQuotes={data.agencyQuotes || []}
+              agencyInvoices={data.agencyInvoices || []}
+              agencyTeam={data.agencyTeam || []}
+              isAdmin={data.actor?.role === 'admin' || data.actor?.role === 'owner'}
               spotifyConfigured={data.infrastructure.bridges.spotifyConfigured}
               socialChannels={data.socialChannels || []}
               socialComments={data.socialComments || []}
@@ -962,6 +1423,9 @@ export default function App() {
               keywords={data.keywords}
               rollups={data.rollups}
               audits={data.audits}
+              agencyKeywords={data.agencyKeywords}
+              agencyAudits={data.agencyAudits}
+              agencyPortalTokens={data.agencyPortalTokens}
               organization={data.organization}
               onRefresh={() => loadBootstrap(activeSiteId)}
             />
@@ -1001,7 +1465,13 @@ export default function App() {
               onRefresh={() => loadBootstrap(activeSiteId)}
               onIdentityUpdated={(identity) => {
                 setData((prev) => (prev ? { ...prev, siteIdentity: identity } : prev));
-                setPublicConfig((prev) => (prev ? { ...prev, identity } : prev));
+                setPublicConfig((prev) =>
+                  prev
+                    ? { ...prev, identity }
+                    : liveSettings
+                      ? { ok: true, identity, settings: liveSettings, pages: livePages }
+                      : null
+                );
               }}
               onSettingsUpdated={(settings) => {
                 setData((prev) => (prev ? { ...prev, generalSettings: settings } : prev));
@@ -1117,7 +1587,7 @@ export default function App() {
                 { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
                 { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
                 ...(isAdminRole ? [{ id: 'admin' as const, label: lang === 'fr' ? 'Centre Admin' : 'Admin Center', icon: Database }] : []),
-              ]).map((item) => {
+              ] as const).filter((item) => canViewModule(item.id)).map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -1143,18 +1613,31 @@ export default function App() {
               <span>{lang === 'fr' ? 'Page d’accueil publique' : 'Public Homepage'}</span>
             </button>
 
-            <button
-              onClick={() => {
-                setMoreSheetOpen(false);
-                setAuthOpen(true);
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200"
-            >
-              <User className="w-4 h-4 text-teal-500 shrink-0" />
-              <span className="truncate">
-                {authUser ? `${authUser.email} (${authUser.role})` : lang === 'fr' ? 'Connexion à votre compte' : 'Sign in'}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  setAuthOpen(true);
+                }}
+                className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200"
+              >
+                <User className="w-4 h-4 text-teal-500 shrink-0" />
+                <span className="truncate">
+                  {authUser ? `${authUser.email} (${authUser.role})` : lang === 'fr' ? 'Connexion à votre compte' : 'Sign in'}
+                </span>
+              </button>
+              {authUser && (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label={lang === 'fr' ? 'Se déconnecter' : 'Sign out'}
+                  className="min-h-[44px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center gap-1.5 text-xs font-medium shrink-0"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>{lang === 'fr' ? 'Déconnexion' : 'Sign out'}</span>
+                </button>
+              )}
+            </div>
 
             <PWAInstallButton lang={lang} />
 
@@ -1164,15 +1647,9 @@ export default function App() {
                 className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
               >
                 {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                <span>{theme === 'dark' ? 'Mode clair' : 'Mode sombre'}</span>
+                <span>{theme === 'dark' ? lt.lightTheme : lt.darkTheme}</span>
               </button>
-              <button
-                onClick={() => setLang(lang === 'fr' ? 'en' : 'fr')}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
-              >
-                <Globe className="w-4 h-4" />
-                <span>{lang === 'fr' ? 'English' : 'Français'}</span>
-              </button>
+              <LocaleSwitcher compact className="min-h-[44px] w-full" />
             </div>
           </div>
         </div>
@@ -1182,6 +1659,7 @@ export default function App() {
         open={cmdOpen}
         lang={lang}
         isAdmin={isAdminRole}
+        canViewModule={canViewModule}
         sites={data.sites}
         onClose={() => setCmdOpen(false)}
         onNavigate={go}
@@ -1196,24 +1674,31 @@ export default function App() {
         user={authUser}
         authConfigured={data.infrastructure.supabase.authConfigured}
         onClose={() => setAuthOpen(false)}
+        onOpenFullAuth={(mode) => {
+          setAuthOpen(false);
+          handleOpenAuth(mode || 'login');
+        }}
         onAuthChanged={(nextUser) => {
           setAuthUser(nextUser);
-          if (nextUser && (nextUser.role === 'admin' || nextUser.role === 'owner')) {
+          if (!nextUser) {
+            setSurface('landing');
+          } else if (nextUser.role === 'admin' || nextUser.role === 'owner') {
             setView('admin');
-          } else if (nextUser && view === 'admin') {
+          } else if (view === 'admin') {
             setView('overview');
           }
           showToast(
             nextUser
               ? lang === 'fr'
-                ? `Connecté en tant que ${nextUser.email} (${nextUser.role}).`
-                : `Signed in as ${nextUser.email} (${nextUser.role}).`
+                ? `Connecté en tant que ${nextUser.email}.`
+                : `Signed in as ${nextUser.email}.`
               : lang === 'fr'
                 ? 'Déconnecté.'
                 : 'Signed out.'
           );
           loadBootstrap(activeSiteId);
         }}
+        testAccountsEnabled={effectiveTestAccountsEnabled}
       />
 
       <SiteActivationModal

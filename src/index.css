@@ -39,6 +39,108 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+/* Automatic sleek scrollbars for vertical data lists across the entire app */
+.gseo-scroll {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.38) transparent;
+}
+.gseo-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.gseo-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.gseo-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+.gseo-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(13, 148, 136, 0.6);
+}
+.dark .gseo-scroll {
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+.dark .gseo-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.28);
+}
+.dark .gseo-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(45, 212, 191, 0.5);
+}
+
+@keyframes gseo-auth-panel-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes gseo-auth-step-in {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gseo-otp-pop {
+  0% {
+    transform: scale(0.9);
+  }
+  65% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes gseo-auth-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-6px, 0, 0); }
+  40% { transform: translate3d(6px, 0, 0); }
+  60% { transform: translate3d(-4px, 0, 0); }
+  80% { transform: translate3d(4px, 0, 0); }
+}
+
+@keyframes gseo-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(12px, -14px, 0) scale(1.04);
+  }
+}
+
+.gseo-auth-panel-in {
+  animation: gseo-auth-panel-in 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gseo-auth-step-in {
+  animation: gseo-auth-step-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gseo-otp-pop {
+  animation: gseo-otp-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gseo-auth-shake {
+  animation: gseo-auth-shake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.gseo-float-slow {
+  animation: gseo-float-slow 9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

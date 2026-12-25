@@ -5,6 +5,11 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AdminAuditEntry,
   AgencyClient,
+  AgencyDocumentLine,
+  AgencyInvoiceRecord,
+  AgencyProfileConfig,
+  AgencyQuoteRecord,
+  AgencyTeamMember,
   AgentPermission,
   AiTaskLog,
   AuditIssue,
@@ -21,12 +26,21 @@ import type {
   DataNetworkBenchmarkSummary,
   DlqItem,
   EventEnvelope,
+  ExpertMissionRecord,
+  ExpertMissionStatus,
+  FixItemRecord,
   GeoMentionRecord,
+  SiteSeoBaseline,
+  TitleExperimentRecord,
   IdeaAnalysis,
   InfrastructureMetrics,
   IntegrationAuditLog,
   IntegrationOutboxItem,
   KeywordRecord,
+  LocalBranchRecord,
+  LocalCitationRecord,
+  LocalPageRecord,
+  LocalReviewRecord,
   Organization,
   OwnershipVerification,
   PaymentProvider,
@@ -38,6 +52,10 @@ import type {
   ProofOfIndexRow,
   RecoveryIncident,
   ResourceCostMetrics,
+  ScheduledAuditFrequency,
+  ScheduledAuditKind,
+  ScheduledAuditRecord,
+  SearchSitemapRecord,
   SemanticSurveillanceOpportunity,
   SeoDiffGuardRecord,
   SerpObservation,
@@ -54,10 +72,13 @@ import type {
   PublicPageSlug,
   SiteIdentityConfig,
   TrackingEventBuffer,
+  UserModulePermissions,
   ZeroPartyIntentSignal,
 } from '../shared/types.js';
+import { getCountryByCode } from '../shared/worldData.js';
 import { getB2Config } from './b2Service.js';
-import { generateSiteKey, getGeniisBridgeSecret, hashSha256, isProductionSeedBlocked } from './security.js';
+import { normalizeCanonicalEmail } from './emailSecurityService.js';
+import { generateSiteKey, getGeniisBridgeSecret, getOrCreateRuntimeSecret, hashSha256, isProductionSeedBlocked } from './security.js';
 import {
   buildDefaultGeneralSettings,
   buildDefaultManagedUsers,
@@ -172,6 +193,46 @@ interface StoreState {
   siteIdentity?: SiteIdentityConfig;
   generalSettings?: GeneralSettingsConfig;
   publicPages?: PublicPageRecord[];
+  scheduledAudits?: ScheduledAuditRecord[];
+  agencyProfile?: AgencyProfileConfig;
+  agencyProfilesByOwner?: Record<string, AgencyProfileConfig>;
+  agencyQuotes?: AgencyQuoteRecord[];
+  agencyInvoices?: AgencyInvoiceRecord[];
+  agencyTeam?: AgencyTeamMember[];
+  localBranches?: LocalBranchRecord[];
+  localPages?: LocalPageRecord[];
+  localReviews?: LocalReviewRecord[];
+  localCitations?: LocalCitationRecord[];
+  localGridRanks?: Record<string, Record<string, number | null>>;
+  analyticsFunnels?: Record<string, string[]>;
+  fixItems?: FixItemRecord[];
+  fixBaselines?: SiteSeoBaseline[];
+  titleExperiments?: TitleExperimentRecord[];
+  expertMissions?: ExpertMissionRecord[];
+  searchSitemaps?: SearchSitemapRecord[];
+  blockedEmailDomains?: string[];
+  encryptedVault?: string;
+  userCredentials?: Record<
+    string,
+    {
+      passwordHash: string;
+      authProvider: 'email' | 'google' | 'twitter' | 'facebook';
+      verifiedAt: string;
+    }
+  >;
+  googleOAuthTokens?: Record<
+    string,
+    {
+      service: string;
+      accessToken: string;
+      refreshToken?: string;
+      expiresAt: number;
+      scope: string;
+      connectedAt: string;
+      lastPropertyOrSite?: string;
+      lastSyncAt?: string;
+    }
+  >;
   cumulativeEgressBytes: number;
   rawEgressBytes?: number;
   base64BlockedCount?: number;
@@ -210,7 +271,7 @@ export const PLAN_CATALOG: PlanConfig[] = [
     version: 1,
     name: 'Starter',
     audience: 'Pour créateurs et commerces locaux',
-    priceMonthlyLabel: 'Configurable Admin',
+    priceMonthlyLabel: '19 € / mois',
     sitesLimit: 5,
     crawlUrlsPerMonth: 2_500,
     eventsPerMonth: 150_000,
@@ -228,7 +289,7 @@ export const PLAN_CATALOG: PlanConfig[] = [
     version: 1,
     name: 'Professional',
     audience: 'Pour PME et équipes SEO',
-    priceMonthlyLabel: 'Configurable Admin',
+    priceMonthlyLabel: '49 € / mois',
     sitesLimit: 20,
     crawlUrlsPerMonth: 15_000,
     eventsPerMonth: 1_000_000,
@@ -246,7 +307,7 @@ export const PLAN_CATALOG: PlanConfig[] = [
     version: 1,
     name: 'Agency',
     audience: 'Pour agences multi-clients marque blanche',
-    priceMonthlyLabel: 'Configurable Admin',
+    priceMonthlyLabel: '149 € / mois',
     sitesLimit: 100,
     crawlUrlsPerMonth: 100_000,
     eventsPerMonth: 5_000_000,
@@ -816,8 +877,52 @@ function buildDemoSeedState(): StoreState {
       },
     ],
     agencyClients: [
-      { id: 'cli_1', clientName: 'Boutique Cotonou Chic', contactEmail: 'direction@cotonou-chic.example.com', sitesCount: 1, sitesQuota: 3, creditsQuota: 200, creditsUsed: 42, whiteLabelEnabled: false, status: 'active' },
-      { id: 'cli_2', clientName: 'Atelier Kora Dakar', contactEmail: 'atelier@kora.example.com', sitesCount: 1, sitesQuota: 5, creditsQuota: 350, creditsUsed: 118, whiteLabelEnabled: true, status: 'active' },
+      {
+        id: 'cli_1',
+        clientName: 'Boutique Cotonou Chic',
+        contactEmail: 'direction@cotonou-chic.example.com',
+        contactPhone: '+229 97 00 11 22',
+        companyLegalName: 'Boutique Cotonou Chic SARL',
+        city: 'Cotonou',
+        countryCode: 'BJ',
+        sitesCount: 1,
+        sitesQuota: 3,
+        creditsQuota: 200,
+        creditsUsed: 42,
+        whiteLabelEnabled: true,
+        pricingMode: 'markup_pct',
+        baseWholesaleEur: 120,
+        markupPct: 40,
+        customMonthlyPriceEur: 168,
+        currency: 'EUR',
+        billingCycle: 'monthly',
+        assignedSiteIds: [site1Id],
+        notes: 'Client historique e-commerce & mode locale. Priorité sur la vitesse mobile et le référencement local.',
+        status: 'active',
+      },
+      {
+        id: 'cli_2',
+        clientName: 'Atelier Kora Dakar',
+        contactEmail: 'atelier@kora.example.com',
+        contactPhone: '+221 77 123 45 67',
+        companyLegalName: 'Atelier Kora Maroquinerie',
+        city: 'Dakar',
+        countryCode: 'SN',
+        sitesCount: 1,
+        sitesQuota: 5,
+        creditsQuota: 350,
+        creditsUsed: 118,
+        whiteLabelEnabled: true,
+        pricingMode: 'custom_price',
+        baseWholesaleEur: 180,
+        markupPct: 50,
+        customMonthlyPriceEur: 320,
+        currency: 'EUR',
+        billingCycle: 'monthly',
+        assignedSiteIds: [site3Id],
+        notes: 'Marque blanche totale activée. Rapports mensuels envoyés au responsable digital.',
+        status: 'active',
+      },
     ],
     agentPermissions: [
       {
@@ -927,11 +1032,11 @@ function buildDemoSeedState(): StoreState {
     geoMentions: [
       {
         id: 'geo_1',
-        siteId: 'site_geniusbox_bj',
+        siteId: site2Id,
         engine: 'Perplexity',
         query: 'meilleure plateforme seo bénin analyse technique',
         brandMentioned: true,
-        citedUrl: 'https://geniusbox.bj/',
+        citedUrl: 'https://geniis.onrender.com/',
         citationPosition: 2,
         sentiment: 'positive',
         aiReferrerVisits: 18,
@@ -940,7 +1045,7 @@ function buildDemoSeedState(): StoreState {
       },
       {
         id: 'geo_2',
-        siteId: 'site_geniusbox_bj',
+        siteId: site2Id,
         engine: 'ChatGPT',
         query: 'outil audit seo afrique de l ouest',
         brandMentioned: false,
@@ -955,12 +1060,12 @@ function buildDemoSeedState(): StoreState {
     seoDiffGuards: [
       {
         id: 'dfg_1',
-        siteId: 'site_geniusbox_bj',
+        siteId: site2Id,
         changeType: 'title',
-        targetUrl: 'https://geniusbox.bj/',
+        targetUrl: 'https://geniis.onrender.com/',
         summary: 'Ajout du mot-clé principal & localisation Bénin dans <title>',
-        beforeSnapshot: 'Genius Box — Accueil',
-        afterSnapshot: 'Genius Box | Agence Web & SEO Technique au Bénin',
+        beforeSnapshot: 'Genuis Hub — Accueil',
+        afterSnapshot: 'Genuis Hub | Agence Web & SEO Technique au Bénin',
         preWindowVisitors: 112,
         postWindowVisitors: 138,
         networkSeasonalDeltaPct: 4.5,
@@ -973,7 +1078,7 @@ function buildDemoSeedState(): StoreState {
     paymentTransactions: [
       {
         id: 'pay_demo_1',
-        organizationId: 'org_genius_box_demo',
+        organizationId: orgId,
         provider: 'feexpay',
         kind: 'subscription',
         planCode: 'professional',
@@ -990,7 +1095,7 @@ function buildDemoSeedState(): StoreState {
     semanticOpportunities: [
       {
         id: 'opp_seed_1',
-        siteId: 'site_whatsads_main',
+        siteId: site1Id,
         country: 'Bénin',
         countryCode: 'BJ',
         source: 'Google Trends',
@@ -1011,7 +1116,7 @@ function buildDemoSeedState(): StoreState {
       },
       {
         id: 'opp_seed_2',
-        siteId: 'site_whatsads_main',
+        siteId: 'site_cotonou_chic',
         country: 'Côte d’Ivoire',
         countryCode: 'CI',
         source: 'Rival Gap',
@@ -1346,6 +1451,22 @@ export function buildEmptyProductionState(): StoreState {
     semanticOpportunities: [],
     socialChannels: [],
     socialComments: [],
+    scheduledAudits: [],
+    agencyProfilesByOwner: {},
+    agencyQuotes: [],
+    agencyInvoices: [],
+    agencyTeam: [],
+    localBranches: [],
+    localPages: [],
+    localReviews: [],
+    localCitations: [],
+    localGridRanks: {},
+    analyticsFunnels: {},
+    fixItems: [],
+    fixBaselines: [],
+    titleExperiments: [],
+    expertMissions: [],
+    searchSitemaps: [],
     plans: PLAN_CATALOG.map((p) => ({ ...p })),
     featureFlags: {
       autopilotSafeMode: true,
@@ -1379,8 +1500,8 @@ class GeniusSeoStore {
 
   constructor() {
     this.state = this.loadLocal();
-    const url = process.env.SUPABASE_URL || '';
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+    const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+    const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     if (url && key && !url.includes('YOUR_PROJECT')) {
       this.supabase = createClient(url, key, { auth: { persistSession: false } });
     }
@@ -1394,6 +1515,20 @@ class GeniusSeoStore {
       ? {
           ...defaultIdentity,
           ...rawIdentity,
+          brandDisplayMode:
+            rawIdentity.brandDisplayMode === 'logo_only' ||
+            rawIdentity.brandDisplayMode === 'text_only' ||
+            rawIdentity.brandDisplayMode === 'logo_and_text'
+              ? rawIdentity.brandDisplayMode
+              : rawIdentity.showSiteNameWithLogo === false
+                ? 'logo_only'
+                : 'logo_and_text',
+          showSiteNameWithLogo:
+            rawIdentity.brandDisplayMode === 'logo_only'
+              ? false
+              : rawIdentity.brandDisplayMode === 'logo_and_text'
+                ? true
+                : (rawIdentity.showSiteNameWithLogo ?? true),
           logoLightUrl: sanitizeBrandingAssetUrl(rawIdentity.logoLightUrl, defaultIdentity.logoLightUrl),
           logoDarkUrl: sanitizeBrandingAssetUrl(rawIdentity.logoDarkUrl, defaultIdentity.logoDarkUrl),
           faviconUrl: sanitizeBrandingAssetUrl(rawIdentity.faviconUrl, defaultIdentity.faviconUrl),
@@ -1410,8 +1545,26 @@ class GeniusSeoStore {
       serpObservations: raw.serpObservations ?? base.serpObservations,
       ideaAnalyses: raw.ideaAnalyses ?? base.ideaAnalyses,
       competitors: raw.competitors ?? base.competitors,
-      recoveryIncidents: raw.recoveryIncidents ?? base.recoveryIncidents,
-      agencyClients: raw.agencyClients ?? base.agencyClients,
+      agencyClients: raw.agencyClients?.length
+        ? raw.agencyClients.map((rc) => {
+            const seedMatch = base.agencyClients.find((bc) => bc.id === rc.id);
+            return {
+              ...(seedMatch || {}),
+              ...rc,
+              assignedSiteIds: Array.isArray(rc.assignedSiteIds) && rc.assignedSiteIds.length > 0
+                ? rc.assignedSiteIds
+                : (seedMatch?.assignedSiteIds || [base.sites[0]?.id].filter(Boolean)),
+              pricingMode: rc.pricingMode || seedMatch?.pricingMode || 'markup_pct',
+              baseWholesaleEur: rc.baseWholesaleEur ?? seedMatch?.baseWholesaleEur ?? 120,
+              markupPct: rc.markupPct ?? seedMatch?.markupPct ?? 35,
+              customMonthlyPriceEur: rc.customMonthlyPriceEur ?? seedMatch?.customMonthlyPriceEur ?? 199,
+              currency: rc.currency || seedMatch?.currency || 'EUR',
+              billingCycle: rc.billingCycle || seedMatch?.billingCycle || 'monthly',
+              notes: rc.notes || seedMatch?.notes || '',
+              status: rc.status || seedMatch?.status || 'active',
+            };
+          })
+        : base.agencyClients,
       aiTasks: raw.aiTasks ?? base.aiTasks,
       autopilotRuns: raw.autopilotRuns ?? base.autopilotRuns,
       dlq: raw.dlq ?? base.dlq,
@@ -1419,7 +1572,12 @@ class GeniusSeoStore {
       plans: raw.plans?.length
         ? raw.plans.map((p) => {
             const def = PLAN_CATALOG.find((d) => d.code === p.code);
-            return def ? { ...def, ...p } : p;
+            if (!def) return p;
+            const merged = { ...def, ...p };
+            if (!merged.priceMonthlyLabel || merged.priceMonthlyLabel === 'Configurable Admin') {
+              merged.priceMonthlyLabel = def.priceMonthlyLabel;
+            }
+            return merged;
           })
         : base.plans,
       featureFlags: {
@@ -1433,15 +1591,77 @@ class GeniusSeoStore {
       socialChannels: raw.socialChannels ?? base.socialChannels,
       socialComments: raw.socialComments ?? base.socialComments,
       paymentTransactions: raw.paymentTransactions ?? base.paymentTransactions,
-      managedUsers: raw.managedUsers?.length ? raw.managedUsers : buildDefaultManagedUsers(),
+      managedUsers: (() => {
+        const legacyEmails = new Set([
+          'admin.demo@genuis-seo.com',
+          'user.demo@genuis-seo.com',
+          'nadia@atelier-kora.example.com',
+          'marc@horizon-digital.example.com',
+        ]);
+        const filtered = (raw.managedUsers || []).filter(
+          (u) => !legacyEmails.has(String(u.email || '').toLowerCase())
+        );
+        const testDefaults = buildDefaultManagedUsers();
+        const existingEmails = new Set(filtered.map((u) => String(u.email || '').toLowerCase()));
+        for (const t of testDefaults) {
+          if (!existingEmails.has(t.email.toLowerCase())) {
+            filtered.push(t);
+          }
+        }
+        return filtered.length ? filtered : testDefaults;
+      })(),
       siteIdentity: sanitizedIdentity,
       generalSettings: raw.generalSettings ? { ...buildDefaultGeneralSettings(), ...raw.generalSettings } : buildDefaultGeneralSettings(),
       publicPages: raw.publicPages?.length ? raw.publicPages : buildDefaultPublicPages(),
+      scheduledAudits: raw.scheduledAudits ?? [],
+      agencyProfile: raw.agencyProfile
+        ? { ...this.buildDefaultAgencyProfile(), ...raw.agencyProfile }
+        : this.buildDefaultAgencyProfile(),
+      agencyProfilesByOwner: raw.agencyProfilesByOwner ?? {},
+      agencyQuotes: raw.agencyQuotes ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyQuotes()),
+      agencyInvoices: raw.agencyInvoices ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyInvoices()),
+      agencyTeam: raw.agencyTeam ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyTeam()),
+      localBranches: raw.localBranches ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalBranches(base.sites)),
+      localPages: raw.localPages ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalPages(base.sites)),
+      localReviews: raw.localReviews ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalReviews(base.sites)),
+      localCitations: raw.localCitations ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalCitations(base.sites)),
+      localGridRanks: raw.localGridRanks ?? {},
+      analyticsFunnels: raw.analyticsFunnels ?? {},
+      fixItems: raw.fixItems ?? [],
+      fixBaselines: raw.fixBaselines ?? [],
+      titleExperiments: raw.titleExperiments ?? [],
+      expertMissions: raw.expertMissions ?? [],
+      searchSitemaps: raw.searchSitemaps ?? [],
+      blockedEmailDomains: raw.blockedEmailDomains ?? [],
+      userCredentials: raw.userCredentials ?? {},
+      googleOAuthTokens: raw.googleOAuthTokens || {},
+      encryptedVault: undefined,
       rawEgressBytes: raw.rawEgressBytes ?? raw.cumulativeEgressBytes ?? base.cumulativeEgressBytes,
       base64BlockedCount: raw.base64BlockedCount ?? 0,
       cacheHits: raw.cacheHits ?? base.cacheHits,
       cacheMisses: raw.cacheMisses ?? base.cacheMisses,
     };
+    const b2Cfg = getB2Config();
+    hydrated.b2Assets = (hydrated.b2Assets || []).map((asset) => {
+      const inferredPublic =
+        typeof asset.isPublic === 'boolean'
+          ? asset.isPublic
+          : asset.classification === 'logo' ||
+            (asset.classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip');
+      const needsProxyRewrite =
+        b2Cfg.bucketPrivate &&
+        !b2Cfg.allowDirectCdnUrl &&
+        typeof asset.publicUrl === 'string' &&
+        /^https?:\/\//i.test(asset.publicUrl);
+      const nextPublicUrl = needsProxyRewrite
+        ? `/api/storage/b2/public/${encodeURIComponent(asset.id)}`
+        : asset.publicUrl;
+      return {
+        ...asset,
+        isPublic: inferredPublic,
+        publicUrl: nextPublicUrl,
+      };
+    });
     const { cleaned, blockedCount } = scrubBase64MediaPayload(hydrated);
     if (blockedCount > 0) {
       cleaned.base64BlockedCount = (cleaned.base64BlockedCount || 0) + blockedCount;
@@ -1449,12 +1669,19 @@ class GeniusSeoStore {
     return cleaned;
   }
 
+  private isSeedSnapshot(candidate?: Partial<StoreState>): boolean {
+    if (!candidate) return false;
+    if (candidate.organization?.id === 'org_genius_box_demo') return true;
+    const seedSiteIds = new Set(['site_cotonou_chic', 'site_geniis_hub', 'site_atelier_horizon']);
+    return Boolean(candidate.sites?.some((s) => seedSiteIds.has(s.id)));
+  }
+
   private loadLocal(): StoreState {
     try {
       if (fs.existsSync(STORE_PATH)) {
         const rawText = fs.readFileSync(STORE_PATH, 'utf8');
         const parsed = JSON.parse(rawText) as Partial<StoreState>;
-        if (isProductionSeedBlocked() && parsed.organization?.id === 'org_genius_box_demo') {
+        if (isProductionSeedBlocked() && this.isSeedSnapshot(parsed)) {
           return buildEmptyProductionState();
         }
         return this.hydrateDefaults(parsed);
@@ -1472,9 +1699,14 @@ class GeniusSeoStore {
 
   private saveLocal(next?: StoreState) {
     if (next) this.state = next;
+    if (this.responseCache) {
+      this.invalidateCache('bootstrap');
+    }
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
-      fs.writeFileSync(STORE_PATH, JSON.stringify(this.state), 'utf8');
+      const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(this.state), 'utf8');
+      fs.renameSync(tmpPath, STORE_PATH);
     } catch {
       // Non-fatal in read-only runtimes
     }
@@ -1497,6 +1729,15 @@ class GeniusSeoStore {
     const cutoffMs = Date.now() - retentionDays * 86_400_000;
     const compact: StoreState = {
       ...this.state,
+      // Strict security guard: NEVER store plaintext password hashes or OAuth tokens in JSON; seal inside AES-256-GCM vault
+      userCredentials: {},
+      googleOAuthTokens: {},
+      encryptedVault: this.encryptSecretBlob(
+        JSON.stringify({
+          userCredentials: this.state.userCredentials || {},
+          googleOAuthTokens: this.state.googleOAuthTokens || {},
+        })
+      ),
       // Strict retention caps so Supabase 500MB disk & egress stay ultra-lightweight
       eventsBuffer: this.state.eventsBuffer
         .filter((e) => Date.parse(e.occurredAt) >= cutoffMs)
@@ -1536,18 +1777,50 @@ class GeniusSeoStore {
 
       if (snap?.payload && typeof snap.payload === 'object') {
         const snapPayload = snap.payload as Partial<StoreState>;
-        if (isProductionSeedBlocked() && snapPayload.organization?.id === 'org_genius_box_demo') {
+        if (isProductionSeedBlocked() && this.isSeedSnapshot(snapPayload)) {
           this.state = buildEmptyProductionState();
           await this.pushStateToSupabase();
         } else {
-          this.state = this.hydrateDefaults(snapPayload);
+          // Restore encrypted vault credentials/tokens safely and merge with local secrets
+          const preservedCreds = this.state.userCredentials || {};
+          const preservedGoogle = this.state.googleOAuthTokens || {};
+          let vaultCreds: NonNullable<StoreState['userCredentials']> = {};
+          let vaultGoogle: NonNullable<StoreState['googleOAuthTokens']> = {};
+          if (typeof snapPayload.encryptedVault === 'string' && snapPayload.encryptedVault.includes('.')) {
+            const dec = this.decryptSecretBlob(snapPayload.encryptedVault);
+            if (dec) {
+              try {
+                const parsedVault = JSON.parse(dec) as {
+                  userCredentials?: StoreState['userCredentials'];
+                  googleOAuthTokens?: StoreState['googleOAuthTokens'];
+                };
+                vaultCreds = parsedVault.userCredentials || {};
+                vaultGoogle = parsedVault.googleOAuthTokens || {};
+              } catch {
+                // Ignore invalid vault JSON
+              }
+            }
+          }
+          this.state = this.hydrateDefaults({
+            ...snapPayload,
+            userCredentials: {
+              ...vaultCreds,
+              ...(snapPayload.userCredentials || {}),
+              ...preservedCreds,
+            },
+            googleOAuthTokens: {
+              ...vaultGoogle,
+              ...(snapPayload.googleOAuthTokens || {}),
+              ...preservedGoogle,
+            },
+          });
         }
       } else {
         await this.pushStateToSupabase();
       }
       this.supabaseSynced = true;
       await this.refreshSupabaseDbMetrics();
-      console.log('[GENIUS SEO V1.0] Supabase PostgreSQL sync active (compact snapshot + 0 media/base64 guard).');
+      console.log('[Genuis SEO V1.0] Supabase PostgreSQL sync active (compact snapshot + 0 media/base64 guard).');
     } catch (err) {
       console.error('[Supabase init warning]', err instanceof Error ? err.message : err);
     }
@@ -1667,7 +1940,283 @@ class GeniusSeoStore {
       await this.supabase.from('b2_media_assets').upsert(mediaMetaRows, { onConflict: 'b2_object_key' });
     }
 
+    // Sync relational tables from migration 005 with explicit error checking & encrypted secrets
+    await this.syncExtendedRelationalTablesToSupabase(
+      compactPayload,
+      this.state.userCredentials || {},
+      this.state.googleOAuthTokens || {}
+    );
+
     this.lastSupabaseSnapshotHash = payloadHash;
+  }
+
+  private async safeUpsertOptionalTable(table: string, rows: Record<string, unknown>[], onConflict: string) {
+    if (!this.supabase || rows.length === 0) return;
+    const { error } = await this.supabase.from(table).upsert(rows, { onConflict });
+    if (error) {
+      const code = String((error as { code?: string }).code || '');
+      // Ignore only "relation does not exist" (42P01 / PGRST205); log all other real persistence failures
+      if (code !== '42P01' && code !== 'PGRST205') {
+        console.warn(`[Supabase upsert warning] ${table}: ${error.message}`);
+      }
+    }
+  }
+
+  private async safeDeleteOptionalRow(table: string, id: string) {
+    if (!this.supabase) return;
+    const { error } = await this.supabase.from(table).delete().eq('id', id);
+    if (error) {
+      const code = String((error as { code?: string }).code || '');
+      if (code !== '42P01' && code !== 'PGRST205') {
+        console.warn(`[Supabase delete warning] ${table}/${id}: ${error.message}`);
+      }
+    }
+  }
+
+  private getVaultSecret(): string {
+    return getOrCreateRuntimeSecret(
+      ['SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+      'vault_encryption'
+    );
+  }
+
+  private encryptSecretBlob(plainJson: string): string {
+    const rawKey = this.getVaultSecret();
+    const key = crypto.createHash('sha256').update(rawKey).digest();
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+    const enc = Buffer.concat([cipher.update(plainJson, 'utf8'), cipher.final()]);
+    const tag = cipher.getAuthTag();
+    return `${iv.toString('hex')}.${tag.toString('hex')}.${enc.toString('hex')}`;
+  }
+
+  private decryptSecretBlob(blob: string): string | null {
+    try {
+      const parts = blob.split('.');
+      if (parts.length !== 3) return null;
+      const [ivHex, tagHex, encHex] = parts;
+      const key = crypto.createHash('sha256').update(this.getVaultSecret()).digest();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      const plain = Buffer.concat([
+        decipher.update(Buffer.from(encHex, 'hex')),
+        decipher.final(),
+      ]);
+      return plain.toString('utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  private async syncExtendedRelationalTablesToSupabase(
+    compact: StoreState,
+    userCredentials: NonNullable<StoreState['userCredentials']>,
+    googleOAuthTokens: NonNullable<StoreState['googleOAuthTokens']>
+  ): Promise<void> {
+    if (!this.supabase) return;
+    const nowIso = new Date().toISOString();
+
+    if (compact.managedUsers?.length) {
+      await this.safeUpsertOptionalTable(
+        'managed_users',
+        compact.managedUsers.map((u) => {
+          const cred = userCredentials[u.id];
+          const canon = normalizeCanonicalEmail(u.email).canonical;
+          return {
+            id: u.id,
+            organization_id: DEFAULT_ORG_UUID,
+            email: u.email.toLowerCase(),
+            canonical_email: canon,
+            full_name: u.fullName,
+            role: u.role,
+            status: u.status,
+            plan_code: u.planCode,
+            country_code: u.countryCode || 'FR',
+            auth_provider: cred?.authProvider || 'email',
+            email_verified: u.emailVerified !== false,
+            password_hash: cred?.passwordHash || null,
+            payload: u,
+            updated_at: nowIso,
+          };
+        }),
+        'id'
+      );
+    }
+
+    if (compact.blockedEmailDomains?.length) {
+      await this.safeUpsertOptionalTable(
+        'blocked_email_domains',
+        compact.blockedEmailDomains.map((domain) => ({ domain: domain.toLowerCase(), reason: 'admin_blocked' })),
+        'domain'
+      );
+    }
+
+    if (compact.agencyProfile) {
+      await this.safeUpsertOptionalTable(
+        'agency_profiles',
+        [
+          {
+            organization_id: DEFAULT_ORG_UUID,
+            agency_name: compact.agencyProfile.agencyName,
+            default_currency: compact.agencyProfile.defaultCurrency,
+            default_markup_pct: compact.agencyProfile.defaultMarkupPct,
+            admin_wholesale_discount_pct: compact.agencyProfile.adminWholesaleDiscountPct,
+            payload: compact.agencyProfile,
+            updated_at: nowIso,
+          },
+        ],
+        'organization_id'
+      );
+    }
+
+    if (compact.agencyQuotes?.length) {
+      await this.safeUpsertOptionalTable(
+        'agency_quotes',
+        compact.agencyQuotes.map((q) => ({
+          id: q.id,
+          organization_id: DEFAULT_ORG_UUID,
+          number: q.number,
+          client_id: q.clientId,
+          client_name: q.clientName,
+          currency: q.currency,
+          status: q.status,
+          total: q.total,
+          payload: q,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.agencyInvoices?.length) {
+      await this.safeUpsertOptionalTable(
+        'agency_invoices',
+        compact.agencyInvoices.map((inv) => ({
+          id: inv.id,
+          organization_id: DEFAULT_ORG_UUID,
+          number: inv.number,
+          client_id: inv.clientId,
+          client_name: inv.clientName,
+          currency: inv.currency,
+          status: inv.status,
+          total: inv.total,
+          payload: inv,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.agencyTeam?.length) {
+      await this.safeUpsertOptionalTable(
+        'agency_team',
+        compact.agencyTeam.map((m) => ({
+          id: m.id,
+          organization_id: DEFAULT_ORG_UUID,
+          full_name: m.fullName,
+          email: m.email,
+          role: m.role,
+          status: m.status,
+          payload: m,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.localBranches?.length) {
+      await this.safeUpsertOptionalTable(
+        'local_branches',
+        compact.localBranches.map((b) => ({
+          id: b.id,
+          organization_id: DEFAULT_ORG_UUID,
+          site_id: b.siteId,
+          name: b.name,
+          city: b.city,
+          country_code: b.countryCode,
+          payload: b,
+          updated_at: nowIso,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.localPages?.length) {
+      await this.safeUpsertOptionalTable(
+        'local_seo_pages',
+        compact.localPages.map((p) => ({
+          id: p.id,
+          organization_id: DEFAULT_ORG_UUID,
+          site_id: p.siteId,
+          slug: p.slug,
+          city: p.city,
+          target_keyword: p.targetKeyword,
+          status: p.status,
+          payload: p,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.localReviews?.length) {
+      await this.safeUpsertOptionalTable(
+        'local_reviews',
+        compact.localReviews.map((r) => ({
+          id: r.id,
+          organization_id: DEFAULT_ORG_UUID,
+          site_id: r.siteId,
+          branch_id: r.branchId,
+          rating: r.rating,
+          source: r.source,
+          payload: r,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.localCitations?.length) {
+      await this.safeUpsertOptionalTable(
+        'local_citations',
+        compact.localCitations.map((c) => ({
+          id: c.id,
+          organization_id: DEFAULT_ORG_UUID,
+          site_id: c.siteId,
+          branch_id: c.branchId,
+          directory_name: c.directoryName,
+          nap_match_status: c.napMatchStatus,
+          payload: c,
+          last_checked_at: nowIso,
+        })),
+        'id'
+      );
+    }
+
+    if (compact.scheduledAudits?.length) {
+      await this.safeUpsertOptionalTable(
+        'scheduled_audits',
+        compact.scheduledAudits.map((s) => ({
+          id: s.id,
+          organization_id: DEFAULT_ORG_UUID,
+          site_id: s.siteId,
+          frequency: s.frequency,
+          status: s.status,
+          next_run_at: s.scheduledAt,
+          payload: s,
+          updated_at: nowIso,
+        })),
+        'id'
+      );
+    }
+
+    if (googleOAuthTokens && Object.keys(googleOAuthTokens).length > 0) {
+      await this.safeUpsertOptionalTable(
+        'google_oauth_tokens',
+        Object.entries(googleOAuthTokens).map(([service, tok]) => ({
+          service,
+          organization_id: DEFAULT_ORG_UUID,
+          encrypted_payload: this.encryptSecretBlob(JSON.stringify(tok)),
+          updated_at: nowIso,
+        })),
+        'service'
+      );
+    }
   }
 
   public async refreshSupabaseDbMetrics(): Promise<void> {
@@ -1813,10 +2362,20 @@ class GeniusSeoStore {
 
   public adjustCredits(delta: number, reason: string, actor = 'owner@genius-seo.local'): { organization: Organization; tx: CreditTransaction } {
     const safeDelta = Math.max(-100_000, Math.min(100_000, Math.round(delta)));
-    this.state.organization.creditsBalance = Math.max(0, this.state.organization.creditsBalance + safeDelta);
+    const normalized = actor?.trim().toLowerCase();
+    const user =
+      normalized && normalized !== 'owner@genius-seo.local'
+        ? (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === normalized)
+        : undefined;
+    if (user && typeof user.creditsBalance === 'number') {
+      user.creditsBalance = Math.max(0, user.creditsBalance + safeDelta);
+      user.updatedAt = new Date().toISOString();
+    } else {
+      this.state.organization.creditsBalance = Math.max(0, this.state.organization.creditsBalance + safeDelta);
+    }
     const tx: CreditTransaction = {
       id: `ctx_${crypto.randomBytes(5).toString('hex')}`,
-      action: `Ajustement admin (${safeDelta >= 0 ? `+${safeDelta}` : safeDelta}) : ${reason.slice(0, 120)}`,
+      action: `Ajustement (${safeDelta >= 0 ? `+${safeDelta}` : safeDelta}) : ${reason.slice(0, 120)}`,
       estimatedCredits: Math.abs(safeDelta),
       actualCredits: safeDelta,
       status: 'completed',
@@ -1992,9 +2551,11 @@ class GeniusSeoStore {
     externalSiteId?: string;
     city?: string;
     projectId?: string;
+    ownershipVerified?: boolean;
   }): SiteRecord {
     const now = new Date().toISOString();
-    const isBridgeAuto = input.sourceProduct === 'whatsads' || input.sourceProduct === 'geniis';
+    const isBridgeAuto = input.sourceProduct === 'whatsads';
+    const isVerified = typeof input.ownershipVerified === 'boolean' ? input.ownershipVerified : isBridgeAuto;
     const existing = this.state.sites.find(
       (s) =>
         (input.externalSiteId && s.externalSiteId === input.externalSiteId) ||
@@ -2012,7 +2573,9 @@ class GeniusSeoStore {
       existing.assetKind = input.assetKind || existing.assetKind;
       existing.status = 'active';
       existing.updatedAt = now;
-      if (isBridgeAuto) {
+      if (typeof input.ownershipVerified === 'boolean') {
+        existing.ownershipVerified = input.ownershipVerified;
+      } else if (isBridgeAuto) {
         existing.ownershipVerified = true;
         existing.verificationMethod = existing.verificationMethod || 'oauth';
         existing.trackingStatus = 'tracking_active';
@@ -2041,10 +2604,10 @@ class GeniusSeoStore {
       sourceProduct: input.sourceProduct,
       externalOrgId: input.externalOrgId,
       externalSiteId: input.externalSiteId,
-      ownershipVerified: isBridgeAuto,
-      verificationMethod: isBridgeAuto ? 'oauth' : (input.sourceProduct === 'wordpress' ? 'wordpress' : undefined),
+      ownershipVerified: isVerified,
+      verificationMethod: isVerified ? 'oauth' : (input.sourceProduct === 'wordpress' ? 'wordpress' : undefined),
       verificationToken: `genius-seo-verify=${crypto.randomBytes(10).toString('hex')}`,
-      trackingStatus: isBridgeAuto ? 'tracking_active' : 'pending_verification',
+      trackingStatus: isVerified ? 'tracking_active' : 'pending_verification',
       status: 'active',
       seoScore: 0,
       criticalIssuesCount: 0,
@@ -2348,7 +2911,7 @@ class GeniusSeoStore {
       occurred_at: now,
       received_at: now,
       source_product: evt.sourceProduct || site.sourceProduct,
-      source_instance: 'web-tracker-v4',
+      source_instance: 'web-tracker-v1',
       site_id: site.id,
       tenant_id: this.state.organization.id,
       consent_state: 'minimal_rgpd',
@@ -2361,6 +2924,12 @@ class GeniusSeoStore {
         country: (evt.countryCode || site.countryCode).slice(0, 4),
       },
     };
+
+    const rawSessionHint = (evt as { sessionHint?: string }).sessionHint;
+    const safeSessionHint =
+      typeof rawSessionHint === 'string' && rawSessionHint.trim()
+        ? rawSessionHint.trim().slice(0, 32)
+        : hashSha256(`${site.id}:${device}:${(evt.countryCode || site.countryCode).slice(0, 4)}:${day}`).slice(0, 16);
 
     this.state.eventsBuffer.unshift({
       eventId: envelope.event_id,
@@ -2382,6 +2951,7 @@ class GeniusSeoStore {
       deduplicationKey: dedup,
       consentState: envelope.consent_state,
       sourceProduct: envelope.source_product,
+      sessionHint: safeSessionHint,
       occurredAt: now,
     });
 
@@ -2622,15 +3192,53 @@ class GeniusSeoStore {
       (a) => a.organizationId === asset.organizationId && a.sha256Hash === asset.sha256Hash
     );
     if (duplicate) return duplicate;
+    const classification =
+      asset.classification || (asset.mediaKind === 'image' ? 'informative' : asset.mediaKind === 'pdf' ? 'document' : 'media');
+    const isPublic =
+      typeof asset.isPublic === 'boolean'
+        ? asset.isPublic
+        : classification === 'logo' ||
+          (classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip');
     const record: B2MediaAsset = {
       ...asset,
-      classification: asset.classification || (asset.mediaKind === 'image' ? 'informative' : asset.mediaKind === 'pdf' ? 'document' : 'media'),
+      classification,
+      isPublic,
       id: `b2_${crypto.randomBytes(5).toString('hex')}`,
       createdAt: new Date().toISOString(),
     };
     this.state.b2Assets.unshift(record);
     this.saveLocal();
     return record;
+  }
+
+  public isAssetPubliclyAccessible(asset: B2MediaAsset): boolean {
+    const idn = this.state.siteIdentity;
+    if (idn) {
+      const targetSuffix = `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+      const usedInIdentity = [idn.logoLightUrl, idn.logoDarkUrl, idn.faviconUrl].some(
+        (u) => Boolean(u && (u === asset.publicUrl || u.endsWith(targetSuffix)))
+      );
+      if (usedInIdentity) return true;
+    }
+    if (typeof asset.isPublic === 'boolean') return asset.isPublic;
+    if (asset.classification === 'logo') return true;
+    return asset.classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip';
+  }
+
+  public updateB2AssetVisibility(assetId: string, isPublic: boolean): B2MediaAsset | null {
+    const asset = this.state.b2Assets.find((a) => a.id === assetId);
+    if (!asset) return null;
+    asset.isPublic = isPublic;
+    const cfg = getB2Config();
+    if (isPublic && !asset.publicUrl) {
+      asset.publicUrl =
+        cfg.allowDirectCdnUrl && cfg.publicCdnUrl
+          ? `${cfg.publicCdnUrl.replace(/\/$/, '')}/${asset.b2ObjectKey}`
+          : `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+    }
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return asset;
   }
 
   public findB2AssetByHash(organizationId: string, sha256Hash: string): B2MediaAsset | undefined {
@@ -2742,11 +3350,11 @@ class GeniusSeoStore {
     const countryCode = initialCheck?.countryCode || site?.countryCode || 'FR';
     const category = initialCheck?.category || site?.category || 'SaaS & E-commerce';
     const cleanName = initialCheck?.displayName || cleanDomain.split('.')[0].replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-    const gda = initialCheck?.gdaScore ?? Math.floor(55 + Math.random() * 28);
-    const vis = initialCheck?.visibilityScore ?? Math.floor(50 + Math.random() * 30);
-    const kwGap = initialCheck?.keywordGapCount ?? Math.floor(15 + Math.random() * 25);
-    const sharedKw = initialCheck?.sharedKeywordsCount ?? Math.floor(25 + Math.random() * 40);
-    const avgPos = initialCheck?.avgPosition ?? Number((3.5 + Math.random() * 5).toFixed(1));
+    const gda = initialCheck?.gdaScore ?? 0;
+    const vis = initialCheck?.visibilityScore ?? 0;
+    const kwGap = initialCheck?.keywordGapCount ?? 0;
+    const sharedKw = initialCheck?.sharedKeywordsCount ?? 0;
+    const avgPos = initialCheck?.avgPosition ?? 0;
 
     const rec: CompetitorRecord = {
       id: `cmp_${crypto.randomBytes(4).toString('hex')}`,
@@ -2760,30 +3368,18 @@ class GeniusSeoStore {
       visibilityScore: vis,
       sharedKeywordsCount: sharedKw,
       keywordGapCount: kwGap,
-      contentGapCount: initialCheck?.contentGapCount ?? Math.floor(5 + Math.random() * 10),
+      contentGapCount: initialCheck?.contentGapCount ?? 0,
       avgPosition: avgPos,
-      strengths: initialCheck?.strengths || [
-        'Autorité de domaine solide',
-        'Contenu bien indexé sur mobile',
-        'Maillage interne actif',
-      ],
-      weaknesses: initialCheck?.weaknesses || [
-        'Quelques lenteurs LCP sur mobile',
-        'Données structurées incomplètes',
-      ],
-      evolution: initialCheck?.evolution || [
-        { month: 'Juil', visibility: Math.max(30, vis - 15), keywordsCount: 140, top3Count: 8 },
-        { month: 'Août', visibility: Math.max(35, vis - 12), keywordsCount: 165, top3Count: 11 },
-        { month: 'Sept', visibility: Math.max(40, vis - 8), keywordsCount: 190, top3Count: 13 },
-        { month: 'Oct', visibility: Math.max(45, vis - 5), keywordsCount: 215, top3Count: 15 },
-        { month: 'Nov', visibility: Math.max(48, vis - 2), keywordsCount: 230, top3Count: 17 },
-        { month: 'Déc', visibility: vis, keywordsCount: 250, top3Count: 19 },
-      ],
-      recentKeywordsWon: initialCheck?.recentKeywordsWon || [`guide ${cleanName.toLowerCase()}`, `meilleur ${category.toLowerCase()}`],
-      recentKeywordsLost: initialCheck?.recentKeywordsLost || ['tarifs comparatifs'],
+      strengths: initialCheck?.strengths || [],
+      weaknesses: initialCheck?.weaknesses || [],
+      evolution: initialCheck?.evolution || [],
+      recentKeywordsWon: initialCheck?.recentKeywordsWon || [],
+      recentKeywordsLost: initialCheck?.recentKeywordsLost || [],
       addedBy: initialCheck?.addedBy || 'user',
-      changeSummary: initialCheck?.changeSummary ?? 'Surveillance initialisée — signaux publics analysés avec succès',
-      dataStatus: initialCheck?.dataStatus ?? 'observed',
+      changeSummary:
+        initialCheck?.changeSummary ??
+        'Domaine ajouté — en attente de relevé technique vérifié.',
+      dataStatus: initialCheck?.dataStatus ?? 'unverified',
       lastCheckedAt: new Date().toISOString(),
     };
     this.state.competitors.unshift(rec);
@@ -2931,9 +3527,7 @@ class GeniusSeoStore {
 
   public getSemanticOpportunities(siteId?: string): SemanticSurveillanceOpportunity[] {
     if (!siteId) return this.state.semanticOpportunities;
-    const forSite = this.state.semanticOpportunities.filter((o) => o.siteId === siteId);
-    if (forSite.length > 0) return forSite;
-    return this.state.semanticOpportunities;
+    return this.state.semanticOpportunities.filter((o) => o.siteId === siteId);
   }
 
   public refreshSemanticOpportunities(siteId: string): SemanticSurveillanceOpportunity[] {
@@ -3017,8 +3611,7 @@ class GeniusSeoStore {
 
   public getSocialChannels(siteId?: string): SocialChannelRecord[] {
     if (!siteId) return this.state.socialChannels;
-    const forSite = this.state.socialChannels.filter((c) => c.siteId === siteId);
-    return forSite.length > 0 ? forSite : this.state.socialChannels;
+    return this.state.socialChannels.filter((c) => c.siteId === siteId);
   }
 
   public addSocialChannel(payload: {
@@ -3073,8 +3666,7 @@ class GeniusSeoStore {
 
   public getSocialComments(siteId?: string): SocialCommentInsight[] {
     if (!siteId) return this.state.socialComments;
-    const forSite = this.state.socialComments.filter((c) => c.siteId === siteId);
-    return forSite.length > 0 ? forSite : this.state.socialComments;
+    return this.state.socialComments.filter((c) => c.siteId === siteId);
   }
 
   public analyzeAndStoreSocialComment(payload: {
@@ -3170,9 +3762,9 @@ class GeniusSeoStore {
       source: srcLabel,
       query: comment.suggestedKeyword,
       intent: comment.intent === 'purchase' ? 'transactional' : comment.intent === 'comparison' ? 'commercial' : 'informational',
-      volumeMonthly: 420 + Math.floor(Math.random() * 680),
-      growthPct: 120 + Math.floor(Math.random() * 90),
-      difficulty: 18,
+      volumeMonthly: 0,
+      growthPct: 0,
+      difficulty: 0,
       targetUrl: '/',
       targetH2: `${comment.extractedTopic} : réponse complète`,
       proposedParagraph: `Réponse directe à la question fréquente détectée sur ${srcLabel} : « ${comment.commentText.slice(0, 140)} ». Apportez une preuve concrète, un délai précis et un appel à l’action clair.`,
@@ -3182,7 +3774,7 @@ class GeniusSeoStore {
       },
       injectionMode: 'manual',
       recommendedPlacement: comment.intent === 'question' || comment.intent === 'objection' ? 'faq_schema' : 'h2_section',
-      discoverySpeedLabel: 'Rapide (1–3 jours)',
+      discoverySpeedLabel: 'En attente de mesure',
       originCommentSnippet: `« ${comment.commentText.slice(0, 120)} » — ${comment.channelName}`,
       status: 'detected',
     };
@@ -3265,24 +3857,54 @@ class GeniusSeoStore {
     return inc;
   }
 
-  public getAgencyClients(): AgencyClient[] {
-    return this.state.agencyClients;
+  private ownsAgencyRecord(ownerEmail: string | undefined, actorEmail?: string, isAdmin = false): boolean {
+    if (isAdmin) return true;
+    if (!actorEmail) return false;
+    const effectiveOwner = (ownerEmail || 'agence@genuis-seo.test').trim().toLowerCase();
+    return effectiveOwner === actorEmail.trim().toLowerCase();
   }
 
-  public addAgencyClient(input: { clientName: string; contactEmail: string; sitesQuota: number; creditsQuota: number; whiteLabelEnabled: boolean }): AgencyClient {
+  public getAgencyClients(actorEmail?: string, isAdmin = true): AgencyClient[] {
+    if (isAdmin || !actorEmail) return this.state.agencyClients;
+    return this.state.agencyClients.filter((c) => this.ownsAgencyRecord(c.ownerAgencyEmail, actorEmail, false));
+  }
+
+  public getAgencyClientById(id: string): AgencyClient | undefined {
+    return this.state.agencyClients.find((c) => c.id === id);
+  }
+
+  public canActorAccessAgencyClient(id: string, actorEmail?: string, isAdmin = false): boolean {
+    if (isAdmin) return true;
+    const client = this.getAgencyClientById(id);
+    if (!client) return false;
+    return this.ownsAgencyRecord(client.ownerAgencyEmail, actorEmail, false);
+  }
+
+  public addAgencyClient(input: {
+    clientName: string;
+    contactEmail: string;
+    sitesQuota: number;
+    creditsQuota: number;
+    whiteLabelEnabled: boolean;
+    ownerAgencyEmail?: string;
+    assignedSiteIds?: string[];
+  }): AgencyClient {
     const rec: AgencyClient = {
       id: `cli_${crypto.randomBytes(4).toString('hex')}`,
+      ownerAgencyEmail: input.ownerAgencyEmail?.trim().toLowerCase(),
       clientName: input.clientName,
       contactEmail: input.contactEmail,
-      sitesCount: 0,
+      sitesCount: input.assignedSiteIds?.length || 0,
       sitesQuota: input.sitesQuota,
       creditsQuota: input.creditsQuota,
       creditsUsed: 0,
       whiteLabelEnabled: input.whiteLabelEnabled,
+      assignedSiteIds: input.assignedSiteIds || [],
       status: 'active',
+      createdAt: new Date().toISOString(),
     };
     this.state.agencyClients.unshift(rec);
-    this.logAdminAction('agency.client_add', 'agency_client', rec.clientName);
+    this.logAdminAction('agency.client_add', 'agency_client', rec.clientName, input.ownerAgencyEmail);
     this.saveLocal();
     return rec;
   }
@@ -3441,15 +4063,36 @@ class GeniusSeoStore {
       createdAt: new Date().toISOString(),
     });
     if (this.state.adminAuditLogs.length > 80) this.state.adminAuditLogs = this.state.adminAuditLogs.slice(0, 80);
+    this.saveLocal();
   }
 
   public getAdminAuditLogs(): AdminAuditEntry[] {
     return this.state.adminAuditLogs.slice(0, 30);
   }
 
-  public chargeCredits(action: string, estimated: number, model?: string): CreditTransaction {
+  public getActorCreditsBalance(actorEmail?: string): number {
+    if (actorEmail) {
+      const normalized = actorEmail.trim().toLowerCase();
+      const user = (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === normalized);
+      if (user && typeof user.creditsBalance === 'number') {
+        return Math.max(0, user.creditsBalance);
+      }
+    }
+    return Math.max(0, this.state.organization.creditsBalance);
+  }
+
+  public chargeCredits(action: string, estimated: number, model?: string, actorEmail?: string): CreditTransaction {
     const actual = Math.max(1, estimated);
-    this.state.organization.creditsBalance = Math.max(0, this.state.organization.creditsBalance - actual);
+    const normalized = actorEmail?.trim().toLowerCase();
+    const user = normalized
+      ? (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === normalized)
+      : undefined;
+    if (user && typeof user.creditsBalance === 'number') {
+      user.creditsBalance = Math.max(0, user.creditsBalance - actual);
+      user.updatedAt = new Date().toISOString();
+    } else {
+      this.state.organization.creditsBalance = Math.max(0, this.state.organization.creditsBalance - actual);
+    }
     const tx: CreditTransaction = {
       id: `ctx_${crypto.randomBytes(5).toString('hex')}`,
       action,
@@ -3464,11 +4107,20 @@ class GeniusSeoStore {
     return tx;
   }
 
-  public refundCredits(txId: string) {
+  public refundCredits(txId: string, actorEmail?: string) {
     const tx = this.state.creditTransactions.find((t) => t.id === txId);
     if (!tx || tx.status === 'refunded') return;
     tx.status = 'refunded';
-    this.state.organization.creditsBalance += tx.actualCredits;
+    const normalized = actorEmail?.trim().toLowerCase();
+    const user = normalized
+      ? (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === normalized)
+      : undefined;
+    if (user && typeof user.creditsBalance === 'number') {
+      user.creditsBalance += tx.actualCredits;
+      user.updatedAt = new Date().toISOString();
+    } else {
+      this.state.organization.creditsBalance += tx.actualCredits;
+    }
     tx.actualCredits = 0;
     this.saveLocal();
   }
@@ -3591,7 +4243,17 @@ class GeniusSeoStore {
       environmentLabel: isProductionSeedBlocked() ? 'production' : 'demo_sandbox',
       supabase: {
         configured: this.isSupabaseConfigured(),
-        authConfigured: Boolean(process.env.VITE_SUPABASE_URL && process.env.VITE_SUPABASE_ANON_KEY),
+        authConfigured: Boolean(
+          (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL) &&
+            (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)
+        ),
+        diagnosticHint: this.isSupabaseConfigured()
+          ? 'Connecté à Supabase.'
+          : !(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)
+            ? 'Variable SUPABASE_URL manquante — vérifiez vos variables d’environnement et redémarrez le serveur.'
+            : !process.env.SUPABASE_SERVICE_ROLE_KEY
+              ? 'URL Supabase détectée, mais SUPABASE_SERVICE_ROLE_KEY manque côté serveur.'
+              : 'Configuration Supabase à vérifier (valeur placeholder).',
         estimatedDiskBytes: totalBytes,
         estimatedDiskMb,
         diskBudgetMb,
@@ -3618,6 +4280,13 @@ class GeniusSeoStore {
       },
       backblazeB2: {
         configured: b2Cfg.configured,
+        diagnosticHint: b2Cfg.configured
+          ? `Connecté au bucket ${b2Cfg.bucket}.`
+          : !b2Cfg.endpoint
+            ? 'Variable B2_ENDPOINT manquante ou invalide (format attendu : https://s3.us-west-004.backblazeb2.com).'
+            : !b2Cfg.accessKeyId || !b2Cfg.secretAccessKey
+              ? 'Variables B2_KEY_ID ou B2_APPLICATION_KEY manquantes.'
+              : 'Vérifiez B2_BUCKET_NAME et redémarrez le serveur.',
         bucket: b2Cfg.bucket,
         endpoint: b2Cfg.endpoint || 'https://s3.us-west-004.backblazeb2.com',
         totalAssets: this.state.b2Assets.length,
@@ -3914,7 +4583,7 @@ class GeniusSeoStore {
 
   public createPaymentTransaction(input: {
     provider: PaymentProvider;
-    kind: 'subscription' | 'credits_pack';
+    kind: 'subscription' | 'credits_pack' | 'expert_mission';
     planCode?: PlanCode;
     creditsAmount?: number;
     amountUsd: number;
@@ -3993,6 +4662,14 @@ class GeniusSeoStore {
       this.adjustCredits(-rec.creditsAmount, `Remboursement idempotent ${rec.referenceCode}`, actor);
     }
 
+    if (rec.kind === 'expert_mission') {
+      const linked = (this.state.expertMissions || []).find((m) => m.paymentTransactionId === rec.id);
+      if (linked) {
+        linked.paymentStatus = nextStatus;
+        linked.updatedAt = new Date().toISOString();
+      }
+    }
+
     this.logAdminAction('payment.status_changed', 'payment', `${rec.referenceCode}: ${prevStatus} -> ${nextStatus}`, actor);
     this.saveLocal();
     this.invalidateCache('bootstrap');
@@ -4012,9 +4689,28 @@ class GeniusSeoStore {
 
   public updateSiteIdentity(patch: Partial<SiteIdentityConfig>, actor = 'admin@genuis-seo.com'): SiteIdentityConfig {
     const current = this.getSiteIdentity();
+    const validBrandMode =
+      patch.brandDisplayMode === 'logo_only' ||
+      patch.brandDisplayMode === 'text_only' ||
+      patch.brandDisplayMode === 'logo_and_text'
+        ? patch.brandDisplayMode
+        : undefined;
+    const currentBrandMode =
+      current.brandDisplayMode || (current.showSiteNameWithLogo === false ? 'logo_only' : 'logo_and_text');
+    const resolvedBrandMode =
+      validBrandMode !== undefined
+        ? validBrandMode
+        : typeof patch.showSiteNameWithLogo === 'boolean'
+          ? patch.showSiteNameWithLogo
+            ? 'logo_and_text'
+            : 'logo_only'
+          : currentBrandMode;
+
     const next: SiteIdentityConfig = {
       ...current,
       siteName: patch.siteName !== undefined ? patch.siteName.trim().slice(0, 80) || current.siteName : current.siteName,
+      brandDisplayMode: resolvedBrandMode,
+      showSiteNameWithLogo: resolvedBrandMode !== 'logo_only',
       tagline: patch.tagline !== undefined ? patch.tagline.trim().slice(0, 140) : current.tagline,
       shortDescription: patch.shortDescription !== undefined ? patch.shortDescription.trim().slice(0, 400) : current.shortDescription,
       logoLightUrl: patch.logoLightUrl !== undefined ? sanitizeBrandingAssetUrl(patch.logoLightUrl, current.logoLightUrl) : current.logoLightUrl,
@@ -4056,10 +4752,12 @@ class GeniusSeoStore {
 
   public updateGeneralSettings(patch: Partial<GeneralSettingsConfig>, actor = 'admin@genuis-seo.com'): GeneralSettingsConfig {
     const current = this.getGeneralSettings();
+    const rawLang = typeof patch.defaultLanguage === 'string' ? patch.defaultLanguage.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 10) : '';
+    const rawCur = typeof patch.currency === 'string' ? patch.currency.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) : '';
     const next: GeneralSettingsConfig = {
       ...current,
-      defaultLanguage: patch.defaultLanguage === 'en' || patch.defaultLanguage === 'fr' ? patch.defaultLanguage : current.defaultLanguage,
-      currency: patch.currency === 'USD' || patch.currency === 'XOF' || patch.currency === 'EUR' ? patch.currency : current.currency,
+      defaultLanguage: rawLang.length >= 2 ? rawLang : current.defaultLanguage,
+      currency: rawCur.length >= 3 ? rawCur : current.currency,
       timezone: patch.timezone !== undefined ? patch.timezone.trim().slice(0, 80) || current.timezone : current.timezone,
       maintenanceMode: typeof patch.maintenanceMode === 'boolean' ? patch.maintenanceMode : current.maintenanceMode,
       maintenanceMessage: patch.maintenanceMessage !== undefined ? patch.maintenanceMessage.trim().slice(0, 400) : current.maintenanceMessage,
@@ -4129,21 +4827,69 @@ class GeniusSeoStore {
     return this.state.managedUsers;
   }
 
+  private sanitizeAvatarUrl(raw?: string): string | undefined {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim().slice(0, 500);
+    if (!trimmed) return '';
+    if (/^data:/i.test(trimmed) || trimmed.includes(';base64,')) return undefined;
+    if (trimmed.startsWith('/') || /^https?:\/\//i.test(trimmed)) return trimmed;
+    return undefined;
+  }
+
+  private sanitizePermissions(raw?: Partial<UserModulePermissions>): Partial<UserModulePermissions> | undefined {
+    if (!raw || typeof raw !== 'object') return undefined;
+    const keys: Array<keyof UserModulePermissions> = [
+      'analytics',
+      'searchControl',
+      'audits',
+      'mediaStudio',
+      'wordpress',
+      'competitors',
+      'exports',
+      'billing',
+      'apiAccess',
+      'adminAccess',
+    ];
+    const out: Partial<UserModulePermissions> = {};
+    for (const key of keys) {
+      if (typeof raw[key] === 'boolean') out[key] = raw[key];
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  }
+
+  private sanitizeTags(raw?: string[]): string[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    const cleaned = Array.from(
+      new Set(
+        raw
+          .map((t) => String(t || '').trim().slice(0, 32))
+          .filter(Boolean)
+      )
+    ).slice(0, 12);
+    return cleaned;
+  }
+
+  private sanitizeSiteIds(raw?: string[]): string[] | undefined {
+    if (!Array.isArray(raw)) return undefined;
+    return Array.from(
+      new Set(
+        raw
+          .map((s) => String(s || '').trim().slice(0, 80))
+          .filter(Boolean)
+      )
+    ).slice(0, 100);
+  }
+
   public createManagedUser(
-    input: {
-      fullName: string;
-      email: string;
-      role: ManagedUserRole;
-      status?: ManagedUserStatus;
-      planCode?: PlanCode;
-      company?: string;
-      phone?: string;
-      countryCode?: string;
-      notes?: string;
-    },
+    input: Partial<ManagedUserRecord> & { fullName: string; email: string; role: ManagedUserRole },
     actor = 'admin@genuis-seo.com'
   ): ManagedUserRecord {
     const users = this.getManagedUsers();
+    const countryCode = input.countryCode?.trim().toUpperCase().slice(0, 4) || 'BJ';
+    const countryMeta = getCountryByCode(countryCode);
+    const now = new Date().toISOString();
+    const assignedSiteIds = this.sanitizeSiteIds(input.assignedSiteIds) ?? [];
+    const safeAvatar = this.sanitizeAvatarUrl(input.avatarUrl);
     const rec: ManagedUserRecord = {
       id: `usr_${crypto.randomBytes(4).toString('hex')}`,
       fullName: input.fullName.trim().slice(0, 120),
@@ -4151,12 +4897,43 @@ class GeniusSeoStore {
       role: input.role,
       status: input.status || 'active',
       planCode: input.planCode || 'starter',
-      company: input.company?.trim().slice(0, 120),
-      phone: input.phone?.trim().slice(0, 60),
-      countryCode: input.countryCode?.trim().toUpperCase().slice(0, 4) || 'BJ',
-      sitesCount: 0,
-      createdAt: new Date().toISOString(),
-      notes: input.notes?.trim().slice(0, 400),
+      avatarUrl: safeAvatar || undefined,
+      jobTitle: input.jobTitle?.trim().slice(0, 100) || undefined,
+      bio: input.bio?.trim().slice(0, 600) || undefined,
+      company: input.company?.trim().slice(0, 120) || undefined,
+      phone: input.phone?.trim().slice(0, 60) || undefined,
+      whatsapp: input.whatsapp?.trim().slice(0, 60) || undefined,
+      continent: input.continent?.trim().slice(0, 40) || countryMeta?.continent || undefined,
+      countryCode,
+      city: input.city?.trim().slice(0, 100) || undefined,
+      address: input.address?.trim().slice(0, 220) || undefined,
+      timezone: input.timezone?.trim().slice(0, 80) || 'Africa/Porto-Novo',
+      preferredLanguage:
+        input.preferredLanguage?.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 10) ||
+        countryMeta?.lang ||
+        'fr',
+      preferredCurrency:
+        input.preferredCurrency?.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) ||
+        countryMeta?.currency ||
+        'EUR',
+      creditsBalance: typeof input.creditsBalance === 'number' ? Math.max(0, Math.round(input.creditsBalance)) : 250,
+      maxSitesQuota: typeof input.maxSitesQuota === 'number' ? Math.max(0, Math.round(input.maxSitesQuota)) : 5,
+      monthlyAuditQuota: typeof input.monthlyAuditQuota === 'number' ? Math.max(0, Math.round(input.monthlyAuditQuota)) : 50,
+      storageQuotaMb: typeof input.storageQuotaMb === 'number' ? Math.max(0, Math.round(input.storageQuotaMb)) : 500,
+      billingCycle: input.billingCycle || 'monthly',
+      paymentMethod: input.paymentMethod?.trim().slice(0, 60) || undefined,
+      twoFactorEnabled: Boolean(input.twoFactorEnabled),
+      forcePasswordReset: Boolean(input.forcePasswordReset),
+      emailVerified: input.emailVerified !== undefined ? Boolean(input.emailVerified) : true,
+      accountLocked: Boolean(input.accountLocked),
+      assignedSiteIds,
+      permissions: this.sanitizePermissions(input.permissions),
+      tags: this.sanitizeTags(input.tags) ?? [],
+      sitesCount: typeof input.sitesCount === 'number' ? Math.max(0, Math.round(input.sitesCount)) : assignedSiteIds.length,
+      lastIpCountry: input.lastIpCountry?.trim().toUpperCase().slice(0, 4) || countryCode,
+      createdAt: now,
+      updatedAt: now,
+      notes: input.notes?.trim().slice(0, 1200) || undefined,
     };
     users.unshift(rec);
     this.state.managedUsers = users;
@@ -4175,6 +4952,19 @@ class GeniusSeoStore {
     const idx = users.findIndex((u) => u.id === id);
     if (idx < 0) return null;
     const cur = users[idx];
+    const nextCountryCode =
+      patch.countryCode !== undefined
+        ? patch.countryCode.trim().toUpperCase().slice(0, 4) || cur.countryCode
+        : cur.countryCode;
+    const countryMeta = getCountryByCode(nextCountryCode);
+    const nextAssignedSiteIds =
+      patch.assignedSiteIds !== undefined ? this.sanitizeSiteIds(patch.assignedSiteIds) : cur.assignedSiteIds;
+    const nextAvatar = patch.avatarUrl !== undefined ? this.sanitizeAvatarUrl(patch.avatarUrl) : cur.avatarUrl;
+    const nextPermissions =
+      patch.permissions !== undefined
+        ? { ...(cur.permissions || {}), ...(this.sanitizePermissions(patch.permissions) || {}) }
+        : cur.permissions;
+
     const next: ManagedUserRecord = {
       ...cur,
       fullName: patch.fullName !== undefined ? patch.fullName.trim().slice(0, 120) || cur.fullName : cur.fullName,
@@ -4182,18 +4972,128 @@ class GeniusSeoStore {
       role: patch.role ?? cur.role,
       status: patch.status ?? cur.status,
       planCode: patch.planCode ?? cur.planCode,
+      avatarUrl: nextAvatar === '' ? undefined : nextAvatar,
+      jobTitle: patch.jobTitle !== undefined ? patch.jobTitle.trim().slice(0, 100) : cur.jobTitle,
+      bio: patch.bio !== undefined ? patch.bio.trim().slice(0, 600) : cur.bio,
       company: patch.company !== undefined ? patch.company.trim().slice(0, 120) : cur.company,
       phone: patch.phone !== undefined ? patch.phone.trim().slice(0, 60) : cur.phone,
-      countryCode: patch.countryCode !== undefined ? patch.countryCode.trim().toUpperCase().slice(0, 4) : cur.countryCode,
-      notes: patch.notes !== undefined ? patch.notes.trim().slice(0, 400) : cur.notes,
-      sitesCount: typeof patch.sitesCount === 'number' ? Math.max(0, Math.round(patch.sitesCount)) : cur.sitesCount,
+      whatsapp: patch.whatsapp !== undefined ? patch.whatsapp.trim().slice(0, 60) : cur.whatsapp,
+      continent:
+        patch.continent !== undefined
+          ? patch.continent.trim().slice(0, 40) || countryMeta?.continent
+          : cur.continent || countryMeta?.continent,
+      countryCode: nextCountryCode,
+      city: patch.city !== undefined ? patch.city.trim().slice(0, 100) : cur.city,
+      address: patch.address !== undefined ? patch.address.trim().slice(0, 220) : cur.address,
+      timezone: patch.timezone !== undefined ? patch.timezone.trim().slice(0, 80) : cur.timezone,
+      preferredLanguage:
+        patch.preferredLanguage !== undefined
+          ? patch.preferredLanguage.trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 10) || cur.preferredLanguage
+          : cur.preferredLanguage,
+      preferredCurrency:
+        patch.preferredCurrency !== undefined
+          ? patch.preferredCurrency.trim().toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5) || cur.preferredCurrency
+          : cur.preferredCurrency,
+      creditsBalance:
+        typeof patch.creditsBalance === 'number' ? Math.max(0, Math.round(patch.creditsBalance)) : cur.creditsBalance,
+      maxSitesQuota:
+        typeof patch.maxSitesQuota === 'number' ? Math.max(0, Math.round(patch.maxSitesQuota)) : cur.maxSitesQuota,
+      monthlyAuditQuota:
+        typeof patch.monthlyAuditQuota === 'number' ? Math.max(0, Math.round(patch.monthlyAuditQuota)) : cur.monthlyAuditQuota,
+      storageQuotaMb:
+        typeof patch.storageQuotaMb === 'number' ? Math.max(0, Math.round(patch.storageQuotaMb)) : cur.storageQuotaMb,
+      billingCycle:
+        patch.billingCycle === 'monthly' || patch.billingCycle === 'annual' || patch.billingCycle === 'custom'
+          ? patch.billingCycle
+          : cur.billingCycle,
+      paymentMethod: patch.paymentMethod !== undefined ? patch.paymentMethod.trim().slice(0, 60) : cur.paymentMethod,
+      twoFactorEnabled: typeof patch.twoFactorEnabled === 'boolean' ? patch.twoFactorEnabled : cur.twoFactorEnabled,
+      forcePasswordReset:
+        typeof patch.forcePasswordReset === 'boolean' ? patch.forcePasswordReset : cur.forcePasswordReset,
+      emailVerified: typeof patch.emailVerified === 'boolean' ? patch.emailVerified : cur.emailVerified,
+      accountLocked: typeof patch.accountLocked === 'boolean' ? patch.accountLocked : cur.accountLocked,
+      assignedSiteIds: nextAssignedSiteIds,
+      permissions: nextPermissions,
+      tags: patch.tags !== undefined ? this.sanitizeTags(patch.tags) : cur.tags,
+      lastIpCountry:
+        patch.lastIpCountry !== undefined ? patch.lastIpCountry.trim().toUpperCase().slice(0, 4) : cur.lastIpCountry,
+      notes: patch.notes !== undefined ? patch.notes.trim().slice(0, 1200) : cur.notes,
+      sitesCount:
+        typeof patch.sitesCount === 'number'
+          ? Math.max(0, Math.round(patch.sitesCount))
+          : patch.assignedSiteIds !== undefined
+            ? nextAssignedSiteIds?.length ?? cur.sitesCount
+            : cur.sitesCount,
+      updatedAt: new Date().toISOString(),
     };
     users[idx] = next;
     this.state.managedUsers = users;
-    this.logAdminAction('user.updated', 'user', `${next.email} (${next.role}, ${next.status})`, actor);
+    this.logAdminAction('user.updated', 'user', `${next.email} (${next.role}, ${next.status}, ${next.planCode})`, actor);
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return next;
+  }
+
+  public bulkUpdateManagedUsers(
+    ids: string[],
+    patch: { status?: ManagedUserStatus; planCode?: PlanCode; role?: ManagedUserRole },
+    actor = 'admin@genuis-seo.com'
+  ): ManagedUserRecord[] {
+    const idSet = new Set(ids);
+    const users = this.getManagedUsers();
+    const updated: ManagedUserRecord[] = [];
+    const now = new Date().toISOString();
+    const nextUsers = users.map((u) => {
+      if (!idSet.has(u.id)) return u;
+      const next: ManagedUserRecord = {
+        ...u,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.planCode ? { planCode: patch.planCode } : {}),
+        ...(patch.role ? { role: patch.role } : {}),
+        updatedAt: now,
+      };
+      updated.push(next);
+      return next;
+    });
+    if (updated.length > 0) {
+      this.state.managedUsers = nextUsers;
+      this.logAdminAction(
+        'user.bulk_updated',
+        'user',
+        `${updated.length} utilisateur(s) mis à jour (${Object.entries(patch).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', ')})`,
+        actor
+      );
+      this.saveLocal();
+      this.invalidateCache('bootstrap');
+    }
+    return updated;
+  }
+
+  public duplicateManagedUser(id: string, actor = 'admin@genuis-seo.com'): ManagedUserRecord | null {
+    const users = this.getManagedUsers();
+    const source = users.find((u) => u.id === id);
+    if (!source) return null;
+    const [localPart, domainPart = 'genuis-seo.com'] = source.email.split('@');
+    const now = new Date().toISOString();
+    const copy: ManagedUserRecord = {
+      ...source,
+      id: `usr_${crypto.randomBytes(4).toString('hex')}`,
+      fullName: `${source.fullName} (Copie)`,
+      email: `${localPart}+copy-${crypto.randomBytes(2).toString('hex')}@${domainPart}`,
+      status: 'invited',
+      lastLoginAt: undefined,
+      assignedSiteIds: source.assignedSiteIds ? [...source.assignedSiteIds] : [],
+      permissions: source.permissions ? { ...source.permissions } : undefined,
+      tags: source.tags ? [...source.tags] : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    users.unshift(copy);
+    this.state.managedUsers = users;
+    this.logAdminAction('user.duplicated', 'user', `${source.email} -> ${copy.email}`, actor);
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return copy;
   }
 
   public deleteManagedUser(id: string, actor = 'admin@genuis-seo.com'): boolean {
@@ -4201,12 +5101,1155 @@ class GeniusSeoStore {
     const target = users.find((u) => u.id === id);
     if (!target) return false;
     this.state.managedUsers = users.filter((u) => u.id !== id);
+    if (this.state.userCredentials && this.state.userCredentials[id]) {
+      delete this.state.userCredentials[id];
+    }
+    this.safeDeleteOptionalRow('managed_users', id).catch((err) => console.warn('[store] delete managed_users row failed:', err instanceof Error ? err.message : String(err)));
     this.logAdminAction('user.deleted', 'user', `${target.email}`, actor);
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return true;
   }
+
+  // ============================================================================
+  // Defaults builders for Agency Pro & Autonomous Local SEO
+  // ============================================================================
+  private buildDefaultAgencyProfile(): AgencyProfileConfig {
+    return {
+      agencyName: 'Genuis Agency Partner',
+      tagline: 'Croissance SEO, Analytics & Performance Web en Marque Blanche',
+      logoLightUrl: '',
+      logoDarkUrl: '',
+      faviconUrl: '',
+      primaryColor: '#4f46e5',
+      customDomain: 'app.votre-agence.com',
+      contactEmail: 'contact@votre-agence.com',
+      phone: '+229 01 90 00 00 00',
+      whatsapp: '+229 01 90 00 00 00',
+      address: 'Quartier Haie Vive, Rue 125',
+      city: 'Cotonou',
+      countryCode: 'BJ',
+      legalName: 'Genuis Agency SARL',
+      registrationNumber: 'RCCM RB/COT/26 B 00123',
+      taxNumber: 'IFU 3202600012345',
+      bankDetails: 'IBAN / Mobile Money / Wave disponibles sur facture',
+      defaultCurrency: 'EUR',
+      defaultMarkupPct: 35,
+      adminWholesaleDiscountPct: 25,
+      defaultPaymentTermsDays: 15,
+      legalClauses:
+        'Prestation SEO soumise à une obligation de moyens. Les rapports en marque blanche restent la propriété du client après règlement intégral. Paiement exigible sous 15 jours à compter de la date de facture.',
+      reportFooterNote: 'Rapport généré par votre espace agence dédié — Données vérifiées.',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  private buildDefaultAgencyQuotes(): AgencyQuoteRecord[] {
+    const now = new Date();
+    const issue = now.toISOString().slice(0, 10);
+    const valid = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
+    return [
+      {
+        id: 'quo_seed_1',
+        number: 'DEV-2026-001',
+        clientId: 'cli_1',
+        clientName: 'Boutique Cotonou Chic',
+        currency: 'EUR',
+        status: 'sent',
+        issueDate: issue,
+        validUntil: valid,
+        lines: [
+          {
+            id: 'ln_1',
+            description: 'Audit SEO complet + Google PageSpeed Mobile & Desktop + Images',
+            quantity: 1,
+            unitPrice: 350,
+            wholesaleUnitCost: 140,
+            taxPct: 18,
+          },
+          {
+            id: 'ln_2',
+            description: 'Accompagnement mensuel SEO local & veille concurrentielle',
+            quantity: 1,
+            unitPrice: 290,
+            wholesaleUnitCost: 120,
+            taxPct: 18,
+          },
+        ],
+        subtotal: 640,
+        taxTotal: 115.2,
+        total: 755.2,
+        estimatedMargin: 380,
+        clauses: 'Acompte de 40% à la commande, solde à la livraison du rapport.',
+        createdAt: now.toISOString(),
+      },
+    ];
+  }
+
+  private buildDefaultAgencyInvoices(): AgencyInvoiceRecord[] {
+    const now = new Date();
+    const issue = now.toISOString().slice(0, 10);
+    const due = new Date(now.getTime() + 15 * 86_400_000).toISOString().slice(0, 10);
+    return [
+      {
+        id: 'inv_seed_1',
+        number: 'FAC-2026-001',
+        clientId: 'cli_2',
+        clientName: 'Atelier Kora Dakar',
+        currency: 'EUR',
+        status: 'paid',
+        issueDate: issue,
+        dueDate: due,
+        paidAt: now.toISOString(),
+        paymentMethod: 'Mobile Money / Virement',
+        lines: [
+          {
+            id: 'ln_inv_1',
+            description: 'Forfait SEO E-commerce + Plugin WordPress V1.0 (Marque Blanche)',
+            quantity: 1,
+            unitPrice: 490,
+            wholesaleUnitCost: 180,
+            taxPct: 18,
+          },
+        ],
+        subtotal: 490,
+        taxTotal: 88.2,
+        total: 578.2,
+        estimatedMargin: 310,
+        clauses: 'Facture acquittée. Merci pour votre confiance.',
+        createdAt: now.toISOString(),
+      },
+    ];
+  }
+
+  private buildDefaultAgencyTeam(): AgencyTeamMember[] {
+    const now = new Date().toISOString();
+    return [
+      {
+        id: 'tm_seed_1',
+        fullName: 'Responsable Agence',
+        email: 'manager@votre-agence.com',
+        role: 'manager',
+        assignedClientIds: ['cli_1', 'cli_2'],
+        status: 'active',
+        createdAt: now,
+      },
+      {
+        id: 'tm_seed_2',
+        fullName: 'Consultant SEO Senior',
+        email: 'seo@votre-agence.com',
+        role: 'seo_lead',
+        assignedClientIds: ['cli_1'],
+        status: 'active',
+        createdAt: now,
+      },
+    ];
+  }
+
+  private buildDefaultLocalBranches(sites: SiteRecord[]): LocalBranchRecord[] {
+    const primary = sites[0];
+    if (!primary) return [];
+    const now = new Date().toISOString();
+    return [
+      {
+        id: 'loc_br_seed_1',
+        siteId: primary.id,
+        name: primary.siteName,
+        category: 'Boutique & Commerce Local',
+        address: 'Boulevard de la Marina, Haie Vive',
+        district: 'Haie Vive',
+        city: primary.localProfile?.city || 'Cotonou',
+        countryCode: primary.countryCode || 'BJ',
+        phone: primary.localProfile?.phone || '+229 01 90 00 00 00',
+        whatsapp: primary.localProfile?.phone || '+229 01 90 00 00 00',
+        openingHours: primary.localProfile?.openingHours || 'Lun-Sam 09:00-20:00',
+        serviceArea: primary.localProfile?.serviceArea || 'Cotonou, Abomey-Calavi, Porto-Novo',
+        lat: 6.3654,
+        lng: 2.4183,
+        websiteUrl: primary.siteUrl,
+        napVerified: true,
+        googleBusinessLinked: false, // 100% autonome par défaut !
+        bingPlacesLinked: false,
+        schemaType: 'LocalBusiness',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+  }
+
+  private buildDefaultLocalPages(sites: SiteRecord[]): LocalPageRecord[] {
+    const primary = sites[0];
+    if (!primary) return [];
+    const city = primary.localProfile?.city || 'Cotonou';
+    const kw = primary.localProfile?.targetLocalKeywords?.[0] || `boutique ${city.toLowerCase()}`;
+    return [
+      {
+        id: 'loc_pg_seed_1',
+        siteId: primary.id,
+        branchId: 'loc_br_seed_1',
+        city,
+        district: 'Haie Vive',
+        targetKeyword: kw,
+        slug: `/${kw.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+        title: `${primary.siteName} — ${kw} (Livraison rapide)`,
+        metaDescription: `Découvrez ${primary.siteName} à ${city}. Commandez facilement avec retrait sur place ou livraison express à Haie Vive, Ganhi et Abomey-Calavi.`,
+        h1: `${primary.siteName} à ${city} (Haie Vive)`,
+        bodyParagraph: `Votre adresse de référence à ${city} pour trouver des articles de qualité avec accompagnement direct sur WhatsApp et livraison rapide dans tous les quartiers.`,
+        faqQuestion: `Livrez-vous partout à ${city} et Abomey-Calavi ?`,
+        faqAnswer: `Oui, nous livrons sous 2 à 4 heures à ${city} (Haie Vive, Ganhi, Cadjèhoun, Akpakpa) et dans la journée à Abomey-Calavi.`,
+        status: 'ready',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+  }
+
+  private buildDefaultLocalReviews(sites: SiteRecord[]): LocalReviewRecord[] {
+    const primary = sites[0];
+    if (!primary) return [];
+    return [
+      {
+        id: 'loc_rev_seed_1',
+        siteId: primary.id,
+        branchId: 'loc_br_seed_1',
+        authorName: 'Amina K.',
+        rating: 5,
+        source: 'direct_site',
+        comment: 'Service très rapide à Cotonou et articles conformes aux photos. Je recommande vivement !',
+        reply: 'Merci beaucoup Amina pour votre confiance ! Au plaisir de vous revoir.',
+        repliedAt: new Date().toISOString(),
+        sentiment: 'positive',
+        createdAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+      },
+      {
+        id: 'loc_rev_seed_2',
+        siteId: primary.id,
+        branchId: 'loc_br_seed_1',
+        authorName: 'Rodrigue D.',
+        rating: 5,
+        source: 'whatsapp',
+        comment: 'Commande confirmée sur WhatsApp en 5 minutes et livrée à Akpakpa le jour même.',
+        sentiment: 'positive',
+        createdAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
+      },
+    ];
+  }
+
+  private buildDefaultLocalCitations(sites: SiteRecord[]): LocalCitationRecord[] {
+    const primary = sites[0];
+    if (!primary) return [];
+    const now = new Date().toISOString();
+    return [
+      { id: 'cit_seed_1', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Site officiel (Schema.org)', listingUrl: primary.siteUrl, napMatchStatus: 'consistent', lastCheckedAt: now },
+      { id: 'cit_seed_2', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Facebook Page', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Lien à renseigner pour unifier le NAP', lastCheckedAt: now },
+      { id: 'cit_seed_3', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Bing Places', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Inscription recommandée (indépendante de Google)', lastCheckedAt: now },
+      { id: 'cit_seed_4', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Apple Business Connect', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Optionnel pour la visibilité iOS Plans', lastCheckedAt: now },
+      { id: 'cit_seed_5', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Google Business Profile (optionnel)', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Optionnel — votre SEO local fonctionne déjà sans lui', lastCheckedAt: now },
+    ];
+  }
+
+  // ============================================================================
+  // Scheduled Audits CRUD
+  // ============================================================================
+  public getScheduledAudits(siteId?: string): ScheduledAuditRecord[] {
+    const all = this.state.scheduledAudits || [];
+    return siteId ? all.filter((s) => s.siteId === siteId) : all;
+  }
+
+  public createScheduledAudit(input: {
+    siteId: string;
+    label: string;
+    kind: ScheduledAuditKind;
+    strategy: 'mobile' | 'desktop' | 'both';
+    frequency: ScheduledAuditFrequency;
+    scheduledAt: string;
+    timezone: string;
+    alertDropThresholdPts: number;
+  }): ScheduledAuditRecord | null {
+    const site = this.getSites(false).find((s) => s.id === input.siteId);
+    if (!site) return null;
+    const now = new Date().toISOString();
+    const rec: ScheduledAuditRecord = {
+      id: `sch_${crypto.randomBytes(4).toString('hex')}`,
+      siteId: site.id,
+      siteName: site.siteName,
+      label: input.label.trim().slice(0, 120) || `Audit ${input.kind}`,
+      kind: input.kind,
+      strategy: input.strategy,
+      frequency: input.frequency,
+      scheduledAt: input.scheduledAt,
+      timezone: input.timezone || 'UTC',
+      status: 'active',
+      alertDropThresholdPts: Math.max(1, Math.min(50, input.alertDropThresholdPts || 5)),
+      runCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    if (!this.state.scheduledAudits) this.state.scheduledAudits = [];
+    this.state.scheduledAudits.unshift(rec);
+    this.logAdminAction('audit.scheduled_create', 'scheduled_audit', `${rec.siteName} (${rec.kind} / ${rec.frequency})`);
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateScheduledAudit(
+    id: string,
+    patch: Partial<Pick<ScheduledAuditRecord, 'label' | 'kind' | 'strategy' | 'frequency' | 'scheduledAt' | 'timezone' | 'status' | 'alertDropThresholdPts'>>
+  ): ScheduledAuditRecord | null {
+    const list = this.state.scheduledAudits || [];
+    const item = list.find((s) => s.id === id);
+    if (!item) return null;
+    if (patch.label !== undefined) item.label = patch.label.trim().slice(0, 120);
+    if (patch.kind) item.kind = patch.kind;
+    if (patch.strategy) item.strategy = patch.strategy;
+    if (patch.frequency) item.frequency = patch.frequency;
+    if (patch.scheduledAt) item.scheduledAt = patch.scheduledAt;
+    if (patch.timezone) item.timezone = patch.timezone;
+    if (patch.status) item.status = patch.status;
+    if (typeof patch.alertDropThresholdPts === 'number') {
+      item.alertDropThresholdPts = Math.max(1, Math.min(50, patch.alertDropThresholdPts));
+    }
+    item.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return item;
+  }
+
+  public deleteScheduledAudit(id: string): boolean {
+    const list = this.state.scheduledAudits || [];
+    const next = list.filter((s) => s.id !== id);
+    if (next.length === list.length) return false;
+    this.state.scheduledAudits = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public getDueScheduledAudits(nowIso = new Date().toISOString()): ScheduledAuditRecord[] {
+    const nowMs = Date.parse(nowIso);
+    return (this.state.scheduledAudits || []).filter(
+      (s) => s.status === 'active' && Number.isFinite(Date.parse(s.scheduledAt)) && Date.parse(s.scheduledAt) <= nowMs
+    );
+  }
+
+  public markScheduledAuditRun(
+    id: string,
+    result: { score: number | null; status: 'ok' | 'regression_alert' | 'error'; note: string }
+  ): ScheduledAuditRecord | null {
+    const list = this.state.scheduledAudits || [];
+    const item = list.find((s) => s.id === id);
+    if (!item) return null;
+    const now = new Date();
+    item.previousScore = item.lastScore;
+    if (typeof result.score === 'number') item.lastScore = result.score;
+    item.lastRunAt = now.toISOString();
+    item.lastStatus = result.status;
+    item.lastNote = result.note.slice(0, 260);
+    item.runCount = (item.runCount || 0) + 1;
+
+    if (item.frequency === 'once') {
+      item.status = 'completed';
+    } else {
+      const baseMs = Math.max(now.getTime(), Date.parse(item.scheduledAt) || now.getTime());
+      const stepMs =
+        item.frequency === 'daily'
+          ? 86_400_000
+          : item.frequency === 'weekly'
+            ? 7 * 86_400_000
+            : 30 * 86_400_000;
+      item.scheduledAt = new Date(baseMs + stepMs).toISOString();
+    }
+    item.updatedAt = now.toISOString();
+    this.saveLocal();
+    return item;
+  }
+
+  // ============================================================================
+  // Agency Pro White-Label Suite CRUD (Multi-Tenant Isolated by ownerAgencyEmail)
+  // ============================================================================
+  public getAgencyProfile(ownerEmail?: string): AgencyProfileConfig {
+    if (!this.state.agencyProfile) this.state.agencyProfile = this.buildDefaultAgencyProfile();
+    const norm = ownerEmail?.trim().toLowerCase();
+    if (norm && norm !== 'agence@genuis-seo.test') {
+      const scoped = this.state.agencyProfilesByOwner?.[norm];
+      if (scoped) return scoped;
+      return {
+        ...this.buildDefaultAgencyProfile(),
+        ownerAgencyEmail: norm,
+        contactEmail: norm,
+      };
+    }
+    return this.state.agencyProfile;
+  }
+
+  public updateAgencyProfile(patch: Partial<AgencyProfileConfig>, ownerEmail?: string): AgencyProfileConfig {
+    const norm = ownerEmail?.trim().toLowerCase();
+    const cur = this.getAgencyProfile(norm);
+    const next: AgencyProfileConfig = {
+      ...cur,
+      ...patch,
+      ownerAgencyEmail: norm || cur.ownerAgencyEmail,
+      logoLightUrl: sanitizeBrandingAssetUrl(patch.logoLightUrl ?? cur.logoLightUrl, cur.logoLightUrl),
+      logoDarkUrl: sanitizeBrandingAssetUrl(patch.logoDarkUrl ?? cur.logoDarkUrl, cur.logoDarkUrl),
+      faviconUrl: sanitizeBrandingAssetUrl(patch.faviconUrl ?? cur.faviconUrl, cur.faviconUrl),
+      defaultMarkupPct:
+        typeof patch.defaultMarkupPct === 'number'
+          ? Math.max(0, Math.min(500, patch.defaultMarkupPct))
+          : cur.defaultMarkupPct,
+      adminWholesaleDiscountPct:
+        typeof patch.adminWholesaleDiscountPct === 'number'
+          ? Math.max(0, Math.min(90, patch.adminWholesaleDiscountPct))
+          : cur.adminWholesaleDiscountPct,
+      defaultPaymentTermsDays:
+        typeof patch.defaultPaymentTermsDays === 'number'
+          ? Math.max(0, Math.min(180, Math.round(patch.defaultPaymentTermsDays)))
+          : cur.defaultPaymentTermsDays,
+      updatedAt: new Date().toISOString(),
+    };
+    if (norm && norm !== 'agence@genuis-seo.test') {
+      this.state.agencyProfilesByOwner = {
+        ...(this.state.agencyProfilesByOwner || {}),
+        [norm]: next,
+      };
+    } else {
+      this.state.agencyProfile = next;
+    }
+    this.logAdminAction('agency.profile_updated', 'agency_profile', next.agencyName, ownerEmail);
+    this.saveLocal();
+    return next;
+  }
+
+  public updateAgencyClient(id: string, patch: Partial<AgencyClient>, actorEmail?: string, isAdmin = true): AgencyClient | null {
+    const idx = this.state.agencyClients.findIndex((c) => c.id === id);
+    if (idx === -1) return null;
+    const cur = this.state.agencyClients[idx];
+    if (!this.ownsAgencyRecord(cur.ownerAgencyEmail, actorEmail, isAdmin)) return null;
+    const next: AgencyClient = {
+      ...cur,
+      ...patch,
+      id: cur.id,
+      ownerAgencyEmail: cur.ownerAgencyEmail,
+      sitesCount: Array.isArray(patch.assignedSiteIds) ? patch.assignedSiteIds.length : (patch.sitesCount ?? cur.sitesCount),
+    };
+    this.state.agencyClients[idx] = next;
+    this.logAdminAction('agency.client_updated', 'agency_client', next.clientName, actorEmail);
+    this.saveLocal();
+    return next;
+  }
+
+  public deleteAgencyClient(id: string, actorEmail?: string, isAdmin = true): boolean {
+    const target = this.getAgencyClientById(id);
+    if (!target || !this.ownsAgencyRecord(target.ownerAgencyEmail, actorEmail, isAdmin)) return false;
+    const next = this.state.agencyClients.filter((c) => c.id !== id);
+    if (next.length === this.state.agencyClients.length) return false;
+    this.state.agencyClients = next;
+    this.logAdminAction('agency.client_deleted', 'agency_client', id, actorEmail);
+    this.saveLocal();
+    return true;
+  }
+
+  private computeDocumentTotals(lines: AgencyDocumentLine[]) {
+    let subtotal = 0;
+    let taxTotal = 0;
+    let wholesaleTotal = 0;
+    for (const ln of lines) {
+      const qty = Math.max(0, Number(ln.quantity) || 0);
+      const unit = Math.max(0, Number(ln.unitPrice) || 0);
+      const tax = Math.max(0, Number(ln.taxPct) || 0);
+      const cost = Math.max(0, Number(ln.wholesaleUnitCost) || 0);
+      const lineSub = qty * unit;
+      subtotal += lineSub;
+      taxTotal += lineSub * (tax / 100);
+      wholesaleTotal += qty * cost;
+    }
+    subtotal = Number(subtotal.toFixed(2));
+    taxTotal = Number(taxTotal.toFixed(2));
+    const total = Number((subtotal + taxTotal).toFixed(2));
+    const estimatedMargin = Number((subtotal - wholesaleTotal).toFixed(2));
+    return { subtotal, taxTotal, total, estimatedMargin };
+  }
+
+  public getAgencyQuotes(actorEmail?: string, isAdmin = true): AgencyQuoteRecord[] {
+    const list = this.state.agencyQuotes || [];
+    if (isAdmin || !actorEmail) return list;
+    return list.filter((q) => this.ownsAgencyRecord(q.ownerAgencyEmail, actorEmail, false));
+  }
+
+  public getAgencyQuoteById(id: string): AgencyQuoteRecord | undefined {
+    return (this.state.agencyQuotes || []).find((q) => q.id === id);
+  }
+
+  public createAgencyQuote(input: {
+    clientId: string;
+    currency: string;
+    validUntil: string;
+    lines: AgencyDocumentLine[];
+    clauses?: string;
+    notes?: string;
+    ownerAgencyEmail?: string;
+  }): AgencyQuoteRecord {
+    const client = this.state.agencyClients.find((c) => c.id === input.clientId);
+    const list = this.state.agencyQuotes || [];
+    const num = `DEV-${new Date().getFullYear()}-${String(list.length + 1).padStart(3, '0')}`;
+    const totals = this.computeDocumentTotals(input.lines);
+    const now = new Date().toISOString();
+    const owner = input.ownerAgencyEmail?.trim().toLowerCase() || client?.ownerAgencyEmail;
+    const prof = this.getAgencyProfile(owner);
+    const rec: AgencyQuoteRecord = {
+      id: `quo_${crypto.randomBytes(4).toString('hex')}`,
+      ownerAgencyEmail: owner,
+      number: num,
+      clientId: input.clientId,
+      clientName: client?.clientName || 'Client Agence',
+      currency: input.currency || prof.defaultCurrency || 'EUR',
+      status: 'draft',
+      issueDate: now.slice(0, 10),
+      validUntil: input.validUntil || new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10),
+      lines: input.lines,
+      ...totals,
+      clauses: input.clauses ?? prof.legalClauses,
+      notes: input.notes,
+      createdAt: now,
+    };
+    this.state.agencyQuotes = [rec, ...list];
+    this.logAdminAction('agency.quote_created', 'agency_quote', `${rec.number} (${rec.total} ${rec.currency})`, owner);
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateAgencyQuote(id: string, patch: Partial<AgencyQuoteRecord>): AgencyQuoteRecord | null {
+    const list = this.state.agencyQuotes || [];
+    const idx = list.findIndex((q) => q.id === id);
+    if (idx === -1) return null;
+    const cur = list[idx];
+    const lines = patch.lines ?? cur.lines;
+    const totals = this.computeDocumentTotals(lines);
+    const next: AgencyQuoteRecord = { ...cur, ...patch, id: cur.id, ownerAgencyEmail: cur.ownerAgencyEmail, lines, ...totals };
+    list[idx] = next;
+    this.state.agencyQuotes = list;
+    this.saveLocal();
+    return next;
+  }
+
+  public deleteAgencyQuote(id: string): boolean {
+    const list = this.state.agencyQuotes || [];
+    const next = list.filter((q) => q.id !== id);
+    if (next.length === list.length) return false;
+    this.state.agencyQuotes = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public convertQuoteToInvoice(quoteId: string): AgencyInvoiceRecord | null {
+    const quotes = this.state.agencyQuotes || [];
+    const quote = quotes.find((q) => q.id === quoteId);
+    if (!quote) return null;
+    const inv = this.createAgencyInvoice({
+      clientId: quote.clientId,
+      clientName: quote.clientName,
+      quoteId: quote.id,
+      currency: quote.currency,
+      dueDate: new Date(Date.now() + (this.getAgencyProfile(quote.ownerAgencyEmail).defaultPaymentTermsDays || 15) * 86_400_000)
+        .toISOString()
+        .slice(0, 10),
+      lines: quote.lines,
+      clauses: quote.clauses,
+      notes: quote.notes,
+      ownerAgencyEmail: quote.ownerAgencyEmail,
+    });
+    quote.status = 'converted';
+    quote.convertedInvoiceId = inv.id;
+    this.saveLocal();
+    return inv;
+  }
+
+  public getAgencyInvoices(actorEmail?: string, isAdmin = true): AgencyInvoiceRecord[] {
+    const list = this.state.agencyInvoices || [];
+    if (isAdmin || !actorEmail) return list;
+    return list.filter((inv) => this.ownsAgencyRecord(inv.ownerAgencyEmail, actorEmail, false));
+  }
+
+  public getAgencyInvoiceById(id: string): AgencyInvoiceRecord | undefined {
+    return (this.state.agencyInvoices || []).find((i) => i.id === id);
+  }
+
+  public createAgencyInvoice(input: {
+    clientId: string;
+    clientName?: string;
+    quoteId?: string;
+    currency: string;
+    dueDate: string;
+    lines: AgencyDocumentLine[];
+    clauses?: string;
+    notes?: string;
+    ownerAgencyEmail?: string;
+  }): AgencyInvoiceRecord {
+    const client = this.state.agencyClients.find((c) => c.id === input.clientId);
+    const list = this.state.agencyInvoices || [];
+    const num = `FAC-${new Date().getFullYear()}-${String(list.length + 1).padStart(3, '0')}`;
+    const totals = this.computeDocumentTotals(input.lines);
+    const now = new Date().toISOString();
+    const owner = input.ownerAgencyEmail?.trim().toLowerCase() || client?.ownerAgencyEmail;
+    const prof = this.getAgencyProfile(owner);
+    const rec: AgencyInvoiceRecord = {
+      id: `inv_${crypto.randomBytes(4).toString('hex')}`,
+      ownerAgencyEmail: owner,
+      number: num,
+      quoteId: input.quoteId,
+      clientId: input.clientId,
+      clientName: input.clientName || client?.clientName || 'Client Agence',
+      currency: input.currency || prof.defaultCurrency || 'EUR',
+      status: 'draft',
+      issueDate: now.slice(0, 10),
+      dueDate: input.dueDate || new Date(Date.now() + 15 * 86_400_000).toISOString().slice(0, 10),
+      lines: input.lines,
+      ...totals,
+      clauses: input.clauses ?? prof.legalClauses,
+      notes: input.notes,
+      createdAt: now,
+    };
+    this.state.agencyInvoices = [rec, ...list];
+    this.logAdminAction('agency.invoice_created', 'agency_invoice', `${rec.number} (${rec.total} ${rec.currency})`, owner);
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateAgencyInvoice(id: string, patch: Partial<AgencyInvoiceRecord>): AgencyInvoiceRecord | null {
+    const list = this.state.agencyInvoices || [];
+    const idx = list.findIndex((q) => q.id === id);
+    if (idx === -1) return null;
+    const cur = list[idx];
+    const lines = patch.lines ?? cur.lines;
+    const totals = this.computeDocumentTotals(lines);
+    const next: AgencyInvoiceRecord = {
+      ...cur,
+      ...patch,
+      id: cur.id,
+      ownerAgencyEmail: cur.ownerAgencyEmail,
+      lines,
+      ...totals,
+      paidAt: patch.status === 'paid' && !cur.paidAt ? new Date().toISOString() : (patch.paidAt ?? cur.paidAt),
+    };
+    list[idx] = next;
+    this.state.agencyInvoices = list;
+    this.saveLocal();
+    return next;
+  }
+
+  public deleteAgencyInvoice(id: string): boolean {
+    const list = this.state.agencyInvoices || [];
+    const next = list.filter((q) => q.id !== id);
+    if (next.length === list.length) return false;
+    this.state.agencyInvoices = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public getAgencyTeam(actorEmail?: string, isAdmin = true): AgencyTeamMember[] {
+    const list = this.state.agencyTeam || [];
+    if (isAdmin || !actorEmail) return list;
+    return list.filter((m) => this.ownsAgencyRecord(m.ownerAgencyEmail, actorEmail, false));
+  }
+
+  public getAgencyTeamMemberById(id: string): AgencyTeamMember | undefined {
+    return (this.state.agencyTeam || []).find((m) => m.id === id);
+  }
+
+  public createAgencyTeamMember(input: {
+    fullName: string;
+    email: string;
+    role: AgencyTeamMember['role'];
+    assignedClientIds?: string[];
+    ownerAgencyEmail?: string;
+  }): AgencyTeamMember {
+    const rec: AgencyTeamMember = {
+      id: `tm_${crypto.randomBytes(4).toString('hex')}`,
+      ownerAgencyEmail: input.ownerAgencyEmail?.trim().toLowerCase(),
+      fullName: input.fullName.trim().slice(0, 120),
+      email: input.email.trim().toLowerCase(),
+      role: input.role,
+      assignedClientIds: input.assignedClientIds || [],
+      status: 'active',
+      createdAt: new Date().toISOString(),
+    };
+    this.state.agencyTeam = [rec, ...(this.state.agencyTeam || [])];
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateAgencyTeamMember(id: string, patch: Partial<AgencyTeamMember>): AgencyTeamMember | null {
+    const list = this.state.agencyTeam || [];
+    const idx = list.findIndex((m) => m.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id: list[idx].id, ownerAgencyEmail: list[idx].ownerAgencyEmail };
+    this.state.agencyTeam = list;
+    this.saveLocal();
+    return list[idx];
+  }
+
+  public deleteAgencyTeamMember(id: string): boolean {
+    const list = this.state.agencyTeam || [];
+    const next = list.filter((m) => m.id !== id);
+    if (next.length === list.length) return false;
+    this.state.agencyTeam = next;
+    this.saveLocal();
+    return true;
+  }
+
+  // ============================================================================
+  // Autonomous Local SEO Suite CRUD + Persisted Geo-Grid & Analytics Funnel
+  // ============================================================================
+  public getLocalSuiteData(siteId: string) {
+    return {
+      branches: (this.state.localBranches || []).filter((b) => b.siteId === siteId),
+      pages: (this.state.localPages || []).filter((p) => p.siteId === siteId),
+      reviews: (this.state.localReviews || []).filter((r) => r.siteId === siteId),
+      citations: (this.state.localCitations || []).filter((c) => c.siteId === siteId),
+      gridRanks: this.state.localGridRanks?.[siteId] || {},
+    };
+  }
+
+  public getLocalBranchById(id: string): LocalBranchRecord | undefined {
+    return (this.state.localBranches || []).find((b) => b.id === id);
+  }
+
+  public getLocalPageById(id: string): LocalPageRecord | undefined {
+    return (this.state.localPages || []).find((p) => p.id === id);
+  }
+
+  public getLocalReviewById(id: string): LocalReviewRecord | undefined {
+    return (this.state.localReviews || []).find((r) => r.id === id);
+  }
+
+  public getLocalCitationById(id: string): LocalCitationRecord | undefined {
+    return (this.state.localCitations || []).find((c) => c.id === id);
+  }
+
+  public setLocalGridRanks(siteId: string, gridRanks: Record<string, number | null>): Record<string, number | null> {
+    const clean: Record<string, number | null> = {};
+    for (let i = 0; i < 25; i++) {
+      const k = String(i);
+      const raw = gridRanks[k];
+      if (raw === null || raw === undefined) {
+        clean[k] = null;
+      } else {
+        const n = Number(raw);
+        clean[k] = Number.isFinite(n) && n >= 1 && n <= 20 ? Math.round(n) : null;
+      }
+    }
+    this.state.localGridRanks = {
+      ...(this.state.localGridRanks || {}),
+      [siteId]: clean,
+    };
+    this.saveLocal();
+    return clean;
+  }
+
+  public getAnalyticsFunnel(siteId: string): string[] {
+    const saved = this.state.analyticsFunnels?.[siteId];
+    return Array.isArray(saved) && saved.length >= 2 ? saved : ['/', '/tarifs', '/contact'];
+  }
+
+  public saveAnalyticsFunnel(siteId: string, steps: string[]): string[] {
+    const clean = steps
+      .map((s) => (s.trim().startsWith('/') ? s.trim() : `/${s.trim()}`).slice(0, 120))
+      .filter((s, idx, arr) => s.length >= 1 && arr.indexOf(s) === idx)
+      .slice(0, 12);
+    const finalSteps = clean.length >= 2 ? clean : ['/', '/tarifs', '/contact'];
+    this.state.analyticsFunnels = {
+      ...(this.state.analyticsFunnels || {}),
+      [siteId]: finalSteps,
+    };
+    this.saveLocal();
+    return finalSteps;
+  }
+
+  public createLocalBranch(input: Omit<LocalBranchRecord, 'id' | 'createdAt' | 'updatedAt'>): LocalBranchRecord {
+    const now = new Date().toISOString();
+    const rec: LocalBranchRecord = {
+      ...input,
+      id: `loc_br_${crypto.randomBytes(4).toString('hex')}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.state.localBranches = [rec, ...(this.state.localBranches || [])];
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateLocalBranch(id: string, patch: Partial<LocalBranchRecord>): LocalBranchRecord | null {
+    const list = this.state.localBranches || [];
+    const idx = list.findIndex((b) => b.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id: list[idx].id, updatedAt: new Date().toISOString() };
+    this.state.localBranches = list;
+    this.saveLocal();
+    return list[idx];
+  }
+
+  public deleteLocalBranch(id: string): boolean {
+    const list = this.state.localBranches || [];
+    const next = list.filter((b) => b.id !== id);
+    if (next.length === list.length) return false;
+    this.state.localBranches = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public createLocalPage(input: Omit<LocalPageRecord, 'id' | 'createdAt'>): LocalPageRecord {
+    const rec: LocalPageRecord = {
+      ...input,
+      id: `loc_pg_${crypto.randomBytes(4).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.localPages = [rec, ...(this.state.localPages || [])];
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateLocalPage(id: string, patch: Partial<LocalPageRecord>): LocalPageRecord | null {
+    const list = this.state.localPages || [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id: list[idx].id };
+    this.state.localPages = list;
+    this.saveLocal();
+    return list[idx];
+  }
+
+  public deleteLocalPage(id: string): boolean {
+    const list = this.state.localPages || [];
+    const next = list.filter((p) => p.id !== id);
+    if (next.length === list.length) return false;
+    this.state.localPages = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public createLocalReview(input: Omit<LocalReviewRecord, 'id' | 'createdAt' | 'sentiment'>): LocalReviewRecord {
+    const sentiment: LocalReviewRecord['sentiment'] =
+      input.rating >= 4 ? 'positive' : input.rating === 3 ? 'neutral' : 'negative';
+    const rec: LocalReviewRecord = {
+      ...input,
+      sentiment,
+      id: `loc_rev_${crypto.randomBytes(4).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.localReviews = [rec, ...(this.state.localReviews || [])];
+    this.saveLocal();
+    return rec;
+  }
+
+  public replyLocalReview(id: string, reply: string): LocalReviewRecord | null {
+    const list = this.state.localReviews || [];
+    const item = list.find((r) => r.id === id);
+    if (!item) return null;
+    item.reply = reply.trim().slice(0, 1000);
+    item.repliedAt = new Date().toISOString();
+    this.saveLocal();
+    return item;
+  }
+
+  public deleteLocalReview(id: string): boolean {
+    const list = this.state.localReviews || [];
+    const next = list.filter((r) => r.id !== id);
+    if (next.length === list.length) return false;
+    this.state.localReviews = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public createLocalCitation(input: Omit<LocalCitationRecord, 'id' | 'lastCheckedAt'>): LocalCitationRecord {
+    const rec: LocalCitationRecord = {
+      ...input,
+      id: `cit_${crypto.randomBytes(4).toString('hex')}`,
+      lastCheckedAt: new Date().toISOString(),
+    };
+    this.state.localCitations = [rec, ...(this.state.localCitations || [])];
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateLocalCitation(id: string, patch: Partial<LocalCitationRecord>): LocalCitationRecord | null {
+    const list = this.state.localCitations || [];
+    const idx = list.findIndex((c) => c.id === id);
+    if (idx === -1) return null;
+    list[idx] = { ...list[idx], ...patch, id: list[idx].id, lastCheckedAt: new Date().toISOString() };
+    this.state.localCitations = list;
+    this.saveLocal();
+    return list[idx];
+  }
+
+  public deleteLocalCitation(id: string): boolean {
+    const list = this.state.localCitations || [];
+    const next = list.filter((c) => c.id !== id);
+    if (next.length === list.length) return false;
+    this.state.localCitations = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public getStoredGoogleToken(service: string) {
+    return this.state.googleOAuthTokens?.[service];
+  }
+
+  public setStoredGoogleToken(
+    service: string,
+    token: {
+      service: string;
+      accessToken: string;
+      refreshToken?: string;
+      expiresAt: number;
+      scope: string;
+      connectedAt: string;
+      lastPropertyOrSite?: string;
+      lastSyncAt?: string;
+    }
+  ): void {
+    this.state.googleOAuthTokens = {
+      ...(this.state.googleOAuthTokens || {}),
+      [service]: token,
+    };
+    this.saveLocal();
+  }
+
+  public deleteStoredGoogleToken(service: string): void {
+    if (!this.state.googleOAuthTokens || !this.state.googleOAuthTokens[service]) return;
+    delete this.state.googleOAuthTokens[service];
+    this.saveLocal();
+  }
+
+  public upsertRegisteredManagedUser(
+    user: ManagedUserRecord,
+    passwordScryptHash?: string,
+    authProvider: 'email' | 'google' | 'twitter' | 'facebook' = 'email'
+  ): ManagedUserRecord {
+    const users = this.getManagedUsers();
+    const idx = users.findIndex(
+      (u) => u.id === user.id || u.email.toLowerCase() === user.email.toLowerCase()
+    );
+    const saved: ManagedUserRecord =
+      idx >= 0 ? { ...users[idx], ...user, lastLoginAt: new Date().toISOString() } : user;
+    if (idx >= 0) {
+      users[idx] = saved;
+    } else {
+      users.unshift(saved);
+    }
+    this.state.managedUsers = users;
+    this.state.userCredentials = {
+      ...(this.state.userCredentials || {}),
+      [saved.id]: {
+        passwordHash: passwordScryptHash || this.state.userCredentials?.[saved.id]?.passwordHash || '',
+        authProvider,
+        verifiedAt: new Date().toISOString(),
+      },
+    };
+    this.saveLocal();
+    return saved;
+  }
+
+  public getUserPasswordHash(userIdOrEmail: string): string | null {
+    const users = this.getManagedUsers();
+    const user = users.find(
+      (u) => u.id === userIdOrEmail || u.email.toLowerCase() === userIdOrEmail.toLowerCase()
+    );
+    if (!user) return null;
+    return this.state.userCredentials?.[user.id]?.passwordHash || null;
+  }
+
+  public setUserPasswordHash(userId: string, passwordScryptHash: string): void {
+    const cur = this.state.userCredentials?.[userId];
+    this.state.userCredentials = {
+      ...(this.state.userCredentials || {}),
+      [userId]: {
+        passwordHash: passwordScryptHash,
+        authProvider: cur?.authProvider || 'email',
+        verifiedAt: cur?.verifiedAt || new Date().toISOString(),
+      },
+    };
+    this.saveLocal();
+  }
+
+  public getBlockedEmailDomains(): string[] {
+    return this.state.blockedEmailDomains || [];
+  }
+
+  public addBlockedEmailDomain(domain: string): string[] {
+    const clean = domain.trim().toLowerCase();
+    if (!clean) return this.getBlockedEmailDomains();
+    const set = new Set([...(this.state.blockedEmailDomains || []), clean]);
+    this.state.blockedEmailDomains = Array.from(set);
+    this.saveLocal();
+    return this.state.blockedEmailDomains;
+  }
+
+  // ============================================================================
+  // Genuis Fix Engine (3-Tier Repair, Shield, A/B Titles, Expert Missions)
+  // ============================================================================
+  public getFixItems(siteId?: string): FixItemRecord[] {
+    const all = this.state.fixItems || [];
+    return siteId ? all.filter((i) => i.siteId === siteId) : all;
+  }
+
+  public getFixItemById(id: string): FixItemRecord | undefined {
+    return (this.state.fixItems || []).find((i) => i.id === id);
+  }
+
+  public mergeGeneratedFixItems(siteId: string, incoming: FixItemRecord[]): FixItemRecord[] {
+    const current = [...(this.state.fixItems || [])];
+    const existingKeys = new Set(
+      current
+        .filter((i) => i.siteId === siteId)
+        .map((i) => (i.issueId ? `issue:${i.issueId}` : `field:${i.fieldLabel}:${i.targetUrl}`))
+    );
+    let added = 0;
+    for (const item of incoming) {
+      const key = item.issueId ? `issue:${item.issueId}` : `field:${item.fieldLabel}:${item.targetUrl}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      current.unshift(item);
+      added++;
+    }
+    this.state.fixItems = current.slice(0, 500);
+    if (added > 0) this.saveLocal();
+    return this.getFixItems(siteId);
+  }
+
+  public updateFixItem(id: string, patch: Partial<FixItemRecord>): FixItemRecord | undefined {
+    const list = this.state.fixItems || [];
+    const idx = list.findIndex((i) => i.id === id);
+    if (idx < 0) return undefined;
+    const updated: FixItemRecord = {
+      ...list[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    this.state.fixItems = list;
+    this.saveLocal();
+    return updated;
+  }
+
+  public recalculateSiteMetricsFromFixEngine(siteId: string): SiteRecord | null {
+    const site = this.getSiteById(siteId);
+    if (!site) return null;
+    const latestAudit = this.getAudits(siteId)[0];
+    if (!latestAudit) return site;
+    const siteFixes = this.getFixItems(siteId);
+    const appliedIssueIds = new Set(
+      siteFixes
+        .filter((f) => f.status === 'applied' && f.issueId)
+        .map((f) => f.issueId as string)
+    );
+    const remainingCritical = latestAudit.issues.filter(
+      (i) => i.severity === 'critical' && i.fixStatus !== 'applied' && !appliedIssueIds.has(i.id)
+    ).length;
+    const appliedCount = latestAudit.issues.filter(
+      (i) => i.fixStatus === 'applied' || appliedIssueIds.has(i.id)
+    ).length;
+    const bonusPoints = Math.min(25, appliedCount * 3);
+    const nextScore = Math.max(latestAudit.seoScore, Math.min(99, latestAudit.seoScore + bonusPoints));
+    site.criticalIssuesCount = remainingCritical;
+    site.seoScore = nextScore;
+    site.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return site;
+  }
+
+  public getFixBaseline(siteId: string): SiteSeoBaseline | null {
+    return (this.state.fixBaselines || []).find((b) => b.siteId === siteId) || null;
+  }
+
+  public saveFixBaseline(baseline: SiteSeoBaseline): SiteSeoBaseline {
+    const list = (this.state.fixBaselines || []).filter((b) => b.siteId !== baseline.siteId);
+    list.unshift(baseline);
+    this.state.fixBaselines = list;
+    this.saveLocal();
+    return baseline;
+  }
+
+  public getTitleExperiments(siteId?: string): TitleExperimentRecord[] {
+    const all = this.state.titleExperiments || [];
+    return siteId ? all.filter((e) => e.siteId === siteId) : all;
+  }
+
+  public createTitleExperiment(exp: TitleExperimentRecord): TitleExperimentRecord {
+    this.state.titleExperiments = [exp, ...(this.state.titleExperiments || [])].slice(0, 200);
+    this.saveLocal();
+    return exp;
+  }
+
+  public updateTitleExperiment(id: string, patch: Partial<TitleExperimentRecord>): TitleExperimentRecord | undefined {
+    const list = this.state.titleExperiments || [];
+    const idx = list.findIndex((e) => e.id === id);
+    if (idx < 0) return undefined;
+    const updated: TitleExperimentRecord = {
+      ...list[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    list[idx] = updated;
+    this.state.titleExperiments = list;
+    this.saveLocal();
+    return updated;
+  }
+
+  public getExpertMissions(siteId?: string): ExpertMissionRecord[] {
+    const all = this.state.expertMissions || [];
+    return siteId ? all.filter((m) => m.siteId === siteId) : all;
+  }
+
+  public getExpertMissionById(id: string): ExpertMissionRecord | undefined {
+    return (this.state.expertMissions || []).find((m) => m.id === id);
+  }
+
+  public createExpertMission(mission: ExpertMissionRecord): ExpertMissionRecord {
+    this.state.expertMissions = [mission, ...(this.state.expertMissions || [])].slice(0, 200);
+    this.logAdminAction('expert_mission.requested', 'mission', `${mission.siteName} — ${mission.scopeLabel} ($${mission.quotedPriceUsd})`, mission.createdBy);
+    this.saveLocal();
+    return mission;
+  }
+
+  public updateExpertMission(
+    id: string,
+    updater: (cur: ExpertMissionRecord) => ExpertMissionRecord
+  ): ExpertMissionRecord | undefined {
+    const list = this.state.expertMissions || [];
+    const idx = list.findIndex((m) => m.id === id);
+    if (idx < 0) return undefined;
+    const updated = { ...updater(list[idx]), updatedAt: new Date().toISOString() };
+    list[idx] = updated;
+    this.state.expertMissions = list;
+    this.saveLocal();
+    return updated;
+  }
+
+  public getNextMissionStatusList(): ExpertMissionStatus[] {
+    return ['requested', 'assigned', 'in_progress', 'qa_audit', 'delivered'];
+  }
+
+  public getSearchSitemaps(siteId: string): SearchSitemapRecord[] {
+    return (this.state.searchSitemaps || []).filter((s) => s.siteId === siteId);
+  }
+
+  public upsertSearchSitemap(record: SearchSitemapRecord): SearchSitemapRecord {
+    const list = (this.state.searchSitemaps || []).filter(
+      (s) => !(s.siteId === record.siteId && s.url === record.url)
+    );
+    list.unshift(record);
+    this.state.searchSitemaps = list.slice(0, 200);
+    this.saveLocal();
+    return record;
+  }
+
+  public deleteSearchSitemap(id: string, siteId: string): boolean {
+    const before = (this.state.searchSitemaps || []).length;
+    this.state.searchSitemaps = (this.state.searchSitemaps || []).filter(
+      (s) => !(s.id === id && s.siteId === siteId)
+    );
+    const removed = (this.state.searchSitemaps || []).length < before;
+    if (removed) this.saveLocal();
+    return removed;
+  }
 }
 
 export const store = new GeniusSeoStore();
+
 

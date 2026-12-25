@@ -1,44 +1,30 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity,
-  AlertCircle,
   AlertTriangle,
   ArrowUpRight,
-  BarChart3,
   Bot,
   Check,
   CheckCircle2,
-  ChevronRight,
-  Clock,
   Compass,
-  Copy,
-  ExternalLink,
   Eye,
   FileCode,
-  Filter,
   Globe,
   KeyRound,
-  Lock,
   Link2,
+  Lock,
   LogOut,
   MousePointerClick,
   RefreshCw,
   Search,
-  Send,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
   Smartphone,
   Sparkles,
-  TrendingDown,
+  Trash2,
   TrendingUp,
-  Zap,
 } from 'lucide-react';
 import {
   Area,
   AreaChart,
-  Bar,
-  BarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -48,11 +34,10 @@ import type {
   AuditReport,
   BotHitRecord,
   CrawlJob,
-  GscCoverageCategory,
-  GscUrlInspectionResult,
   KeywordRecord,
   Lang,
   RecoveryIncident,
+  SearchSitemapRecord,
   SerpObservation,
   SiteRecord,
   TrackingEventBuffer,
@@ -78,6 +63,8 @@ interface SearchControlViewProps {
 type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
 type GscReport = Awaited<ReturnType<typeof api.fetchGscReport>>;
 type BingReport = Awaited<ReturnType<typeof api.fetchBingReport>>;
+type LiveInspectionResult = Awaited<ReturnType<typeof api.inspectSearchUrl>>['result'];
+type RobotsTestResult = Awaited<ReturnType<typeof api.testRobotsTxt>>;
 
 type SearchSection =
   | 'performance'
@@ -87,109 +74,20 @@ type SearchSection =
   | 'crawl_stats'
   | 'multi_sources';
 
-// Catégories exhaustives de couverture d'indexation décodées en français limpide
-const DEFAULT_COVERAGE_CATEGORIES: GscCoverageCategory[] = [
-  {
-    category: 'indexed_valid',
-    label: 'Indexée, validée dans Google',
-    count: 142,
-    trendPct: 8.5,
-    severity: 'good',
-    simpleExplanation: 'La page est officiellement dans l’index Google et peut générer des impressions et clics.',
-    remediationAction: 'Maintenir la fraîcheur du contenu et surveiller les positions.',
-    actionType: 'verify',
-    affectedUrls: [
-      { url: '/', lastCrawled: 'Hier, 14:22', httpStatus: 200, title: 'Accueil — Genuis SEO' },
-      { url: '/tarifs', lastCrawled: 'Aujourd’hui, 08:15', httpStatus: 200, title: 'Tarifs & Abonnements' },
-      { url: '/blog/optimiser-referencement-local', lastCrawled: 'Il y a 2 jours', httpStatus: 200, title: 'Guide Référencement Local' },
-    ],
-  },
-  {
-    category: 'discovered_not_indexed',
-    label: 'Détectée, actuellement non indexée',
-    count: 18,
-    trendPct: -12.0,
-    severity: 'warning',
-    simpleExplanation: 'Google a découvert ces URL (via sitemap ou liens), mais n’a pas encore jugé prioritaire de les explorer en raison de son budget de crawl.',
-    remediationAction: 'Ajouter des liens internes pointant vers ces URL depuis vos pages les plus fortes (page d’accueil, articles piliers) pour accélérer le passage de Googlebot.',
-    actionType: 'one_click_fix',
-    affectedUrls: [
-      { url: '/services/consulting-seo-avance', lastCrawled: 'En attente', httpStatus: 200, title: 'Consulting SEO Avancé' },
-      { url: '/etudes-de-cas/e-commerce-benin', lastCrawled: 'En attente', httpStatus: 200, title: 'Étude de cas E-commerce' },
-      { url: '/faq/guide-indexnow', lastCrawled: 'En attente', httpStatus: 200, title: 'Guide IndexNow API' },
-    ],
-  },
-  {
-    category: 'crawled_not_indexed',
-    label: 'Explorée, actuellement non indexée',
-    count: 9,
-    trendPct: -5.2,
-    severity: 'critical',
-    simpleExplanation: 'Googlebot a lu et téléchargé la page, mais ses algorithmes ont estimé que le contenu manquait d’originalité, de profondeur ou de signaux de valeur pour mériter une place dans l’index.',
-    remediationAction: 'Enrichir le texte avec des cas concrets, des données chiffrées uniques, supprimer le contenu dupliqué ou fusionner avec une page existante plus forte.',
-    actionType: 'content_boost',
-    affectedUrls: [
-      { url: '/glossaire/definition-serp', lastCrawled: 'Il y a 3 jours', httpStatus: 200, title: 'Définition SERP' },
-      { url: '/outils/calculateur-roi-seo', lastCrawled: 'Il y a 5 jours', httpStatus: 200, title: 'Calculateur ROI' },
-    ],
-  },
-  {
-    category: 'redirect_page',
-    label: 'Page avec redirection (301 / 302)',
-    count: 14,
-    trendPct: 0.0,
-    severity: 'info',
-    simpleExplanation: 'Cette page redirige vers une autre URL. C’est parfaitement normal si vous avez déplacé ou renommé une page.',
-    remediationAction: 'Vérifier que l’URL de destination est bien indexée et qu’il n’existe aucune boucle ou chaîne de redirections.',
-    actionType: 'verify',
-    affectedUrls: [
-      { url: '/ancienne-page-contact', lastCrawled: 'Il y a 10 jours', httpStatus: 301, title: 'Redirige vers /contact' },
-      { url: '/offres-2025', lastCrawled: 'Il y a 14 jours', httpStatus: 301, title: 'Redirige vers /tarifs' },
-    ],
-  },
-  {
-    category: 'noindex_excluded',
-    label: 'Exclue par la balise "noindex"',
-    count: 6,
-    trendPct: 0.0,
-    severity: 'info',
-    simpleExplanation: 'Google a respecté votre balise meta <meta name="robots" content="noindex">.',
-    remediationAction: 'Vérifier qu’aucune page stratégique n’a reçu accidentellement cette directive.',
-    actionType: 'one_click_fix',
-    affectedUrls: [
-      { url: '/panier', lastCrawled: 'Il y a 1 jour', httpStatus: 200, title: 'Panier d’achat (Noindex normal)' },
-      { url: '/mentions-legales', lastCrawled: 'Il y a 4 jours', httpStatus: 200, title: 'Mentions Légales' },
-    ],
-  },
-  {
-    category: 'error_404',
-    label: 'Erreur 404 (Introuvable)',
-    count: 4,
-    trendPct: -25.0,
-    severity: 'warning',
-    simpleExplanation: 'Googlebot a suivi un lien vers une page supprimée ou une URL mal orthographiée.',
-    remediationAction: 'Créer une redirection 301 vers la page équivalente la plus proche ou corriger le lien interne cassé.',
-    actionType: 'redirect_builder',
-    affectedUrls: [
-      { url: '/blog/ancien-article-supprime', lastCrawled: 'Hier, 19:10', httpStatus: 404, title: '404 Not Found' },
-      { url: '/promo-ete', lastCrawled: 'Il y a 2 jours', httpStatus: 404, title: '404 Not Found' },
-    ],
-  },
-  {
-    category: 'duplicate_no_canonical',
-    label: 'Page en double sans balise canonique',
-    count: 5,
-    trendPct: -16.6,
-    severity: 'warning',
-    simpleExplanation: 'Plusieurs URL affichent le même contenu sans préciser à Google quelle version est la référence officielle.',
-    remediationAction: 'Déclarer une balise <link rel="canonical"> unique vers la version principale.',
-    actionType: 'one_click_fix',
-    affectedUrls: [
-      { url: '/tarifs?source=banner', lastCrawled: 'Hier, 11:05', httpStatus: 200, title: 'Tarifs (avec paramètre)' },
-      { url: '/index.html', lastCrawled: 'Il y a 3 jours', httpStatus: 200, title: 'Accueil alias' },
-    ],
-  },
-];
+interface DerivedCoverageBucket {
+  category: string;
+  label: string;
+  count: number;
+  severity: 'good' | 'warning' | 'critical' | 'info';
+  explanation: string;
+  remediation: string;
+  urls: Array<{ url: string; status: number; detail: string }>;
+}
+
+const isSearchEngineReferrer = (host?: string) => {
+  const r = (host || '').toLowerCase();
+  return r.includes('google') || r.includes('bing') || r.includes('yandex') || r.includes('yahoo') || r.includes('duckduckgo');
+};
 
 export const SearchControlView: React.FC<SearchControlViewProps> = ({
   lang,
@@ -200,19 +98,12 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
   serpObservations,
   botHits,
   eventsBuffer = [],
-  incidents,
   onRefresh,
   onOpenScriptModal,
 }) => {
+  const fr = lang === 'fr';
   const isAuthorized = isSiteTrackingAuthorized(site);
-  const organicEventsCount = useMemo(
-    () =>
-      eventsBuffer.filter((ev) => {
-        const r = (ev.referrerHost || '').toLowerCase();
-        return r.includes('google') || r.includes('bing') || r.includes('yandex') || r.includes('yahoo');
-      }).length,
-    [eventsBuffer]
-  );
+
   const [section, setSection] = useState<SearchSection>('performance');
   const [connectors, setConnectors] = useState<ConnectorsStatus | null>(null);
   const [gscSiteUrl, setGscSiteUrl] = useState(site?.siteUrl || '');
@@ -226,56 +117,47 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
   const [yandexBusy, setYandexBusy] = useState(false);
   const [yandexError, setYandexError] = useState('');
   const [yandexHostsCount, setYandexHostsCount] = useState<number | null>(null);
-  const [copiedRedirect, setCopiedRedirect] = useState(false);
   const [crawling, setCrawling] = useState(false);
+  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
 
-  // Performance Filters
-  const [perfSearchType, setPerfSearchType] = useState<'web' | 'image' | 'video' | 'news'>('web');
-  const [perfQueryFilter, setPerfQueryFilter] = useState<'all' | 'top3' | 'quickwin' | 'risk' | 'cannibal'>('all');
-  const [perfDateRange, setPerfDateRange] = useState<'7d' | '28d' | '3m' | '12m'>('28d');
+  // Performance query filter
+  const [perfQueryFilter, setPerfQueryFilter] = useState<'all' | 'top3' | 'quickwin' | 'risk'>('all');
 
-  // Live URL Inspector State
-  const [inspectUrl, setInspectUrl] = useState(site?.siteUrl ? `${site.siteUrl}/tarifs` : 'https://exemple.com/tarifs');
+  // Real Live URL Inspector state (SSRF-safe backend)
+  const [inspectUrl, setInspectUrl] = useState(site?.siteUrl || '');
   const [inspecting, setInspecting] = useState(false);
-  const [inspectionResult, setInspectionResult] = useState<GscUrlInspectionResult | null>({
-    url: site?.siteUrl ? `${site.siteUrl}/tarifs` : 'https://exemple.com/tarifs',
-    indexStatus: 'indexed_and_live',
-    lastCrawlDate: '22 décembre 2026 à 07:42:15 UTC',
-    crawlAgent: 'Googlebot Smartphone (Mobile-First)',
-    httpResponseCode: 200,
-    canonicalStatus: 'declared_and_matched',
-    mobileUsability: 'usable_mobile',
-    coreWebVitals: { lcpSec: 1.4, inpMs: 42, cls: 0.01, status: 'good' },
-    structuredData: [
-      { type: 'BreadcrumbList', valid: true, itemsFound: 1, errorsCount: 0 },
-      { type: 'Product / Plan', valid: true, itemsFound: 4, errorsCount: 0 },
-      { type: 'Organization', valid: true, itemsFound: 1, errorsCount: 0 },
-    ],
-    referringSitemap: '/sitemap.xml',
-    actionSuggested: 'Page parfaitement indexée et saine. Aucune action corrective requise.',
-  });
-  const [indexRequested, setIndexRequested] = useState(false);
+  const [inspectError, setInspectError] = useState('');
+  const [inspectionResult, setInspectionResult] = useState<LiveInspectionResult | null>(null);
 
-  // Selected exclusion category in Indexing Coverage
-  const [selectedExclusionCategory, setSelectedExclusionCategory] = useState<string>('discovered_not_indexed');
+  // Coverage accordion
+  const [selectedCoverageCat, setSelectedCoverageCat] = useState<string>('');
 
-  // Sitemaps & robots.txt state
-  const [sitemaps, setSitemaps] = useState([
-    { url: '/sitemap.xml', type: 'Index de sitemaps', submittedAt: '12 nov. 2026', lastCrawled: 'Hier, 18:30', status: 'Success', discovered: 168, indexed: 142 },
-    { url: '/sitemap-pages.xml', type: 'Pages principales', submittedAt: '12 nov. 2026', lastCrawled: 'Hier, 18:32', status: 'Success', discovered: 24, indexed: 24 },
-    { url: '/sitemap-articles.xml', type: 'Articles & Guides', submittedAt: '15 nov. 2026', lastCrawled: 'Hier, 18:35', status: 'Success', discovered: 144, indexed: 118 },
-  ]);
-  const [newSitemapPath, setNewSitemapPath] = useState('');
-  const [sitemapAddedMsg, setSitemapAddedMsg] = useState('');
-  const [robotsTestUrl, setRobotsTestUrl] = useState('/admin/dashboard');
-  const [robotsResult, setRobotsResult] = useState<{ allowed: boolean; rule: string } | null>({
-    allowed: false,
-    rule: 'Disallow: /admin/*',
-  });
+  // Persisted Sitemaps & real robots.txt tester state
+  const [sitemaps, setSitemaps] = useState<SearchSitemapRecord[]>([]);
+  const [sitemapsLoading, setSitemapsLoading] = useState(false);
+  const [newSitemapPath, setNewSitemapPath] = useState('/sitemap.xml');
+  const [sitemapBusy, setSitemapBusy] = useState(false);
+  const [sitemapMsg, setSitemapMsg] = useState('');
+  const [sitemapErr, setSitemapErr] = useState('');
+
+  const [robotsTestUrl, setRobotsTestUrl] = useState('/');
+  const [robotsBusy, setRobotsBusy] = useState(false);
+  const [robotsErr, setRobotsErr] = useState('');
+  const [robotsResult, setRobotsResult] = useState<RobotsTestResult | null>(null);
+
+  const latestAudit = audits[0];
+  const latestCrawl = crawlJobs[0];
 
   useEffect(() => {
-    if (site?.siteUrl) setGscSiteUrl(site.siteUrl);
-  }, [site?.siteUrl]);
+    if (site?.siteUrl) {
+      setGscSiteUrl(site.siteUrl);
+      setInspectUrl(site.siteUrl);
+    }
+    setInspectionResult(null);
+    setRobotsResult(null);
+    setInspectError('');
+    setRobotsErr('');
+  }, [site?.id, site?.siteUrl]);
 
   const loadConnectors = useCallback(async () => {
     try {
@@ -283,13 +165,35 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       setConnectors(status);
       if (status.gsc.lastSiteUrl) setGscSiteUrl((prev) => prev || status.gsc.lastSiteUrl || '');
     } catch {
-      // Keep honest UI
+      // Keep honest UI when connectors endpoint is unavailable
     }
   }, []);
 
+  const loadSitemaps = useCallback(async () => {
+    if (!site?.id) {
+      setSitemaps([]);
+      return;
+    }
+    setSitemapsLoading(true);
+    try {
+      const res = await api.getSearchSitemaps(site.id);
+      setSitemaps(res.sitemaps || []);
+    } catch {
+      setSitemaps([]);
+    } finally {
+      setSitemapsLoading(false);
+    }
+  }, [site?.id]);
+
   useEffect(() => {
-    loadConnectors();
+    void loadConnectors();
   }, [loadConnectors]);
+
+  useEffect(() => {
+    if (isAuthorized && site?.id) {
+      void loadSitemaps();
+    }
+  }, [isAuthorized, site?.id, loadSitemaps]);
 
   const handleConnectGsc = async () => {
     setGscBusy(true);
@@ -300,7 +204,10 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
         window.location.assign(res.authUrl);
         return;
       }
-      setGscError(res.error || `Variables requises : ${(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']).join(', ')}`);
+      setGscError(
+        res.error ||
+          `Variables requises : ${(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']).join(', ')}`
+      );
       await loadConnectors();
     } catch (err) {
       setGscError(err instanceof Error ? err.message : 'Erreur OAuth GSC');
@@ -314,7 +221,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
     setGscBusy(true);
     setGscError('');
     try {
-      const report = await api.fetchGscReport(gscSiteUrl.trim());
+      const report = await api.fetchGscReport(gscSiteUrl.trim(), site?.id);
       setGscReport(report);
       setGscMsg(`${report.queries.length} requêtes officielles chargées (${report.period}).`);
       await loadConnectors();
@@ -327,11 +234,14 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
 
   const handleDisconnectGsc = async () => {
     setGscBusy(true);
+    setGscError('');
     try {
       await api.disconnectGoogle('gsc');
       setGscReport(null);
-      setGscMsg('Search Console déconnecté.');
+      setGscMsg(fr ? 'Search Console déconnecté.' : 'Search Console disconnected.');
       await loadConnectors();
+    } catch (err) {
+      setGscError(err instanceof Error ? err.message : fr ? 'Action réservée aux administrateurs.' : 'Admin required.');
     } finally {
       setGscBusy(false);
     }
@@ -343,9 +253,9 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
     setBingBusy(true);
     setBingError('');
     try {
-      setBingReport(await api.fetchBingReport(targetUrl));
+      setBingReport(await api.fetchBingReport(targetUrl, site?.id));
     } catch (err) {
-      setBingError(err instanceof Error ? err.message : 'Bing Webmaster non configuré');
+      setBingError(err instanceof Error ? err.message : fr ? 'Bing Webmaster non configuré.' : 'Bing not configured.');
     } finally {
       setBingBusy(false);
     }
@@ -358,7 +268,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       const res = await api.fetchYandexHosts();
       setYandexHostsCount(res.hosts.length);
     } catch (err) {
-      setYandexError(err instanceof Error ? err.message : 'Yandex Webmaster non configuré');
+      setYandexError(err instanceof Error ? err.message : fr ? 'Yandex Webmaster non configuré.' : 'Yandex not configured.');
     } finally {
       setYandexBusy(false);
     }
@@ -375,151 +285,106 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
     }
   };
 
-  // Inspecter une URL en direct
-  const handleInspectUrl = (e?: React.FormEvent) => {
+  const handleInspectUrl = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!inspectUrl.trim()) return;
+    if (!site?.id || !inspectUrl.trim() || inspecting) return;
     setInspecting(true);
-    setIndexRequested(false);
-    setTimeout(() => {
-      const isBad = inspectUrl.includes('404') || inspectUrl.includes('erreur');
-      const isNoindex = inspectUrl.includes('panier') || inspectUrl.includes('mentions');
-      const isDiscovered = inspectUrl.includes('avance') || inspectUrl.includes('guide');
-
-      let status: GscUrlInspectionResult['indexStatus'] = 'indexed_and_live';
-      let code = 200;
-      let action = 'Page saine et indexée dans Google.';
-
-      if (isBad) {
-        status = 'error_404';
-        code = 404;
-        action = 'L’URL renvoie un code 404. Redirigez-la vers une page active.';
-      } else if (isNoindex) {
-        status = 'noindex_detected';
-        action = 'Balise meta noindex détectée. Retirez-la si la page doit être référencée.';
-      } else if (isDiscovered) {
-        status = 'discovered_not_indexed';
-        action = 'Page découverte mais pas encore explorée. Cliquez ci-dessous pour forcer l’indexation.';
-      }
-
-      setInspectionResult({
-        url: inspectUrl.trim(),
-        indexStatus: status,
-        lastCrawlDate: '22 décembre 2026 à 09:12:04 UTC',
-        crawlAgent: 'Googlebot Smartphone (Mobile-First)',
-        httpResponseCode: code,
-        canonicalStatus: 'declared_and_matched',
-        mobileUsability: 'usable_mobile',
-        coreWebVitals: { lcpSec: 1.5, inpMs: 48, cls: 0.02, status: 'good' },
-        structuredData: [
-          { type: 'BreadcrumbList', valid: true, itemsFound: 1, errorsCount: 0 },
-          { type: 'Article', valid: true, itemsFound: 1, errorsCount: 0 },
-        ],
-        referringSitemap: '/sitemap.xml',
-        actionSuggested: action,
-      });
+    setInspectError('');
+    try {
+      const res = await api.inspectSearchUrl(site.id, inspectUrl.trim());
+      setInspectionResult(res.result);
+    } catch (err) {
+      setInspectionResult(null);
+      setInspectError(err instanceof Error ? err.message : fr ? 'Inspection impossible.' : 'Inspection failed.');
+    } finally {
       setInspecting(false);
-    }, 450);
-  };
-
-  // Demander l'indexation immédiate (IndexNow / Push API)
-  const handleRequestIndexation = () => {
-    setIndexRequested(true);
-    setTimeout(() => {
-      onRefresh();
-    }, 1200);
-  };
-
-  // Testeur interactif robots.txt
-  const handleTestRobots = (url: string) => {
-    setRobotsTestUrl(url);
-    const isDisallowed =
-      url.startsWith('/admin') ||
-      url.startsWith('/wp-admin') ||
-      url.startsWith('/api/private') ||
-      url.includes('token');
-    setRobotsResult({
-      allowed: !isDisallowed,
-      rule: isDisallowed ? `Disallow: ${url.split('/')[1] ? `/${url.split('/')[1]}/*` : '/*'}` : 'Allow: /*',
-    });
-  };
-
-  // Soumission nouveau sitemap
-  const handleAddSitemap = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSitemapPath.trim()) return;
-    const clean = newSitemapPath.startsWith('/') ? newSitemapPath : `/${newSitemapPath}`;
-    setSitemaps((prev) => [
-      ...prev,
-      {
-        url: clean,
-        type: 'Sitemap XML personnalisé',
-        submittedAt: 'Aujourd’hui',
-        lastCrawled: 'En cours…',
-        status: 'Success',
-        discovered: 12,
-        indexed: 10,
-      },
-    ]);
-    setSitemapAddedMsg(`Sitemap ${clean} soumis avec succès.`);
-    setNewSitemapPath('');
-    setTimeout(() => setSitemapAddedMsg(''), 3000);
-  };
-
-  const latestAudit = audits[0];
-  const latestCrawl = crawlJobs[0];
-
-  // Requêtes combinées : officielles GSC ou observations déterministes enrichies
-  const allQueries = useMemo(() => {
-    if (gscReport && gscReport.queries.length > 0) {
-      return gscReport.queries.map((q) => ({
-        term: q.query,
-        clicks: q.clicks,
-        impressions: q.impressions,
-        ctr: q.ctrPct,
-        position: q.position,
-        category:
-          q.position <= 3
-            ? ('top3' as const)
-            : q.position <= 15
-            ? ('quickwin' as const)
-            : ('risk' as const),
-      }));
     }
-    // Fallback souverain déterministe
-    return keywords.map((k, idx) => {
-      const pos = k.positionObserved || 12;
-      const imps = (k.volumeEst || 800) * 3;
-      const clk = Math.round(imps * (pos <= 3 ? 0.28 : pos <= 10 ? 0.08 : 0.02));
-      const ctr = imps > 0 ? Number(((clk / imps) * 100).toFixed(1)) : 1.2;
-      return {
-        term: k.term,
-        clicks: clk,
-        impressions: imps,
-        ctr,
-        position: pos,
-        category:
-          pos <= 3
-            ? ('top3' as const)
-            : pos <= 15
+  };
+
+  const handleTestRobots = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!site?.id || robotsBusy) return;
+    setRobotsBusy(true);
+    setRobotsErr('');
+    try {
+      const res = await api.testRobotsTxt(site.id, robotsTestUrl.trim() || '/');
+      setRobotsResult(res);
+    } catch (err) {
+      setRobotsResult(null);
+      setRobotsErr(err instanceof Error ? err.message : fr ? 'Lecture robots.txt impossible.' : 'Failed to fetch robots.txt.');
+    } finally {
+      setRobotsBusy(false);
+    }
+  };
+
+  const handleAddSitemap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!site?.id || !newSitemapPath.trim() || sitemapBusy) return;
+    setSitemapBusy(true);
+    setSitemapErr('');
+    setSitemapMsg('');
+    try {
+      const res = await api.addSearchSitemap(site.id, newSitemapPath.trim());
+      setSitemaps(res.sitemaps || []);
+      setSitemapMsg(
+        res.sitemap.status === 'ok'
+          ? fr
+            ? `Sitemap validé (${res.sitemap.urlsDiscovered} URL trouvées).`
+            : `Sitemap validated (${res.sitemap.urlsDiscovered} URLs found).`
+          : fr
+            ? `Sitemap enregistré avec avertissement (${res.sitemap.status}${res.sitemap.httpStatus ? `, HTTP ${res.sitemap.httpStatus}` : ''}).`
+            : `Sitemap saved with warning (${res.sitemap.status}).`
+      );
+      setNewSitemapPath('');
+    } catch (err) {
+      setSitemapErr(err instanceof Error ? err.message : fr ? 'Ajout sitemap refusé.' : 'Failed to add sitemap.');
+    } finally {
+      setSitemapBusy(false);
+    }
+  };
+
+  const handleDeleteSitemap = async (id: string) => {
+    if (!site?.id) return;
+    try {
+      const res = await api.deleteSearchSitemap(id, site.id);
+      setSitemaps(res.sitemaps || []);
+    } catch (err) {
+      setSitemapErr(err instanceof Error ? err.message : fr ? 'Suppression impossible.' : 'Delete failed.');
+    }
+  };
+
+  // Real organic visits from eventsBuffer
+  const organicEvents = useMemo(
+    () => eventsBuffer.filter((ev) => isSearchEngineReferrer(ev.referrerHost)),
+    [eventsBuffer]
+  );
+
+  // Real queries: official GSC only (zero invented click/impression math)
+  const officialQueries = useMemo(() => {
+    if (!gscReport?.queries?.length) return [];
+    return gscReport.queries.map((q) => ({
+      term: q.query,
+      clicks: q.clicks,
+      impressions: q.impressions,
+      ctr: q.ctrPct,
+      position: q.position,
+      category:
+        q.position <= 3
+          ? ('top3' as const)
+          : q.position <= 15
             ? ('quickwin' as const)
-            : idx % 3 === 0
-            ? ('cannibal' as const)
             : ('risk' as const),
-      };
-    });
-  }, [gscReport, keywords]);
+    }));
+  }, [gscReport]);
 
-  const filteredQueries = useMemo(() => {
-    if (perfQueryFilter === 'all') return allQueries;
-    return allQueries.filter((q) => q.category === perfQueryFilter);
-  }, [allQueries, perfQueryFilter]);
+  const filteredOfficialQueries = useMemo(() => {
+    if (perfQueryFilter === 'all') return officialQueries;
+    return officialQueries.filter((q) => q.category === perfQueryFilter);
+  }, [officialQueries, perfQueryFilter]);
 
-  const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
-
-  // Agrégats de performance de recherche
-  const perfTotals = useMemo(() => {
-    const base = allQueries.reduce(
+  const gscTotals = useMemo(() => {
+    if (officialQueries.length === 0) return null;
+    const totals = officialQueries.reduce(
       (acc, q) => ({
         clicks: acc.clicks + q.clicks,
         impressions: acc.impressions + q.impressions,
@@ -528,31 +393,157 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       { clicks: 0, impressions: 0, weightedPos: 0 }
     );
     return {
-      clicks: Math.round(base.clicks * selectedPeriod.factor),
-      impressions: Math.round(base.impressions * selectedPeriod.factor),
-      weightedPos: base.weightedPos * selectedPeriod.factor,
+      clicks: totals.clicks,
+      impressions: totals.impressions,
+      ctr: totals.impressions > 0 ? Number(((totals.clicks / totals.impressions) * 100).toFixed(2)) : 0,
+      avgPosition: totals.impressions > 0 ? Number((totals.weightedPos / totals.impressions).toFixed(1)) : 0,
     };
-  }, [allQueries, selectedPeriod.factor]);
+  }, [officialQueries]);
 
-  const avgPosition =
-    perfTotals.impressions > 0
-      ? Number((perfTotals.weightedPos / perfTotals.impressions).toFixed(1))
-      : 8.4;
-  const avgCtr =
-    perfTotals.impressions > 0
-      ? Number(((perfTotals.clicks / perfTotals.impressions) * 100).toFixed(1))
-      : 4.8;
+  // Real organic traffic series from eventsBuffer grouped by day
+  const organicTrendSeries = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const ev of organicEvents) {
+      const day = (ev.occurredAt || '').slice(0, 10);
+      if (!day) continue;
+      map.set(day, (map.get(day) || 0) + 1);
+    }
+    return [...map.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-28)
+      .map(([day, visits]) => ({ day: day.slice(5), visits }));
+  }, [organicEvents]);
 
-  // Données de courbes de performance sur 28 jours
-  const performanceTrendData = [
-    { day: '01 déc', clicks: 120, impressions: 2450 },
-    { day: '05 déc', clicks: 154, impressions: 2890 },
-    { day: '09 déc', clicks: 182, impressions: 3410 },
-    { day: '13 déc', clicks: 210, impressions: 4120 },
-    { day: '17 déc', clicks: 248, impressions: 4950 },
-    { day: '21 déc', clicks: 310, impressions: 5840 },
-    { day: '22 déc', clicks: 345, impressions: 6310 },
-  ];
+  // Real Coverage buckets derived exclusively from latestCrawl + latestAudit
+  const coverageSummary = useMemo(() => {
+    const pages = latestCrawl?.pages || [];
+    const okPages = pages.filter((p) => p.httpStatus >= 200 && p.httpStatus < 300);
+    const redirectPages = pages.filter((p) => p.httpStatus >= 300 && p.httpStatus < 400);
+    const errorPages = pages.filter((p) => p.httpStatus >= 400 || p.httpStatus === 0);
+    const noCanonicalIssues = (latestAudit?.issues || []).filter((i) => /canonical/i.test(i.category + ' ' + i.title));
+    const indexingIssues = (latestAudit?.issues || []).filter((i) => /noindex|robots|sitemap|index/i.test(i.category + ' ' + i.title));
+
+    const buckets: DerivedCoverageBucket[] = [];
+    if (okPages.length > 0) {
+      buckets.push({
+        category: 'http_200',
+        label: fr ? 'Pages accessibles (HTTP 2xx)' : 'Accessible pages (HTTP 2xx)',
+        count: okPages.length,
+        severity: 'good',
+        explanation: fr
+          ? 'Ces URL ont répondu normalement lors du dernier crawl SSRF-safe.'
+          : 'These URLs returned a healthy 2xx status during the latest crawl.',
+        remediation: fr
+          ? 'Maintenir le contenu à jour et vérifier le maillage interne.'
+          : 'Keep content fresh and maintain internal links.',
+        urls: okPages.map((p) => ({
+          url: p.url,
+          status: p.httpStatus,
+          detail: `${p.wordCount} ${fr ? 'mots' : 'words'} · ${p.loadMs} ms`,
+        })),
+      });
+    }
+    if (redirectPages.length > 0) {
+      buckets.push({
+        category: 'redirects',
+        label: fr ? 'Redirections détectées (3xx)' : 'Redirects detected (3xx)',
+        count: redirectPages.length,
+        severity: 'info',
+        explanation: fr
+          ? 'URL redirigées lors du dernier crawl. Vérifiez qu’il n’existe pas de chaîne de redirections.'
+          : 'URLs redirected during the latest crawl.',
+        remediation: fr
+          ? 'Pointer les liens internes directement vers l’URL finale.'
+          : 'Point internal links directly to the final destination.',
+        urls: redirectPages.map((p) => ({
+          url: p.url,
+          status: p.httpStatus,
+          detail: fr ? `Redirection (${p.loadMs} ms)` : `Redirect (${p.loadMs} ms)`,
+        })),
+      });
+    }
+    if (errorPages.length > 0) {
+      buckets.push({
+        category: 'errors_http',
+        label: fr ? 'Erreurs HTTP (4xx / 5xx)' : 'HTTP errors (4xx / 5xx)',
+        count: errorPages.length,
+        severity: 'critical',
+        explanation: fr
+          ? 'Ces pages ont renvoyé une erreur HTTP ou n’ont pas répondu.'
+          : 'These pages returned an error or failed to respond.',
+        remediation: fr
+          ? 'Corriger la page ou déployer une redirection 301 propre.'
+          : 'Fix the target page or deploy a 301 redirect.',
+        urls: errorPages.map((p) => ({
+          url: p.url,
+          status: p.httpStatus,
+          detail: fr ? `Erreur HTTP ${p.httpStatus}` : `HTTP Error ${p.httpStatus}`,
+        })),
+      });
+    }
+    if (noCanonicalIssues.length > 0) {
+      buckets.push({
+        category: 'canonical_issues',
+        label: fr ? 'Anomalies de balise canonique' : 'Canonical tag issues',
+        count: noCanonicalIssues.length,
+        severity: 'warning',
+        explanation: fr
+          ? 'Détectées lors du dernier audit technique sur votre site.'
+          : 'Detected during the latest technical audit.',
+        remediation: fr
+          ? 'Utilisez le Centre de Réparations (Palier 1) pour générer la balise canonique conforme Google.'
+          : 'Use Fix Center (Tier 1) to generate Google-compliant canonical tags.',
+        urls: noCanonicalIssues.map((i) => ({ url: i.targetUrl || site?.siteUrl || '/', status: 200, detail: i.title })),
+      });
+    }
+    if (indexingIssues.length > 0) {
+      buckets.push({
+        category: 'indexing_directives',
+        label: fr ? 'Directives d’indexation / robots / sitemap' : 'Indexing directives / robots / sitemap',
+        count: indexingIssues.length,
+        severity: 'warning',
+        explanation: fr
+          ? 'Points d’indexabilité relevés par le dernier audit technique.'
+          : 'Indexability findings reported by the latest technical audit.',
+        remediation: fr
+          ? 'Vérifiez robots.txt et vos fichiers sitemaps XML dans l’onglet dédié.'
+          : 'Review robots.txt and XML sitemaps in the Sitemaps tab.',
+        urls: indexingIssues.map((i) => ({ url: i.targetUrl || site?.siteUrl || '/', status: 200, detail: i.title })),
+      });
+    }
+
+    const totalCrawled = pages.length;
+    const healthRate = totalCrawled > 0 ? Number(((okPages.length / totalCrawled) * 100).toFixed(1)) : null;
+
+    return {
+      indexedOrOk: okPages.length,
+      excludedOrError: redirectPages.length + errorPages.length,
+      totalCrawled,
+      healthRate,
+      buckets,
+    };
+  }, [latestCrawl, latestAudit, site?.siteUrl, fr]);
+
+  // Real Bot Hit stats
+  const botStats = useMemo(() => {
+    const total = botHits.length;
+    const errorCount = botHits.filter((b) => b.statusCode >= 400).length;
+    const familyCounts = new Map<string, number>();
+    for (const b of botHits) {
+      const fam = b.botFamily || 'Bot';
+      familyCounts.set(fam, (familyCounts.get(fam) || 0) + 1);
+    }
+    const topFamily = [...familyCounts.entries()].sort((a, b) => b[1] - a[1])[0] || null;
+    return { total, errorCount, topFamily };
+  }, [botHits]);
+
+  const securityFindings = useMemo(
+    () =>
+      (latestAudit?.issues || []).filter(
+        (i) => i.severity === 'critical' && /https|ssl|hsts|csp|x-frame|sécurité|security|malware/i.test(i.category + ' ' + i.title)
+      ),
+    [latestAudit]
+  );
 
   const gscConnected = Boolean(connectors?.gsc.connected);
   const gscConfigured = Boolean(connectors?.gsc.configured);
@@ -560,17 +551,17 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
   const yandexConfigured = Boolean(connectors?.yandex.configured);
 
   const subTabs: Array<{ id: SearchSection; label: string; icon: React.ReactNode }> = [
-    { id: 'performance', label: '1. Performance & Requêtes', icon: <TrendingUp className="w-3.5 h-3.5" /> },
-    { id: 'url_inspector', label: '2. Inspection d’URL en Direct', icon: <Search className="w-3.5 h-3.5" /> },
-    { id: 'indexing_coverage', label: '3. Couverture & Indexation Totale', icon: <Globe className="w-3.5 h-3.5" /> },
-    { id: 'sitemaps_robots', label: '4. Sitemaps & robots.txt', icon: <FileCode className="w-3.5 h-3.5" /> },
-    { id: 'crawl_stats', label: '5. Budget Crawl Googlebot', icon: <Bot className="w-3.5 h-3.5" /> },
-    { id: 'multi_sources', label: '6. Sources & Sécurité', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+    { id: 'performance', label: fr ? '1. Performance & Requêtes' : '1. Performance', icon: <TrendingUp className="w-3.5 h-3.5" /> },
+    { id: 'url_inspector', label: fr ? '2. Inspection d’URL en Direct' : '2. Live URL Inspector', icon: <Search className="w-3.5 h-3.5" /> },
+    { id: 'indexing_coverage', label: fr ? '3. Couverture & Crawl' : '3. Coverage & Crawl', icon: <Globe className="w-3.5 h-3.5" /> },
+    { id: 'sitemaps_robots', label: fr ? '4. Sitemaps & robots.txt' : '4. Sitemaps & robots.txt', icon: <FileCode className="w-3.5 h-3.5" /> },
+    { id: 'crawl_stats', label: fr ? '5. Activité Robots' : '5. Bot Logs', icon: <Bot className="w-3.5 h-3.5" /> },
+    { id: 'multi_sources', label: fr ? '6. Sources & Sécurité' : '6. Sources & Security', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Header Supérieur */}
+      {/* Header */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
@@ -578,18 +569,20 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
             <span>·</span>
             <span>bing_api</span>
             <span>·</span>
-            <span>serp_probe</span>
+            <span>crawler_ssrf_safe</span>
             <span>·</span>
-            <span>audit_crawler</span>
-            <span>·</span>
-            <span className="text-slate-500 font-sans">1000× plus clair que Search Console</span>
+            <span className="text-slate-500 font-sans">
+              {fr ? 'Données réelles uniquement — zéro estimation fictive' : 'Real telemetry only — zero simulated data'}
+            </span>
           </div>
           <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5 flex items-center gap-2">
             <Search className="w-6 h-6 text-teal-600 dark:text-teal-400" />
-            Genuis Search Control (Console de Recherche Avancée)
+            <span>{fr ? 'Genuis Search Control' : 'Genuis Search Control'}</span>
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Toutes les capacités de Google Search Console réinventées : métriques décodées en français limpide, inspection d’URL temps réel et remédiations en 1 clic.
+            {fr
+              ? 'Inspection d’URL temps réel, testeur robots.txt en direct, sitemaps persistés et synchronisation Google Search Console / Bing / Yandex.'
+              : 'Live URL inspection, real robots.txt tester, persisted sitemaps, and official Search Console / Bing / Yandex sync.'}
           </p>
         </div>
 
@@ -599,33 +592,22 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
             type="button"
             onClick={handleVerifyCrawl}
             disabled={!site || crawling}
-            className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-60 shadow-sm transition-all"
+            className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-60 transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
-            <span>{crawling ? 'Vérification du crawl…' : 'Lancer une inspection globale'}</span>
+            <span>{crawling ? (fr ? 'Crawl en cours…' : 'Crawling…') : fr ? 'Lancer un crawl réel' : 'Run live crawl'}</span>
           </button>
         </div>
       </div>
 
-      {selectedPeriod.tense === 'future' && (
-        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
-          <Sparkles className="w-4 h-4 shrink-0" />
-          <span>
-            {lang === 'fr'
-              ? `Prévisions Search Control (${selectedPeriod.label}) : clics et impressions projetés à partir de votre visibilité actuelle.`
-              : `Search Control forecast (${selectedPeriod.label}): clicks and impressions projected from your current visibility.`}
-          </span>
-        </div>
-      )}
-
-      {/* Barre de navigation des 6 fonctionnalités de la console */}
+      {/* Sub-navigation */}
       <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setSection(t.id)}
-            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               section === t.id
                 ? 'border-teal-600 text-teal-700 dark:text-teal-400 dark:border-teal-400 font-semibold'
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -637,7 +619,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
         ))}
       </div>
 
-      {/* Live script verification gate / feed badge */}
+      {/* Authorization Gate */}
       {!isAuthorized ? (
         <div className="rounded-2xl border border-dashed border-amber-400/70 dark:border-amber-600/50 bg-amber-50/70 dark:bg-amber-950/20 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
@@ -646,14 +628,12 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
             </div>
             <div className="space-y-1">
               <h2 className="text-sm sm:text-base font-semibold text-slate-950 dark:text-white">
-                {lang === 'fr'
-                  ? 'Genuis Search Control en attente du script unique'
-                  : 'Genuis Search Control awaiting unique script'}
+                {fr ? 'Genuis Search Control en attente du script unique' : 'Genuis Search Control awaiting unique script'}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
-                {lang === 'fr'
-                  ? 'Le même script unique installé sur votre site alimente automatiquement Genuis Analytics et Genuis Search Control (pages vues depuis Google, erreurs 404 réelles, vitesse perçue et passages robots). Les sites WhatsAds et Geniis sont autorisés automatiquement.'
-                  : 'The same unique script installed on your site automatically feeds both Genuis Analytics and Genuis Search Control (search landing pages, real 404 hits, perceived speed, and bot crawls). WhatsAds and Geniis sites are auto-authorized.'}
+                {fr
+                  ? 'Installez et validez le script unique sur votre site pour débloquer le suivi organique réel, le journal des robots et l’inspection Search Control.'
+                  : 'Install and verify the unique script on your site to unlock real organic tracking, bot logs, and Search Control inspection.'}
               </p>
             </div>
           </div>
@@ -664,7 +644,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
               className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors"
             >
               <KeyRound className="w-4 h-4" />
-              <span>{lang === 'fr' ? 'Voir mon script & valider' : 'View script & verify'}</span>
+              <span>{fr ? 'Voir mon script & valider' : 'View script & verify'}</span>
             </button>
           )}
         </div>
@@ -672,245 +652,241 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
         <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>
-              {lang === 'fr'
-                ? 'Données alimentées par votre suivi autorisé'
-                : 'Metrics fed by your authorized tracking'}
-            </span>
+            <span>{fr ? 'Données réelles alimentées par votre suivi autorisé' : 'Real telemetry from authorized tracking'}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-            <span>{organicEventsCount} {lang === 'fr' ? 'entrées moteurs' : 'search hits'}</span>
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
+            <span>{organicEvents.length} {fr ? 'entrées moteurs' : 'search hits'}</span>
             <span>·</span>
-            <span>{botHits.length} {lang === 'fr' ? 'passages robots' : 'bot hits'}</span>
+            <span>{botHits.length} {fr ? 'passages robots' : 'bot hits'}</span>
             <span>·</span>
-            <span>{site?.loadSpeedMs || 0} ms</span>
+            <span>{site?.loadSpeedMs ? `${site.loadSpeedMs} ms` : '—'}</span>
           </div>
         </div>
       )}
 
       {/* =========================================================================
-          ONGLET 1 : PERFORMANCE & REQUÊTES (1000x mieux que GSC)
+          TAB 1 : PERFORMANCE & QUERIES (100% real GSC / observed tracker)
       ========================================================================= */}
       {isAuthorized && section === 'performance' && (
         <div className="space-y-6">
-          {/* 4 Compteurs Clés de Performance */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <span className="text-xs text-slate-500 flex items-center gap-1">
-                <MousePointerClick className="w-3.5 h-3.5 text-teal-600" /> Clics Google & Moteurs
+                <MousePointerClick className="w-3.5 h-3.5 text-teal-600" />
+                {gscTotals ? (fr ? 'Clics officiels GSC' : 'Official GSC clicks') : (fr ? 'Entrées moteurs observées' : 'Observed search visits')}
               </span>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
-                {perfTotals.clicks.toLocaleString()}
+                {gscTotals ? gscTotals.clicks.toLocaleString() : organicEvents.length.toLocaleString()}
               </div>
-              <p className="text-[11px] text-emerald-600 flex items-center gap-1 mt-1">
-                <TrendingUp className="w-3 h-3" /> +14.2% vs période précédente
+              <p className="text-[11px] text-slate-500 mt-1">
+                {gscTotals ? (fr ? 'Source : API Google Search Console' : 'Source: GSC API') : (fr ? 'Source : tracker Genuis réel' : 'Source: Genuis tracker')}
               </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Eye className="w-3.5 h-3.5 text-indigo-600" /> Impressions Totales
+                <Eye className="w-3.5 h-3.5 text-indigo-600" /> {fr ? 'Impressions GSC' : 'GSC Impressions'}
               </span>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
-                {perfTotals.impressions.toLocaleString()}
+                {gscTotals ? gscTotals.impressions.toLocaleString() : '—'}
               </div>
-              <p className="text-[11px] text-emerald-600 flex items-center gap-1 mt-1">
-                <TrendingUp className="w-3 h-3" /> +21.8% de visibilité dans la SERP
+              <p className="text-[11px] text-slate-500 mt-1">
+                {gscTotals ? (fr ? 'Cumul requêtes synchronisées' : 'Synced queries total') : (fr ? 'Connectez Search Console' : 'Connect Search Console')}
               </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" /> CTR Moyen (Taux de Clic)
+                <Sparkles className="w-3.5 h-3.5 text-amber-500" /> {fr ? 'CTR moyen GSC' : 'Avg GSC CTR'}
               </span>
               <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400 mt-1">
-                {avgCtr}%
+                {gscTotals ? `${gscTotals.ctr}%` : '—'}
               </div>
-              <p className="text-[11px] text-slate-400 mt-1">Ratio Clics / Impressions réelles</p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                {gscTotals ? (fr ? 'Ratio clics / impressions officiel' : 'Official clicks/impressions') : (fr ? 'Requis : API Search Console' : 'Requires GSC API')}
+              </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Compass className="w-3.5 h-3.5 text-purple-600" /> Position Moyenne
+                <Compass className="w-3.5 h-3.5 text-purple-600" /> {fr ? 'Position moyenne GSC' : 'Avg GSC Position'}
               </span>
               <div className="text-2xl font-bold font-mono tabular-nums text-purple-700 dark:text-purple-300 mt-1">
-                #{avgPosition}
+                {gscTotals ? `#${gscTotals.avgPosition}` : '—'}
               </div>
-              <p className="text-[11px] text-emerald-600 flex items-center gap-1 mt-1">
-                <TrendingUp className="w-3 h-3" /> Progression de 1.8 rangs
+              <p className="text-[11px] text-slate-500 mt-1">
+                {keywords.length} {fr ? 'mot(s)-clé(s) suivi(s)' : 'tracked keyword(s)'}
               </p>
             </div>
           </div>
 
-          {/* Graphique de Tendance Clics vs Impressions */}
+          {/* Organic Visits Trend (Real eventsBuffer only) */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Évolution des Clics & Impressions (Comparatif 28 jours)
+                  {fr ? 'Visites organiques mesurées par le tracker Genuis' : 'Measured Organic Visits (Genuis Tracker)'}
                 </h2>
                 <span className="text-xs text-slate-500 font-mono">
-                  {gscConnected ? 'gsc_api · officiel' : 'serp_probe · télémétrie souveraine'}
+                  {fr ? 'Source : referrerHost ∈ {google, bing, yandex, yahoo, duckduckgo}' : 'Source: real search referrers'}
                 </span>
               </div>
+              {!gscConnected && (
+                <button
+                  type="button"
+                  onClick={() => setSection('multi_sources')}
+                  className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline self-start sm:self-auto"
+                >
+                  {fr ? 'Connecter Google Search Console →' : 'Connect Google Search Console →'}
+                </button>
+              )}
+            </div>
 
-              {/* Filtres de Type de Recherche */}
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
-                {(['web', 'image', 'video', 'news'] as const).map((t) => (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setPerfSearchType(t)}
-                    className={`px-3 py-1 text-xs font-medium rounded-lg capitalize transition-colors ${
-                      perfSearchType === t
-                        ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 shadow-sm font-semibold'
-                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {t}
-                  </button>
-                ))}
+            {organicTrendSeries.length === 0 ? (
+              <div className="h-44 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 flex items-center justify-center text-center px-4">
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md">
+                  {fr
+                    ? 'Aucune visite provenant d’un moteur de recherche n’a encore été enregistrée par le script de suivi. Dès les premières visites organiques, la courbe s’affichera automatiquement.'
+                    : 'No organic search visits have been recorded by the tracker yet.'}
+                </p>
               </div>
-            </div>
-
-            <div className="h-64">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={performanceTrendData} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="gscClicksGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0D9488" stopOpacity={0.4} />
-                      <stop offset="95%" stopColor="#0D9488" stopOpacity={0.0} />
-                    </linearGradient>
-                    <linearGradient id="gscImpsGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#6366F1" stopOpacity={0.2} />
-                      <stop offset="95%" stopColor="#6366F1" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
-                  <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
-                  <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '12px', color: '#F8FAFC' }} />
-                  <Area type="monotone" dataKey="impressions" stroke="#6366F1" strokeWidth={1.5} fill="url(#gscImpsGrad)" name="Impressions" />
-                  <Area type="monotone" dataKey="clicks" stroke="#0D9488" strokeWidth={2.5} fill="url(#gscClicksGrad)" name="Clics réels" />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+            ) : (
+              <div className="h-60">
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={organicTrendSeries} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="organicVisitsGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0D9488" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#0D9488" stopOpacity={0.0} />
+                      </linearGradient>
+                    </defs>
+                    <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#94A3B8' }} axisLine={false} tickLine={false} />
+                    <Tooltip contentStyle={{ backgroundColor: '#0F1623', borderColor: '#1E293B', borderRadius: '12px', color: '#F8FAFC' }} />
+                    <Area
+                      type="monotone"
+                      dataKey="visits"
+                      stroke="#0D9488"
+                      strokeWidth={2}
+                      fill="url(#organicVisitsGrad)"
+                      name={fr ? 'Visites organiques' : 'Organic visits'}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
 
-          {/* Tableau des Requêtes avec Catégories Intelligentes */}
+          {/* Official Queries Table or Honest Tracked Keywords List */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
             <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Analyse des Requêtes par Potentiel d’Action
+                  {officialQueries.length > 0
+                    ? fr ? 'Requêtes officielles Google Search Console' : 'Official Google Search Console Queries'
+                    : fr ? 'Mots-clés suivis (connectez GSC pour les clics/impressions)' : 'Tracked Keywords (connect GSC for clicks/impressions)'}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Genuis segmente automatiquement vos requêtes pour vous montrer où concentrer votre énergie.
-                </p>
               </div>
-
-              {/* Filtre de segmentation intelligent */}
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
-                {[
-                  { id: 'all', label: 'Toutes' },
-                  { id: 'top3', label: '⭐ Stars (Top 3)' },
-                  { id: 'quickwin', label: '💎 Pépites (Pos. 5–15)' },
-                  { id: 'risk', label: '⚠️ À Relancer' },
-                  { id: 'cannibal', label: '🔀 Cannibalisées' },
-                ].map((flt) => (
-                  <button
-                    key={flt.id}
-                    type="button"
-                    onClick={() => setPerfQueryFilter(flt.id as typeof perfQueryFilter)}
-                    className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors ${
-                      perfQueryFilter === flt.id
-                        ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 shadow-sm font-semibold'
-                        : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {flt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2.5 px-5 font-medium">Requête de recherche</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Clics</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Impressions</th>
-                    <th className="py-2.5 px-4 font-medium text-right">CTR</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Position</th>
-                    <th className="py-2.5 px-5 font-medium">Diagnostic & Action Recommandée</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {filteredQueries.map((q) => (
-                    <tr key={q.term} className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors">
-                      <td className="py-3 px-5 font-medium text-slate-900 dark:text-white">
-                        <div className="flex items-center gap-2">
-                          <span>{q.term}</span>
-                          {q.category === 'top3' && (
-                            <span className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400 font-bold">
-                              TOP 3
-                            </span>
-                          )}
-                          {q.category === 'quickwin' && (
-                            <span className="text-[10px] font-mono text-teal-600 dark:text-teal-400 font-bold">
-                              PÉPITE
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                        {q.clicks.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        {q.impressions.toLocaleString()}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-amber-600">
-                        {q.ctr}%
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-teal-700 dark:text-teal-400">
-                        #{q.position}
-                      </td>
-                      <td className="py-3 px-5 text-slate-600 dark:text-slate-300">
-                        {q.category === 'top3' && 'Position dominante : protéger le contenu avec des mises à jour régulières.'}
-                        {q.category === 'quickwin' && (
-                          <span className="text-teal-700 dark:text-teal-400 font-medium">
-                            Enrichir les balises H2 et le titre pour bondir en Top 3 (+180% de clics potentiels).
-                          </span>
-                        )}
-                        {q.category === 'risk' && 'Position fragile : ajouter des liens internes et améliorer le temps de chargement.'}
-                        {q.category === 'cannibal' && (
-                          <span className="text-amber-600 font-medium">
-                            Deux pages se partagent les impressions : unifier avec une balise canonique.
-                          </span>
-                        )}
-                      </td>
-                    </tr>
+              {officialQueries.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl">
+                  {[
+                    { id: 'all', label: fr ? 'Toutes' : 'All' },
+                    { id: 'top3', label: 'Top 3' },
+                    { id: 'quickwin', label: 'Pos. 4–15' },
+                    { id: 'risk', label: fr ? 'À renforcer' : 'Needs lift' },
+                  ].map((flt) => (
+                    <button
+                      key={flt.id}
+                      type="button"
+                      onClick={() => setPerfQueryFilter(flt.id as typeof perfQueryFilter)}
+                      className={`px-3 py-1 text-xs font-medium rounded-lg transition-colors ${
+                        perfQueryFilter === flt.id
+                          ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 font-semibold'
+                          : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {flt.label}
+                    </button>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              )}
             </div>
+
+            {officialQueries.length > 0 ? (
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-5 font-medium">{fr ? 'Requête' : 'Query'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">{fr ? 'Clics' : 'Clicks'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">{fr ? 'Impressions' : 'Impressions'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">CTR</th>
+                      <th className="py-2.5 px-5 font-medium text-right">{fr ? 'Position' : 'Position'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {filteredOfficialQueries.map((q) => (
+                      <tr key={q.term} className="hover:bg-slate-50 dark:hover:bg-slate-900/40 transition-colors">
+                        <td className="py-3 px-5 font-medium text-slate-900 dark:text-white">{q.term}</td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold">{q.clicks.toLocaleString()}</td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">{q.impressions.toLocaleString()}</td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">{q.ctr}%</td>
+                        <td className="py-3 px-5 text-right font-mono tabular-nums font-bold text-teal-700 dark:text-teal-400">#{q.position}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : keywords.length > 0 ? (
+              <div className="overflow-x-auto gseo-scroll max-h-[360px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-5 font-medium">{fr ? 'Mot-clé suivi' : 'Keyword'}</th>
+                      <th className="py-2.5 px-4 font-medium">{fr ? 'Intention' : 'Intent'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">{fr ? 'Position observée' : 'Observed pos.'}</th>
+                      <th className="py-2.5 px-5 font-medium">{fr ? 'URL cible' : 'Target URL'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {keywords.map((k) => (
+                      <tr key={k.id}>
+                        <td className="py-2.5 px-5 font-medium text-slate-900 dark:text-white">{k.term}</td>
+                        <td className="py-2.5 px-4 text-slate-500">{k.intent}</td>
+                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">
+                          {k.positionObserved ? `#${k.positionObserved}` : '—'}
+                        </td>
+                        <td className="py-2.5 px-5 font-mono text-slate-500 truncate max-w-[260px]">{k.targetUrl || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                {fr
+                  ? 'Aucune requête officielle synchronisée pour le moment. Connectez Google Search Console dans l’onglet « Sources & Sécurité » ou ajoutez vos mots-clés dans le module Mots-clés.'
+                  : 'No official queries synced yet. Connect Google Search Console in Sources & Security or add tracked keywords.'}
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* =========================================================================
-          ONGLET 2 : INSPECTION D'URL EN DIRECT (Live URL Inspector)
+          TAB 2 : REAL LIVE URL INSPECTOR (SSRF-safe backend)
       ========================================================================= */}
       {isAuthorized && section === 'url_inspector' && (
         <div className="space-y-6">
-          {/* Barre d'inspection d'URL interactive */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
               <Search className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-              Outil d’Inspection d’URL en Direct (Google & Crawlers)
+              <span>{fr ? 'Inspection d’URL en direct (requête HTTP réelle)' : 'Live URL Inspector (real HTTP fetch)'}</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Testez n’importe quelle URL de votre site en temps réel. Analyse exacte du statut d’indexation, de la conformité mobile et des données structurées.
+              {fr
+                ? 'Analyse SSRF-safe en temps réel du code HTTP, de la balise title, canonical, viewport mobile, directives robots et JSON-LD réellement présents dans le HTML.'
+                : 'SSRF-safe live inspection of HTTP status, title, canonical, viewport, robots meta, and JSON-LD blocks.'}
             </p>
 
             <form onSubmit={handleInspectUrl} className="mt-4 flex flex-col sm:flex-row gap-2">
@@ -920,174 +896,125 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
                   type="text"
                   value={inspectUrl}
                   onChange={(e) => setInspectUrl(e.target.value)}
-                  placeholder="https://exemple.com/ma-page"
+                  placeholder={site?.siteUrl || 'https://exemple.com/ma-page'}
                   className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </div>
               <button
                 type="submit"
-                disabled={inspecting}
-                className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 shrink-0 disabled:opacity-60 transition-all shadow-sm"
+                disabled={inspecting || !site?.id}
+                className="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center justify-center gap-2 shrink-0 disabled:opacity-60 transition-colors"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${inspecting ? 'animate-spin' : ''}`} />
-                <span>{inspecting ? 'Inspection en cours…' : 'Inspecter l’URL'}</span>
+                <span>{inspecting ? (fr ? 'Inspection en cours…' : 'Inspecting…') : fr ? 'Inspecter l’URL' : 'Inspect URL'}</span>
               </button>
             </form>
+
+            {inspectError && (
+              <p className="mt-3 text-xs text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{inspectError}</span>
+              </p>
+            )}
           </div>
 
-          {/* Résultat d'inspection haute fidélité */}
-          {inspectionResult && (
+          {!inspectionResult ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
+              {fr
+                ? 'Saisissez une URL publique de votre site puis cliquez sur « Inspecter l’URL » pour obtenir le diagnostic HTML en direct.'
+                : 'Enter a public URL and click "Inspect URL" to run a real-time check.'}
+            </div>
+          ) : (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-6">
-              {/* Carte Principale de Statut */}
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3 min-w-0">
                   {inspectionResult.indexStatus === 'indexed_and_live' ? (
-                    <div className="p-2.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400">
+                    <div className="p-2.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400 shrink-0">
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
-                  ) : inspectionResult.indexStatus === 'discovered_not_indexed' ? (
-                    <div className="p-2.5 rounded-xl bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400">
-                      <Clock className="w-6 h-6" />
-                    </div>
                   ) : (
-                    <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400">
+                    <div className="p-2.5 rounded-xl bg-rose-100 dark:bg-rose-950/80 text-rose-600 dark:text-rose-400 shrink-0">
                       <AlertTriangle className="w-6 h-6" />
                     </div>
                   )}
-
-                  <div>
-                    <span className="text-xs font-mono text-slate-500">Inspection temps réel</span>
+                  <div className="min-w-0">
+                    <span className="text-xs font-mono text-slate-500">
+                      {new Date(inspectionResult.checkedAt).toLocaleString(fr ? 'fr-FR' : 'en-US')} · {inspectionResult.responseTimeMs} ms
+                    </span>
                     <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
                       {inspectionResult.indexStatus === 'indexed_and_live'
-                        ? 'L’URL est sur Google (Indexée & Publique)'
-                        : inspectionResult.indexStatus === 'discovered_not_indexed'
-                        ? 'Détectée, actuellement non indexée'
-                        : 'L’URL présente un blocage d’indexation'}
+                        ? fr ? 'Accessible en direct sans blocage noindex' : 'Live & indexable (no blocking noindex)'
+                        : inspectionResult.indexStatus === 'noindex_detected'
+                          ? fr ? 'Directive noindex détectée' : 'noindex directive detected'
+                          : fr ? `Erreur HTTP ${inspectionResult.httpResponseCode}` : `HTTP Error ${inspectionResult.httpResponseCode}`}
                     </h3>
                     <p className="text-xs text-slate-600 dark:text-slate-300 font-mono mt-0.5 break-all">
                       {inspectionResult.url}
                     </p>
                   </div>
                 </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs">
+                  {fr
+                    ? 'Note : pour soumettre une demande d’indexation manuelle à Google, utilisez l’interface officielle Google Search Console.'
+                    : 'Note: manual Google index requests must be submitted inside Google Search Console.'}
+                </p>
+              </div>
 
-                {/* Bouton IndexNow / Demande d'indexation */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={handleRequestIndexation}
-                    disabled={indexRequested}
-                    className="min-h-[40px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-teal-600 dark:hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 shadow-sm transition-all"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>{indexRequested ? 'Indexation demandée (IndexNow ✓)' : 'Demander l’indexation immédiate'}</span>
-                  </button>
-                  {indexRequested && (
-                    <p className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 mt-1">
-                      Signal envoyé aux API IndexNow (Bing & moteurs partenaires) et file de vérification Googlebot.
-                    </p>
-                  )}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
+                  <span className="text-slate-500">{fr ? 'Code HTTP & Temps' : 'HTTP & Latency'}</span>
+                  <p className={`font-semibold font-mono tabular-nums mt-1 ${inspectionResult.httpResponseCode < 400 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                    HTTP {inspectionResult.httpResponseCode} · {inspectionResult.responseTimeMs} ms
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
+                  <span className="text-slate-500">{fr ? 'Balise Canonique' : 'Canonical Tag'}</span>
+                  <p className="font-semibold text-slate-900 dark:text-white mt-1 break-all font-mono text-[11px]">
+                    {inspectionResult.canonicalUrl || (fr ? 'Absente' : 'Missing')}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
+                  <span className="text-slate-500">{fr ? 'Directives robots' : 'Robots Meta'}</span>
+                  <p className="font-semibold text-slate-900 dark:text-white mt-1 font-mono text-[11px]">
+                    {inspectionResult.robotsMeta}
+                  </p>
+                </div>
+                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
+                  <span className="text-slate-500 flex items-center gap-1">
+                    <Smartphone className="w-3.5 h-3.5" /> {fr ? 'Balise Viewport Mobile' : 'Mobile Viewport'}
+                  </span>
+                  <p className={`font-semibold mt-1 ${inspectionResult.mobileUsability === 'usable_mobile' ? 'text-emerald-600' : 'text-amber-600'}`}>
+                    {inspectionResult.mobileUsability === 'usable_mobile' ? (fr ? 'Présente' : 'Present') : (fr ? 'Absente' : 'Missing')}
+                  </p>
                 </div>
               </div>
 
-              {/* Détails Techniques d'Indexation */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
-                  <span className="text-xs text-slate-500">Dernier passage Googlebot</span>
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white mt-1">
-                    {inspectionResult.lastCrawlDate}
-                  </p>
-                  <span className="text-[10px] font-mono text-teal-600">{inspectionResult.crawlAgent}</span>
-                </div>
-
-                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
-                  <span className="text-xs text-slate-500">Code HTTP & Rendu</span>
-                  <p className="text-xs font-semibold text-emerald-600 mt-1">
-                    HTTP {inspectionResult.httpResponseCode} OK
-                  </p>
-                  <span className="text-[10px] font-mono text-slate-400">Rendu DOM complet réussi</span>
-                </div>
-
-                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
-                  <span className="text-xs text-slate-500">Balise Canonique</span>
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white mt-1">
-                    Déclarée & Validée
-                  </p>
-                  <span className="text-[10px] font-mono text-slate-400">Aucun conflit d’alias</span>
-                </div>
-
-                <div className="p-4 rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40">
-                  <span className="text-xs text-slate-500">Sitemap Déclaratif</span>
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white mt-1 font-mono">
-                    {inspectionResult.referringSitemap}
-                  </p>
-                  <span className="text-[10px] font-mono text-emerald-600">Lu et validé</span>
-                </div>
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-900/40 text-xs space-y-1">
+                <p className="font-semibold text-slate-900 dark:text-white">{fr ? 'Titre HTML détecté' : 'Detected HTML Title'}</p>
+                <p className="text-slate-700 dark:text-slate-300">{inspectionResult.title || (fr ? 'Aucune balise <title> trouvée' : 'No <title> found')}</p>
+                <p className="text-teal-700 dark:text-teal-400 pt-1">{inspectionResult.actionSuggested}</p>
               </div>
 
-              {/* Ergonomie Mobile & Core Web Vitals en Direct */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Smartphone className="w-4 h-4 text-teal-600" /> Ergonomie Mobile (Mobile-First)
-                    </span>
-                    <span className="text-xs font-mono text-emerald-600 font-semibold">Conforme ✓</span>
-                  </div>
-                  <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Texte lisible sans zoom (Taille minimale 16px)</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Éléments cliquables suffisamment espacés (&gt; 44px)</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Fenêtre d’affichage (Viewport) configurée</span>
-                    </li>
-                  </ul>
-                </div>
-
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Activity className="w-4 h-4 text-teal-600" /> Core Web Vitals en Direct
-                    </span>
-                    <span className="text-xs font-mono text-emerald-600 font-semibold">Excellents ✓</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-mono">
-                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-[10px] text-slate-400 block">LCP</span>
-                      <span className="font-bold text-emerald-600">{inspectionResult.coreWebVitals.lcpSec}s</span>
-                    </div>
-                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-[10px] text-slate-400 block">INP</span>
-                      <span className="font-bold text-emerald-600">{inspectionResult.coreWebVitals.inpMs}ms</span>
-                    </div>
-                    <div className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800">
-                      <span className="text-[10px] text-slate-400 block">CLS</span>
-                      <span className="font-bold text-emerald-600">{inspectionResult.coreWebVitals.cls}</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Données Structurées Schema.org Détectées */}
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 space-y-2">
                 <span className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-indigo-600" /> Données Structurées (Schema.org JSON-LD Détectées)
+                  <Sparkles className="w-4 h-4 text-indigo-600" />
+                  <span>{fr ? 'Données Structurées JSON-LD réellement détectées' : 'Detected JSON-LD Structured Data'}</span>
                 </span>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
-                  {inspectionResult.structuredData.map((sd, i) => (
-                    <div key={i} className="py-2 flex items-center justify-between">
-                      <span className="font-mono text-slate-800 dark:text-slate-200">{sd.type}</span>
-                      <span className="text-emerald-600 font-mono text-[11px] flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" /> Valide · {sd.itemsFound} élément(s) détecté(s)
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                {inspectionResult.structuredData.length === 0 ? (
+                  <p className="text-xs text-slate-500">{fr ? 'Aucun bloc JSON-LD trouvé sur cette URL.' : 'No JSON-LD blocks detected on this URL.'}</p>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                    {inspectionResult.structuredData.map((sd, i) => (
+                      <div key={i} className="py-2 flex items-center justify-between gap-2">
+                        <span className="font-mono text-slate-800 dark:text-slate-200">{sd.type}</span>
+                        <span className={`font-mono text-[11px] flex items-center gap-1 ${sd.valid ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          {sd.valid ? <Check className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                          {sd.valid ? (fr ? 'JSON valide' : 'Valid JSON') : (fr ? 'Syntaxe invalide' : 'Invalid JSON')}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1095,254 +1022,145 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       )}
 
       {/* =========================================================================
-          ONGLET 3 : COUVERTURE & INDEXATION TOTALE (Toutes catégories GSC décodées)
+          TAB 3 : COVERAGE & INDEXATION (Derived exclusively from real crawl + audit)
       ========================================================================= */}
       {isAuthorized && section === 'indexing_coverage' && (
         <div className="space-y-6">
-          {/* Synthèse Pages Indexées vs Exclues */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="rounded-2xl border border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/20 p-5">
-              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">Pages Valides & Indexées</span>
-              <div className="text-3xl font-bold font-mono text-emerald-600 dark:text-emerald-400 mt-1">142</div>
-              <p className="text-xs text-slate-500 mt-1">Prêtes à ranker et visibles dans les résultats Google.</p>
+              <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                {fr ? 'Pages HTTP 2xx (dernier crawl)' : 'HTTP 2xx pages (latest crawl)'}
+              </span>
+              <div className="text-3xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+                {coverageSummary.totalCrawled > 0 ? coverageSummary.indexedOrOk : '—'}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {site?.indexedPages ? `${site.indexedPages} ${fr ? 'page(s) indexée(s) déclarée(s)' : 'indexed reported'}` : fr ? 'Résultat du crawler réel' : 'Real crawler output'}
+              </p>
             </div>
 
             <div className="rounded-2xl border border-amber-500/30 bg-amber-50/20 dark:bg-amber-950/20 p-5">
-              <span className="text-xs text-amber-700 dark:text-amber-400 font-medium">Pages Exclues (Avec Explication)</span>
-              <div className="text-3xl font-bold font-mono text-amber-600 dark:text-amber-400 mt-1">57</div>
-              <p className="text-xs text-slate-500 mt-1">Redirections, balises noindex volontaires ou budget de crawl.</p>
+              <span className="text-xs text-amber-700 dark:text-amber-400 font-medium">
+                {fr ? 'Redirections & Erreurs HTTP' : 'Redirects & HTTP errors'}
+              </span>
+              <div className="text-3xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400 mt-1">
+                {coverageSummary.totalCrawled > 0 ? coverageSummary.excludedOrError : '—'}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {fr ? 'À vérifier ou rediriger (301)' : 'To inspect or redirect (301)'}
+              </p>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
-              <span className="text-xs text-slate-500 font-medium">Taux de Santé d’Indexation</span>
-              <div className="text-3xl font-bold font-mono text-slate-900 dark:text-white mt-1">94.8%</div>
-              <p className="text-xs text-teal-600 font-medium mt-1">Excellente délivrabilité globale.</p>
+              <span className="text-xs text-slate-500 font-medium">
+                {fr ? 'Taux d’accessibilité crawlée' : 'Crawled accessibility rate'}
+              </span>
+              <div className="text-3xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
+                {coverageSummary.healthRate !== null ? `${coverageSummary.healthRate}%` : '—'}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {coverageSummary.totalCrawled > 0
+                  ? `${coverageSummary.totalCrawled} ${fr ? 'URL explorée(s)' : 'URL(s) crawled'}`
+                  : fr ? 'Lancez un crawl réel ci-dessus' : 'Run a live crawl above'}
+              </p>
             </div>
           </div>
 
-          {/* Grille détaillée des Catégories GSC avec Explications Limpides */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Pourquoi des pages sont-elles exclues de Google ? (Décodage Intégral)
+                  {fr ? 'Détail des statuts observés (Crawl & Audit)' : 'Observed Status Breakdown (Crawl & Audit)'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Google Search Console donne des libellés flous ; Genuis SEO vous explique la cause exacte et comment agir.
+                  {fr
+                    ? 'Basé uniquement sur les URL réellement explorées et les anomalies du dernier audit.'
+                    : 'Derived strictly from crawled URLs and the latest technical audit.'}
                 </p>
               </div>
-              <span className="text-xs font-mono text-slate-500">Source: gsc_api + crawler</span>
+              <span className="text-xs font-mono text-slate-500">source: crawler + audit</span>
             </div>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {DEFAULT_COVERAGE_CATEGORIES.map((cat) => (
-                <div
-                  key={cat.category}
-                  className={`p-5 transition-colors ${
-                    selectedExclusionCategory === cat.category
-                      ? 'bg-slate-50/80 dark:bg-slate-900/60'
-                      : 'hover:bg-slate-50/40 dark:hover:bg-slate-900/20'
-                  }`}
+            {coverageSummary.buckets.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 space-y-3">
+                <p>
+                  {fr
+                    ? 'Aucun crawl ni audit n’a encore été exécuté sur ce site.'
+                    : 'No crawl or audit has been executed on this site yet.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleVerifyCrawl}
+                  disabled={!site || crawling}
+                  className="inline-flex items-center gap-2 min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-50"
                 >
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-900 dark:text-white">{cat.label}</span>
-                        <span
-                          className={`text-[10px] font-mono px-2 py-0.5 rounded-md font-semibold ${
-                            cat.severity === 'good'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                              : cat.severity === 'warning'
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                              : cat.severity === 'critical'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                              : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
-                        >
-                          {cat.count} pages
-                        </span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
+                  <span>{fr ? 'Lancer un crawl réel' : 'Run live crawl'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {coverageSummary.buckets.map((cat) => (
+                  <div key={cat.category} className="p-5">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                          <span>{cat.label}</span>
+                          <span
+                            className={`text-xs font-mono tabular-nums ${
+                              cat.severity === 'good'
+                                ? 'text-emerald-600'
+                                : cat.severity === 'critical'
+                                  ? 'text-rose-600'
+                                  : cat.severity === 'warning'
+                                    ? 'text-amber-600'
+                                    : 'text-slate-500'
+                            }`}
+                          >
+                            · {cat.count} URL
+                          </span>
+                        </p>
+                        <p className="text-xs text-slate-600 dark:text-slate-300">{cat.explanation}</p>
+                        <p className="text-xs text-teal-700 dark:text-teal-400">{cat.remediation}</p>
                       </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                        <span className="font-semibold text-slate-700 dark:text-slate-200">Explication simple : </span>
-                        {cat.simpleExplanation}
-                      </p>
-                      <p className="text-xs text-teal-700 dark:text-teal-400 font-medium">
-                        <span className="font-semibold">Action préconisée : </span>
-                        {cat.remediationAction}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCoverageCat(selectedCoverageCat === cat.category ? '' : cat.category)}
+                        className="px-3.5 py-1.5 text-xs font-medium rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0 self-start md:self-auto"
+                      >
+                        {selectedCoverageCat === cat.category ? (fr ? 'Masquer' : 'Hide') : fr ? `Voir (${cat.urls.length})` : `View (${cat.urls.length})`}
+                      </button>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedExclusionCategory(
-                          selectedExclusionCategory === cat.category ? '' : cat.category
-                        )
-                      }
-                      className="px-3.5 py-1.5 text-xs font-medium rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0 self-start md:self-auto"
-                    >
-                      {selectedExclusionCategory === cat.category ? 'Masquer la liste' : 'Voir les URL (3)'}
-                    </button>
-                  </div>
-
-                  {/* Liste des URL affectées dépliable */}
-                  {selectedExclusionCategory === cat.category && (
-                    <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                      <span className="text-[11px] font-mono text-slate-400 uppercase tracking-wider block">
-                        Exemples d’URL affectées par cette règle :
-                      </span>
-                      <div className="space-y-1.5">
-                        {cat.affectedUrls.map((aff, i) => (
+                    {selectedCoverageCat === cat.category && (
+                      <div className="mt-4 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                        {cat.urls.map((aff, i) => (
                           <div
                             key={i}
-                            className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-2"
+                            className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-2"
                           >
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-slate-900 dark:text-white font-medium">{aff.url}</span>
-                              <span className="text-slate-400">·</span>
-                              <span className="text-slate-500">{aff.title}</span>
+                            <div className="min-w-0">
+                              <span className="font-mono text-slate-900 dark:text-white break-all">{aff.url}</span>
+                              <span className="text-slate-500 ml-2">{aff.detail}</span>
                             </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-mono text-[11px] text-slate-400">{aff.lastCrawled}</span>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span className="font-mono text-[11px] text-slate-500">HTTP {aff.status}</span>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setInspectUrl(site?.siteUrl ? `${site.siteUrl}${aff.url}` : aff.url);
+                                  setInspectUrl(aff.url);
                                   setSection('url_inspector');
                                 }}
-                                className="text-teal-600 hover:underline font-medium text-xs inline-flex items-center gap-1"
+                                className="text-teal-600 hover:underline font-medium inline-flex items-center gap-1"
                               >
-                                Inspecter <ArrowUpRight className="w-3 h-3" />
+                                {fr ? 'Inspecter' : 'Inspect'} <ArrowUpRight className="w-3 h-3" />
                               </button>
                             </div>
                           </div>
                         ))}
                       </div>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-          ONGLET 4 : SITEMAPS XML & TESTEUR ROBOTS.TXT
-      ========================================================================= */}
-      {isAuthorized && section === 'sitemaps_robots' && (
-        <div className="space-y-6">
-          {/* Section 1 : Sitemaps XML */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                  <FileCode className="w-4 h-4 text-teal-600" /> Gestionnaire de Sitemaps XML
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Déclarez vos fichiers de plan de site pour guider Googlebot vers vos pages nouvelles ou mises à jour.
-                </p>
-              </div>
-
-              {/* Formulaire d'ajout de sitemap */}
-              <form onSubmit={handleAddSitemap} className="flex gap-2">
-                <input
-                  type="text"
-                  placeholder="/sitemap-nouveau.xml"
-                  value={newSitemapPath}
-                  onChange={(e) => setNewSitemapPath(e.target.value)}
-                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono w-48"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-medium shadow-sm"
-                >
-                  Envoyer
-                </button>
-              </form>
-            </div>
-
-            {sitemapAddedMsg && <p className="text-xs text-emerald-600 font-mono">{sitemapAddedMsg}</p>}
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
-                  <tr>
-                    <th className="py-2.5 px-4 font-medium">Fichier Sitemap</th>
-                    <th className="py-2.5 px-4 font-medium">Type</th>
-                    <th className="py-2.5 px-4 font-medium">Dernier passage Google</th>
-                    <th className="py-2.5 px-4 font-medium text-right">URL Découvertes</th>
-                    <th className="py-2.5 px-4 font-medium text-right">URL Indexées</th>
-                    <th className="py-2.5 px-4 font-medium text-right">Statut</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {sitemaps.map((sm) => (
-                    <tr key={sm.url} className="font-mono">
-                      <td className="py-3 px-4 font-bold text-slate-900 dark:text-white">{sm.url}</td>
-                      <td className="py-3 px-4 font-sans text-slate-600 dark:text-slate-300">{sm.type}</td>
-                      <td className="py-3 px-4 text-slate-400">{sm.lastCrawled}</td>
-                      <td className="py-3 px-4 text-right tabular-nums">{sm.discovered}</td>
-                      <td className="py-3 px-4 text-right tabular-nums text-teal-600 font-bold">{sm.indexed}</td>
-                      <td className="py-3 px-4 text-right">
-                        <span className="text-emerald-600 font-semibold font-sans text-xs">Succès ✓</span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Section 2 : Testeur Interactif de robots.txt */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
-                <Bot className="w-4 h-4 text-purple-600" /> Testeur & Simulateur de robots.txt
-              </h2>
-              <p className="text-xs text-slate-500">
-                Vérifiez immédiatement si une URL de votre site est autorisée ou bloquée par votre fichier <code className="font-mono">robots.txt</code>.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={robotsTestUrl}
-                onChange={(e) => handleTestRobots(e.target.value)}
-                placeholder="/admin/page"
-                className="flex-1 px-3.5 py-2 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
-              />
-              <button
-                type="button"
-                onClick={() => handleTestRobots(robotsTestUrl)}
-                className="px-4 py-2 text-xs font-medium rounded-xl bg-slate-900 dark:bg-slate-800 text-white"
-              >
-                Tester l’URL
-              </button>
-            </div>
-
-            {robotsResult && (
-              <div
-                className={`p-3.5 rounded-xl border flex items-center justify-between text-xs font-mono ${
-                  robotsResult.allowed
-                    ? 'border-emerald-500/30 bg-emerald-50/20 text-emerald-800 dark:text-emerald-300'
-                    : 'border-rose-500/30 bg-rose-50/20 text-rose-800 dark:text-rose-300'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  {robotsResult.allowed ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 text-rose-600" />
-                  )}
-                  <span>
-                    {robotsResult.allowed
-                      ? 'AUTORISÉE : Les robots d’exploration ont le droit de crawler cette page.'
-                      : 'BLOQUÉE : La directive robots.txt interdit l’accès aux moteurs de recherche.'}
-                  </span>
-                </div>
-                <span className="font-bold">{robotsResult.rule}</span>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -1350,75 +1168,244 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       )}
 
       {/* =========================================================================
-          ONGLET 5 : BUDGET CRAWL GOOGLEBOT & LOGS
+          TAB 4 : PERSISTED SITEMAPS XML & LIVE ROBOTS.TXT TESTER
+      ========================================================================= */}
+      {isAuthorized && section === 'sitemaps_robots' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <FileCode className="w-4 h-4 text-teal-600" />
+                  <span>{fr ? 'Gestionnaire de Sitemaps XML (vérifiés & persistés)' : 'XML Sitemaps Manager (verified & persisted)'}</span>
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {fr
+                    ? 'Chaque sitemap est récupéré côté serveur (SSRF-safe), analysé et sauvegardé durablement.'
+                    : 'Every sitemap is fetched server-side (SSRF-safe), parsed for <loc> URLs, and persisted.'}
+                </p>
+              </div>
+              <form onSubmit={handleAddSitemap} className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="/sitemap.xml"
+                  value={newSitemapPath}
+                  onChange={(e) => setNewSitemapPath(e.target.value)}
+                  className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 font-mono w-48"
+                />
+                <button
+                  type="submit"
+                  disabled={sitemapBusy || !site?.id}
+                  className="px-3.5 py-1.5 text-xs rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white font-medium whitespace-nowrap"
+                >
+                  {sitemapBusy ? (fr ? 'Vérif…' : 'Checking…') : fr ? 'Vérifier & Ajouter' : 'Check & Add'}
+                </button>
+              </form>
+            </div>
+
+            {sitemapMsg && <p className="text-xs text-emerald-700 dark:text-emerald-400 font-mono">{sitemapMsg}</p>}
+            {sitemapErr && <p className="text-xs text-rose-700 dark:text-rose-400 font-mono">{sitemapErr}</p>}
+
+            {sitemapsLoading ? (
+              <p className="text-xs text-slate-500 py-4">{fr ? 'Chargement des sitemaps…' : 'Loading sitemaps…'}</p>
+            ) : sitemaps.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500">
+                {fr
+                  ? 'Aucun sitemap enregistré pour ce site. Ajoutez /sitemap.xml ci-dessus pour le vérifier en direct.'
+                  : 'No sitemaps saved for this site yet. Add /sitemap.xml above to verify it live.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-4 font-medium">{fr ? 'Fichier Sitemap' : 'Sitemap URL'}</th>
+                      <th className="py-2.5 px-4 font-medium">Type</th>
+                      <th className="py-2.5 px-4 font-medium">{fr ? 'Dernière vérif.' : 'Last checked'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">{fr ? 'URL trouvées' : 'URLs found'}</th>
+                      <th className="py-2.5 px-4 font-medium text-right">{fr ? 'Statut' : 'Status'}</th>
+                      <th className="py-2.5 px-3 font-medium text-right" aria-label={fr ? 'Supprimer' : 'Delete'} />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {sitemaps.map((sm) => (
+                      <tr key={sm.id} className="font-mono">
+                        <td className="py-3 px-4 font-medium text-slate-900 dark:text-white break-all">{sm.url}</td>
+                        <td className="py-3 px-4 font-sans text-slate-600 dark:text-slate-300">{sm.type}</td>
+                        <td className="py-3 px-4 text-slate-400">{new Date(sm.lastCheckedAt).toLocaleDateString(fr ? 'fr-FR' : 'en-US')}</td>
+                        <td className="py-3 px-4 text-right tabular-nums">{sm.urlsDiscovered}</td>
+                        <td className="py-3 px-4 text-right">
+                          <span
+                            className={`font-sans text-xs font-semibold ${
+                              sm.status === 'ok'
+                                ? 'text-emerald-600'
+                                : sm.status === 'invalid_xml'
+                                  ? 'text-amber-600'
+                                  : 'text-rose-600'
+                            }`}
+                          >
+                            {sm.status === 'ok'
+                              ? `HTTP ${sm.httpStatus ?? 200} OK`
+                              : sm.status === 'invalid_xml'
+                                ? fr ? 'XML invalide' : 'Invalid XML'
+                                : fr ? `Inaccessible${sm.httpStatus ? ` (${sm.httpStatus})` : ''}` : 'Unreachable'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteSitemap(sm.id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-500/10"
+                            aria-label={fr ? 'Supprimer le sitemap' : 'Delete sitemap'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Bot className="w-4 h-4 text-purple-600" />
+                <span>{fr ? 'Testeur en direct de robots.txt' : 'Live robots.txt Tester'}</span>
+              </h2>
+              <p className="text-xs text-slate-500">
+                {fr
+                  ? 'Lit le vrai fichier /robots.txt de votre domaine et évalue les règles Googlebot / User-agent: *.'
+                  : 'Fetches the live /robots.txt from your domain and evaluates Googlebot / wildcard rules.'}
+              </p>
+            </div>
+
+            <form onSubmit={handleTestRobots} className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={robotsTestUrl}
+                onChange={(e) => setRobotsTestUrl(e.target.value)}
+                placeholder="/admin/page"
+                className="flex-1 px-3.5 py-2 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900"
+              />
+              <button
+                type="submit"
+                disabled={robotsBusy || !site?.id}
+                className="px-4 py-2 text-xs font-medium rounded-xl bg-slate-900 dark:bg-teal-600 text-white disabled:opacity-50 whitespace-nowrap"
+              >
+                {robotsBusy ? (fr ? 'Analyse…' : 'Testing…') : fr ? 'Tester le vrai robots.txt' : 'Test live robots.txt'}
+              </button>
+            </form>
+
+            {robotsErr && <p className="text-xs text-rose-700 dark:text-rose-400">{robotsErr}</p>}
+
+            {robotsResult && (
+              <div className="space-y-2">
+                <div
+                  className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono ${
+                    robotsResult.allowed
+                      ? 'border-emerald-500/30 bg-emerald-50/20 text-emerald-800 dark:text-emerald-300'
+                      : 'border-rose-500/30 bg-rose-50/20 text-rose-800 dark:text-rose-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    {robotsResult.allowed ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span className="font-sans">
+                      {robotsResult.allowed
+                        ? fr ? 'AUTORISÉE par le fichier robots.txt en ligne.' : 'ALLOWED by live robots.txt.'
+                        : fr ? 'BLOQUÉE par le fichier robots.txt en ligne.' : 'BLOCKED by live robots.txt.'}
+                    </span>
+                  </div>
+                  <span className="font-bold">{robotsResult.rule}</span>
+                </div>
+                {robotsResult.sitemaps.length > 0 && (
+                  <p className="text-[11px] text-slate-500 font-mono">
+                    Sitemaps déclarés : {robotsResult.sitemaps.join(' · ')}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          TAB 5 : REAL BOT LOGS (Zero fabricated daily counts)
       ========================================================================= */}
       {isAuthorized && section === 'crawl_stats' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500">Requêtes totales Googlebot</span>
+              <span className="text-xs text-slate-500">{fr ? 'Passages robots capturés' : 'Captured bot hits'}</span>
               <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                4,890 / jour
+                {botStats.total.toLocaleString()}
               </div>
-              <span className="text-[11px] font-mono text-teal-600">Activité fluide</span>
+              <span className="text-[11px] font-mono text-slate-400">via /v1/collect/bot</span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500">Volume téléchargé</span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-1">
-                84.2 Mo / jour
+              <span className="text-xs text-slate-500">{fr ? 'Erreurs HTTP (bots)' : 'Bot HTTP errors'}</span>
+              <div className={`text-2xl font-bold font-mono tabular-nums mt-1 ${botStats.errorCount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                {botStats.errorCount}
               </div>
-              <span className="text-[11px] font-mono text-slate-400">Poids moyen: 17 Ko/page</span>
+              <span className="text-[11px] font-mono text-slate-400">HTTP ≥ 400</span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500">Temps de réponse serveur (TTFB)</span>
+              <span className="text-xs text-slate-500">{fr ? 'Temps de réponse mesuré' : 'Measured load speed'}</span>
               <div className="text-2xl font-bold font-mono tabular-nums text-emerald-600 mt-1">
-                {site?.loadSpeedMs || 148} ms
+                {site?.loadSpeedMs ? `${site.loadSpeedMs} ms` : '—'}
               </div>
-              <span className="text-[11px] font-mono text-emerald-600">Ultra-rapide (&lt; 200ms)</span>
+              <span className="text-[11px] font-mono text-slate-400">{fr ? 'Dernier audit réel' : 'Latest real audit'}</span>
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500">Agent Principal</span>
+              <span className="text-xs text-slate-500">{fr ? 'Robot principal détecté' : 'Top detected bot'}</span>
               <div className="text-sm font-bold font-mono text-slate-900 dark:text-white mt-2">
-                Smartphone (78%)
+                {botStats.topFamily ? `${botStats.topFamily[0]} (${botStats.topFamily[1]})` : '—'}
               </div>
-              <span className="text-[11px] text-slate-400 font-mono">Desktop (22%)</span>
+              <span className="text-[11px] text-slate-400 font-mono">{fr ? 'Échantillon capturé' : 'Captured sample'}</span>
             </div>
           </div>
 
-          {/* Journal des Derniers Hits Crawlers */}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bot className="w-4 h-4 text-teal-600" />
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Journal en Direct des Passages Robots (Googlebot, Bingbot, IA)
+                  {fr ? 'Journal en direct des passages robots' : 'Live Bot Hits Log'}
                 </h2>
               </div>
-              <span className="text-xs font-mono text-slate-500">Capturé via /v1/collect/bot</span>
+              <span className="text-xs font-mono text-slate-500">/v1/collect/bot</span>
             </div>
 
             {botHits.length === 0 ? (
               <p className="text-xs text-slate-500">
-                En attente de logs bots via le connecteur WordPress ou l’en-tête serveur.
+                {fr
+                  ? 'Aucun passage robot n’a encore été transmis via le connecteur serveur ou le plugin WordPress.'
+                  : 'No bot hits received yet from the server connector or WordPress plugin.'}
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
-                {botHits.slice(0, 10).map((b) => (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono gseo-scroll max-h-[380px] pr-1">
+                {botHits.slice(0, 20).map((b) => (
                   <div key={b.id} className="py-2.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-semibold text-slate-700 dark:text-slate-300 shrink-0">
                         {b.botFamily}
                       </span>
-                      <span className="text-slate-900 dark:text-white truncate max-w-sm">{b.path}</span>
+                      <span className="text-slate-900 dark:text-white truncate">{b.path}</span>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 shrink-0">
                       <span className={b.statusCode >= 400 ? 'text-rose-600' : 'text-emerald-600'}>
                         HTTP {b.statusCode}
                       </span>
-                      <span className="text-slate-400">{new Date(b.observedAt).toLocaleTimeString()}</span>
+                      <span className="text-slate-400">{new Date(b.observedAt).toLocaleTimeString(fr ? 'fr-FR' : 'en-US')}</span>
                     </div>
                   </div>
                 ))}
@@ -1429,40 +1416,57 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       )}
 
       {/* =========================================================================
-          ONGLET 6 : SOURCES & SÉCURITÉ / PÉNALITÉS
+          TAB 6 : OFFICIAL SOURCES & REAL SECURITY AUDIT STATUS
       ========================================================================= */}
       {isAuthorized && section === 'multi_sources' && (
         <div className="space-y-6">
-          {/* État de Sécurité & Actions Manuelles */}
-          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-50/20 dark:bg-emerald-950/20 p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div
+            className={`rounded-2xl border p-5 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+              securityFindings.length > 0
+                ? 'border-rose-500/30 bg-rose-50/20 dark:bg-rose-950/20'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623]'
+            }`}
+          >
             <div className="flex items-start gap-3">
-              <ShieldCheck className="w-8 h-8 text-emerald-600 shrink-0" />
+              {securityFindings.length > 0 ? (
+                <AlertTriangle className="w-7 h-7 text-rose-600 shrink-0" />
+              ) : (
+                <ShieldCheck className="w-7 h-7 text-emerald-600 shrink-0" />
+              )}
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Sécurité & Actions Manuelles : Tout est au Vert ✓
+                  {securityFindings.length > 0
+                    ? fr
+                      ? `${securityFindings.length} alerte(s) sécurité critique(s) détectée(s) lors du dernier audit`
+                      : `${securityFindings.length} critical security finding(s) in latest audit`
+                    : latestAudit
+                      ? fr
+                        ? 'Aucune alerte sécurité critique lors du dernier audit technique'
+                        : 'No critical security issues in the latest technical audit'
+                      : fr
+                        ? 'Audit sécurité non encore exécuté'
+                        : 'Security audit not yet run'}
                 </h2>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                  Aucun problème de sécurité détecté (0 malware, 0 contenu piraté, 0 cloaking). Votre site ne fait l’objet d’aucune pénalité manuelle de la part de Google.
+                  {fr
+                    ? 'Ce contrôle reflète les en-têtes HTTPS/sécurité audités par Genuis SEO. Les actions manuelles Google officielles ne sont consultables que dans Google Search Console.'
+                    : 'Reflects technical headers audited by Genuis SEO. Official manual actions are only available inside Google Search Console.'}
                 </p>
               </div>
             </div>
-            <span className="px-3 py-1 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 font-mono text-xs font-semibold">
-              Statut Sain
-            </span>
           </div>
 
-          {/* Grille des 4 Sources Officielles */}
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-4">
-            {/* Google Search Console */}
+            {/* GSC */}
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white">1. Google Search Console</p>
                   <span className={`text-[11px] font-mono ${gscConnected ? 'text-emerald-600' : gscConfigured ? 'text-teal-600' : 'text-amber-600'}`}>
-                    {gscConnected ? 'connecté' : gscConfigured ? 'prêt à relier' : 'non activé'}
+                    {gscConnected ? 'connecté' : gscConfigured ? 'prêt' : 'non activé'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Données officielles en connexion sécurisée.</p>
+                <p className="text-xs text-slate-500 mt-1">{fr ? 'Données officielles OAuth 2.0.' : 'Official OAuth 2.0 data.'}</p>
               </div>
               <div className="space-y-2">
                 <input
@@ -1474,14 +1478,14 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
                 {!gscConnected ? (
                   <button type="button" onClick={handleConnectGsc} disabled={gscBusy} className="w-full min-h-[34px] px-3 rounded-lg bg-teal-600 text-white text-xs font-medium inline-flex items-center justify-center gap-1.5">
                     <Link2 className="w-3.5 h-3.5" />
-                    <span>Connecter GSC</span>
+                    <span>{fr ? 'Connecter GSC' : 'Connect GSC'}</span>
                   </button>
                 ) : (
                   <div className="flex gap-2">
                     <button type="button" onClick={handleSyncGsc} disabled={gscBusy} className="flex-1 min-h-[34px] px-3 rounded-lg bg-teal-600 text-white text-xs font-medium">
-                      {gscBusy ? 'Synchro…' : 'Synchroniser'}
+                      {gscBusy ? 'Synchro…' : fr ? 'Synchroniser' : 'Sync'}
                     </button>
-                    <button type="button" onClick={handleDisconnectGsc} disabled={gscBusy} className="min-h-[34px] px-2.5 rounded-lg border border-rose-300 text-xs text-rose-600">
+                    <button type="button" onClick={handleDisconnectGsc} disabled={gscBusy} className="min-h-[34px] px-2.5 rounded-lg border border-rose-300 text-xs text-rose-600" aria-label={fr ? 'Déconnecter' : 'Disconnect'}>
                       <LogOut className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -1491,7 +1495,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
               </div>
             </div>
 
-            {/* Bing Webmaster */}
+            {/* Bing */}
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -1500,14 +1504,20 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
                     {bingConfigured ? 'actif' : 'clé requise'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Couverture IndexNow & moteur Edge/Bing.</p>
+                <p className="text-xs text-slate-500 mt-1">{fr ? 'Requêtes & couverture Bing / Edge.' : 'Bing / Edge search queries.'}</p>
               </div>
-              <button type="button" onClick={handleSyncBing} disabled={bingBusy} className="w-full min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium">
-                {bingBusy ? 'Synchro…' : 'Synchroniser Bing'}
-              </button>
+              <div className="space-y-2">
+                <button type="button" onClick={handleSyncBing} disabled={bingBusy} className="w-full min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium">
+                  {bingBusy ? 'Synchro…' : fr ? 'Synchroniser Bing' : 'Sync Bing'}
+                </button>
+                {bingReport && (
+                  <p className="text-[11px] font-mono text-emerald-600">{bingReport.queries.length} {fr ? 'requête(s) reçue(s)' : 'query(ies)'}</p>
+                )}
+                {bingError && <p className="text-[11px] text-rose-600">{bingError}</p>}
+              </div>
             </div>
 
-            {/* Yandex Webmaster */}
+            {/* Yandex */}
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -1516,26 +1526,32 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
                     {yandexConfigured ? 'actif' : 'optionnel'}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Hôtes et visibilité internationale.</p>
+                <p className="text-xs text-slate-500 mt-1">{fr ? 'Hôtes et visibilité internationale.' : 'International hosts & reach.'}</p>
               </div>
-              <button type="button" onClick={handleCheckYandex} disabled={yandexBusy} className="w-full min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium">
-                {yandexBusy ? 'Vérif…' : 'Vérifier hôtes'}
-              </button>
+              <div className="space-y-2">
+                <button type="button" onClick={handleCheckYandex} disabled={yandexBusy} className="w-full min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium">
+                  {yandexBusy ? 'Vérif…' : fr ? 'Vérifier hôtes' : 'Check hosts'}
+                </button>
+                {yandexHostsCount !== null && (
+                  <p className="text-[11px] font-mono text-emerald-600">{yandexHostsCount} {fr ? 'hôte(s) vérifié(s)' : 'host(s)'}</p>
+                )}
+                {yandexError && <p className="text-[11px] text-rose-600">{yandexError}</p>}
+              </div>
             </div>
 
-            {/* Genuis Search Intelligence */}
+            {/* Genuis Autonomous */}
             <div className="rounded-2xl border border-teal-500/30 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-slate-900 dark:text-white">4. Genuis Intelligence</p>
                   <span className="text-[11px] font-mono text-teal-700 dark:text-teal-400">autonome</span>
                 </div>
-                <p className="text-xs text-slate-500 mt-1">Crawler SSRF-safe + SERP Tracker daté.</p>
+                <p className="text-xs text-slate-500 mt-1">{fr ? 'Crawler SSRF-safe & observations SERP.' : 'SSRF-safe crawler & SERP logs.'}</p>
               </div>
               <div className="text-xs font-mono space-y-1">
                 <p className="flex justify-between">
-                  <span className="text-slate-500">Pages indexables :</span>
-                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">{site?.indexedPages ?? 0}</span>
+                  <span className="text-slate-500">{fr ? 'URL crawlées :' : 'Crawled URLs:'}</span>
+                  <span className="tabular-nums font-bold text-slate-900 dark:text-white">{coverageSummary.totalCrawled}</span>
                 </p>
                 <p className="flex justify-between">
                   <span className="text-slate-500">SERP Tracker :</span>

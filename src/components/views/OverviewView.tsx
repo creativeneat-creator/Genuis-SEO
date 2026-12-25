@@ -28,6 +28,7 @@ import type {
   SiteRecord,
   TrackingEventBuffer,
 } from '../../../shared/types';
+import { getCountriesGroupedByContinent } from '../../../shared/worldData';
 import type { ViewId } from '../../lib/i18n';
 import { getDict } from '../../lib/i18n';
 import { LiveActivityPanel } from '../LiveActivityPanel';
@@ -453,7 +454,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               {lang === 'fr' ? 'Tout voir' : 'View all'}
             </button>
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 flex-1">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80 flex-1 gseo-scroll max-h-[380px] pr-1">
             {priorityIssues.length === 0 ? (
               <p className="py-8 text-sm text-slate-500 dark:text-slate-400">
                 {lang === 'fr' ? 'Lancez un audit pour détecter des priorités actionnables.' : 'Run an audit to uncover actionable priorities.'}
@@ -502,7 +503,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {sites.length} {lang === 'fr' ? 'actifs' : 'assets'}
           </span>
         </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80 gseo-scroll max-h-[380px] pr-1">
           {sites.map((site) => {
             const selected = site.id === activeSite?.id;
             return (
@@ -692,12 +693,21 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Pays</label>
-                  <input
-                    maxLength={2}
+                  <select
                     value={countryCode}
-                    onChange={(e) => setCountryCode(e.target.value.toUpperCase())}
-                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm uppercase font-mono text-slate-900 dark:text-white"
-                  />
+                    onChange={(e) => setCountryCode(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
+                  >
+                    {getCountriesGroupedByContinent(lang).map(({ continent, countries }) => (
+                      <optgroup key={continent.id} label={lang === 'fr' ? continent.nameFr : continent.nameEn}>
+                        {countries.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {lang === 'fr' ? c.nameFr : c.nameEn} ({c.code})
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
                 </div>
               </div>
               {assetKind === 'local_store' && (

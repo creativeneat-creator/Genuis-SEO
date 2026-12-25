@@ -542,7 +542,7 @@ export const SocialWatchPanel: React.FC<SocialWatchPanelProps> = ({
         </form>
 
         {/* Comments feed */}
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800 gseo-scroll max-h-[380px] pr-1">
           {filteredComments.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500">
               {lang === 'fr' ? 'Aucun commentaire pour ce filtre.' : 'No comments match this filter.'}

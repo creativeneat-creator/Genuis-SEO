@@ -1,6 +1,11 @@
 import type {
   AdminAuditEntry,
   AgencyClient,
+  AgencyDocumentLine,
+  AgencyInvoiceRecord,
+  AgencyProfileConfig,
+  AgencyQuoteRecord,
+  AgencyTeamMember,
   AgentPermission,
   AiTaskLog,
   AuditReport,
@@ -17,15 +22,22 @@ import type {
   DlqItem,
   GeoMentionRecord,
   IdeaAnalysis,
+  ImageAuditReport,
   InfrastructureMetrics,
   InjectionPlacement,
   IntegrationAuditLog,
   IntegrationOutboxItem,
   KeywordRecord,
+  Lang,
+  LocalBranchRecord,
+  LocalCitationRecord,
+  LocalPageRecord,
+  LocalReviewRecord,
   MediaCompressionPreset,
   MembershipRecord,
   Organization,
   OwnershipVerification,
+  PageSpeedStrategyResult,
   PaymentProvider,
   PaymentStatus,
   PaymentTransactionRecord,
@@ -34,6 +46,10 @@ import type {
   ProjectRecord,
   ProofOfIndexRow,
   RecoveryIncident,
+  ScheduledAuditFrequency,
+  ScheduledAuditKind,
+  ScheduledAuditRecord,
+  SearchSitemapRecord,
   SemanticSurveillanceOpportunity,
   SeoDiffGuardRecord,
   SerpObservation,
@@ -50,13 +66,26 @@ import type {
   PublicSiteConfigPayload,
   SiteIdentityConfig,
   TrackingEventBuffer,
+  UserModulePermissions,
   WordPressPackageInfo,
   ZeroPartyIntentSignal,
+  ExpertMissionRecord,
+  ExpertMissionScope,
+  ExpertMissionStatus,
+  FixDeployPlatform,
+  FixEngineStatePayload,
+  FixItemRecord,
+  GoogleGuidelineRef,
+  RegressionAlert,
+  SiteSeoBaseline,
+  TitleExperimentRecord,
+  UniversalDeployPack,
 } from '../../shared/types';
 import { getInMemoryAccessToken } from './supabaseClient';
 
 export interface BootstrapPayload {
   organization: Organization;
+  actorCreditsBalance?: number;
   projects: ProjectRecord[];
   sites: SiteRecord[];
   activeSiteId?: string;
@@ -77,6 +106,14 @@ export interface BootstrapPayload {
   socialComments: SocialCommentInsight[];
   recoveryIncidents: RecoveryIncident[];
   agencyClients: AgencyClient[];
+  agencyProfile?: AgencyProfileConfig;
+  agencyQuotes?: AgencyQuoteRecord[];
+  agencyInvoices?: AgencyInvoiceRecord[];
+  agencyTeam?: AgencyTeamMember[];
+  agencyKeywords?: KeywordRecord[];
+  agencyAudits?: AuditReport[];
+  agencyPortalTokens?: Record<string, string>;
+  scheduledAudits?: ScheduledAuditRecord[];
   agentPermissions: AgentPermission[];
   aiTasks: AiTaskLog[];
   autopilotRuns: AutopilotRun[];
@@ -122,7 +159,12 @@ export interface BootstrapPayload {
     orgId?: string;
     authSource?: string;
     source?: string;
-    demoMode?: 'user' | 'admin';
+    testAccountType?: 'user' | 'agency' | 'admin';
+  };
+  actorPermissions?: Partial<UserModulePermissions> | null;
+  testAccounts?: {
+    enabled: boolean;
+    requirePasswords: { user: boolean; agency: boolean; admin: boolean };
   };
   appUrl: string;
 }
@@ -131,7 +173,12 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getInMemoryAccessToken();
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...authHeaders, ...(init?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+      ...authHeaders,
+      ...(init?.headers || {}),
+    },
     ...init,
   });
   const data = await res.json().catch(() => ({}));
@@ -146,15 +193,171 @@ export const api = {
 
   getPublicSiteConfig: () => apiJson<{ ok: boolean } & PublicSiteConfigPayload>('/api/public/site-config'),
 
-  createDemoSession: (mode: 'user' | 'admin') =>
+  detectPublicLocale: () =>
+    apiJson<{ ok: boolean; countryCode: string; language: string; currency: string; source: string }>(
+      '/api/public/locale-detect'
+    ),
+
+  loginTestAccount: (accountType: 'user' | 'agency' | 'admin', password?: string) =>
     apiJson<{
       ok: boolean;
       token: string;
-      actor: { userId: string; email: string; role: string; demoMode?: 'user' | 'admin' };
-    }>('/api/auth/demo-session', {
+      actor: { userId: string; email: string; role: string; testAccountType?: 'user' | 'agency' | 'admin' };
+    }>('/api/auth/test-login', {
       method: 'POST',
-      body: JSON.stringify({ mode }),
+      body: JSON.stringify({ accountType, ...(password ? { password } : {}) }),
     }),
+
+  getAuthConfig: () =>
+    apiJson<{
+      ok: boolean;
+      configured: boolean;
+      supabaseUrl: string;
+      supabaseAnonKey: string;
+      emailDeliveryConfigured: boolean;
+      emailProvider: string;
+      oauthProviders: { google: boolean; twitter: boolean; facebook: boolean };
+      testAccounts?: {
+        enabled: boolean;
+        requirePasswords: { user: boolean; agency: boolean; admin: boolean };
+      };
+    }>('/api/auth/config'),
+
+  logout: () =>
+    apiJson<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+    }),
+
+  checkEmailSecurity: (email: string) =>
+    apiJson<{
+      ok: boolean;
+      valid: boolean;
+      code: string;
+      messageFr: string;
+      messageEn: string;
+      suggestedEmail?: string;
+      domain: string;
+      mxValid: boolean;
+      riskScore: number;
+    }>('/api/auth/email-check', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  requestSignupOtp: (payload: {
+    email: string;
+    password: string;
+    fullName: string;
+    countryCode?: string;
+    lang: Lang;
+  }) =>
+    fetch('/api/auth/signup/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      challengeId?: string;
+      expiresInSec?: number;
+      resendCooldownSec?: number;
+      maskedEmail?: string;
+      provider?: string;
+      sandboxCode?: string;
+      error?: string;
+      message?: string;
+      suggestedEmail?: string;
+    }>,
+
+  verifySignupOtp: (payload: { challengeId: string; code: string; lang: Lang }) =>
+    fetch('/api/auth/signup/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      token?: string;
+      actor?: { userId: string; email: string; role: string };
+      error?: string;
+      message?: string;
+      remainingAttempts?: number;
+    }>,
+
+  resendOtp: (payload: { challengeId: string; lang: Lang }) =>
+    fetch('/api/auth/otp/resend', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      expiresInSec?: number;
+      resendCooldownSec?: number;
+      sandboxCode?: string;
+      error?: string;
+      message?: string;
+      retryAfterSec?: number;
+    }>,
+
+  loginWithPassword: (payload: { email: string; password: string; lang: Lang }) =>
+    fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      token?: string;
+      actor?: { userId: string; email: string; role: string };
+      error?: string;
+      message?: string;
+    }>,
+
+  requestPasswordResetOtp: (payload: { email: string; lang: Lang }) =>
+    fetch('/api/auth/password-reset/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      challengeId?: string;
+      expiresInSec?: number;
+      resendCooldownSec?: number;
+      maskedEmail?: string;
+      sandboxCode?: string;
+      error?: string;
+      message?: string;
+    }>,
+
+  confirmPasswordResetOtp: (payload: { challengeId: string; code: string; newPassword: string; lang: Lang }) =>
+    fetch('/api/auth/password-reset/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      error?: string;
+      message?: string;
+    }>,
+
+  syncOAuthSession: (token: string, provider: 'google' | 'twitter' | 'facebook', fullName?: string) =>
+    fetch('/api/auth/oauth/sync', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ provider, fullName }),
+    }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
+      status: number;
+      ok: boolean;
+      actor?: { userId: string; email: string; role: string };
+      error?: string;
+      message?: string;
+    }>,
 
   updateSiteIdentity: (patch: Partial<SiteIdentityConfig>) =>
     apiJson<{ ok: boolean; identity: SiteIdentityConfig }>('/api/admin/identity', {
@@ -176,17 +379,15 @@ export const api = {
 
   getManagedUsers: () => apiJson<{ ok: boolean; users: ManagedUserRecord[] }>('/api/admin/users'),
 
-  createManagedUser: (payload: {
-    fullName: string;
-    email: string;
-    role: ManagedUserRole;
-    status?: ManagedUserStatus;
-    planCode?: PlanCode;
-    company?: string;
-    phone?: string;
-    countryCode?: string;
-    notes?: string;
-  }) =>
+  createManagedUser: (
+    payload: Partial<ManagedUserRecord> & {
+      fullName: string;
+      email: string;
+      role: ManagedUserRole;
+      status?: ManagedUserStatus;
+      planCode?: PlanCode;
+    }
+  ) =>
     apiJson<{ ok: boolean; user: ManagedUserRecord }>('/api/admin/users', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -196,6 +397,20 @@ export const api = {
     apiJson<{ ok: boolean; user: ManagedUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    }),
+
+  bulkUpdateManagedUsers: (
+    ids: string[],
+    patch: { status?: ManagedUserStatus; planCode?: PlanCode; role?: ManagedUserRole }
+  ) =>
+    apiJson<{ ok: boolean; updatedCount: number; users: ManagedUserRecord[] }>('/api/admin/users/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ ids, ...patch }),
+    }),
+
+  duplicateManagedUser: (id: string) =>
+    apiJson<{ ok: boolean; user: ManagedUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
     }),
 
   deleteManagedUser: (id: string) =>
@@ -238,6 +453,7 @@ export const api = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'fetch',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
     }).then(async (r) => ({
@@ -268,6 +484,7 @@ export const api = {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'fetch',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({ method }),
@@ -381,6 +598,7 @@ export const api = {
       purpose?: 'standard' | 'logo_light' | 'logo_dark' | 'favicon';
       classification?: B2MediaAsset['classification'];
       protectOriginal?: boolean;
+      isPublic?: boolean;
       originalSizeBytes?: number;
     }
   ) => {
@@ -389,6 +607,7 @@ export const api = {
     params.set('preset', opts?.preset || 'balanced');
     params.set('purpose', opts?.purpose || 'standard');
     if (opts?.classification) params.set('classification', opts.classification);
+    if (typeof opts?.isPublic === 'boolean') params.set('isPublic', String(opts.isPublic));
     params.set('protectOriginal', String(Boolean(opts?.protectOriginal)));
     params.set('filename', file.name);
 
@@ -397,6 +616,7 @@ export const api = {
       method: 'POST',
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
+        'X-Requested-With': 'fetch',
         'x-media-mime': file.type || 'application/octet-stream',
         'x-media-filename': encodeURIComponent(file.name),
         'x-original-size': String(opts?.originalSizeBytes ?? file.size),
@@ -413,6 +633,7 @@ export const api = {
       deduplicated: boolean;
       configured: boolean;
       storedIn?: string;
+      b2Error?: string;
       publicUrl: string;
       asset: B2MediaAsset;
       compression: {
@@ -432,6 +653,8 @@ export const api = {
       configured: boolean;
       bucket: string;
       endpoint?: string;
+      region?: string;
+      availableBuckets?: string[];
       cdnActive?: boolean;
       error?: string;
       requiredEnvVars?: string[];
@@ -471,6 +694,15 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  updateB2Visibility: (assetId: string, isPublic: boolean) =>
+    apiJson<{ ok: boolean; asset: B2MediaAsset; publicUrl: string }>(
+      `/api/storage/b2/${encodeURIComponent(assetId)}/visibility`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isPublic }),
+      }
+    ),
+
   getConnectorsStatus: () =>
     apiJson<{
       ok: boolean;
@@ -504,7 +736,7 @@ export const api = {
   disconnectGoogle: (service: 'ga4' | 'gsc') =>
     apiJson<{ ok: boolean }>(`/api/connectors/google/${service}/disconnect`, { method: 'POST' }),
 
-  fetchGa4Report: (propertyId: string) =>
+  fetchGa4Report: (propertyId: string, siteId?: string) =>
     apiJson<{
       ok: boolean;
       source: 'ga4';
@@ -513,9 +745,9 @@ export const api = {
       period: string;
       fetchedAt: string;
       metrics: { activeUsers: number; sessions: number; screenPageViews: number; conversions: number };
-    }>('/api/connectors/ga4/report', { method: 'POST', body: JSON.stringify({ propertyId }) }),
+    }>('/api/connectors/ga4/report', { method: 'POST', body: JSON.stringify({ propertyId, ...(siteId ? { siteId } : {}) }) }),
 
-  fetchGscReport: (siteUrl: string) =>
+  fetchGscReport: (siteUrl: string, siteId?: string) =>
     apiJson<{
       ok: boolean;
       source: 'gsc';
@@ -524,15 +756,15 @@ export const api = {
       period: string;
       fetchedAt: string;
       queries: Array<{ query: string; clicks: number; impressions: number; ctrPct: number; position: number }>;
-    }>('/api/connectors/gsc/report', { method: 'POST', body: JSON.stringify({ siteUrl }) }),
+    }>('/api/connectors/gsc/report', { method: 'POST', body: JSON.stringify({ siteUrl, ...(siteId ? { siteId } : {}) }) }),
 
-  fetchBingReport: (siteUrl: string) =>
+  fetchBingReport: (siteUrl: string, siteId?: string) =>
     apiJson<{
       ok: boolean;
       source: 'bing';
       dataStatus: 'official';
       queries: Array<{ query: string; clicks: number; impressions: number; position: number }>;
-    }>('/api/connectors/bing/report', { method: 'POST', body: JSON.stringify({ siteUrl }) }),
+    }>('/api/connectors/bing/report', { method: 'POST', body: JSON.stringify({ siteUrl, ...(siteId ? { siteId } : {}) }) }),
 
   fetchYandexHosts: () =>
     apiJson<{
@@ -887,4 +1119,414 @@ export const api = {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
   },
+
+  // --- Official Google PageSpeed v5 + Deep Image Audit + Scheduled Audits ---
+  runPageSpeedAudit: (payload: { siteId?: string; url?: string; strategy?: 'mobile' | 'desktop' | 'both' }) =>
+    apiJson<{ ok: boolean; url: string; mobile: PageSpeedStrategyResult | null; desktop: PageSpeedStrategyResult | null }>(
+      '/api/audit/pagespeed',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  runImageAudit: (payload: { siteId?: string; url?: string }) =>
+    apiJson<{ ok: boolean; report: ImageAuditReport }>('/api/audit/images', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getScheduledAudits: (siteId?: string) =>
+    apiJson<{ ok: boolean; scheduledAudits: ScheduledAuditRecord[] }>(
+      siteId ? `/api/audits/scheduled?siteId=${encodeURIComponent(siteId)}` : '/api/audits/scheduled'
+    ),
+
+  createScheduledAudit: (payload: {
+    siteId: string;
+    label: string;
+    kind: ScheduledAuditKind;
+    strategy: 'mobile' | 'desktop' | 'both';
+    frequency: ScheduledAuditFrequency;
+    scheduledAt: string;
+    timezone: string;
+    alertDropThresholdPts: number;
+  }) =>
+    apiJson<{ ok: boolean; scheduledAudit: ScheduledAuditRecord }>('/api/audits/scheduled', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateScheduledAudit: (id: string, patch: Partial<ScheduledAuditRecord>) =>
+    apiJson<{ ok: boolean; scheduledAudit: ScheduledAuditRecord }>(`/api/audits/scheduled/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteScheduledAudit: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/audits/scheduled/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  runScheduledAuditNow: (id: string) =>
+    apiJson<{ ok: boolean; scheduledAudit: ScheduledAuditRecord }>(
+      `/api/audits/scheduled/${encodeURIComponent(id)}/run-now`,
+      { method: 'POST' }
+    ),
+
+  // --- Agency Pro White-Label Suite ---
+  getAgencyProfile: () => apiJson<{ ok: boolean; profile: AgencyProfileConfig }>('/api/agency/profile'),
+
+  updateAgencyProfile: (patch: Partial<AgencyProfileConfig>) =>
+    apiJson<{ ok: boolean; profile: AgencyProfileConfig }>('/api/agency/profile', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  createAgencyClient: (payload: Partial<AgencyClient>) =>
+    apiJson<{ ok: boolean; client: AgencyClient }>('/api/agency/clients', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgencyClient: (id: string, patch: Partial<AgencyClient>) =>
+    apiJson<{ ok: boolean; client: AgencyClient }>(`/api/agency/clients/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAgencyClient: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/agency/clients/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAgencyClientPortalLink: (id: string) =>
+    apiJson<{ ok: boolean; clientId: string; token: string; path: string }>(
+      `/api/agency/clients/${encodeURIComponent(id)}/portal-link`
+    ),
+
+  getAgencyQuotes: () => apiJson<{ ok: boolean; quotes: AgencyQuoteRecord[] }>('/api/agency/quotes'),
+
+  createAgencyQuote: (payload: {
+    clientId: string;
+    currency: string;
+    validUntil: string;
+    lines: AgencyDocumentLine[];
+    clauses?: string;
+    notes?: string;
+  }) =>
+    apiJson<{ ok: boolean; quote: AgencyQuoteRecord }>('/api/agency/quotes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgencyQuote: (id: string, patch: Partial<AgencyQuoteRecord>) =>
+    apiJson<{ ok: boolean; quote: AgencyQuoteRecord }>(`/api/agency/quotes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAgencyQuote: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/agency/quotes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  convertQuoteToInvoice: (id: string) =>
+    apiJson<{ ok: boolean; invoice: AgencyInvoiceRecord }>(`/api/agency/quotes/${encodeURIComponent(id)}/convert`, {
+      method: 'POST',
+    }),
+
+  getAgencyInvoices: () => apiJson<{ ok: boolean; invoices: AgencyInvoiceRecord[] }>('/api/agency/invoices'),
+
+  createAgencyInvoice: (payload: {
+    clientId: string;
+    currency: string;
+    dueDate: string;
+    lines: AgencyDocumentLine[];
+    clauses?: string;
+    notes?: string;
+  }) =>
+    apiJson<{ ok: boolean; invoice: AgencyInvoiceRecord }>('/api/agency/invoices', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgencyInvoice: (id: string, patch: Partial<AgencyInvoiceRecord>) =>
+    apiJson<{ ok: boolean; invoice: AgencyInvoiceRecord }>(`/api/agency/invoices/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAgencyInvoice: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/agency/invoices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAgencyTeam: () => apiJson<{ ok: boolean; team: AgencyTeamMember[] }>('/api/agency/team'),
+
+  createAgencyTeamMember: (payload: {
+    fullName: string;
+    email: string;
+    role: AgencyTeamMember['role'];
+    assignedClientIds: string[];
+  }) =>
+    apiJson<{ ok: boolean; member: AgencyTeamMember }>('/api/agency/team', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgencyTeamMember: (id: string, patch: Partial<AgencyTeamMember>) =>
+    apiJson<{ ok: boolean; member: AgencyTeamMember }>(`/api/agency/team/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteAgencyTeamMember: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/agency/team/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // --- Autonomous Local SEO Suite (Zero Google Business Dependency) ---
+  getLocalSuite: (siteId: string) =>
+    apiJson<{
+      ok: boolean;
+      siteId: string;
+      branches: LocalBranchRecord[];
+      pages: LocalPageRecord[];
+      reviews: LocalReviewRecord[];
+      citations: LocalCitationRecord[];
+      gridRanks?: Record<string, number | null>;
+    }>(`/api/local/suite?siteId=${encodeURIComponent(siteId)}`),
+
+  saveLocalGridRanks: (siteId: string, gridRanks: Record<string, number | null>) =>
+    apiJson<{ ok: boolean; siteId: string; gridRanks: Record<string, number | null> }>('/api/local/grid', {
+      method: 'PUT',
+      body: JSON.stringify({ siteId, gridRanks }),
+    }),
+
+  createLocalBranch: (payload: Partial<LocalBranchRecord> & { siteId: string; name: string; city: string }) =>
+    apiJson<{ ok: boolean; branch: LocalBranchRecord }>('/api/local/branches', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateLocalBranch: (id: string, patch: Partial<LocalBranchRecord>) =>
+    apiJson<{ ok: boolean; branch: LocalBranchRecord }>(`/api/local/branches/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteLocalBranch: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/local/branches/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createLocalPage: (payload: Partial<LocalPageRecord> & { siteId: string; city: string; targetKeyword: string }) =>
+    apiJson<{ ok: boolean; page: LocalPageRecord }>('/api/local/pages', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateLocalPage: (id: string, patch: Partial<LocalPageRecord>) =>
+    apiJson<{ ok: boolean; page: LocalPageRecord }>(`/api/local/pages/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteLocalPage: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/local/pages/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createLocalReview: (payload: {
+    siteId: string;
+    branchId: string;
+    authorName: string;
+    rating: number;
+    source: LocalReviewRecord['source'];
+    comment: string;
+  }) =>
+    apiJson<{ ok: boolean; review: LocalReviewRecord }>('/api/local/reviews', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  replyLocalReview: (id: string, reply: string) =>
+    apiJson<{ ok: boolean; review: LocalReviewRecord }>(`/api/local/reviews/${encodeURIComponent(id)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ reply }),
+    }),
+
+  deleteLocalReview: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/local/reviews/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createLocalCitation: (payload: Partial<LocalCitationRecord> & { siteId: string; directoryName: string }) =>
+    apiJson<{ ok: boolean; citation: LocalCitationRecord }>('/api/local/citations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateLocalCitation: (id: string, patch: Partial<LocalCitationRecord>) =>
+    apiJson<{ ok: boolean; citation: LocalCitationRecord }>(`/api/local/citations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  deleteLocalCitation: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/local/citations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // --- Genuis Fix Engine (3 Tiers + Anti-Regression + A/B + Experts + Universal Deploy) ---
+  getFixEngineGuidelines: () =>
+    apiJson<{ ok: boolean; guidelines: GoogleGuidelineRef[] }>('/api/fix-engine/guidelines'),
+
+  getFixEngineState: (siteId?: string, allMissions = false) => {
+    const params = new URLSearchParams();
+    if (siteId) params.set('siteId', siteId);
+    if (allMissions) params.set('allMissions', 'true');
+    const qs = params.toString();
+    return apiJson<{ ok: boolean } & FixEngineStatePayload>(`/api/fix-engine/state${qs ? `?${qs}` : ''}`);
+  },
+
+  generateStandardFixes: (siteId: string) =>
+    apiJson<{ ok: boolean; generatedCount: number; items: FixItemRecord[] }>('/api/fix-engine/generate-standard', {
+      method: 'POST',
+      body: JSON.stringify({ siteId }),
+    }),
+
+  generateStudioFix: (payload: { itemId: string; includeVisual?: boolean; lang?: Lang }) =>
+    apiJson<{ ok: boolean; item: FixItemRecord; creditsCharged: number; creditsBalance: number }>(
+      '/api/fix-engine/generate-studio',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  selectFixVariant: (itemId: string, variantId: string) =>
+    apiJson<{ ok: boolean; item: FixItemRecord }>(`/api/fix-engine/items/${encodeURIComponent(itemId)}/select-variant`, {
+      method: 'POST',
+      body: JSON.stringify({ variantId }),
+    }),
+
+  applyFixItem: (itemId: string, customAfterValue?: string) =>
+    apiJson<{ ok: boolean; item: FixItemRecord }>(`/api/fix-engine/items/${encodeURIComponent(itemId)}/apply`, {
+      method: 'POST',
+      body: JSON.stringify(customAfterValue ? { customAfterValue } : {}),
+    }),
+
+  rollbackFixItem: (itemId: string) =>
+    apiJson<{ ok: boolean; item: FixItemRecord }>(`/api/fix-engine/items/${encodeURIComponent(itemId)}/rollback`, {
+      method: 'POST',
+    }),
+
+  batchApplyFixes: (siteId: string, itemIds: string[]) =>
+    apiJson<{ ok: boolean; appliedCount: number; appliedIds: string[] }>('/api/fix-engine/batch-apply', {
+      method: 'POST',
+      body: JSON.stringify({ siteId, itemIds }),
+    }),
+
+  lockFixBaseline: (siteId: string) =>
+    apiJson<{ ok: boolean; baseline: SiteSeoBaseline; regressions: RegressionAlert[] }>('/api/fix-engine/baseline', {
+      method: 'POST',
+      body: JSON.stringify({ siteId }),
+    }),
+
+  createTitleExperiment: (payload: {
+    siteId: string;
+    targetUrl: string;
+    variantA: string;
+    variantB: string;
+    durationDays?: number;
+  }) =>
+    apiJson<{ ok: boolean; experiment: TitleExperimentRecord }>('/api/fix-engine/experiments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateTitleExperiment: (
+    id: string,
+    payload: Partial<Pick<TitleExperimentRecord, 'status' | 'clicksA' | 'impressionsA' | 'clicksB' | 'impressionsB'>>
+  ) =>
+    apiJson<{ ok: boolean; experiment: TitleExperimentRecord }>(`/api/fix-engine/experiments/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  createExpertMission: (payload: {
+    siteId: string;
+    scope: ExpertMissionScope;
+    issueIds?: string[];
+    note?: string;
+  }) =>
+    apiJson<{ ok: boolean; mission: ExpertMissionRecord }>('/api/fix-engine/expert-missions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateExpertMission: (
+    id: string,
+    payload: {
+      clientNote?: string;
+      status?: ExpertMissionStatus;
+      assignedExpertName?: string;
+      videoSummaryUrl?: string;
+      verifyJ30?: boolean;
+    }
+  ) =>
+    apiJson<{ ok: boolean; mission: ExpertMissionRecord }>(`/api/fix-engine/expert-missions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getDeployPack: (siteId: string, platform: FixDeployPlatform) =>
+    apiJson<{ ok: boolean; pack: UniversalDeployPack }>(
+      `/api/fix-engine/deploy-pack?siteId=${encodeURIComponent(siteId)}&platform=${encodeURIComponent(platform)}`
+    ),
+
+  // --- Real Search Control Endpoints (SSRF-safe) ---
+  inspectSearchUrl: (siteId: string, url: string) =>
+    apiJson<{
+      ok: boolean;
+      result: {
+        url: string;
+        checkedAt: string;
+        responseTimeMs: number;
+        httpResponseCode: number;
+        title: string;
+        robotsMeta: string;
+        canonicalUrl: string;
+        canonicalStatus: 'declared_and_matched' | 'missing_canonical';
+        mobileUsability: 'usable_mobile' | 'mobile_issues';
+        indexStatus: 'indexed_and_live' | 'noindex_detected' | 'error_404';
+        structuredData: Array<{ type: string; valid: boolean; itemsFound: number; errorsCount: number }>;
+        actionSuggested: string;
+      };
+    }>('/api/search-control/inspect-url', {
+      method: 'POST',
+      body: JSON.stringify({ siteId, url }),
+    }),
+
+  testRobotsTxt: (siteId: string, path: string) =>
+    apiJson<{
+      ok: boolean;
+      robotsUrl: string;
+      found: boolean;
+      httpStatus: number;
+      allowed: boolean;
+      rule: string;
+      sitemaps: string[];
+    }>('/api/search-control/test-robots', {
+      method: 'POST',
+      body: JSON.stringify({ siteId, path }),
+    }),
+
+  getSearchSitemaps: (siteId: string) =>
+    apiJson<{ ok: boolean; sitemaps: SearchSitemapRecord[] }>(
+      `/api/search-control/sitemaps?siteId=${encodeURIComponent(siteId)}`
+    ),
+
+  addSearchSitemap: (siteId: string, url: string) =>
+    apiJson<{ ok: boolean; sitemap: SearchSitemapRecord; sitemaps: SearchSitemapRecord[] }>(
+      '/api/search-control/sitemaps',
+      {
+        method: 'POST',
+        body: JSON.stringify({ siteId, url }),
+      }
+    ),
+
+  deleteSearchSitemap: (id: string, siteId: string) =>
+    apiJson<{ ok: boolean; sitemaps: SearchSitemapRecord[] }>(
+      `/api/search-control/sitemaps/${encodeURIComponent(id)}?siteId=${encodeURIComponent(siteId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getAnalyticsFunnel: (siteId: string) =>
+    apiJson<{ ok: boolean; siteId: string; steps: string[] }>(
+      `/api/analytics/funnel?siteId=${encodeURIComponent(siteId)}`
+    ),
+
+  saveAnalyticsFunnel: (siteId: string, steps: string[]) =>
+    apiJson<{ ok: boolean; siteId: string; steps: string[] }>('/api/analytics/funnel', {
+      method: 'PUT',
+      body: JSON.stringify({ siteId, steps }),
+    }),
 };

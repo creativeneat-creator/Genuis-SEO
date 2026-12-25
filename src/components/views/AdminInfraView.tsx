@@ -74,8 +74,9 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [memberships, setMemberships] = useState<MembershipRecord[]>([]);
   const [securityMsg, setSecurityMsg] = useState('');
   const [payProvider, setPayProvider] = useState<PaymentProvider>('feexpay');
+  const [payKind, setPayKind] = useState<'subscription' | 'credits_pack'>('subscription');
   const [payPlan, setPayPlan] = useState<PlanCode>('professional');
-  const [payAmountUsd, setPayAmountUsd] = useState('79');
+  const [payAmountUsd, setPayAmountUsd] = useState('49');
   const [payCredits, setPayCredits] = useState('1500');
   const [payIdempotencyKey, setPayIdempotencyKey] = useState(() => `pay_${Date.now()}`);
   const [payWalletNetwork, setPayWalletNetwork] = useState('USDT-TRC20 / ERC20 (MetaMask / Trust Wallet)');
@@ -101,7 +102,9 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
     api
       .getMemberships()
       .then((res) => setMemberships(res.memberships || []))
-      .catch(() => {});
+      .catch((err) => {
+        setSecurityMsg(err instanceof Error ? err.message : 'Impossible de charger les memberships.');
+      });
   }, [subTab]);
 
   const handlePrune = async () => {
@@ -204,8 +207,9 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
     try {
       const res = await api.createPaymentCheckout({
         provider: payProvider,
-        planCode: payPlan,
-        amountUsd: Math.max(1, Number(payAmountUsd) || 79),
+        kind: payKind,
+        planCode: payKind === 'subscription' ? payPlan : undefined,
+        amountUsd: Math.max(1, Number(payAmountUsd) || 49),
         creditsAmount: Math.max(0, Number(payCredits) || 0),
         idempotencyKey: payIdempotencyKey.trim() || `pay_${Date.now()}`,
         walletAddress: payProvider.startsWith('crypto_') ? payWalletNetwork : undefined,
@@ -323,6 +327,11 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                 0 média &amp; 0 base64 en DB · {infra.supabase.base64BlockedCount ?? 0} tentative(s) base64 bloquée(s)
               </p>
+              {!infra.supabase.configured && infra.supabase.diagnosticHint && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
+                  {infra.supabase.diagnosticHint}
+                </p>
+              )}
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
@@ -334,9 +343,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                 {infra.backblazeB2.totalAssets} objets · Gain compression : -{infra.backblazeB2.savedPct ?? 0}% ({infra.supabase.compressionSavingsMb ?? 0} Mo économisés avant envoi B2)
               </p>
               <p className="text-[11px] text-teal-600 dark:text-teal-400">
-                {infra.backblazeB2.configured ? 'Connecté S3 · ' : 'Mode coffre local + B2 prêt · '}
-                {infra.backblazeB2.cdnActive ? 'CDN Cloudflare Bandwidth Alliance actif' : 'Recommandé : Cloudflare devant B2 = 0 $ egress'}
+                {infra.backblazeB2.configured ? 'Bucket B2 privé + proxy public permanent actif' : 'Mode coffre local + B2 privé prêt'}
+                {infra.backblazeB2.cdnActive ? ' · CDN actif' : ''}
               </p>
+              {!infra.backblazeB2.configured && infra.backblazeB2.diagnosticHint && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
+                  {infra.backblazeB2.diagnosticHint}
+                </p>
+              )}
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
@@ -394,6 +408,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/005_auth_otp_agency_local_sync.sql', '005_auth_otp_agency_local_sync.sql')}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-indigo-500/40 text-xs font-medium text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Migration 005 (OTP, Agence, Local)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => api.downloadProtectedFile('/api/compliance/export', 'genius-seo-rgpd-export.json')}
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
@@ -407,7 +429,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Empreinte estimée par table Supabase</h2>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
@@ -434,7 +456,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">8 Adaptateurs obligatoires (§3.4)</h2>
-              <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                 <li className="py-2 flex justify-between"><span>IdentityProviderAdapter</span><span className="font-mono text-teal-600 dark:text-teal-400">{adaptersStatus.identity}</span></li>
                 <li className="py-2 flex justify-between"><span>WhatsAdsIntegrationAdapter</span><span className="font-mono text-slate-500">{adaptersStatus.whatsads ? 'connecté' : 'mode local'}</span></li>
                 <li className="py-2 flex justify-between"><span>GeniisIntegrationAdapter</span><span className="font-mono text-slate-500">{adaptersStatus.geniis ? 'connecté' : 'mode local'}</span></li>
@@ -591,7 +613,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             {memberships.length === 0 ? (
               <p className="text-xs text-slate-500">Aucun membership Supabase chargé (créez un utilisateur Supabase Auth pour gérer ses droits RBAC).</p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                 {memberships.map((m) => (
                   <div key={m.id} className="py-2.5 flex items-center justify-between gap-3">
                     <span className="font-mono text-slate-700 dark:text-slate-300 truncate">{m.userId}</span>
@@ -616,7 +638,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Journal d’audit administrateur (§30)</h2>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs gseo-scroll max-h-[380px] pr-1">
               {adminAuditLogs.map((entry) => (
                 <div key={entry.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                   <div>
@@ -819,7 +841,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               </span>
             </div>
 
-            <form onSubmit={handleCreateCheckout} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs">
+            <form onSubmit={handleCreateCheckout} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 text-xs">
               <select
                 value={payProvider}
                 onChange={(e) => setPayProvider(e.target.value as PaymentProvider)}
@@ -831,9 +853,38 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                 <option value="bank_transfer">Virement bancaire validé</option>
               </select>
               <select
-                value={payPlan}
-                onChange={(e) => setPayPlan(e.target.value as PlanCode)}
+                value={payKind}
+                onChange={(e) => {
+                  const nextKind = e.target.value as 'subscription' | 'credits_pack';
+                  setPayKind(nextKind);
+                  if (nextKind === 'subscription') {
+                    const matched = plans.find((p) => p.code === payPlan);
+                    if (matched) {
+                      const numMatch = matched.priceMonthlyLabel.match(/(\d+(?:[.,]\d+)?)/);
+                      if (numMatch) setPayAmountUsd(String(Math.max(1, Math.round(Number(numMatch[1].replace(',', '.'))))));
+                      setPayCredits(String(matched.creditsIncluded));
+                    }
+                  }
+                }}
                 className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
+              >
+                <option value="subscription">Abonnement plan</option>
+                <option value="credits_pack">Pack de crédits</option>
+              </select>
+              <select
+                value={payPlan}
+                disabled={payKind !== 'subscription'}
+                onChange={(e) => {
+                  const nextPlan = e.target.value as PlanCode;
+                  setPayPlan(nextPlan);
+                  const matched = plans.find((p) => p.code === nextPlan);
+                  if (matched) {
+                    const numMatch = matched.priceMonthlyLabel.match(/(\d+(?:[.,]\d+)?)/);
+                    if (numMatch) setPayAmountUsd(String(Math.max(1, Math.round(Number(numMatch[1].replace(',', '.'))))));
+                    setPayCredits(String(matched.creditsIncluded));
+                  }
+                }}
+                className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 disabled:opacity-50"
               >
                 {plans.map((p) => (
                   <option key={p.code} value={p.code}>{p.name}</option>
@@ -876,7 +927,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
             {payMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{payMsg}</p>}
 
-            <div className="overflow-x-auto border-t border-slate-100 dark:border-slate-800 pt-3">
+            <div className="overflow-x-auto border-t border-slate-100 dark:border-slate-800 pt-3 gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
@@ -948,7 +999,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Journal des Crédits Genuis (remboursement auto si échec)</h2>
               <span className="font-mono text-xs tabular-nums text-teal-600 dark:text-teal-400">Solde : {organization.creditsBalance}</span>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs gseo-scroll max-h-[380px] pr-1">
               {creditTransactions.slice(0, 8).map((tx) => (
                 <div key={tx.id} className="px-5 py-3 flex items-center justify-between gap-2">
                   <div>

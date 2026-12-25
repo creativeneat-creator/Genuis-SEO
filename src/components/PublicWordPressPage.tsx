@@ -15,12 +15,16 @@ import {
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import type { Lang, WordPressPackageInfo } from '../../shared/types';
+import type { Lang, SiteIdentityConfig, WordPressPackageInfo } from '../../shared/types';
 import { api } from '../lib/api';
+import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
 
 interface PublicWordPressPageProps {
   lang: Lang;
+  theme?: 'light' | 'dark';
+  identity?: SiteIdentityConfig;
+  isAuthenticated?: boolean;
   onBackHome: () => void;
   onEnterWorkspace: () => void;
 }
@@ -29,9 +33,20 @@ type FeatureKey = 'copilot' | 'shield' | 'timemachine' | 'migration' | 'watch';
 
 export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
   lang,
+  theme = 'light',
+  identity,
+  isAuthenticated = false,
   onBackHome,
   onEnterWorkspace,
 }) => {
+  const { showLogo, showText } = getBrandDisplayFlags(identity);
+  const activeLogo = resolveBrandAssetUrl(
+    theme === 'dark'
+      ? identity?.logoDarkUrl || identity?.logoLightUrl || '/icon.svg'
+      : identity?.logoLightUrl || identity?.logoDarkUrl || '/icon.svg',
+    identity?.updatedAt
+  );
+  const brandName = identity?.siteName || 'Genuis SEO';
   const [info, setInfo] = useState<(WordPressPackageInfo & { downloadUrl?: string }) | null>(null);
   const [copiedHash, setCopiedHash] = useState(false);
   const [activeFeature, setActiveFeature] = useState<FeatureKey>('copilot');
@@ -64,8 +79,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Alerte immédiate si un contenu est trop court face aux meilleures pages du marché.',
         'Continue de fonctionner même si votre site perd la connexion avec le service cloud.',
       ],
-      mockMetric: '84%',
-      mockBadge: 'Couverture sémantique optimale',
+      mockMetric: 'Temps réel',
+      mockBadge: 'Analyse sémantique intégrée',
     },
     shield: {
       label: 'Bouclier Bots & 404',
@@ -116,8 +131,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Validation humaine avant toute publication sur vos pages stratégiques.',
         'Compatible avec vos pages produits, articles de blog et pages de service.',
       ],
-      mockMetric: '+32%',
-      mockBadge: 'Gain de pertinence moyen',
+      mockMetric: 'Validé',
+      mockBadge: 'Enrichissement sous votre contrôle',
     },
   };
 
@@ -131,17 +146,32 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
+            className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{lang === 'fr' ? 'Accueil Genuis SEO' : 'Genuis SEO Home'}</span>
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            {showLogo && (
+              <img
+                key={`wp-${activeLogo}`}
+                src={activeLogo}
+                alt={brandName}
+                onError={(e) => {
+                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
+                }}
+                className="h-9 w-auto max-w-[140px] object-contain shrink-0"
+              />
+            )}
+            {showText && <span>{lang === 'fr' ? `Accueil ${brandName}` : `${brandName} Home`}</span>}
           </button>
           <button
             type="button"
             onClick={onEnterWorkspace}
             className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            <span>{lang === 'fr' ? 'Ouvrir mon espace' : 'Open Workspace'}</span>
+            <span>
+              {isAuthenticated
+                ? lang === 'fr' ? 'Ouvrir mon espace' : 'Open Workspace'
+                : lang === 'fr' ? 'Se connecter' : 'Sign in'}
+            </span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>

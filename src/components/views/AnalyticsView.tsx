@@ -93,9 +93,40 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   const [sending, setSending] = useState(false);
   const [testResult, setTestResult] = useState('');
 
-  // Custom Funnel steps
+  // Custom Funnel steps (persisted per site)
   const [funnelSteps, setFunnelSteps] = useState<string[]>(['/', '/tarifs', '/contact']);
   const [newFunnelStep, setNewFunnelStep] = useState('');
+  const [funnelError, setFunnelError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    if (!site?.id) return;
+    api
+      .getAnalyticsFunnel(site.id)
+      .then((res) => {
+        if (active && Array.isArray(res.steps) && res.steps.length >= 2) {
+          setFunnelSteps(res.steps);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [site?.id]);
+
+  const updateFunnelSteps = async (nextSteps: string[]) => {
+    setFunnelSteps(nextSteps);
+    setFunnelError('');
+    if (!site?.id) return;
+    try {
+      const res = await api.saveAnalyticsFunnel(site.id, nextSteps);
+      if (Array.isArray(res.steps) && res.steps.length >= 2) {
+        setFunnelSteps(res.steps);
+      }
+    } catch (err) {
+      setFunnelError(err instanceof Error ? err.message : 'Erreur sauvegarde funnel');
+    }
+  };
 
   // AI Analytics natural language query
   const [aiQuestion, setAiQuestion] = useState('Quelles pages reçoivent le plus de trafic et où optimiser la conversion ?');
@@ -286,12 +317,15 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8);
 
-  // Visitor Journey path transitions
+  // Visitor Journey path transitions (strictly same volatile sessionHint within 30 min window)
   const sortedEventsAsc = [...filteredEvents].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
   const journeyTransitions = Object.entries(
     sortedEventsAsc.reduce<Record<string, number>>((acc, ev, idx) => {
       if (idx === 0) return acc;
       const prev = sortedEventsAsc[idx - 1];
+      if (!prev.sessionHint || !ev.sessionHint || prev.sessionHint !== ev.sessionHint) return acc;
+      const dtMs = Date.parse(ev.occurredAt) - Date.parse(prev.occurredAt);
+      if (!Number.isFinite(dtMs) || dtMs < 0 || dtMs > 30 * 60_000) return acc;
       if (prev.path && ev.path && prev.path !== ev.path) {
         const edge = `${prev.path} → ${ev.path}`;
         acc[edge] = (acc[edge] || 0) + 1;
@@ -302,18 +336,25 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8);
 
-  // Cohort / Retention simulation strictly from observed daily rollups
+  // Cohort / Retention calculation strictly from observed daily rollups
   const cohortRows = filteredRollups.slice(-7).map((r) => ({
     day: r.day,
     visitors: r.uniqueVisitors,
-    repeatRatePct: r.uniqueVisitors > 0 ? Math.min(100, Math.round(((r.sessions - r.uniqueVisitors) / r.uniqueVisitors) * 100 + 24)) : 0,
+    repeatRatePct:
+      r.uniqueVisitors > 0
+        ? Math.max(0, Math.min(100, Math.round(((r.sessions - r.uniqueVisitors) / r.uniqueVisitors) * 100)))
+        : 0,
     bouncePct: r.bounceRatePct,
   }));
 
-  // Interactive Funnel steps computation
-  const funnelCounts = funnelSteps.map((stepPath, idx) => {
-    const matched = filteredEvents.filter((e) => e.path === stepPath).length;
-    const count = matched > 0 ? matched : idx === 0 ? Math.max(totals.sessions, filteredEvents.length) : 0;
+  // Interactive Funnel steps computation (strictly observed path hits, query/trailing-slash normalized)
+  const normalizeFunnelPath = (raw?: string): string => {
+    const clean = (raw || '/').split('?')[0].split('#')[0].replace(/\/+$/, '');
+    return clean || '/';
+  };
+  const funnelCounts = funnelSteps.map((stepPath) => {
+    const normalizedStep = normalizeFunnelPath(stepPath);
+    const count = filteredEvents.filter((e) => normalizeFunnelPath(e.path) === normalizedStep).length;
     return { step: stepPath, count };
   });
 
@@ -551,7 +592,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </div>
                 <span className="text-xs font-mono tabular-nums text-slate-500">{filteredEvents.length} événements</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
@@ -630,8 +671,10 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </div>
       )}
 
-      {/* SECTION: CARTE MONDIALE & DRILLDOWN QUARTIERS */}
-      {isAuthorized && section === 'world_map' && <GeoWorldMap lang={lang} period={period} />}
+      {/* SECTION: CARTE MONDIALE & PAYS OBSERVÉS */}
+      {isAuthorized && section === 'world_map' && (
+        <GeoWorldMap lang={lang} period={period} site={site} eventsBuffer={filteredEvents} />
+      )}
 
       {/* SECTION 2: AUDIENCE & COHORTES */}
       {isAuthorized && section === 'audience' && (
@@ -698,7 +741,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {geoCounts.length === 0 ? (
                 <p className="text-xs text-slate-500">Aucun événement géolocalisé sur {period}.</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono gseo-scroll max-h-[380px] pr-1">
                   {geoCounts.map(([code, count]) => (
                     <div key={code} className="py-2 flex justify-between">
                       <span className="text-slate-800 dark:text-slate-200">{code}</span>
@@ -711,7 +754,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Cohortes & Rétention 7j</h2>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono gseo-scroll max-h-[380px] pr-1">
                 {cohortRows.map((c) => (
                   <div key={c.day} className="py-2 flex items-center justify-between gap-2">
                     <span className="text-slate-500">{c.day}</span>
@@ -755,7 +798,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Matrice Campagnes UTM</h2>
                 <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
@@ -800,7 +843,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </h2>
               <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
@@ -846,7 +889,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {journeyTransitions.length === 0 ? (
                 <p className="text-xs text-slate-500">Aucune transition multi-pages observée sur {period}.</p>
               ) : (
-                <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono gseo-scroll max-h-[380px] pr-1">
                   {journeyTransitions.map(([edge, count]) => (
                     <li key={edge} className="py-2 flex items-center justify-between gap-2">
                       <span className="truncate text-slate-800 dark:text-slate-200">{edge}</span>
@@ -865,7 +908,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {zeroPartyIntent.length === 0 ? (
                 <p className="text-xs text-slate-500">Aucun micro-signal (scroll/hésitation formulaire/recherche interne) collecté pour ce site.</p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                   {zeroPartyIntent.slice(0, 5).map((sig) => (
                     <div key={sig.path} className="py-2.5 flex items-center justify-between gap-2">
                       <div className="min-w-0">
@@ -899,8 +942,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 e.preventDefault();
                 const cleaned = newFunnelStep.trim();
                 if (!cleaned) return;
-                setFunnelSteps((prev) => [...prev, cleaned.startsWith('/') ? cleaned : `/${cleaned}`]);
+                const normalized = cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+                if (funnelSteps.includes(normalized)) {
+                  setNewFunnelStep('');
+                  return;
+                }
+                const next = [...funnelSteps, normalized];
                 setNewFunnelStep('');
+                void updateFunnelSteps(next);
               }}
               className="flex gap-2"
             >
@@ -914,11 +963,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 Ajouter étape
               </button>
             </form>
+            {funnelError && <p className="text-xs text-rose-600 dark:text-rose-400">{funnelError}</p>}
 
             <div className="space-y-3 pt-2">
               {funnelCounts.map((f, idx) => {
-                const maxCount = Math.max(1, funnelCounts[0]?.count || 1);
-                const widthPct = Math.max(8, Math.round((f.count / maxCount) * 100));
+                const maxCount = Math.max(1, ...funnelCounts.map((item) => item.count));
+                const widthPct = f.count === 0 ? 4 : Math.max(8, Math.round((f.count / maxCount) * 100));
                 return (
                   <div key={`${f.step}-${idx}`} className="space-y-1">
                     <div className="flex items-center justify-between text-xs font-mono">
@@ -930,7 +980,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                         {funnelSteps.length > 2 && (
                           <button
                             type="button"
-                            onClick={() => setFunnelSteps((prev) => prev.filter((_, i) => i !== idx))}
+                            onClick={() => void updateFunnelSteps(funnelSteps.filter((_, i) => i !== idx))}
                             className="text-slate-400 hover:text-rose-500 text-[11px]"
                           >
                             retirer
@@ -956,7 +1006,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 Aucune fuite majeure détectée sur les pages les plus vues actuellement.
               </p>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                 {leakyPages.map((p) => (
                   <div key={p.path} className="py-2.5 flex items-center justify-between gap-2">
                     <div>
@@ -1047,7 +1097,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     : 'No crawler visits recorded yet. They will appear automatically once your site is connected.'}
                 </p>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-mono gseo-scroll max-h-[380px] pr-1">
                   {botHits.slice(0, 5).map((b) => (
                     <div key={b.id} className="py-2 flex justify-between">
                       <span>{b.botFamily} ({b.path})</span>

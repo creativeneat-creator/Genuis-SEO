@@ -249,7 +249,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
               </div>
               <span className="text-xs font-mono text-slate-500">source: serp_probe</span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
@@ -300,7 +300,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
             </div>
             <span className="text-xs font-mono text-teal-700 dark:text-teal-400">budget crawl vs rentabilité</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                 <tr>
@@ -355,7 +355,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
             </div>
             <span className="text-xs font-mono text-slate-500">observed_tracker</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                 <tr>
@@ -474,7 +474,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
             <span className="text-xs font-mono text-slate-500">{seoDiffGuards.length} garde-fou(s)</span>
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 gseo-scroll max-h-[380px] pr-1">
             {seoDiffGuards.map((g) => (
               <div key={g.id} className="p-5 space-y-3 text-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

@@ -74,6 +74,9 @@ export async function executeGeniisTool(params: {
     case 'generate_content_brief':
     case 'create_content_draft': {
       const kw = String(params.payload?.targetKeyword || site.siteName);
+      if (store.getActorCreditsBalance() < 8) {
+        return { status: 402, body: { ok: false, error: 'insufficient_credits', requiredCredits: 8 } };
+      }
       const tx = store.chargeCredits(`Geniis Tool: ${tool}`, 8, 'gemini-helium');
       try {
         const res = await generateStructuredContentBrief({

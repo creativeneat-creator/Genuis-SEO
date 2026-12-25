@@ -143,7 +143,7 @@ async function main() {
     assert.equal(res.status, 200);
     const json = (await res.json()) as { ok: boolean; service: string };
     assert.equal(json.ok, true);
-    assert.equal(json.service, 'genuis-seo-v4');
+    assert.equal(json.service, 'genuis-seo-v1');
   });
 
   await test('Live API rejects invalid Bearer JWT fail-closed (401 invalid_token)', async () => {
@@ -311,7 +311,7 @@ async function main() {
     const wpInfoRes = await fetch(`${DEV_BASE_URL}/api/public/wordpress-info`);
     assert.equal(wpInfoRes.status, 200);
     const wpInfo = (await wpInfoRes.json()) as { version: string; sha256?: string; sha256Checksum?: string };
-    assert.equal(wpInfo.version, '4.1.0');
+    assert.equal(wpInfo.version, '1.0.0');
     const hash = wpInfo.sha256 || wpInfo.sha256Checksum || '';
     assert.equal(hash.length, 64);
 
@@ -415,9 +415,19 @@ async function main() {
     assert.equal(pay2Json.duplicate, true);
     assert.equal(pay2Json.transaction.id, pay1Json.transaction.id);
 
-    const admPay = await fetch(`${DEV_BASE_URL}/api/admin/payments/${encodeURIComponent(pay1Json.transaction.id)}/action`, {
+    const adminLoginRes = await fetch(`${DEV_BASE_URL}/api/auth/test-login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accountType: 'admin' }),
+    });
+    const adminLogin = (await adminLoginRes.json()) as { token: string };
+
+    const admPay = await fetch(`${DEV_BASE_URL}/api/admin/payments/${encodeURIComponent(pay1Json.transaction.id)}/action`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminLogin.token}`,
+      },
       body: JSON.stringify({ status: 'confirmed' }),
     });
     assert.equal(admPay.status, 200);

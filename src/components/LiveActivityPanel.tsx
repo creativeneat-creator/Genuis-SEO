@@ -136,7 +136,7 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
       activePages,
       topReferrers,
       totalRefHits,
-      latestEvents: eventsBuffer.slice(0, compact ? 6 : 10),
+      latestEvents: eventsBuffer.slice(0, compact ? 15 : 40),
     };
   }, [eventsBuffer, rollups, botHits, lang, compact]);
 
@@ -318,7 +318,7 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
                 : 'No visits recorded yet for this site.'}
             </p>
           ) : (
-            <div className="space-y-2">
+            <div className="gseo-scroll max-h-[340px] pr-1.5 space-y-2">
               {stats.latestEvents.map((ev) => (
                 <div
                   key={ev.eventId}
@@ -356,7 +356,7 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
           {stats.activePages.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">—</p>
           ) : (
-            <div className="space-y-2.5">
+            <div className="gseo-scroll max-h-[340px] pr-1.5 space-y-2.5">
               {stats.activePages.map((pg) => (
                 <div key={pg.path} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -390,7 +390,7 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
           {stats.topReferrers.length === 0 ? (
             <p className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">—</p>
           ) : (
-            <div className="space-y-2.5">
+            <div className="gseo-scroll max-h-[340px] pr-1.5 space-y-2.5">
               {stats.topReferrers.map((ref) => {
                 const pct = Math.round((ref.count / stats.totalRefHits) * 100);
                 return (

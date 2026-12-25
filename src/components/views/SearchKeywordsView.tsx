@@ -564,7 +564,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
             </div>
             <span className="text-xs font-mono tabular-nums text-slate-500">{gscReport.queries.length} requêtes</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                 <tr>
@@ -610,7 +610,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
             </h2>
             <span className="text-[11px] font-mono text-teal-600 dark:text-teal-400">bing · officiel</span>
           </div>
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                 <tr>
@@ -756,7 +756,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           </div>
         )}
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto gseo-scroll max-h-[420px]">
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
               <tr>
@@ -832,7 +832,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           {cannibalizationGroups.length === 0 ? (
             <p className="text-xs text-slate-500">Aucune URL partagée par plusieurs mots-clés concurrents.</p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
               {cannibalizationGroups.map(([url, list]) => (
                 <div key={url} className="py-2.5 space-y-1">
                   <div className="flex items-center justify-between">
@@ -855,7 +855,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           {clusterGroups.length === 0 ? (
             <p className="text-xs text-slate-500">Ajoutez des mots-clés pour structurer vos clusters.</p>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
               {clusterGroups.slice(0, 6).map(([name, count]) => (
                 <div key={name} className="py-2 flex items-center justify-between">
                   <span className="text-slate-800 dark:text-slate-200">{name}</span>
@@ -921,7 +921,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
             {serpBusy ? '…' : lang === 'fr' ? 'Noter obs.' : 'Log obs.'}
           </button>
         </form>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto gseo-scroll max-h-[420px]">
           <table className="w-full text-left text-xs">
             <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
               <tr>
@@ -965,6 +965,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
       <KeywordAnalysisModal
         lang={lang}
         keyword={analyzedKeyword}
+        serpObservations={serpObservations}
         competitors={competitors}
         seoDiffGuards={seoDiffGuards}
         socialComments={socialComments}

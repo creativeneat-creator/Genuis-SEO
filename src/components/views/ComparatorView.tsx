@@ -102,6 +102,14 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     loadStatus();
   }, [loadStatus]);
 
+  useEffect(() => {
+    setGa4Report(null);
+    setGscReport(null);
+    setBingReport(null);
+    setYandexCount(null);
+    setMsg('');
+  }, [site?.id]);
+
   const handleLoadComparison = async () => {
     setBusy(true);
     setMsg('');
@@ -115,14 +123,14 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
           );
           return;
         }
-        setGa4Report(await api.fetchGa4Report(ga4PropertyId.trim()));
+        setGa4Report(await api.fetchGa4Report(ga4PropertyId.trim(), site?.id));
       } else {
         const target = connectors?.gsc.lastSiteUrl || site?.siteUrl || '';
         if (connectors?.gsc.connected && target) {
-          setGscReport(await api.fetchGscReport(target));
+          setGscReport(await api.fetchGscReport(target, site?.id));
         }
         if (connectors?.bing.configured && target) {
-          setBingReport(await api.fetchBingReport(target));
+          setBingReport(await api.fetchBingReport(target, site?.id));
         }
         if (connectors?.yandex.configured) {
           const y = await api.fetchYandexHosts();
@@ -143,12 +151,12 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
     }
   };
 
-  // --- ANALYTICS CALCULATIONS ---
+  // --- ANALYTICS CALCULATIONS (strict 30d rolling alignment with GA4 API) ---
   const last30 = useMemo(() => rollups.slice(-30), [rollups]);
   const last14 = useMemo(() => rollups.slice(-14), [rollups]);
 
   const genTotals = useMemo(() => {
-    const raw = last30.reduce(
+    return last30.reduce(
       (acc, r) => ({
         visitors: acc.visitors + r.uniqueVisitors,
         sessions: acc.sessions + r.sessions,
@@ -157,13 +165,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
       }),
       { visitors: 0, sessions: 0, pageviews: 0, conversions: 0 }
     );
-    return {
-      visitors: Math.round(raw.visitors * selectedPeriod.factor),
-      sessions: Math.round(raw.sessions * selectedPeriod.factor),
-      pageviews: Math.round(raw.pageviews * selectedPeriod.factor),
-      conversions: Math.round(raw.conversions * selectedPeriod.factor),
-    };
-  }, [last30, selectedPeriod.factor]);
+  }, [last30]);
 
   const visitorsDeltaPct = ga4Report ? pctDiff(genTotals.visitors, ga4Report.metrics.activeUsers) : null;
   const sessionsDeltaPct = ga4Report ? pctDiff(genTotals.sessions, ga4Report.metrics.sessions) : null;
@@ -296,9 +298,9 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
       { source: 'Genuis SEO', requetes: keywords.length, observations: serpObservations.length },
       { source: 'Search Console', requetes: gscReport ? gscReport.queries.length : 0, observations: gscReport ? gscReport.queries.length : 0 },
       { source: 'Bing Webmaster', requetes: bingReport ? bingReport.queries.length : 0, observations: bingReport ? bingReport.queries.length : 0 },
-      { source: 'Yandex', requetes: yandexCount ?? 0, observations: yandexSerps.length },
+      { source: 'Yandex', requetes: 0, observations: yandexSerps.length },
     ],
-    [keywords.length, serpObservations.length, gscReport, bingReport, yandexCount, yandexSerps.length]
+    [keywords.length, serpObservations.length, gscReport, bingReport, yandexSerps.length]
   );
 
   const searchTopKeywords = useMemo(() => keywords.slice(0, 8), [keywords]);
@@ -348,13 +350,13 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
         </div>
       </div>
 
-      {selectedPeriod.tense === 'future' && (
-        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 shrink-0" />
+      {selectedPeriod.id !== 'present_30d' && mode === 'analytics' && (
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/50 px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-teal-600 shrink-0" />
           <span>
             {lang === 'fr'
-              ? `Comparaison prévisionnelle (${selectedPeriod.label}) : les volumes Genuis sont projetés sur la base de votre tendance mesurée.`
-              : `Forecast comparison (${selectedPeriod.label}): Genuis volumes are projected from your measured trend.`}
+              ? 'Comparaison GA4 verrouillée sur la fenêtre fixe des 30 derniers jours pour correspondre exactement au rapport GA4 officiel sans extrapolation.'
+              : 'GA4 comparison stays locked to the exact 30-day rolling window to match official GA4 reports without extrapolation.'}
           </span>
         </div>
       )}
@@ -561,7 +563,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                 </h2>
                 <span className="text-[11px] font-mono text-slate-500">{eventsBuffer.length} événements récents</span>
               </div>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
@@ -750,7 +752,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
               </h2>
               <span className="text-xs text-slate-500">Sources séparées</span>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
                 <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                   <tr>
