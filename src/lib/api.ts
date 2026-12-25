@@ -29,6 +29,10 @@ import type {
   IntegrationOutboxItem,
   KeywordRecord,
   Lang,
+  LifecycleAnalyticsPayload,
+  LifecycleEventType,
+  LifecycleProduct,
+  LinkProspectRecord,
   LocalBranchRecord,
   LocalCitationRecord,
   LocalPageRecord,
@@ -80,6 +84,7 @@ import type {
   SiteSeoBaseline,
   TitleExperimentRecord,
   UniversalDeployPack,
+  YouTubeAuditResult,
 } from '../../shared/types';
 import { getInMemoryAccessToken } from './supabaseClient';
 
@@ -377,6 +382,12 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
+  resetPublicPage: (slug?: PublicPageSlug) =>
+    apiJson<{ ok: boolean; pages: PublicPageRecord[] }>('/api/admin/pages/reset', {
+      method: 'POST',
+      body: JSON.stringify(slug ? { slug } : {}),
+    }),
+
   getManagedUsers: () => apiJson<{ ok: boolean; users: ManagedUserRecord[] }>('/api/admin/users'),
 
   createManagedUser: (
@@ -421,10 +432,17 @@ export const api = {
   getPublicWordPressInfo: () =>
     apiJson<{ ok: boolean; downloadUrl: string } & WordPressPackageInfo>('/api/public/wordpress-info'),
 
-  publicExpressAudit: (url: string) =>
-    apiJson<{ ok: boolean; report: AuditReport; readOnlyNotice: string; dataSource: 'crawler' }>('/api/public/express-audit', {
+  publicExpressAudit: (url: string, opts?: { countryCode?: string; language?: string }) =>
+    apiJson<{
+      ok: boolean;
+      kind?: 'web' | 'youtube';
+      report?: AuditReport;
+      youtubeReport?: YouTubeAuditResult;
+      readOnlyNotice: string;
+      dataSource: string;
+    }>('/api/public/express-audit', {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, ...(opts || {}) }),
     }),
 
   bootstrap: (siteId?: string) =>
@@ -1529,4 +1547,140 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ siteId, steps }),
     }),
+
+  rotateWordPressCredentials: (siteId: string) =>
+    apiJson<{
+      ok: boolean;
+      siteId: string;
+      siteKey: string;
+      keyId: string;
+      secret: string;
+      updatedAt: string;
+      notice: string;
+    }>(`/api/sites/${encodeURIComponent(siteId)}/wordpress-credentials`, {
+      method: 'POST',
+    }),
+
+  revokeWordPressCredentials: (siteId: string) =>
+    apiJson<{ ok: boolean; siteId: string; revoked: boolean }>(
+      `/api/sites/${encodeURIComponent(siteId)}/wordpress-credentials`,
+      { method: 'DELETE' }
+    ),
+
+  fetchAuditScreenshots: (url: string) =>
+    apiJson<{
+      ok: boolean;
+      source: 'pagespeed_live' | 'unavailable';
+      desktopScreenshotDataUrl?: string;
+      mobileScreenshotDataUrl?: string;
+    }>('/api/audit/screenshot', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
+  auditYouTube: (url: string) =>
+    apiJson<{ ok: boolean; youtubeReport: YouTubeAuditResult }>('/api/audit/youtube', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
+  getLinkProspects: (siteId: string) =>
+    apiJson<{ ok: boolean; prospects: LinkProspectRecord[] }>(
+      `/api/link-prospects?siteId=${encodeURIComponent(siteId)}`
+    ),
+
+  createLinkProspect: (input: {
+    siteId: string;
+    domain: string;
+    pageUrl?: string;
+    contactName?: string;
+    contactEmail?: string;
+    anchorPlanned?: string;
+    status?: LinkProspectRecord['status'];
+    source?: LinkProspectRecord['source'];
+    notes?: string;
+  }) =>
+    apiJson<{ ok: boolean; prospect: LinkProspectRecord; prospects: LinkProspectRecord[] }>(
+      '/api/link-prospects',
+      { method: 'POST', body: JSON.stringify(input) }
+    ),
+
+  updateLinkProspect: (
+    id: string,
+    patch: {
+      siteId: string;
+      status?: LinkProspectRecord['status'];
+      anchorPlanned?: string;
+      contactName?: string;
+      contactEmail?: string;
+      notes?: string;
+    }
+  ) =>
+    apiJson<{ ok: boolean; prospect: LinkProspectRecord; prospects: LinkProspectRecord[] }>(
+      `/api/link-prospects/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    ),
+
+  deleteLinkProspect: (id: string, siteId: string) =>
+    apiJson<{ ok: boolean; prospects: LinkProspectRecord[] }>(
+      `/api/link-prospects/${encodeURIComponent(id)}?siteId=${encodeURIComponent(siteId)}`,
+      { method: 'DELETE' }
+    ),
+
+  getExtensionInfo: () =>
+    apiJson<{
+      ok: boolean;
+      version: string;
+      releasedAt: string;
+      browsers: string[];
+      chromium: { filename: string; sizeBytes: number; sha256: string; downloadUrl: string };
+      firefox: { filename: string; sizeBytes: number; sha256: string; downloadUrl: string };
+      features: string[];
+    }>('/api/public/extension-info'),
+
+  submitLifecycleFeedback: (payload: {
+    product: LifecycleProduct;
+    eventType: LifecycleEventType;
+    instanceId: string;
+    userEmail?: string;
+    siteKey?: string;
+    siteDomain?: string;
+    browser?: string;
+    pluginVersion?: string;
+    actionName?: string;
+    reasonPhase?: 'activate' | 'deactivate' | 'uninstall';
+    reasonCode?: string;
+    reasonText?: string;
+    source?: 'server_download' | 'wp_plugin' | 'browser_ext' | 'feedback_page';
+  }) =>
+    apiJson<{ ok: boolean; id: string }>('/api/telemetry/lifecycle', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getAdminLifecycleAnalytics: (
+    product: LifecycleProduct,
+    opts?: { days?: number; status?: string; eventType?: string; version?: string; browser?: string; search?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (opts?.days) qs.set('days', String(opts.days));
+    if (opts?.status) qs.set('status', opts.status);
+    if (opts?.eventType) qs.set('eventType', opts.eventType);
+    if (opts?.version) qs.set('version', opts.version);
+    if (opts?.browser) qs.set('browser', opts.browser);
+    if (opts?.search) qs.set('search', opts.search);
+    return apiJson<{ ok: boolean } & LifecycleAnalyticsPayload>(
+      `/api/admin/lifecycle/${encodeURIComponent(product)}?${qs.toString()}`
+    );
+  },
+
+  exportAdminLifecycleCsv: async (product: LifecycleProduct, days = 365): Promise<Blob> => {
+    const token = getInMemoryAccessToken();
+    const res = await fetch(
+      `/api/admin/lifecycle/${encodeURIComponent(product)}/export?days=${encodeURIComponent(String(days))}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!res.ok) throw new Error('Export CSV impossible');
+    return res.blob();
+  },
 };

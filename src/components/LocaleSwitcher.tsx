@@ -92,7 +92,13 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
           compact ? 'px-2.5 py-2 text-xs font-semibold' : 'px-3 py-2 text-xs font-semibold'
         } ${className}`}
       >
-        <Globe className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+        <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+        {countryCode && (
+          <>
+            <span className="uppercase">{countryCode}</span>
+            <span className="text-slate-400">·</span>
+          </>
+        )}
         <span className="uppercase">{langMeta.code}</span>
         <span className="text-slate-400">·</span>
         <span className="truncate max-w-[60px]">{curMeta.code}</span>

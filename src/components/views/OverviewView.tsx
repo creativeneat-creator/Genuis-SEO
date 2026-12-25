@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -8,15 +8,19 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   Archive,
   ArrowUpRight,
   ChevronRight,
+  Gauge,
   Plus,
   Radar,
   RefreshCw,
+  Search,
   Shield,
   ShieldCheck,
   Swords,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -34,6 +38,8 @@ import { getDict } from '../../lib/i18n';
 import { LiveActivityPanel } from '../LiveActivityPanel';
 import { isSiteTrackingAuthorized } from '../SiteActivationModal';
 import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
+import { CleanKpiTile, RadialScoreGauge } from '../ui/DashboardPrimitives';
+import { useLocale } from '../../lib/locale';
 
 interface OverviewViewProps {
   lang: Lang;
@@ -62,36 +68,25 @@ interface OverviewViewProps {
   onOpenScriptModal?: () => void;
 }
 
-const ScoreRing: React.FC<{ score: number }> = ({ score }) => {
-  const clamped = Math.max(0, Math.min(100, score));
-  const r = 42;
-  const c = 2 * Math.PI * r;
-  const offset = c - (clamped / 100) * c;
-  const color = clamped >= 80 ? '#14B8A6' : clamped >= 55 ? '#F59E0B' : '#EF4444';
-  return (
-    <div className="relative flex items-center justify-center w-24 h-24 shrink-0">
-      <svg className="w-24 h-24 -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
-        <circle cx="50" cy="50" r={r} fill="none" stroke="currentColor" strokeWidth="8" className="text-slate-200 dark:text-slate-800" />
-        <circle
-          cx="50"
-          cy="50"
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{clamped}</span>
-        <span className="text-[10px] text-slate-500 dark:text-slate-400">/100</span>
-      </div>
-    </div>
-  );
-};
+const PENDING_AUDIT_URL_KEY = 'gseo_pending_audit_url';
+
+function normalizeInputUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed.replace(/^\/+/, '')}`;
+}
+
+function deriveSiteNameFromUrl(url: string): string {
+  try {
+    const parsed = new URL(normalizeInputUrl(url));
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const main = host.split('.')[0] || host;
+    return main.charAt(0).toUpperCase() + main.slice(1);
+  } catch {
+    return url.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0] || '';
+  }
+}
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   lang,
@@ -114,11 +109,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenScriptModal,
 }) => {
   const t = getDict(lang);
+  const { countryCode: detectedCountry } = useLocale();
   const [showAdd, setShowAdd] = useState(false);
   const [siteName, setSiteName] = useState('');
   const [siteUrl, setSiteUrl] = useState('');
   const [assetKind, setAssetKind] = useState<'website' | 'local_store' | 'landing_page'>('website');
-  const [countryCode, setCountryCode] = useState('BJ');
+  const [countryCode, setCountryCode] = useState(detectedCountry || 'BJ');
   const [city, setCity] = useState('');
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState('');
@@ -126,12 +122,39 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const [archivingId, setArchivingId] = useState<string | null>(null);
   const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
 
+  useEffect(() => {
+    try {
+      const pendingUrl = sessionStorage.getItem(PENDING_AUDIT_URL_KEY);
+      if (pendingUrl && pendingUrl.trim()) {
+        const normalized = normalizeInputUrl(pendingUrl);
+        setSiteUrl(normalized);
+        setSiteName((prev) => prev || deriveSiteNameFromUrl(normalized));
+        setCountryCode(detectedCountry || 'BJ');
+        setShowAdd(true);
+        sessionStorage.removeItem(PENDING_AUDIT_URL_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [detectedCountry]);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormErr('');
+    const normalizedUrl = normalizeInputUrl(siteUrl);
+    if (!normalizedUrl) {
+      setFormErr(lang === 'fr' ? 'Veuillez saisir une URL valide.' : 'Please enter a valid URL.');
+      return;
+    }
     setSaving(true);
     try {
-      await onCreateSite({ siteName, siteUrl, assetKind, countryCode, city: city || undefined });
+      await onCreateSite({
+        siteName: siteName.trim() || deriveSiteNameFromUrl(normalizedUrl),
+        siteUrl: normalizedUrl,
+        assetKind,
+        countryCode,
+        city: city || undefined,
+      });
       setSiteName('');
       setSiteUrl('');
       setCity('');
@@ -181,10 +204,10 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
 
       {/* Hero Anchor */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 sm:p-6">
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="flex items-start sm:items-center gap-5 min-w-0">
-            <ScoreRing score={activeSite?.seoScore || 0} />
+            <RadialScoreGauge value={activeSite?.seoScore || 0} size={96} strokeWidth={9} className="shrink-0" />
             <div className="min-w-0 space-y-1.5">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                 <span>
@@ -356,37 +379,45 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Primary KPI Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {[
-          {
-            label:
-              selectedPeriod.tense === 'future'
-                ? lang === 'fr'
-                  ? 'Visiteurs projetés'
-                  : 'Projected visitors'
-                : t.common.visitors,
-            value: Math.round((activeSite?.monthlyVisitors || 0) * periodScale).toLocaleString('fr-FR'),
-            note: selectedPeriod.label,
-          },
-          { label: t.common.keywords, value: String(activeSite?.rankedKeywords || 0), note: lang === 'fr' ? 'Positions observées' : 'Observed ranks' },
-          { label: t.common.alerts, value: String(activeSite?.criticalIssuesCount || 0), note: lang === 'fr' ? 'Priorité technique' : 'Technical priority' },
-          { label: t.common.speed, value: `${activeSite?.loadSpeedMs || 0} ms`, note: `${activeSite?.indexedPages || 0} ${lang === 'fr' ? 'pages indexées' : 'indexed'}` },
-        ].map((kpi) => (
-          <div
-            key={kpi.label}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4"
-          >
-            <p className="text-xs text-slate-500 dark:text-slate-400">{kpi.label}</p>
-            <p className={`mt-1.5 font-mono text-xl sm:text-2xl font-semibold tabular-nums ${selectedPeriod.tense === 'future' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-900 dark:text-white'}`}>
-              {kpi.value}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{kpi.note}</p>
-          </div>
-        ))}
+        <CleanKpiTile
+          label={
+            selectedPeriod.tense === 'future'
+              ? lang === 'fr'
+                ? 'Visiteurs projetés'
+                : 'Projected visitors'
+              : t.common.visitors
+          }
+          value={Math.round((activeSite?.monthlyVisitors || 0) * periodScale).toLocaleString('fr-FR')}
+          hint={selectedPeriod.label}
+          accent={selectedPeriod.tense === 'future' ? 'indigo' : 'emerald'}
+          icon={<Users className="w-4 h-4" />}
+        />
+        <CleanKpiTile
+          label={t.common.keywords}
+          value={String(activeSite?.rankedKeywords || 0)}
+          hint={lang === 'fr' ? 'Positions observées' : 'Observed ranks'}
+          accent="teal"
+          icon={<Search className="w-4 h-4" />}
+        />
+        <CleanKpiTile
+          label={t.common.alerts}
+          value={String(activeSite?.criticalIssuesCount || 0)}
+          hint={lang === 'fr' ? 'Priorité technique' : 'Technical priority'}
+          accent={(activeSite?.criticalIssuesCount || 0) > 0 ? 'rose' : 'emerald'}
+          icon={<AlertTriangle className="w-4 h-4" />}
+        />
+        <CleanKpiTile
+          label={t.common.speed}
+          value={`${activeSite?.loadSpeedMs || 0} ms`}
+          hint={`${activeSite?.indexedPages || 0} ${lang === 'fr' ? 'pages indexées' : 'indexed'}`}
+          accent={(activeSite?.loadSpeedMs || 0) > 1500 ? 'amber' : 'indigo'}
+          icon={<Gauge className="w-4 h-4" />}
+        />
       </section>
 
       {/* Split Content: Traffic Trend + Growth Hub Actions */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <section className="xl:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5">
+        <section className="xl:col-span-2 rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 shadow-xs">
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -442,7 +473,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col">
+        <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex flex-col shadow-xs">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               {lang === 'fr' ? 'Priorités Growth Hub' : 'Growth Hub Priorities'}
@@ -494,7 +525,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </div>
 
       {/* Connected Sites Portfolio */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] overflow-hidden shadow-xs">
         <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-4">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
             {lang === 'fr' ? 'Actifs & sites connectés' : 'Connected Sites & Assets'}
@@ -600,7 +631,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Non-intrusive Ecosystem Cross-links (no ads management inside GENIUS SEO) */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex items-center justify-between gap-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex items-center justify-between gap-4 shadow-xs">
           <div className="min-w-0">
             <p className="text-xs text-slate-500 dark:text-slate-400">Passerelle WhatsAds</p>
             <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
@@ -616,7 +647,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {lang === 'fr' ? 'Configurer' : 'Configure'}
           </button>
         </div>
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex items-center justify-between gap-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex items-center justify-between gap-4 shadow-xs">
           <div className="min-w-0">
             <p className="text-xs text-slate-500 dark:text-slate-400">Passerelle Geniis</p>
             <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
@@ -671,10 +702,11 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </label>
                 <input
                   required
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   value={siteUrl}
                   onChange={(e) => setSiteUrl(e.target.value)}
-                  placeholder="https://exemple.com"
+                  placeholder="exemple.com ou https://exemple.com"
                   className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
                 />
               </div>

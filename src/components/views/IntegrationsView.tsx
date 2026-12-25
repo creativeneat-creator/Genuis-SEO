@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Play, RefreshCw, RotateCw, Send, ShieldAlert, Wrench } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Download, KeyRound, Play, RefreshCw, RotateCw, Send, ShieldAlert, Trash2, Wrench } from 'lucide-react';
 import type {
   DlqItem,
   InfrastructureMetrics,
@@ -346,12 +346,22 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       {/* WordPress Plugin & Laravel/Composer SDK ZIP Downloads */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress téléchargeable V1.0 (.ZIP)</h2>
-            <p className="text-xs text-slate-500 mt-1">
-              10 cartes locales hors-ligne sans compte obligatoire. Détecte Yoast SEO / Rank Math / AIOSEO & WooCommerce. Traceur <code className="font-mono">/t.js</code> préconfiguré pour{' '}
+          <div className="space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress Rank Math Pro+ (.ZIP)</h2>
+              {site?.wpBridgeSecretConfigured && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> HMAC actif
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              Suite SEO complète : Sitemaps XML, <code className="font-mono">/llms.txt</code>, Score 0–100 & Anti-Cannibalisation, Schema Graph, Breadcrumbs, OpenGraph, Redirections Regex/404, IndexNow, WooCommerce, Rôles & hreflang. Traceur <code className="font-mono">/t.js</code> préconfiguré pour{' '}
               <span className="font-mono">{site?.genuisSiteKey || 'votre site'}</span>.
             </p>
+            {site && (
+              <WpBridgeCredentialsBox site={site} lang={lang} onRefresh={onRefresh} />
+            )}
           </div>
           <a
             href={`/api/wordpress/download?siteKey=${encodeURIComponent(site?.genuisSiteKey || '')}`}
@@ -410,6 +420,120 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           ))}
         </div>
       </section>
+    </div>
+  );
+};
+
+const WpBridgeCredentialsBox: React.FC<{ site: SiteRecord; lang: Lang; onRefresh: () => void }> = ({
+  site,
+  lang,
+  onRefresh,
+}) => {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<{ siteKey: string; keyId: string; secret: string } | null>(null);
+
+  const handleCopy = (label: string, val: string) => {
+    navigator.clipboard?.writeText(val).catch(() => {});
+    setCopiedKey(label);
+    setTimeout(() => setCopiedKey(null), 1800);
+  };
+
+  const handleRotate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.rotateWordPressCredentials(site.id);
+      setRevealed({ siteKey: res.siteKey, keyId: res.keyId, secret: res.secret });
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erreur de génération.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevoke = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeWordPressCredentials(site.id);
+      setRevealed(null);
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Erreur de révocation.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-3.5 space-y-2.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+          <KeyRound className="w-3.5 h-3.5 text-teal-600" />
+          {lang === 'fr' ? 'Identifiants Bridge V1 HMAC (par site)' : 'Bridge V1 HMAC credentials (per site)'}
+        </span>
+        {site.wpBridgeKeyId && (
+          <span className="font-mono text-[11px] text-slate-500">Key ID : {site.wpBridgeKeyId}</span>
+        )}
+      </div>
+      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+        {lang === 'fr'
+          ? '1) Installez le ZIP dans WordPress · 2) Générez un secret HMAC dédié ici · 3) Collez Site Key, Key ID et Secret dans Genuis SEO → Réglages & Test HMAC.'
+          : '1) Upload ZIP to WordPress · 2) Generate a per-site HMAC secret here · 3) Paste Site Key, Key ID, and Secret in Genuis SEO → Settings & HMAC Test.'}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={handleRotate}
+          className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold disabled:opacity-50"
+        >
+          <KeyRound className="w-3 h-3" />
+          <span>{site.wpBridgeSecretConfigured ? 'Renouveler le secret HMAC' : 'Générer un secret HMAC'}</span>
+        </button>
+        {site.wpBridgeSecretConfigured && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleRevoke}
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 text-[11px] font-semibold disabled:opacity-50"
+          >
+            <Trash2 className="w-3 h-3" />
+            <span>Révoquer</span>
+          </button>
+        )}
+      </div>
+      {error && <p className="text-[11px] text-rose-600">{error}</p>}
+      {revealed && (
+        <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
+          <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+            Copiez ces valeurs maintenant — le secret HMAC ne sera plus réaffiché.
+          </p>
+          {[
+            ['Site Key', revealed.siteKey],
+            ['Key ID', revealed.keyId],
+            ['Secret HMAC', revealed.secret],
+          ].map(([label, val]) => (
+            <div key={label} className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-md px-2.5 py-1.5 border border-amber-200/70 dark:border-amber-800/50">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400 block">{label}</span>
+                <code className="font-mono text-[11px] text-slate-900 dark:text-white break-all">{val}</code>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleCopy(label, val)}
+                className="shrink-0 p-1.5 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
+                title="Copier"
+              >
+                {copiedKey === label ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 };

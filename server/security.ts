@@ -165,6 +165,7 @@ export function verifyBridgeSignature(options: {
  */
 export function verifyBridgeV1Signature(options: {
   secret: string;
+  expectedKeyId?: string;
   rawBody: string;
   versionHeader?: string;
   keyIdHeader?: string;
@@ -174,6 +175,7 @@ export function verifyBridgeV1Signature(options: {
 }): { ok: boolean; reason?: string } {
   const {
     secret,
+    expectedKeyId: explicitKeyId,
     rawBody,
     versionHeader,
     keyIdHeader,
@@ -189,7 +191,7 @@ export function verifyBridgeV1Signature(options: {
   if (!keyIdHeader || !keyIdHeader.trim()) {
     return { ok: false, reason: 'missing_key_id' };
   }
-  const expectedKeyId = process.env.GENUIS_BRIDGE_KEY_ID?.trim();
+  const expectedKeyId = (explicitKeyId || process.env.GENUIS_BRIDGE_KEY_ID || '').trim();
   if (expectedKeyId && keyIdHeader.trim() !== expectedKeyId) {
     return { ok: false, reason: 'unknown_bridge_key_id' };
   }

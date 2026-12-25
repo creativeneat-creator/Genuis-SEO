@@ -10,7 +10,7 @@ import {
 import { api } from './api';
 import { getUiTranslation, type UiTranslationPack } from './translations';
 
-const STORAGE_KEY = 'gseo_locale_prefs_v1';
+const STORAGE_KEY = 'gseo_locale_prefs_v2';
 
 interface StoredLocalePrefs {
   countryCode: string;
@@ -64,7 +64,7 @@ function writeStoredPrefs(prefs: StoredLocalePrefs): void {
 }
 
 function detectBrowserLocale(): { countryCode: string; language: string; currency: string } {
-  const navLangs = typeof navigator !== 'undefined' ? (navigator.languages || [navigator.language]) : ['fr-FR'];
+  const navLangs = typeof navigator !== 'undefined' ? (navigator.languages || [navigator.language]) : ['fr-BJ'];
   const primary = navLangs.find(Boolean) || 'fr';
   const langMatch = primary.match(/^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?/i);
   const langFromNav = langMatch ? getLanguageByCode(langMatch[1]).code : 'fr';
@@ -74,8 +74,8 @@ function detectBrowserLocale(): { countryCode: string; language: string; currenc
   const country = countryFromTz || countryFromNav;
   return {
     countryCode: country?.code || '',
-    language: langFromNav || country?.lang || 'fr',
-    currency: country?.currency || (langFromNav === 'en' ? 'USD' : 'EUR'),
+    language: country?.lang || langFromNav || 'fr',
+    currency: country?.currency || (langFromNav === 'en' ? 'USD' : 'XOF'),
   };
 }
 
@@ -95,15 +95,17 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       const server = await api.detectPublicLocale();
       const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
       const tzCountry = getCountryByCode(guessCountryFromTimezone(tz));
-      const finalCountryCode =
-        server.source === 'edge_country_header' && server.countryCode
+      const authoritativeServerCountry =
+        (server.source === 'edge_country_header' || server.source === 'ip_geo_lookup') && server.countryCode
           ? server.countryCode
-          : tzCountry?.code || server.countryCode || browserFallback.countryCode;
+          : '';
+      const finalCountryCode =
+        authoritativeServerCountry || tzCountry?.code || server.countryCode || browserFallback.countryCode || 'BJ';
       const finalCountry = getCountryByCode(finalCountryCode);
       const next: StoredLocalePrefs = {
-        countryCode: finalCountry?.code || '',
-        language: getLanguageByCode(browserFallback.language || server.language || finalCountry?.lang || 'fr').code,
-        currency: getCurrencyByCode(finalCountry?.currency || server.currency || browserFallback.currency || 'EUR').code,
+        countryCode: finalCountry?.code || 'BJ',
+        language: getLanguageByCode(finalCountry?.lang || server.language || browserFallback.language || 'fr').code,
+        currency: getCurrencyByCode(finalCountry?.currency || server.currency || browserFallback.currency || 'XOF').code,
         manual: false,
       };
       setPrefs(next);

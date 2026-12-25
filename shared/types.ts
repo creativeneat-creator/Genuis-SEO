@@ -86,6 +86,8 @@ export interface SiteRecord {
     openingHours?: string;
     targetLocalKeywords: string[];
   };
+  wpBridgeKeyId?: string;
+  wpBridgeSecretConfigured?: boolean;
   lastAuditAt?: string;
   updatedAt: string;
   createdAt: string;
@@ -260,9 +262,125 @@ export interface AuditReport {
   };
   pillars?: AuditPillarScore[];
   dynamicAudit?: DynamicAuditMetrics;
+  entityKind?: AuditEntityKind;
+  visualPreview?: SiteVisualPreview;
+  languageProfile?: SiteLanguageProfile;
+  quickChecklist?: QuickChecklistItem[];
+  insightRadar?: InsightRadarAxis[];
+  keywordProminence?: KeywordProminenceItem[];
   reportB2Key?: string;
   createdAt: string;
   issues: AuditIssue[];
+}
+
+export type AuditEntityKind =
+  | 'website'
+  | 'webapp_pwa'
+  | 'youtube_video'
+  | 'youtube_channel'
+  | 'ecommerce_product'
+  | 'local_business';
+
+export type ReportLang = 'fr' | 'en' | 'es' | 'pt' | 'ar';
+
+export interface SiteVisualPreview {
+  capturedUrl: string;
+  finalUrl: string;
+  entityKind: AuditEntityKind;
+  title: string;
+  description: string;
+  siteName: string;
+  logoUrl?: string;
+  faviconUrl?: string;
+  ogImageUrl?: string;
+  twitterImageUrl?: string;
+  themeColor?: string;
+  desktopScreenshotDataUrl?: string;
+  mobileScreenshotDataUrl?: string;
+  screenshotSource: 'pagespeed_live' | 'og_preview' | 'youtube_hd' | 'minimal_card';
+  capturedAt: string;
+}
+
+export interface SiteLanguageProfile {
+  detectedLang: string;
+  languageLabel: string;
+  confidence: 'high' | 'medium' | 'low';
+  source: 'html_lang' | 'http_header' | 'og_locale' | 'hreflang' | 'tld' | 'text_heuristic';
+  direction: 'ltr' | 'rtl';
+  isCjk: boolean;
+  htmlLangAttr?: string;
+  ogLocale?: string;
+  contentLangHeader?: string;
+  hreflangs: Array<{ lang: string; url: string }>;
+  mismatchWarning?: string;
+}
+
+export interface QuickChecklistItem {
+  id: string;
+  group: 'metadata' | 'structure' | 'keywords' | 'media' | 'technical' | 'multilingual';
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+  actionHint: string;
+  codeSnippet?: string;
+}
+
+export interface InsightRadarAxis {
+  id: 'technical' | 'content' | 'speed' | 'ux_a11y' | 'security' | 'ai_geo';
+  label: string;
+  score: number;
+  weightPct: number;
+  status: 'good' | 'warn' | 'critical';
+}
+
+export interface KeywordProminenceItem {
+  term: string;
+  count: number;
+  densityPct: number;
+  inTitle: boolean;
+  inH1: boolean;
+  inIntro: boolean;
+}
+
+export interface YouTubeAuditResult {
+  kind: 'video' | 'channel';
+  url: string;
+  videoId?: string;
+  channelHandle?: string;
+  title: string;
+  authorName: string;
+  authorUrl: string;
+  thumbnailUrl?: string;
+  description: string;
+  publishedAt?: string;
+  duration?: string;
+  viewCount?: number;
+  likeCount?: number;
+  commentCount?: number;
+  subscriberCount?: number;
+  viewsPerHour?: number;
+  tags: string[];
+  chapters: Array<{ time: string; label: string }>;
+  score: number;
+  checks: QuickChecklistItem[];
+  apiEnriched: boolean;
+  notice?: string;
+  capturedAt: string;
+}
+
+export interface LinkProspectRecord {
+  id: string;
+  siteId: string;
+  domain: string;
+  pageUrl?: string;
+  contactName?: string;
+  contactEmail?: string;
+  anchorPlanned?: string;
+  status: 'to_contact' | 'contacted' | 'acquired' | 'lost';
+  source: 'manual' | 'gsc_import' | 'crawler';
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CrawlPageSummary {
@@ -1034,6 +1152,10 @@ export interface PublicPageRecord {
   titleEn: string;
   subtitleFr: string;
   subtitleEn: string;
+  kickerFr?: string;
+  kickerEn?: string;
+  highlightsFr?: string[];
+  highlightsEn?: string[];
   sectionsFr: PublicPageSection[];
   sectionsEn: PublicPageSection[];
   published: boolean;
@@ -1563,3 +1685,102 @@ export interface FixEngineStatePayload {
   };
   guidelinesCount: number;
 }
+
+// ============================================================================
+// Product Lifecycle Tracking (WordPress Plugin & Browser Extension)
+// ============================================================================
+export type LifecycleProduct = 'wordpress_plugin' | 'browser_extension';
+
+export type LifecycleEventType =
+  | 'download'
+  | 'install'
+  | 'activate'
+  | 'action'
+  | 'update'
+  | 'deactivate'
+  | 'uninstall'
+  | 'feedback';
+
+export interface LifecycleEventRecord {
+  id: string;
+  product: LifecycleProduct;
+  eventType: LifecycleEventType;
+  instanceId: string; // Anonymous install ID or siteKey
+  userId?: string;
+  userEmail?: string;
+  siteKey?: string;
+  siteDomain?: string;
+  browser?: string; // chrome | edge | brave | opera | firefox | safari | other
+  browserVersion?: string;
+  pluginVersion: string;
+  wpVersion?: string;
+  phpVersion?: string;
+  countryCode?: string;
+  language?: string;
+  actionName?: string; // e.g., 'audit_run', 'redirect_added', 'indexnow_ping', 'youtube_audit', 'sync_saas'
+  actionTarget?: string; // sanitized domain/path only (no query tokens)
+  reasonPhase?: 'activate' | 'deactivate' | 'uninstall';
+  reasonCode?: string;
+  reasonText?: string;
+  source: 'server_download' | 'wp_plugin' | 'browser_ext' | 'feedback_page';
+  meta?: Record<string, string | number | boolean>;
+  createdAt: string;
+}
+
+export interface LifecycleInstanceSummary {
+  instanceId: string;
+  product: LifecycleProduct;
+  userEmail?: string;
+  siteDomain?: string;
+  siteKey?: string;
+  browser?: string;
+  pluginVersion: string;
+  wpVersion?: string;
+  phpVersion?: string;
+  countryCode?: string;
+  status: 'downloaded' | 'active' | 'deactivated' | 'uninstalled';
+  actionsCount: number;
+  downloadsCount: number;
+  lastActionName?: string;
+  lastReasonPhase?: 'activate' | 'deactivate' | 'uninstall';
+  lastReasonCode?: string;
+  lastReasonText?: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+export interface LifecycleAnalyticsPayload {
+  product: LifecycleProduct;
+  totals: {
+    downloads: number;
+    installs: number;
+    activations: number;
+    activeInstances: number;
+    deactivations: number;
+    uninstalls: number;
+    actions: number;
+    feedbackCount: number;
+    uniqueInstances: number;
+  };
+  byReason: {
+    activate: Array<{ code: string; label: string; count: number }>;
+    uninstall: Array<{ code: string; label: string; count: number }>;
+  };
+  byBrowser: Array<{ name: string; count: number }>;
+  byVersion: Array<{ version: string; count: number }>;
+  dailyTrend: Array<{ date: string; downloads: number; activations: number; actions: number; uninstalls: number }>;
+  instances: LifecycleInstanceSummary[];
+  events: LifecycleEventRecord[];
+  comments: Array<{
+    id: string;
+    instanceId: string;
+    userEmail?: string;
+    siteDomain?: string;
+    browser?: string;
+    phase: 'activate' | 'deactivate' | 'uninstall';
+    reasonCode?: string;
+    reasonText: string;
+    createdAt: string;
+  }>;
+}
+

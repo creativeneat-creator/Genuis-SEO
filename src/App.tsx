@@ -50,6 +50,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { CommandPalette } from './components/CommandPalette';
 import { LandingPage } from './components/LandingPage';
 import { PublicWordPressPage } from './components/PublicWordPressPage';
+import { ExtensionFeedbackPage, PublicExtensionPage } from './components/PublicExtensionPage';
 import { PublicInfoPage } from './components/PublicInfoPage';
 import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
 import { OverviewView } from './components/views/OverviewView';
@@ -68,7 +69,7 @@ import { IntegrationsView } from './components/views/IntegrationsView';
 import { AdminControlCenter } from './components/views/AdminControlCenter';
 import { PublicClientPortal } from './components/views/PublicClientPortal';
 
-type AppSurface = 'landing' | 'wordpress' | 'info' | 'auth' | 'portal' | 'workspace';
+type AppSurface = 'landing' | 'wordpress' | 'extension' | 'extensionFeedback' | 'info' | 'auth' | 'portal' | 'workspace';
 
 const VALID_VIEWS: ViewId[] = [
   'overview',
@@ -108,6 +109,8 @@ export default function App() {
       /access_token=|refresh_token=|error_description=/i.test(window.location.hash || '');
     if (p === 'auth' || hasOAuthCallback) return 'auth';
     if (p === 'wordpress') return 'wordpress';
+    if (p === 'extension') return 'extension';
+    if (p === 'extension-feedback') return 'extensionFeedback';
     if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return 'info';
     if (params.get('sso')) {
       return 'workspace';
@@ -449,6 +452,13 @@ export default function App() {
       window.history.replaceState({}, document.title, `${window.location.pathname}?page=wordpress`);
       return;
     }
+    if (surface === 'extension') {
+      window.history.replaceState({}, document.title, `${window.location.pathname}?page=extension`);
+      return;
+    }
+    if (surface === 'extensionFeedback') {
+      return;
+    }
     if (surface === 'info') {
       window.history.replaceState({}, document.title, `${window.location.pathname}?page=${encodeURIComponent(activeInfoSlug)}`);
       return;
@@ -648,7 +658,12 @@ export default function App() {
             setSurface('wordpress');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
+          onOpenExtensionPage={() => {
+            setSurface('extension');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           onOpenPublicPage={handleOpenPublicPage}
+          publicPages={livePages}
           onOpenAuth={handleOpenAuth}
           onDemoLogin={handleDemoLogin}
           testAccountsEnabled={effectiveTestAccountsEnabled}
@@ -751,6 +766,41 @@ export default function App() {
     );
   }
 
+  if (surface === 'extension') {
+    return (
+      <>
+        <PublicExtensionPage
+          lang={lang}
+          identity={liveIdentity}
+          userEmail={authUser?.email}
+          onBackHome={() => {
+            setSurface('landing');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onEnterWorkspace={() => handleEnterWorkspace('audit')}
+        />
+        {toastNode}
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
+  if (surface === 'extensionFeedback') {
+    return (
+      <>
+        <ExtensionFeedbackPage
+          onBackHome={() => {
+            window.history.replaceState({}, document.title, '/');
+            setSurface('landing');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+        {toastNode}
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
   if (surface === 'portal' && portalRoute) {
     return (
       <>
@@ -785,6 +835,7 @@ export default function App() {
           identity={liveIdentity}
           pages={livePages}
           isAuthenticated={Boolean(authUser)}
+          isAdmin={isAdminRole}
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           onSelectPage={handleOpenPublicPage}
           onBackHome={() => {
@@ -1216,34 +1267,24 @@ export default function App() {
             >
               {lang === 'fr' ? 'Plugin WordPress V1.0.0' : 'WordPress Plugin V1.0.0'}
             </button>
-            <button
-              type="button"
-              onClick={() => handleOpenPublicPage('about')}
-              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-            >
-              {lang === 'fr' ? 'À propos' : 'About'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenPublicPage('privacy')}
-              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-            >
-              {lang === 'fr' ? 'Confidentialité' : 'Privacy'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenPublicPage('legal')}
-              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-            >
-              {lang === 'fr' ? 'Mentions légales' : 'Legal'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleOpenPublicPage('terms')}
-              className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-            >
-              {lang === 'fr' ? 'CGU' : 'Terms'}
-            </button>
+            {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
+              .filter((slug) => isAdminRole || livePages.find((p) => p.slug === slug)?.published !== false)
+              .map((slug) => (
+                <button
+                  key={slug}
+                  type="button"
+                  onClick={() => handleOpenPublicPage(slug)}
+                  className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  {slug === 'about'
+                    ? lang === 'fr' ? 'À propos' : 'About'
+                    : slug === 'privacy'
+                      ? lang === 'fr' ? 'Confidentialité' : 'Privacy'
+                      : slug === 'legal'
+                        ? lang === 'fr' ? 'Mentions légales' : 'Legal'
+                        : lang === 'fr' ? 'CGU' : 'Terms'}
+                </button>
+              ))}
           </div>
         </div>
 
@@ -1482,6 +1523,8 @@ export default function App() {
                 setPublicConfig((prev) => (prev ? { ...prev, pages } : prev));
               }}
               onOpenPublicPage={handleOpenPublicPage}
+              onOpenWordPressPage={() => setSurface('wordpress')}
+              onOpenExtensionPage={() => setSurface('extension')}
               onArchiveSite={handleArchiveSite}
             />
           )}

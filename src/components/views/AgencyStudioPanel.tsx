@@ -56,6 +56,33 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { compressImageInBrowser } from '../../lib/mediaCompression';
+import { useLocale } from '../../lib/locale';
+import { formatMoneyFromEur, getCurrencyByCode } from '../../../shared/worldData';
+
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'XOF', 'XAF', 'XPF', 'JPY', 'KRW', 'VND', 'IDR', 'CLP', 'PYG', 'GNF',
+  'UGX', 'TZS', 'RWF', 'BIF', 'NGN', 'CDF', 'MGA', 'IRR', 'IQD', 'LBP',
+  'LAK', 'KHR', 'MMK', 'UZS',
+]);
+
+const formatDirectMoney = (amount: number, currencyCode = 'EUR', localeCode = 'fr'): string => {
+  const code = getCurrencyByCode(currencyCode).code;
+  const zeroDec = ZERO_DECIMAL_CURRENCIES.has(code);
+  const rounded = zeroDec ? Math.round(amount) : Number(amount.toFixed(2));
+  if (code === 'XOF' || code === 'XAF') {
+    return `${new Intl.NumberFormat(localeCode).format(rounded)} FCFA`;
+  }
+  try {
+    return new Intl.NumberFormat(localeCode, {
+      style: 'currency',
+      currency: code,
+      maximumFractionDigits: zeroDec ? 0 : 2,
+      minimumFractionDigits: zeroDec ? 0 : 2,
+    }).format(rounded);
+  } catch {
+    return `${new Intl.NumberFormat(localeCode).format(rounded)} ${code}`;
+  }
+};
 
 interface AgencyStudioPanelProps {
   profile: AgencyProfileConfig;
@@ -102,6 +129,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
   portalTokens = {},
   lang = 'fr',
 }) => {
+  const { currency: detectedCurrency } = useLocale();
   // Navigation & Client selection
   const [selectedClientId, setSelectedClientId] = useState<string>('all');
   const [clientSearchQuery, setClientSearchQuery] = useState('');
@@ -114,6 +142,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
 
   // Agency profile state
   const [profile, setProfile] = useState<AgencyProfileConfig>(initialProfile);
+  const fallbackCurrency = profile.defaultCurrency || detectedCurrency || 'EUR';
   const [saving, setSaving] = useState(false);
   const [busyInvoiceId, setBusyInvoiceId] = useState<string | null>(null);
   const [runningAuditSiteId, setRunningAuditSiteId] = useState<string | null>(null);
@@ -162,15 +191,26 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
     }
   }, [activeClient]);
 
-  // Compute pricing and margins for any client
+  // Compute pricing and margins for any client (baseWholesaleEur & customMonthlyPriceEur are always stored in EUR)
   const computeClientMonthlyPrice = (c: AgencyClient) => {
-    const wholesale = c.baseWholesaleEur ?? 100;
+    const wholesaleEur = c.baseWholesaleEur ?? 100;
+    const currency = c.currency || fallbackCurrency;
+    let priceEur = wholesaleEur;
     if (c.pricingMode === 'custom_price' && typeof c.customMonthlyPriceEur === 'number') {
-      return { price: c.customMonthlyPriceEur, margin: c.customMonthlyPriceEur - wholesale };
+      priceEur = c.customMonthlyPriceEur;
+    } else {
+      const markup = c.markupPct ?? profile.defaultMarkupPct ?? 35;
+      priceEur = Number((wholesaleEur * (1 + markup / 100)).toFixed(2));
     }
-    const markup = c.markupPct ?? profile.defaultMarkupPct ?? 35;
-    const price = Number((wholesale * (1 + markup / 100)).toFixed(2));
-    return { price, margin: Number((price - wholesale).toFixed(2)) };
+    const marginEur = Number((priceEur - wholesaleEur).toFixed(2));
+    return {
+      price: priceEur,
+      margin: marginEur,
+      priceFormatted: formatMoneyFromEur(priceEur, currency, lang),
+      marginFormatted: formatMoneyFromEur(marginEur, currency, lang),
+      wholesaleFormatted: formatMoneyFromEur(wholesaleEur, currency, lang),
+      currency,
+    };
   };
 
   // Macro Portfolio Stats
@@ -418,7 +458,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       baseWholesaleEur: 120,
       markupPct: profile.defaultMarkupPct || 35,
       customMonthlyPriceEur: 199,
-      currency: profile.defaultCurrency || 'EUR',
+      currency: fallbackCurrency,
       billingCycle: 'monthly',
       assignedSiteIds: [],
       status: 'active',
@@ -434,7 +474,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       pricingMode: c.pricingMode || 'markup_pct',
       baseWholesaleEur: c.baseWholesaleEur ?? 120,
       markupPct: c.markupPct ?? profile.defaultMarkupPct ?? 35,
-      currency: c.currency || profile.defaultCurrency || 'EUR',
+      currency: c.currency || fallbackCurrency,
       billingCycle: c.billingCycle || 'monthly',
       assignedSiteIds: c.assignedSiteIds || [],
     });
@@ -496,7 +536,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       if (docMode === 'quote') {
         await api.createAgencyQuote({
           clientId: docClientId,
-          currency: profile.defaultCurrency || 'EUR',
+          currency: fallbackCurrency,
           validUntil: docDate,
           lines: docLines,
           clauses: docClauses,
@@ -505,7 +545,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       } else {
         await api.createAgencyInvoice({
           clientId: docClientId,
-          currency: profile.defaultCurrency || 'EUR',
+          currency: fallbackCurrency,
           dueDate: docDate,
           lines: docLines,
           clauses: docClauses,
@@ -768,14 +808,14 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                               {c.clientName}
                             </div>
                             <div className="text-[10px] text-slate-400">
-                              {c.assignedSiteIds?.length || 0} site(s) · +{p.margin} {c.currency || 'EUR'}/m
+                              {c.assignedSiteIds?.length || 0} site(s) · +{p.marginFormatted}/m
                             </div>
                           </div>
                           {isSelected ? (
                             <Check className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                           ) : (
                             <span className="text-[10px] font-mono font-semibold text-emerald-600">
-                              {p.price} {c.currency || '€'}
+                              {p.priceFormatted}
                             </span>
                           )}
                         </button>
@@ -1019,13 +1059,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             <div>
                               <span className="text-slate-400 block text-[10px]">Facturé client</span>
                               <strong className="font-mono font-bold text-slate-900 dark:text-white">
-                                {p.price} {c.currency || 'EUR'}/m
+                                {p.priceFormatted}/m
                               </strong>
                             </div>
                             <div>
                               <span className="text-slate-400 block text-[10px]">Marge agence</span>
                               <strong className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                +{p.margin} {c.currency || 'EUR'}/m
+                                +{p.marginFormatted}/m
                               </strong>
                             </div>
                           </div>
@@ -1125,13 +1165,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                         <div>
                           <span className="text-slate-400 block text-[10px]">Facturé</span>
                           <strong className="font-mono text-indigo-700 dark:text-indigo-300">
-                            {p.price} {c.currency || 'EUR'}
+                            {p.priceFormatted}
                           </strong>
                         </div>
                         <div>
                           <span className="text-slate-400 block text-[10px]">Marge nette</span>
                           <strong className="font-mono text-emerald-600 dark:text-emerald-400">
-                            +{p.margin} {c.currency || 'EUR'}
+                            +{p.marginFormatted}
                           </strong>
                         </div>
                         <div>
@@ -1238,11 +1278,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                               {q.number} · {q.clientName}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              Valide jusqu’au {q.validUntil} · Marge : +{q.estimatedMargin} {q.currency}
+                              Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(q.estimatedMargin, q.currency, lang)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="font-mono font-extrabold text-sm">{q.total.toFixed(2)} {q.currency}</div>
+                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(q.total, q.currency, lang)}</div>
                             <span className="text-[10px] font-bold uppercase text-indigo-600">{q.status}</span>
                           </div>
                         </div>
@@ -1300,11 +1340,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                               {inv.number} · {inv.clientName}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              Échéance : {inv.dueDate} · Marge : +{inv.estimatedMargin} {inv.currency}
+                              Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(inv.estimatedMargin, inv.currency, lang)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="font-mono font-extrabold text-sm">{inv.total.toFixed(2)} {inv.currency}</div>
+                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(inv.total, inv.currency, lang)}</div>
                             <span
                               className={`text-[10px] font-bold uppercase ${
                                 inv.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
@@ -1715,7 +1755,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                   <div className="bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-xl">
                     <span className="text-slate-500 block text-[11px]">Tarification client</span>
                     <strong className="font-mono text-sm text-slate-900 dark:text-white">
-                      {p.price} {activeClient.currency || 'EUR'}/mois
+                      {p.priceFormatted}/mois
                     </strong>
                     <span className="block text-[10px] text-slate-400 mt-0.5">
                       {activeClient.pricingMode === 'custom_price' ? 'Prix fixe convenu' : `Majoration +${activeClient.markupPct ?? profile.defaultMarkupPct}%`}
@@ -1725,10 +1765,10 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                   <div className="bg-slate-50 dark:bg-slate-800/50 p-2.5 rounded-xl">
                     <span className="text-slate-500 block text-[11px]">Marge nette agence</span>
                     <strong className="font-mono text-sm text-emerald-600 dark:text-emerald-400">
-                      +{p.margin} {activeClient.currency || 'EUR'}/mois
+                      +{p.marginFormatted}/mois
                     </strong>
                     <span className="block text-[10px] text-slate-400 mt-0.5">
-                      Coût gros : {activeClient.baseWholesaleEur ?? 120} {activeClient.currency || 'EUR'}
+                      Coût gros : {p.wholesaleFormatted}
                     </span>
                   </div>
 
@@ -2150,11 +2190,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             <div>
                               <div className="font-bold text-xs text-slate-900 dark:text-white">{q.number}</div>
                               <div className="text-[11px] text-slate-500">
-                                Valide jusqu’au {q.validUntil} · Marge : +{q.estimatedMargin} {q.currency}
+                                Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(q.estimatedMargin, q.currency, lang)}
                               </div>
                             </div>
                             <div className="text-right">
-                              <div className="font-mono font-extrabold text-sm">{q.total.toFixed(2)} {q.currency}</div>
+                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(q.total, q.currency, lang)}</div>
                               <span className="text-[10px] font-bold uppercase text-indigo-600">{q.status}</span>
                             </div>
                           </div>
@@ -2197,11 +2237,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             <div>
                               <div className="font-bold text-xs text-slate-900 dark:text-white">{inv.number}</div>
                               <div className="text-[11px] text-slate-500">
-                                Échéance : {inv.dueDate} · Marge : +{inv.estimatedMargin} {inv.currency}
+                                Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(inv.estimatedMargin, inv.currency, lang)}
                               </div>
                             </div>
                             <div className="text-right">
-                              <div className="font-mono font-extrabold text-sm">{inv.total.toFixed(2)} {inv.currency}</div>
+                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(inv.total, inv.currency, lang)}</div>
                               <span
                                 className={`text-[10px] font-bold uppercase ${
                                   inv.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
@@ -2639,7 +2679,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="font-semibold text-slate-700 dark:text-slate-300">
-                  Coût de gros mensuel base ({clientDraft.currency || 'EUR'})
+                  Coût de gros mensuel base (EUR → converti en {clientDraft.currency || fallbackCurrency})
                 </span>
                 <input
                   type="number"
@@ -2904,13 +2944,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
             </label>
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 text-xs">
               <div>
-                Sous-total HT : <b>{docTotals.subtotal.toFixed(2)}</b> · TVA : <b>{docTotals.tax.toFixed(2)}</b> ·{' '}
+                Sous-total HT : <b>{formatDirectMoney(docTotals.subtotal, fallbackCurrency, lang)}</b> · TVA : <b>{formatDirectMoney(docTotals.tax, fallbackCurrency, lang)}</b> ·{' '}
                 <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                  Marge estimée : +{docTotals.margin.toFixed(2)} {profile.defaultCurrency}
+                  Marge estimée : +{formatDirectMoney(docTotals.margin, fallbackCurrency, lang)}
                 </span>
               </div>
               <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                Total TTC : {docTotals.total.toFixed(2)} {profile.defaultCurrency}
+                Total TTC : {formatDirectMoney(docTotals.total, fallbackCurrency, lang)}
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -2984,13 +3024,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
             </table>
             <div className="text-right text-sm space-y-1 border-t pt-3">
               <div>
-                Sous-total HT : <b>{previewDoc.doc.subtotal.toFixed(2)} {previewDoc.doc.currency}</b>
+                Sous-total HT : <b>{formatDirectMoney(previewDoc.doc.subtotal, previewDoc.doc.currency, lang)}</b>
               </div>
               <div>
-                TVA : <b>{previewDoc.doc.taxTotal.toFixed(2)} {previewDoc.doc.currency}</b>
+                TVA : <b>{formatDirectMoney(previewDoc.doc.taxTotal, previewDoc.doc.currency, lang)}</b>
               </div>
               <div className="text-lg font-extrabold">
-                Total TTC : {previewDoc.doc.total.toFixed(2)} {previewDoc.doc.currency}
+                Total TTC : {formatDirectMoney(previewDoc.doc.total, previewDoc.doc.currency, lang)}
               </div>
             </div>
             <div className="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-3 space-y-1">

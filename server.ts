@@ -42,6 +42,16 @@ import {
 } from './server/crawlerService.js';
 import { runDeepImageAudit, runOfficialPageSpeedAudit } from './server/pageSpeedService.js';
 import {
+  fetchPageSpeedScreenshots,
+  isYouTubeUrl,
+  runYouTubeAudit,
+} from './server/auditVisualAndIntel.js';
+import {
+  EXTENSION_VERSION,
+  generateBrowserExtensionZip,
+  getBrowserExtensionInfo,
+} from './server/browserExtension.js';
+import {
   analyzeIdeaIntelligence,
   generateStructuredContentBrief,
   generateStudioFixVariants,
@@ -140,7 +150,7 @@ import type {
   PublicPageSlug,
   SiteRecord,
 } from './shared/types.js';
-import { getCountryByCode, getCurrencyByCode, getLanguageByCode } from './shared/worldData.js';
+import { getCountryByCode, getCurrencyByCode, getLanguageByCode, guessCountryFromTimezone } from './shared/worldData.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -226,6 +236,7 @@ const bridgeLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 60, prefix: '
 const aiLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 20, prefix: 'ai' });
 const auditLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 15, prefix: 'audit' });
 const collectLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 240, prefix: 'collect' });
+const telemetryLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 60, prefix: 'telemetry' });
 
 // ==============================================================================
 // Health Check (Render)
@@ -266,18 +277,73 @@ app.get('/api/public/site-config', (req, res) => {
   return res.json(body);
 });
 
-app.get('/api/public/locale-detect', (req, res) => {
+const ipGeoCache = new Map<string, { countryCode: string; expiresAt: number }>();
+
+function extractClientPublicIp(req: express.Request): string {
+  const fwd = String(req.header('x-forwarded-for') || '')
+    .split(',')[0]
+    ?.trim();
+  const raw = fwd || String(req.header('x-real-ip') || req.ip || '').trim();
+  const clean = raw.replace(/^::ffff:/i, '');
+  if (!clean || clean === '127.0.0.1' || clean === '::1') return '';
+  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.)/.test(clean)) return '';
+  return clean;
+}
+
+async function lookupCountryByIp(ip: string): Promise<string> {
+  if (!ip) return '';
+  const cached = ipGeoCache.get(ip);
+  if (cached && cached.expiresAt > Date.now()) return cached.countryCode;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 1800);
+  try {
+    const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code`, {
+      signal: ctrl.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!r.ok) return '';
+    const data = (await r.json()) as { success?: boolean; country_code?: string };
+    const code = data?.success && typeof data.country_code === 'string' ? data.country_code.trim().toUpperCase() : '';
+    const valid = /^[A-Z]{2}$/.test(code) ? code : '';
+    ipGeoCache.set(ip, { countryCode: valid, expiresAt: Date.now() + 60 * 60 * 1000 });
+    return valid;
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get('/api/public/locale-detect', async (req, res) => {
   const headerCountry = String(
     req.header('cf-ipcountry') ||
       req.header('x-appengine-country') ||
       req.header('x-vercel-ip-country') ||
       req.header('x-country-code') ||
+      req.header('x-geo-country') ||
+      req.header('fastly-client-country') ||
       ''
   )
     .trim()
     .toUpperCase();
-  const validCountry = /^[A-Z]{2}$/.test(headerCountry) && headerCountry !== 'XX' && headerCountry !== 'ZZ' ? headerCountry : '';
-  const countryInfo = validCountry ? getCountryByCode(validCountry) : undefined;
+  const validHeaderCountry =
+    /^[A-Z]{2}$/.test(headerCountry) && headerCountry !== 'XX' && headerCountry !== 'ZZ' ? headerCountry : '';
+  let countryInfo = validHeaderCountry ? getCountryByCode(validHeaderCountry) : undefined;
+  let source: 'edge_country_header' | 'ip_geo_lookup' | 'accept_language_region' | 'platform_default' = countryInfo
+    ? 'edge_country_header'
+    : 'platform_default';
+
+  if (!countryInfo) {
+    const clientIp = extractClientPublicIp(req);
+    const ipCountry = await lookupCountryByIp(clientIp);
+    if (ipCountry) {
+      const resolved = getCountryByCode(ipCountry);
+      if (resolved) {
+        countryInfo = resolved;
+        source = 'ip_geo_lookup';
+      }
+    }
+  }
 
   const acceptLang = String(req.header('accept-language') || '');
   const firstTag = acceptLang.split(',')[0]?.trim().split(';')[0]?.trim() || '';
@@ -285,17 +351,26 @@ app.get('/api/public/locale-detect', (req, res) => {
   const detectedLang = langMatch ? getLanguageByCode(langMatch[1]).code : undefined;
   const regionFromLang = langMatch?.[2] ? getCountryByCode(langMatch[2]) : undefined;
 
-  const finalCountry = countryInfo || regionFromLang;
-  const finalLang = detectedLang || finalCountry?.lang || store.getGeneralSettings().defaultLanguage || 'fr';
-  const finalCurrency = finalCountry?.currency || store.getGeneralSettings().currency || 'EUR';
+  if (!countryInfo && regionFromLang) {
+    source = 'accept_language_region';
+  }
+
+  const settings = store.getGeneralSettings();
+  const defaultCountry = getCountryByCode(guessCountryFromTimezone(settings.timezone)) || getCountryByCode('BJ');
+  const finalCountry = countryInfo || regionFromLang || defaultCountry;
+  const finalLang =
+    source === 'edge_country_header' || source === 'ip_geo_lookup'
+      ? finalCountry?.lang || detectedLang || settings.defaultLanguage || 'fr'
+      : detectedLang || finalCountry?.lang || settings.defaultLanguage || 'fr';
+  const finalCurrency = finalCountry?.currency || settings.currency || 'XOF';
 
   res.setHeader('Cache-Control', 'no-store');
   return res.json({
     ok: true,
-    countryCode: finalCountry?.code || '',
+    countryCode: finalCountry?.code || 'BJ',
     language: getLanguageByCode(finalLang).code,
     currency: getCurrencyByCode(finalCurrency).code,
-    source: countryInfo ? 'edge_country_header' : regionFromLang ? 'accept_language_region' : detectedLang ? 'accept_language' : 'platform_default',
+    source,
   });
 });
 
@@ -346,25 +421,194 @@ app.post('/api/auth/test-login', authLimiter, (req, res) => {
 
 app.get('/api/public/wordpress-info', async (_req, res) => {
   try {
-    const info = await getWordPressPackageInfo({ appUrl: APP_URL });
+    const info = await getWordPressPackageInfo({
+      appUrl: APP_URL,
+      whatsadsUrl: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
+      geniisUrl: process.env.GENIIS_URL || '',
+    });
     return res.json({ ok: true, ...info, sha256: info.sha256Checksum, downloadUrl: '/api/wordpress/download' });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'wp_info_failed' });
   }
 });
 
+app.get('/api/public/extension-info', async (_req, res) => {
+  try {
+    const info = await getBrowserExtensionInfo({ appUrl: APP_URL });
+    return res.json({ ok: true, ...info });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'ext_info_failed' });
+  }
+});
+
+app.get('/api/extension/download', async (req, res) => {
+  try {
+    const browserTarget = req.query.browser === 'firefox' ? 'firefox' : 'chromium';
+    const userEmail = typeof req.query.email === 'string' ? req.query.email.trim().slice(0, 120) : undefined;
+    const buffer = await generateBrowserExtensionZip({
+      appUrl: APP_URL,
+      browser: browserTarget,
+      userEmail,
+    });
+    try {
+      const ua = String(req.headers['user-agent'] || '');
+      const detectedBrowser =
+        browserTarget === 'firefox'
+          ? 'firefox'
+          : /Edg\//i.test(ua)
+            ? 'edge'
+            : /OPR\/|Opera/i.test(ua)
+              ? 'opera'
+              : /Brave/i.test(ua)
+                ? 'brave'
+                : /Chrome\//i.test(ua)
+                  ? 'chrome'
+                  : 'chromium';
+      store.recordLifecycleEvent({
+        product: 'browser_extension',
+        eventType: 'download',
+        instanceId: userEmail ? `dl_${crypto.createHash('sha256').update(userEmail).digest('hex').slice(0, 12)}` : `dl_ext_${crypto.randomBytes(4).toString('hex')}`,
+        userEmail,
+        browser: detectedBrowser,
+        pluginVersion: EXTENSION_VERSION,
+        language: String(req.headers['accept-language'] || '').slice(0, 5) || undefined,
+        actionName: `extension_download_${browserTarget}`,
+        source: 'server_download',
+      });
+    } catch {
+      // never fail download on telemetry error
+    }
+    const filename = `genuis-seo-extension-${browserTarget}-${EXTENSION_VERSION}.zip`;
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(buffer);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'extension_zip_failed' });
+  }
+});
+
+app.post('/api/telemetry/lifecycle', telemetryLimiter, (req, res) => {
+  const schema = z.object({
+    product: z.enum(['wordpress_plugin', 'browser_extension']),
+    eventType: z.enum(['download', 'install', 'activate', 'action', 'update', 'deactivate', 'uninstall', 'feedback']),
+    instanceId: z.string().min(3).max(80),
+    userEmail: z.string().email().max(120).optional().or(z.literal('')),
+    siteKey: z.string().max(100).optional(),
+    siteDomain: z.string().max(180).optional(),
+    browser: z.string().max(32).optional(),
+    browserVersion: z.string().max(32).optional(),
+    pluginVersion: z.string().max(24).optional(),
+    wpVersion: z.string().max(24).optional(),
+    phpVersion: z.string().max(24).optional(),
+    countryCode: z.string().max(4).optional(),
+    language: z.string().max(12).optional(),
+    actionName: z.string().max(80).optional(),
+    actionTarget: z.string().max(180).optional(),
+    reasonPhase: z.enum(['activate', 'deactivate', 'uninstall']).optional(),
+    reasonCode: z.string().max(48).optional().nullable(),
+    reasonText: z.string().max(600).optional().nullable(),
+    source: z.enum(['server_download', 'wp_plugin', 'browser_ext', 'feedback_page']).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_lifecycle_payload' });
+  }
+  const d = parsed.data;
+  const safeDomain = d.siteDomain ? d.siteDomain.replace(/[^a-zA-Z0-9.-]/g, '').slice(0, 120) : undefined;
+  const event = store.recordLifecycleEvent({
+    product: d.product,
+    eventType: d.eventType,
+    instanceId: d.instanceId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'anon',
+    userEmail: d.userEmail || undefined,
+    siteKey: d.siteKey ? d.siteKey.slice(0, 100) : undefined,
+    siteDomain: safeDomain || undefined,
+    browser: d.browser ? d.browser.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24) : undefined,
+    browserVersion: d.browserVersion ? d.browserVersion.slice(0, 24) : undefined,
+    pluginVersion: d.pluginVersion || '1.0.0',
+    wpVersion: d.wpVersion ? d.wpVersion.slice(0, 24) : undefined,
+    phpVersion: d.phpVersion ? d.phpVersion.slice(0, 24) : undefined,
+    countryCode: d.countryCode ? d.countryCode.toUpperCase().slice(0, 2) : undefined,
+    language: d.language ? d.language.slice(0, 8) : undefined,
+    actionName: d.actionName ? d.actionName.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 64) : undefined,
+    actionTarget: d.actionTarget ? d.actionTarget.replace(/[\r\n<>]/g, '').slice(0, 140) : undefined,
+    reasonPhase: d.reasonPhase,
+    reasonCode: d.reasonCode || undefined,
+    reasonText: d.reasonText ? d.reasonText.trim().slice(0, 600) : undefined,
+    source: d.source || (d.product === 'wordpress_plugin' ? 'wp_plugin' : 'browser_ext'),
+  });
+  return res.json({ ok: true, id: event.id });
+});
+
+app.get('/api/admin/lifecycle/:product', requireApiActor('admin'), (req, res) => {
+  const product = req.params.product === 'browser_extension' ? 'browser_extension' : req.params.product === 'wordpress_plugin' ? 'wordpress_plugin' : null;
+  if (!product) return res.status(400).json({ ok: false, error: 'invalid_product' });
+  const data = store.getLifecycleAnalytics(product, {
+    days: Number(req.query.days || 90),
+    status: typeof req.query.status === 'string' ? req.query.status : undefined,
+    eventType: typeof req.query.eventType === 'string' ? req.query.eventType : undefined,
+    version: typeof req.query.version === 'string' ? req.query.version : undefined,
+    browser: typeof req.query.browser === 'string' ? req.query.browser : undefined,
+    search: typeof req.query.search === 'string' ? req.query.search : undefined,
+  });
+  return res.json({ ok: true, ...data });
+});
+
+app.get('/api/admin/lifecycle/:product/export', requireApiActor('admin'), (req, res) => {
+  const product = req.params.product === 'browser_extension' ? 'browser_extension' : req.params.product === 'wordpress_plugin' ? 'wordpress_plugin' : null;
+  if (!product) return res.status(400).json({ ok: false, error: 'invalid_product' });
+  const data = store.getLifecycleAnalytics(product, {
+    days: Number(req.query.days || 365),
+  });
+  const csvCell = (val: unknown) => {
+    const s = String(val ?? '').replace(/"/g, '""');
+    // Prevent CSV formula injection
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return `"${safe}"`;
+  };
+  const header = ['date', 'event_type', 'instance_id', 'email', 'domain', 'browser', 'version', 'wp_version', 'action', 'reason_phase', 'reason_code', 'reason_text', 'source'];
+  const rows = data.events.map((e) =>
+    [e.createdAt, e.eventType, e.instanceId, e.userEmail, e.siteDomain, e.browser, e.pluginVersion, e.wpVersion, e.actionName, e.reasonPhase, e.reasonCode, e.reasonText, e.source]
+      .map(csvCell)
+      .join(',')
+  );
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="genuis-lifecycle-${product}.csv"`);
+  return res.send([header.join(','), ...rows].join('\n'));
+});
+
 app.post('/api/public/express-audit', auditLimiter, async (req, res) => {
   const schema = z.object({
     url: z.string().min(4).max(300),
+    countryCode: z.string().max(4).optional(),
+    language: z.string().max(8).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: 'invalid_public_url' });
   }
-  const safeUrl = await validateSafePublicUrl(parsed.data.url, { requireHttps: false, resolveDns: true });
+  const rawInput = parsed.data.url.trim();
+  const normalizedInput = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
+  const safeUrl = await validateSafePublicUrl(normalizedInput, { requireHttps: false, resolveDns: true });
   if (!safeUrl.ok || !safeUrl.normalizedUrl || !safeUrl.normalizedDomain) {
     return res.status(400).json({ ok: false, error: `url_rejected:${safeUrl.reason}` });
   }
+  // Auto-detect YouTube video/channel links in the Omnibox
+  if (isYouTubeUrl(safeUrl.normalizedUrl)) {
+    try {
+      const youtubeReport = await runYouTubeAudit(safeUrl.normalizedUrl);
+      return res.json({
+        ok: true,
+        kind: 'youtube',
+        youtubeReport,
+        readOnlyNotice: 'Recommandation seulement — écriture absente',
+        dataSource: youtubeReport.apiEnriched ? 'youtube_api_v3' : 'youtube_oembed_public',
+      });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'youtube_audit_failed' });
+    }
+  }
+  const resolvedCountry = (parsed.data.countryCode || 'BJ').toUpperCase().slice(0, 2);
+  const resolvedLang = parsed.data.language === 'en' ? 'en' : 'fr';
   const now = new Date().toISOString();
   const ephemeralSite: SiteRecord = {
     id: `public_probe_${Date.now()}`,
@@ -377,8 +621,8 @@ app.post('/api/public/express-audit', auditLimiter, async (req, res) => {
     siteUrl: safeUrl.normalizedUrl,
     siteName: safeUrl.normalizedDomain,
     assetKind: 'website',
-    countryCode: 'FR',
-    language: 'fr',
+    countryCode: resolvedCountry,
+    language: resolvedLang,
     genuisSiteKey: 'gs_public_readonly',
     trackingStatus: 'pending_verification',
     ownershipVerified: false,
@@ -397,6 +641,7 @@ app.post('/api/public/express-audit', auditLimiter, async (req, res) => {
     const report = await runRealSeoAudit(ephemeralSite, 'express');
     return res.json({
       ok: true,
+      kind: 'web',
       report,
       readOnlyNotice: 'Recommandation seulement — écriture absente',
       dataSource: 'crawler',
@@ -404,6 +649,125 @@ app.post('/api/public/express-audit', auditLimiter, async (req, res) => {
   } catch (err) {
     return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'express_audit_failed' });
   }
+});
+
+// Safe image proxy (SSRF-checked, image/* only, 2.5 MB max) for logos, favicons, OG cards & thumbnails
+app.get('/api/proxy/image', async (req, res) => {
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl || rawUrl.length > 800) {
+    return res.status(400).end();
+  }
+  const safe = await validateSafePublicUrl(rawUrl, { requireHttps: false, resolveDns: true });
+  if (!safe.ok || !safe.normalizedUrl) {
+    return res.status(400).end();
+  }
+  try {
+    const upstream = await fetch(safe.normalizedUrl, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6_000),
+      headers: {
+        'User-Agent': 'GenuisSEO-Preview/1.0',
+        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/svg+xml,image/x-icon,image/*;q=0.8',
+      },
+    });
+    if (!upstream.ok) return res.status(404).end();
+    const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+    if (!ct.startsWith('image/')) return res.status(415).end();
+    const ab = await upstream.arrayBuffer();
+    if (ab.byteLength > 2_500_000) return res.status(413).end();
+    res.setHeader('Content-Type', ct);
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(Buffer.from(ab));
+  } catch {
+    return res.status(502).end();
+  }
+});
+
+// Optional live desktop & mobile screenshots via Google PageSpeed Insights (cached 2h, SSRF-safe)
+app.post('/api/audit/screenshot', auditLimiter, async (req, res) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  if (!rawUrl || rawUrl.length > 400) {
+    return res.status(400).json({ ok: false, error: 'invalid_url' });
+  }
+  const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  const result = await fetchPageSpeedScreenshots(normalized);
+  return res.json({
+    ok: true,
+    source: result.source,
+    desktopScreenshotDataUrl: result.desktop,
+    mobileScreenshotDataUrl: result.mobile,
+  });
+});
+
+// Dashboard Studio Vidéo (YouTube audit via public oEmbed + optional YouTube Data API v3)
+app.post('/api/audit/youtube', auditLimiter, async (req, res) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  if (!rawUrl || !isYouTubeUrl(rawUrl)) {
+    return res.status(400).json({ ok: false, error: 'invalid_youtube_url' });
+  }
+  try {
+    const youtubeReport = await runYouTubeAudit(rawUrl);
+    return res.json({ ok: true, youtubeReport });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'youtube_audit_failed' });
+  }
+});
+
+// CRM Liens & Partenariats (zero invented backlinks — real manual/GSC CSV tracking)
+app.get('/api/link-prospects', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const siteId = String(req.query.siteId || '').trim();
+  if (!siteId) return res.json({ ok: true, prospects: [] });
+  if (!canActorAccessSite(req.actor, siteId)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  return res.json({ ok: true, prospects: store.getLinkProspects(siteId) });
+});
+
+app.post('/api/link-prospects', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().min(2).max(120),
+    domain: z.string().min(3).max(200),
+    pageUrl: z.string().max(400).optional(),
+    contactName: z.string().max(120).optional(),
+    contactEmail: z.string().max(160).optional(),
+    anchorPlanned: z.string().max(180).optional(),
+    status: z.enum(['to_contact', 'contacted', 'acquired', 'lost']).optional(),
+    source: z.enum(['manual', 'gsc_import', 'crawler']).optional(),
+    notes: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_prospect_payload' });
+  if (!canActorAccessSite(req.actor, parsed.data.siteId)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  const created = store.createLinkProspect({
+    ...parsed.data,
+    domain: parsed.data.domain.trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0],
+    status: parsed.data.status || 'to_contact',
+    source: parsed.data.source || 'manual',
+  });
+  return res.json({ ok: true, prospect: created, prospects: store.getLinkProspects(parsed.data.siteId) });
+});
+
+app.patch('/api/link-prospects/:id', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().min(2).max(120),
+    status: z.enum(['to_contact', 'contacted', 'acquired', 'lost']).optional(),
+    anchorPlanned: z.string().max(180).optional(),
+    contactName: z.string().max(120).optional(),
+    contactEmail: z.string().max(160).optional(),
+    notes: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_prospect_patch' });
+  if (!canActorAccessSite(req.actor, parsed.data.siteId)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  const updated = store.updateLinkProspect(String(req.params.id), parsed.data.siteId, parsed.data);
+  if (!updated) return res.status(404).json({ ok: false, error: 'prospect_not_found' });
+  return res.json({ ok: true, prospect: updated, prospects: store.getLinkProspects(parsed.data.siteId) });
+});
+
+app.delete('/api/link-prospects/:id', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const siteId = String(req.query.siteId || '').trim();
+  if (!siteId || !canActorAccessSite(req.actor, siteId)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  store.deleteLinkProspect(String(req.params.id), siteId);
+  return res.json({ ok: true, prospects: store.getLinkProspects(siteId) });
 });
 
 // ==============================================================================
@@ -2500,7 +2864,7 @@ const PLACEMENT_LABELS: Record<string, string> = {
   sitemap_indexnow: 'Signal Sitemap + ping IndexNow',
 };
 
-app.post('/api/semantic-injection/apply', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+app.post('/api/semantic-injection/apply', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     siteId: z.string().min(1),
     opportunityId: z.string().min(1),
@@ -2573,14 +2937,72 @@ app.post('/api/semantic-injection/apply', requireApiActor('editor'), (req: Authe
 
   store.markSemanticOpportunityInjected(parsed.data.opportunityId, guard.id);
 
+  // Envoi réel signé Bridge V1 HMAC vers WordPress uniquement si le site est connecté & configuré
+  const site = store.getSiteById(parsed.data.siteId);
+  let wordpressHookTriggered = false;
+  let wordpressSyncStatus: 'delivered' | 'not_configured' | 'failed' = 'not_configured';
+  let wordpressSyncDetail = 'Aucun secret HMAC ou domaine WordPress configuré ; changement journalisé dans Rollback Guard.';
+  const siteWpCreds = site ? store.getSiteWpBridgeSecret(site.id) : null;
+  const wpSecret = siteWpCreds?.secret || getGeniisBridgeSecret();
+  const wpKeyId = siteWpCreds?.keyId || process.env.GENUIS_BRIDGE_KEY_ID || 'geniis-prod-v1';
+  if (site && wpSecret && (site.sourceProduct === 'wordpress' || site.verificationMethod === 'wordpress')) {
+    try {
+      const origin = new URL(site.siteUrl).origin;
+      const hookUrl = `${origin}/wp-json/genuis-seo/v1/semantic-inject`;
+      const safeHook = await validateSafePublicUrl(hookUrl, { requireHttps: false, resolveDns: true });
+      if (safeHook.ok) {
+        const wpBody = JSON.stringify({
+          targetUrl: parsed.data.targetUrl,
+          h2: parsed.data.injectedContent.h2,
+          paragraph: parsed.data.injectedContent.paragraph,
+          faqJsonLd: parsed.data.injectedContent.faqJsonLd || '',
+          mode: parsed.data.mode,
+          placement: placementKey,
+          diffGuardId: guard.id,
+        });
+        const ts = String(Math.floor(Date.now() / 1000));
+        const nonce = crypto.randomBytes(12).toString('hex');
+        const sig = crypto.createHmac('sha256', wpSecret).update(`${ts}.${nonce}.${wpBody}`).digest('hex');
+        const wpRes = await fetch(hookUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Genuis-Bridge-Version': 'v1',
+            'X-Genuis-Key-Id': wpKeyId,
+            'X-Genuis-Timestamp': ts,
+            'X-Genuis-Nonce': nonce,
+            'X-Genuis-Signature': `sha256=${sig}`,
+          },
+          body: wpBody,
+          signal: AbortSignal.timeout(6000),
+        });
+        if (wpRes.ok) {
+          wordpressHookTriggered = true;
+          wordpressSyncStatus = 'delivered';
+          wordpressSyncDetail = 'Bloc transmis et appliqué sur WordPress via Bridge V1 HMAC.';
+        } else {
+          wordpressSyncStatus = 'failed';
+          wordpressSyncDetail = `WordPress a répondu HTTP ${wpRes.status}. Vérifiez le secret HMAC du plugin.`;
+        }
+      } else {
+        wordpressSyncStatus = 'failed';
+        wordpressSyncDetail = 'URL WordPress refusée par la protection réseau.';
+      }
+    } catch {
+      wordpressSyncStatus = 'failed';
+      wordpressSyncDetail = 'Connecteur WordPress injoignable. Changement sauvegardé dans Rollback Guard.';
+    }
+  }
+
   return res.json({
     ok: true,
     appliedAt: new Date().toISOString(),
     mode: parsed.data.mode,
     placement: placementKey,
-    wordpressHookTriggered: true,
+    wordpressHookTriggered,
+    wordpressSyncStatus,
     diffGuardId: guard.id,
-    notice: `Injection appliquée sur « ${placementLabel} » et transmise au connecteur WordPress. Rollback Guard actif.`,
+    notice: `Injection enregistrée sur « ${placementLabel} » (Rollback Guard actif). ${wordpressSyncDetail}`,
   });
 });
 
@@ -3513,7 +3935,7 @@ app.delete('/api/local/citations/:id', requireApiActor('editor'), (req: Authenti
 });
 
 // ==============================================================================
-// WordPress Plugin V1.0 Bridge (Authenticated via strict X-Genuis-Site-Key header)
+// WordPress Plugin V1.0 Bridge (Strict Bridge V1 HMAC + Site Key verification)
 // ==============================================================================
 function findSiteByVerifiedKey(req: Request): SiteRecord | null {
   const headerKey = String(req.header('X-Genuis-Site-Key') || '').trim();
@@ -3531,9 +3953,84 @@ function findSiteByVerifiedKey(req: Request): SiteRecord | null {
   return null;
 }
 
-app.post('/api/integrations/wordpress/seo-assist', bridgeLimiter, async (req, res) => {
+function requireWordPressBridgeAuth(req: RawBodyRequest, res: Response): SiteRecord | null {
   const site = findSiteByVerifiedKey(req);
-  if (!site) return res.status(401).json({ ok: false, error: 'invalid_site_key' });
+  if (!site) {
+    res.status(401).json({ ok: false, error: 'invalid_site_key' });
+    return null;
+  }
+  const siteCreds = store.getSiteWpBridgeSecret(site.id);
+  const envSecret = getGeniisBridgeSecret();
+  const secret = siteCreds?.secret || envSecret;
+  const expectedKeyId = siteCreds?.keyId || undefined;
+  if (!secret) {
+    res.status(503).json({
+      ok: false,
+      error: 'bridge_secret_not_configured',
+      message: 'Générez un secret HMAC dédié dans Intégrations → WordPress ou configurez GENUIS_BRIDGE_SECRET côté serveur.',
+    });
+    return null;
+  }
+  const rawBody = req.rawBody || (req.method === 'GET' ? '' : JSON.stringify(req.body || {}));
+  const check = verifyBridgeV1Signature({
+    secret,
+    expectedKeyId,
+    rawBody,
+    versionHeader: req.header('X-Genuis-Bridge-Version'),
+    keyIdHeader: req.header('X-Genuis-Key-Id'),
+    timestampHeader: req.header('X-Genuis-Timestamp'),
+    nonceHeader: req.header('X-Genuis-Nonce'),
+    signatureHeader: req.header('X-Genuis-Signature'),
+  });
+  if (!check.ok) {
+    res.status(401).json({ ok: false, error: `hmac_rejected:${check.reason}` });
+    return null;
+  }
+  return site;
+}
+
+app.post('/api/sites/:id/wordpress-credentials', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const site = store.getSiteById(String(req.params.id || ''));
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  const rotated = store.rotateSiteWpBridgeSecret(site.id, req.actor?.email);
+  if (!rotated) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  return res.json({
+    ok: true,
+    siteId: site.id,
+    siteKey: rotated.siteKey,
+    keyId: rotated.keyId,
+    secret: rotated.secret,
+    updatedAt: rotated.updatedAt,
+    notice: 'Copiez ce secret maintenant : il ne sera plus affiché après fermeture.',
+  });
+});
+
+app.delete('/api/sites/:id/wordpress-credentials', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const site = store.getSiteById(String(req.params.id || ''));
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  store.revokeSiteWpBridgeSecret(site.id, req.actor?.email);
+  return res.json({ ok: true, siteId: site.id, revoked: true });
+});
+
+app.post('/api/integrations/wordpress/test-connection', bridgeLimiter, (req: RawBodyRequest, res) => {
+  const site = requireWordPressBridgeAuth(req, res);
+  if (!site) return;
+  return res.json({
+    ok: true,
+    siteId: site.id,
+    siteName: site.siteName,
+    normalizedDomain: site.normalizedDomain,
+    keyId: req.header('X-Genuis-Key-Id') || site.wpBridgeKeyId || 'env-default',
+    serverTime: new Date().toISOString(),
+    message: 'Connexion Bridge V1 HMAC vérifiée avec succès.',
+  });
+});
+
+app.post('/api/integrations/wordpress/seo-assist', bridgeLimiter, async (req: RawBodyRequest, res) => {
+  const site = requireWordPressBridgeAuth(req, res);
+  if (!site) return;
 
   const title = String(req.body?.title || '').trim();
   const content = String(req.body?.content || '').trim();
@@ -3548,13 +4045,14 @@ app.post('/api/integrations/wordpress/seo-assist', bridgeLimiter, async (req, re
   const periodDays = period === '7d' ? 7 : period === '30d' ? 30 : period === '90d' ? 90 : 365;
   const cutoffMs = Date.now() - periodDays * 86_400_000;
 
-  // Use only real recorded SERP observations for curves; no synthetic sine/cosine curves
+  // Use only real recorded SERP observations for curves (score & position evolution, never fabricated flat lines)
   const relatedKeywords = siteKeywords.slice(0, 8).map((kw) => {
     const obsPoints = serpObservations
       .filter((o) => o.term.toLowerCase() === kw.term.toLowerCase() && new Date(o.observedAt).getTime() >= cutoffMs)
       .sort((a, b) => new Date(a.observedAt).getTime() - new Date(b.observedAt).getTime())
       .map((o) => ({
         date: o.observedAt.slice(5, 10),
+        position: o.position || null,
         volume: kw.volumeEst,
         score: o.position ? Math.max(5, Math.min(100, Math.round(105 - o.position * 4))) : null,
       }));
@@ -3641,9 +4139,9 @@ app.post('/api/integrations/wordpress/seo-assist', bridgeLimiter, async (req, re
   });
 });
 
-app.post('/api/integrations/wordpress/audit', auditLimiter, async (req, res) => {
-  const site = findSiteByVerifiedKey(req);
-  if (!site) return res.status(401).json({ ok: false, error: 'invalid_site_key' });
+app.post('/api/integrations/wordpress/audit', auditLimiter, async (req: RawBodyRequest, res) => {
+  const site = requireWordPressBridgeAuth(req, res);
+  if (!site) return;
 
   const mode = (['seo', 'pagespeed', 'images'].includes(req.body?.mode) ? req.body.mode : 'seo') as 'seo' | 'pagespeed' | 'images';
   const rawTargetUrl = String(req.body?.url || site.siteUrl);
@@ -4415,6 +4913,16 @@ app.put('/api/admin/pages/:slug', requireApiActor('admin'), (req: AuthenticatedR
   return res.json({ ok: true, page: updated });
 });
 
+app.post('/api/admin/pages/reset', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const rawSlug = typeof req.body?.slug === 'string' ? req.body.slug : undefined;
+  const slug =
+    rawSlug && ['privacy', 'legal', 'about', 'terms'].includes(rawSlug)
+      ? (rawSlug as PublicPageSlug)
+      : undefined;
+  const pages = store.resetPublicPages(slug, req.actor?.email || 'admin');
+  return res.json({ ok: true, pages });
+});
+
 app.get('/api/admin/users', requireApiActor('admin'), (_req, res) => {
   return res.json({ ok: true, users: store.getManagedUsers() });
 });
@@ -5077,7 +5585,26 @@ app.get('/api/admin/supabase-schema', requireApiActor('admin'), (_req, res) => {
 app.get('/api/wordpress/download', async (req, res) => {
   try {
     const siteKey = typeof req.query.siteKey === 'string' ? req.query.siteKey : undefined;
-    const buffer = await generateWordPressPluginZip({ siteKey, appUrl: APP_URL });
+    const buffer = await generateWordPressPluginZip({
+      siteKey,
+      appUrl: APP_URL,
+      whatsadsUrl: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
+      geniisUrl: process.env.GENIIS_URL || '',
+    });
+    try {
+      store.recordLifecycleEvent({
+        product: 'wordpress_plugin',
+        eventType: 'download',
+        instanceId: siteKey ? `wp_dl_${siteKey.slice(0, 24)}` : `wp_dl_${crypto.randomBytes(4).toString('hex')}`,
+        siteKey: siteKey?.slice(0, 100),
+        pluginVersion: '1.0.0',
+        language: String(req.headers['accept-language'] || '').slice(0, 5) || undefined,
+        actionName: 'wp_plugin_download',
+        source: 'server_download',
+      });
+    } catch {
+      // never fail download on telemetry error
+    }
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', 'attachment; filename="genuis-seo-connector-1.0.0.zip"');
     return res.send(buffer);

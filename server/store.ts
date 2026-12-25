@@ -37,6 +37,11 @@ import type {
   IntegrationAuditLog,
   IntegrationOutboxItem,
   KeywordRecord,
+  LifecycleAnalyticsPayload,
+  LifecycleEventRecord,
+  LifecycleInstanceSummary,
+  LifecycleProduct,
+  LinkProspectRecord,
   LocalBranchRecord,
   LocalCitationRecord,
   LocalPageRecord,
@@ -210,8 +215,11 @@ interface StoreState {
   titleExperiments?: TitleExperimentRecord[];
   expertMissions?: ExpertMissionRecord[];
   searchSitemaps?: SearchSitemapRecord[];
+  linkProspects?: LinkProspectRecord[];
+  lifecycleEvents?: LifecycleEventRecord[];
   blockedEmailDomains?: string[];
   encryptedVault?: string;
+  wpBridgeSecrets?: Record<string, { keyId: string; secret: string; updatedAt: string }>;
   userCredentials?: Record<
     string,
     {
@@ -1729,13 +1737,15 @@ class GeniusSeoStore {
     const cutoffMs = Date.now() - retentionDays * 86_400_000;
     const compact: StoreState = {
       ...this.state,
-      // Strict security guard: NEVER store plaintext password hashes or OAuth tokens in JSON; seal inside AES-256-GCM vault
+      // Strict security guard: NEVER store plaintext password hashes, OAuth tokens, or HMAC secrets in JSON; seal inside AES-256-GCM vault
       userCredentials: {},
       googleOAuthTokens: {},
+      wpBridgeSecrets: {},
       encryptedVault: this.encryptSecretBlob(
         JSON.stringify({
           userCredentials: this.state.userCredentials || {},
           googleOAuthTokens: this.state.googleOAuthTokens || {},
+          wpBridgeSecrets: this.state.wpBridgeSecrets || {},
         })
       ),
       // Strict retention caps so Supabase 500MB disk & egress stay ultra-lightweight
@@ -1784,8 +1794,10 @@ class GeniusSeoStore {
           // Restore encrypted vault credentials/tokens safely and merge with local secrets
           const preservedCreds = this.state.userCredentials || {};
           const preservedGoogle = this.state.googleOAuthTokens || {};
+          const preservedWpSecrets = this.state.wpBridgeSecrets || {};
           let vaultCreds: NonNullable<StoreState['userCredentials']> = {};
           let vaultGoogle: NonNullable<StoreState['googleOAuthTokens']> = {};
+          let vaultWpSecrets: NonNullable<StoreState['wpBridgeSecrets']> = {};
           if (typeof snapPayload.encryptedVault === 'string' && snapPayload.encryptedVault.includes('.')) {
             const dec = this.decryptSecretBlob(snapPayload.encryptedVault);
             if (dec) {
@@ -1793,9 +1805,11 @@ class GeniusSeoStore {
                 const parsedVault = JSON.parse(dec) as {
                   userCredentials?: StoreState['userCredentials'];
                   googleOAuthTokens?: StoreState['googleOAuthTokens'];
+                  wpBridgeSecrets?: StoreState['wpBridgeSecrets'];
                 };
                 vaultCreds = parsedVault.userCredentials || {};
                 vaultGoogle = parsedVault.googleOAuthTokens || {};
+                vaultWpSecrets = parsedVault.wpBridgeSecrets || {};
               } catch {
                 // Ignore invalid vault JSON
               }
@@ -1812,6 +1826,11 @@ class GeniusSeoStore {
               ...vaultGoogle,
               ...(snapPayload.googleOAuthTokens || {}),
               ...preservedGoogle,
+            },
+            wpBridgeSecrets: {
+              ...vaultWpSecrets,
+              ...(snapPayload.wpBridgeSecrets || {}),
+              ...preservedWpSecrets,
             },
           });
         }
@@ -2522,6 +2541,55 @@ class GeniusSeoStore {
 
   public getSiteByExternalId(externalSiteId: string): SiteRecord | undefined {
     return this.state.sites.find((s) => s.externalSiteId === externalSiteId);
+  }
+
+  public getSiteWpBridgeSecret(siteId: string): { keyId: string; secret: string; updatedAt: string } | null {
+    const entry = this.state.wpBridgeSecrets?.[siteId];
+    if (!entry || !entry.secret || !entry.keyId) return null;
+    return entry;
+  }
+
+  public rotateSiteWpBridgeSecret(
+    siteId: string,
+    actorEmail?: string
+  ): { siteKey: string; keyId: string; secret: string; updatedAt: string } | null {
+    const site = this.state.sites.find((s) => s.id === siteId);
+    if (!site) return null;
+    const keyId = `wp-${site.id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8)}-${crypto.randomBytes(3).toString('hex')}`;
+    const secret = crypto.randomBytes(32).toString('hex');
+    const updatedAt = new Date().toISOString();
+    if (!this.state.wpBridgeSecrets) {
+      this.state.wpBridgeSecrets = {};
+    }
+    this.state.wpBridgeSecrets[site.id] = { keyId, secret, updatedAt };
+    site.wpBridgeKeyId = keyId;
+    site.wpBridgeSecretConfigured = true;
+    site.updatedAt = updatedAt;
+    this.logAdminAction(
+      'wordpress.bridge_secret_rotated',
+      'site',
+      `${site.normalizedDomain} (${keyId})${actorEmail ? ` par ${actorEmail}` : ''}`
+    );
+    this.saveLocal();
+    return { siteKey: site.genuisSiteKey, keyId, secret, updatedAt };
+  }
+
+  public revokeSiteWpBridgeSecret(siteId: string, actorEmail?: string): boolean {
+    const site = this.state.sites.find((s) => s.id === siteId);
+    if (!site) return false;
+    if (this.state.wpBridgeSecrets && this.state.wpBridgeSecrets[site.id]) {
+      delete this.state.wpBridgeSecrets[site.id];
+    }
+    site.wpBridgeKeyId = undefined;
+    site.wpBridgeSecretConfigured = false;
+    site.updatedAt = new Date().toISOString();
+    this.logAdminAction(
+      'wordpress.bridge_secret_revoked',
+      'site',
+      `${site.normalizedDomain}${actorEmail ? ` par ${actorEmail}` : ''}`
+    );
+    this.saveLocal();
+    return true;
   }
 
   private generateUniqueSiteKey(): string {
@@ -4801,12 +4869,21 @@ class GeniusSeoStore {
             .filter((s) => s.heading || s.body)
         : undefined;
 
+    const cleanHighlights = (arr?: string[]) =>
+      Array.isArray(arr)
+        ? arr.map((h) => String(h || '').trim().slice(0, 180)).filter(Boolean).slice(0, 6)
+        : undefined;
+
     const next: PublicPageRecord = {
       ...cur,
       titleFr: patch.titleFr !== undefined ? patch.titleFr.trim().slice(0, 160) || cur.titleFr : cur.titleFr,
       titleEn: patch.titleEn !== undefined ? patch.titleEn.trim().slice(0, 160) || cur.titleEn : cur.titleEn,
-      subtitleFr: patch.subtitleFr !== undefined ? patch.subtitleFr.trim().slice(0, 300) : cur.subtitleFr,
-      subtitleEn: patch.subtitleEn !== undefined ? patch.subtitleEn.trim().slice(0, 300) : cur.subtitleEn,
+      subtitleFr: patch.subtitleFr !== undefined ? patch.subtitleFr.trim().slice(0, 420) : cur.subtitleFr,
+      subtitleEn: patch.subtitleEn !== undefined ? patch.subtitleEn.trim().slice(0, 420) : cur.subtitleEn,
+      kickerFr: patch.kickerFr !== undefined ? patch.kickerFr.trim().slice(0, 140) : cur.kickerFr,
+      kickerEn: patch.kickerEn !== undefined ? patch.kickerEn.trim().slice(0, 140) : cur.kickerEn,
+      highlightsFr: cleanHighlights(patch.highlightsFr) ?? cur.highlightsFr,
+      highlightsEn: cleanHighlights(patch.highlightsEn) ?? cur.highlightsEn,
       sectionsFr: cleanSections(patch.sectionsFr) ?? cur.sectionsFr,
       sectionsEn: cleanSections(patch.sectionsEn) ?? cur.sectionsEn,
       published: typeof patch.published === 'boolean' ? patch.published : cur.published,
@@ -4818,6 +4895,27 @@ class GeniusSeoStore {
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return next;
+  }
+
+  public resetPublicPages(slug?: PublicPageSlug, actor = 'admin@genuis-seo.com'): PublicPageRecord[] {
+    const defaults = buildDefaultPublicPages();
+    if (!slug) {
+      this.state.publicPages = defaults;
+      this.logAdminAction('page.reset', 'site', 'Toutes les pages légales réinitialisées aux modèles Groupe Genuis Box', actor);
+    } else {
+      const def = defaults.find((d) => d.slug === slug);
+      if (def) {
+        const current = this.getPublicPages();
+        const idx = current.findIndex((p) => p.slug === slug);
+        if (idx >= 0) current[idx] = def;
+        else current.push(def);
+        this.state.publicPages = current;
+        this.logAdminAction('page.reset', 'site', `Page publique « ${slug} » réinitialisée aux valeurs par défaut`, actor);
+      }
+    }
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return this.getPublicPages();
   }
 
   public getManagedUsers(): ManagedUserRecord[] {
@@ -6247,6 +6345,298 @@ class GeniusSeoStore {
     const removed = (this.state.searchSitemaps || []).length < before;
     if (removed) this.saveLocal();
     return removed;
+  }
+
+  public getLinkProspects(siteId: string): LinkProspectRecord[] {
+    return (this.state.linkProspects || []).filter((p) => p.siteId === siteId);
+  }
+
+  public createLinkProspect(input: Omit<LinkProspectRecord, 'id' | 'createdAt' | 'updatedAt'>): LinkProspectRecord {
+    const now = new Date().toISOString();
+    const record: LinkProspectRecord = {
+      ...input,
+      id: `lnk_${crypto.randomBytes(5).toString('hex')}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.state.linkProspects = [record, ...(this.state.linkProspects || [])].slice(0, 500);
+    this.saveLocal();
+    return record;
+  }
+
+  public updateLinkProspect(
+    id: string,
+    siteId: string,
+    patch: Partial<Pick<LinkProspectRecord, 'status' | 'anchorPlanned' | 'contactEmail' | 'contactName' | 'notes' | 'pageUrl'>>
+  ): LinkProspectRecord | null {
+    const list = this.state.linkProspects || [];
+    const found = list.find((p) => p.id === id && p.siteId === siteId);
+    if (!found) return null;
+    if (patch.status) found.status = patch.status;
+    if (typeof patch.anchorPlanned === 'string') found.anchorPlanned = patch.anchorPlanned;
+    if (typeof patch.contactEmail === 'string') found.contactEmail = patch.contactEmail;
+    if (typeof patch.contactName === 'string') found.contactName = patch.contactName;
+    if (typeof patch.notes === 'string') found.notes = patch.notes;
+    if (typeof patch.pageUrl === 'string') found.pageUrl = patch.pageUrl;
+    found.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return found;
+  }
+
+  public deleteLinkProspect(id: string, siteId: string): boolean {
+    const before = (this.state.linkProspects || []).length;
+    this.state.linkProspects = (this.state.linkProspects || []).filter((p) => !(p.id === id && p.siteId === siteId));
+    const removed = (this.state.linkProspects || []).length < before;
+    if (removed) this.saveLocal();
+    return removed;
+  }
+
+  public recordLifecycleEvent(input: Omit<LifecycleEventRecord, 'id' | 'createdAt'>): LifecycleEventRecord {
+    const record: LifecycleEventRecord = {
+      ...input,
+      id: `lce_${crypto.randomBytes(6).toString('hex')}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.lifecycleEvents = [record, ...(this.state.lifecycleEvents || [])].slice(0, 5000);
+    this.saveLocal();
+    return record;
+  }
+
+  public getLifecycleAnalytics(
+    product: LifecycleProduct,
+    opts?: { days?: number; status?: string; search?: string; eventType?: string; version?: string; browser?: string }
+  ): LifecycleAnalyticsPayload {
+    const ACTIVATE_LABELS: Record<string, string> = {
+      optimize_site: 'Optimiser mon site / blog',
+      local_business: 'SEO d’un commerce local',
+      agency_clients: 'Suivre mes clients (Agence)',
+      youtube_video: 'Analyser mes vidéos YouTube',
+      replace_tool: 'Remplacer mon outil SEO actuel',
+      just_testing: 'Juste tester / découvrir',
+      other: 'Autre motif',
+    };
+    const UNINSTALL_LABELS: Record<string, string> = {
+      no_longer_needed: 'Plus besoin pour le moment',
+      too_complex: 'Trop complexe / difficile',
+      missing_feature: 'Fonctionnalité manquante',
+      bug_issue: 'Bug ou problème technique',
+      performance_conflict: 'Ralentissement ou conflit',
+      using_alternative: 'J’utilise une autre solution',
+      temporary_test: 'Installation temporaire / test',
+      other: 'Autre motif',
+    };
+
+    const days = Math.min(Math.max(Number(opts?.days || 90), 1), 365);
+    const cutoff = Date.now() - days * 86_400_000;
+    const rawEvents = (this.state.lifecycleEvents || []).filter(
+      (e) => e.product === product && new Date(e.createdAt).getTime() >= cutoff
+    );
+
+    const search = (opts?.search || '').trim().toLowerCase();
+    const versionFilter = (opts?.version || '').trim().toLowerCase();
+    const browserFilter = (opts?.browser || '').trim().toLowerCase();
+    const eventTypeFilter = (opts?.eventType || '').trim().toLowerCase();
+
+    const instanceMap = new Map<string, LifecycleInstanceSummary>();
+    const activateReasons = new Map<string, number>();
+    const uninstallReasons = new Map<string, number>();
+    const browserMap = new Map<string, number>();
+    const versionMap = new Map<string, number>();
+    const trendMap = new Map<string, { date: string; downloads: number; activations: number; actions: number; uninstalls: number }>();
+
+    let downloads = 0;
+    let installs = 0;
+    let activations = 0;
+    let deactivations = 0;
+    let uninstalls = 0;
+    let actions = 0;
+    let feedbackCount = 0;
+
+    // Iterate oldest -> newest to compute accurate final status per instance
+    const chronological = [...rawEvents].reverse();
+    for (const ev of chronological) {
+      const dayKey = ev.createdAt.slice(0, 10);
+      if (!trendMap.has(dayKey)) {
+        trendMap.set(dayKey, { date: dayKey, downloads: 0, activations: 0, actions: 0, uninstalls: 0 });
+      }
+      const bucket = trendMap.get(dayKey)!;
+      if (ev.eventType === 'download') {
+        downloads += 1;
+        bucket.downloads += 1;
+      } else if (ev.eventType === 'install') {
+        installs += 1;
+      } else if (ev.eventType === 'activate') {
+        activations += 1;
+        bucket.activations += 1;
+      } else if (ev.eventType === 'action') {
+        actions += 1;
+        bucket.actions += 1;
+      } else if (ev.eventType === 'deactivate') {
+        deactivations += 1;
+      } else if (ev.eventType === 'uninstall') {
+        uninstalls += 1;
+        bucket.uninstalls += 1;
+      }
+
+      if (ev.reasonCode || ev.reasonText) {
+        feedbackCount += 1;
+        if (ev.reasonPhase === 'activate' && ev.reasonCode) {
+          activateReasons.set(ev.reasonCode, (activateReasons.get(ev.reasonCode) || 0) + 1);
+        } else if ((ev.reasonPhase === 'deactivate' || ev.reasonPhase === 'uninstall') && ev.reasonCode) {
+          uninstallReasons.set(ev.reasonCode, (uninstallReasons.get(ev.reasonCode) || 0) + 1);
+        }
+      }
+
+      const existing = instanceMap.get(ev.instanceId);
+      const nextStatus: LifecycleInstanceSummary['status'] =
+        ev.eventType === 'uninstall'
+          ? 'uninstalled'
+          : ev.eventType === 'deactivate'
+            ? 'deactivated'
+            : ev.eventType === 'activate' || ev.eventType === 'install' || ev.eventType === 'action' || ev.eventType === 'update'
+              ? 'active'
+              : existing?.status || 'downloaded';
+
+      if (!existing) {
+        instanceMap.set(ev.instanceId, {
+          instanceId: ev.instanceId,
+          product,
+          userEmail: ev.userEmail,
+          siteDomain: ev.siteDomain,
+          siteKey: ev.siteKey,
+          browser: ev.browser,
+          pluginVersion: ev.pluginVersion || '1.0.0',
+          wpVersion: ev.wpVersion,
+          phpVersion: ev.phpVersion,
+          countryCode: ev.countryCode,
+          status: nextStatus,
+          actionsCount: ev.eventType === 'action' ? 1 : 0,
+          downloadsCount: ev.eventType === 'download' ? 1 : 0,
+          lastActionName: ev.actionName,
+          lastReasonPhase: ev.reasonPhase,
+          lastReasonCode: ev.reasonCode,
+          lastReasonText: ev.reasonText,
+          firstSeenAt: ev.createdAt,
+          lastSeenAt: ev.createdAt,
+        });
+      } else {
+        existing.status = nextStatus;
+        existing.lastSeenAt = ev.createdAt;
+        if (ev.userEmail) existing.userEmail = ev.userEmail;
+        if (ev.siteDomain) existing.siteDomain = ev.siteDomain;
+        if (ev.siteKey) existing.siteKey = ev.siteKey;
+        if (ev.browser) existing.browser = ev.browser;
+        if (ev.pluginVersion) existing.pluginVersion = ev.pluginVersion;
+        if (ev.wpVersion) existing.wpVersion = ev.wpVersion;
+        if (ev.phpVersion) existing.phpVersion = ev.phpVersion;
+        if (ev.countryCode) existing.countryCode = ev.countryCode;
+        if (ev.eventType === 'action') {
+          existing.actionsCount += 1;
+          existing.lastActionName = ev.actionName || existing.lastActionName;
+        }
+        if (ev.eventType === 'download') {
+          existing.downloadsCount += 1;
+        }
+        if (ev.reasonCode || ev.reasonText) {
+          existing.lastReasonPhase = ev.reasonPhase;
+          existing.lastReasonCode = ev.reasonCode;
+          existing.lastReasonText = ev.reasonText;
+        }
+      }
+    }
+
+    let instances = Array.from(instanceMap.values()).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+    for (const inst of instances) {
+      if (inst.browser) {
+        browserMap.set(inst.browser, (browserMap.get(inst.browser) || 0) + 1);
+      }
+      versionMap.set(inst.pluginVersion, (versionMap.get(inst.pluginVersion) || 0) + 1);
+    }
+
+    const activeInstances = instances.filter((i) => i.status === 'active').length;
+
+    if (opts?.status && opts.status !== 'all') {
+      instances = instances.filter((i) => i.status === opts.status);
+    }
+    if (versionFilter) {
+      instances = instances.filter((i) => i.pluginVersion.toLowerCase() === versionFilter);
+    }
+    if (browserFilter) {
+      instances = instances.filter((i) => (i.browser || '').toLowerCase() === browserFilter);
+    }
+    if (search) {
+      instances = instances.filter((i) =>
+        [i.instanceId, i.userEmail, i.siteDomain, i.siteKey, i.browser, i.lastReasonText, i.lastActionName]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(search))
+      );
+    }
+
+    let filteredEvents = rawEvents;
+    if (eventTypeFilter && eventTypeFilter !== 'all') {
+      filteredEvents = filteredEvents.filter((e) => e.eventType === eventTypeFilter);
+    }
+    if (versionFilter) {
+      filteredEvents = filteredEvents.filter((e) => (e.pluginVersion || '').toLowerCase() === versionFilter);
+    }
+    if (browserFilter) {
+      filteredEvents = filteredEvents.filter((e) => (e.browser || '').toLowerCase() === browserFilter);
+    }
+    if (search) {
+      filteredEvents = filteredEvents.filter((e) =>
+        [e.instanceId, e.userEmail, e.siteDomain, e.actionName, e.actionTarget, e.reasonText, e.reasonCode, e.browser]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(search))
+      );
+    }
+
+    const comments = rawEvents
+      .filter((e) => Boolean(e.reasonText && e.reasonText.trim() && e.reasonPhase))
+      .slice(0, 100)
+      .map((e) => ({
+        id: e.id,
+        instanceId: e.instanceId,
+        userEmail: e.userEmail,
+        siteDomain: e.siteDomain,
+        browser: e.browser,
+        phase: e.reasonPhase!,
+        reasonCode: e.reasonCode,
+        reasonText: e.reasonText!.trim(),
+        createdAt: e.createdAt,
+      }));
+
+    return {
+      product,
+      totals: {
+        downloads,
+        installs,
+        activations,
+        activeInstances,
+        deactivations,
+        uninstalls,
+        actions,
+        feedbackCount,
+        uniqueInstances: instanceMap.size,
+      },
+      byReason: {
+        activate: Array.from(activateReasons.entries())
+          .map(([code, count]) => ({ code, label: ACTIVATE_LABELS[code] || code, count }))
+          .sort((a, b) => b.count - a.count),
+        uninstall: Array.from(uninstallReasons.entries())
+          .map(([code, count]) => ({ code, label: UNINSTALL_LABELS[code] || code, count }))
+          .sort((a, b) => b.count - a.count),
+      },
+      byBrowser: Array.from(browserMap.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) => b.count - a.count),
+      byVersion: Array.from(versionMap.entries())
+        .map(([version, count]) => ({ version, count }))
+        .sort((a, b) => b.count - a.count),
+      dailyTrend: Array.from(trendMap.values()).sort((a, b) => a.date.localeCompare(b.date)).slice(-30),
+      instances: instances.slice(0, 300),
+      events: filteredEvents.slice(0, 400),
+      comments,
+    };
   }
 }
 

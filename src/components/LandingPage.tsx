@@ -3,20 +3,45 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
+  Building2,
+  Check,
   CheckCircle2,
-  Cpu,
+  ChevronRight,
+  Clock,
+  Crosshair,
   Download,
+  Eye,
+  Gauge,
   Globe,
   Layers,
+  Link2,
   Lock,
+  MapPin,
   Menu,
   Moon,
+  MousePointerClick,
+  Navigation,
+  PhoneCall,
+  QrCode,
   RefreshCw,
+  ScanSearch,
   Search,
   ShieldCheck,
+  ShoppingBag,
+  Smartphone,
   Sparkles,
+  Star,
+  Store,
   Sun,
+  TrendingUp,
+  Undo2,
+  Utensils,
+  Video,
+  Wrench,
   X,
+  Zap,
+  Stethoscope,
+  Croissant,
 } from 'lucide-react';
 import type {
   AuditReport,
@@ -24,18 +49,33 @@ import type {
   Lang,
   PlanConfig,
   PublicPageSlug,
+  ReportLang,
   SiteIdentityConfig,
+  YouTubeAuditResult,
 } from '../../shared/types';
 import { api } from '../lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import type { ViewId } from '../lib/i18n';
 import { useLocale } from '../lib/locale';
+import {
+  InsightRadarCard,
+  MiroirLiveCard,
+  ReportLanguageBar,
+  YouTubeStudioCard,
+} from './AuditVisualComponents';
 import { LocaleSwitcher } from './LocaleSwitcher';
-import heroWorkspaceImg from '../assets/images/hero_seo_workspace_1797967466519.jpg';
-import analyticsTeamImg from '../assets/images/analytics_editorial_team_1797967465965.jpg';
-import crawlerArchImg from '../assets/images/search_crawler_architecture_1797967466108.jpg';
-import geoVisibilityImg from '../assets/images/ai_geo_visibility_1797967466210.jpg';
+import { CleanProgressRow, RadialScoreGauge } from './ui/DashboardPrimitives';
+import heroCockpitImg from '../assets/images/hero_cockpit_fix_1798212163496.jpg';
+import fixEngineStudioImg from '../assets/images/fix_engine_studio_1798212164995.jpg';
+import audienceComparatorImg from '../assets/images/audience_comparator_1798212163369.jpg';
+import localSeoRadarImg from '../assets/images/local_seo_radar_1798212166066.jpg';
+import trafficShieldImg from '../assets/images/traffic_shield_1798212166049.jpg';
+import agencyWhiteLabelImg from '../assets/images/agency_white_label_1798212164980.jpg';
 import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
+import linkTrafficTrackerImg from '../assets/images/link_traffic_tracker_1798213345757.jpg';
+import searchConsolePlusImg from '../assets/images/search_console_plus_1798213343881.jpg';
+import seoAuditXrayImg from '../assets/images/seo_audit_xray_1798213343370.jpg';
+import localBusinessSpotlightImg from '../assets/images/local_business_spotlight_1798213344025.jpg';
 
 interface LandingPageProps {
   lang: Lang;
@@ -46,12 +86,236 @@ interface LandingPageProps {
   onToggleLang: () => void;
   onEnterWorkspace: (initialTab?: ViewId) => void;
   onOpenWordPressPage: () => void;
+  onOpenExtensionPage?: () => void;
   onOpenPublicPage?: (slug: PublicPageSlug) => void;
+  publicPages?: Array<{ slug: PublicPageSlug; published: boolean }>;
   onOpenAuth?: (mode?: 'login' | 'signup') => void;
   onDemoLogin?: (mode: 'user' | 'agency' | 'admin') => void;
   isAuthenticated?: boolean;
   testAccountsEnabled?: boolean;
 }
+
+type LocalBusinessKey = 'bakery' | 'restaurant' | 'dentist' | 'artisan' | 'boutique';
+type XrayLensKey = 'speed' | 'structure' | 'links' | 'schema' | 'mobile';
+type TrackingCompareTab = 'analytics' | 'search';
+
+const LOCAL_BUSINESS_PROFILES: Record<
+  LocalBusinessKey,
+  {
+    labelFr: string;
+    labelEn: string;
+    queryFr: string;
+    queryEn: string;
+    icon: React.ComponentType<{ className?: string }>;
+    trackedFr: string[];
+    trackedEn: string[];
+    actionsFr: string[];
+    actionsEn: string[];
+    impactFr: string;
+    impactEn: string;
+    grid: number[];
+  }
+> = {
+  bakery: {
+    labelFr: 'Boulangerie & Pâtisserie',
+    labelEn: 'Bakery & Pastry',
+    queryFr: '« boulangerie artisanale ouverte près de moi »',
+    queryEn: '“artisan bakery open near me”',
+    icon: Croissant,
+    trackedFr: ['Clics sur le lien itinéraire', 'Appels pour commandes de gâteaux', 'Scans du QR code vitrine'],
+    trackedEn: ['Direction link clicks', 'Cake order phone calls', 'Window QR code scans'],
+    actionsFr: [
+      'Horaires et adresse synchronisés sur 34 annuaires',
+      'Pages dédiées par quartier pour capter les riverains',
+      'Balises d’avis clients prêtes sans dépendre de Google Business',
+    ],
+    actionsEn: [
+      'Opening hours synced across 34 local directories',
+      'Dedicated neighborhood pages for nearby shoppers',
+      'Structured review tags ready without Google Business dependency',
+    ],
+    impactFr: 'Plus de passage le matin et davantage de commandes week-end.',
+    impactEn: 'More morning walk-ins and weekend pastry orders.',
+    grid: [5, 4, 3, 4, 6, 3, 2, 1, 2, 4, 2, 1, 1, 1, 3, 3, 2, 1, 2, 4, 6, 4, 3, 5, 7],
+  },
+  restaurant: {
+    labelFr: 'Restaurant & Café',
+    labelEn: 'Restaurant & Café',
+    queryFr: '« meilleur restaurant terrasse ce soir »',
+    queryEn: '“best patio restaurant tonight”',
+    icon: Utensils,
+    trackedFr: ['Clics sur le menu en ligne & QR tables', 'Réservations depuis Instagram / bio', 'Appels directs aux heures de service'],
+    trackedEn: ['Online menu & table QR clicks', 'Bookings from Instagram / bio link', 'Direct calls during service hours'],
+    actionsFr: [
+      'Suivi précis des liens de réservation (TheFork, site propre, WhatsApp)',
+      'Détection des doublons d’adresse qui font perdre des couverts',
+      'Carte enrichie avec photos rapides optimisées sur mobile',
+    ],
+    actionsEn: [
+      'Full tracking on booking links (WhatsApp, website, partners)',
+      'Duplicate address cleanup that recovers lost tables',
+      'Fast mobile menu cards optimized for hungry searchers',
+    ],
+    impactFr: 'Chaque lien sur vos réseaux prouve combien de tables il remplit.',
+    impactEn: 'Every link in your socials proves how many tables it fills.',
+    grid: [6, 4, 3, 5, 7, 4, 2, 1, 2, 5, 2, 1, 1, 2, 3, 4, 2, 2, 3, 5, 7, 5, 4, 5, 8],
+  },
+  dentist: {
+    labelFr: 'Cabinet Dentaire & Santé',
+    labelEn: 'Dental & Health Clinic',
+    queryFr: '« dentiste urgence rendez-vous rapide »',
+    queryEn: '“emergency dentist fast appointment”',
+    icon: Stethoscope,
+    trackedFr: ['Clics vers Doctolib / prise de rendez-vous', 'Temps d’hésitation sur le formulaire patient', 'Appels entrants par spécialité'],
+    trackedEn: ['Booking link clicks', 'Patient form hesitation time', 'Incoming calls by treatment'],
+    actionsFr: [
+      'Pages par soin optimisées (détartrage, orthodontie, urgences)',
+      'Visibilité vérifiée rue par rue dans votre bassin patientèle',
+      'Conformité vie privée totale : aucun cookie intrusif',
+    ],
+    actionsEn: [
+      'Dedicated treatment pages optimized for local intent',
+      'Street-by-street visibility check across your patient radius',
+      'Full privacy compliance with zero intrusive cookies',
+    ],
+    impactFr: 'Des patients rassurés et un agenda rempli sans publicité gaspillée.',
+    impactEn: 'Reassured patients and fuller schedules without wasted ad spend.',
+    grid: [4, 3, 2, 3, 5, 3, 1, 1, 2, 3, 2, 1, 1, 1, 2, 3, 1, 2, 2, 4, 5, 3, 3, 4, 6],
+  },
+  artisan: {
+    labelFr: 'Artisan, Plombier & Garage',
+    labelEn: 'Plumber, Trades & Auto',
+    queryFr: '« plombier dépannage rapide autour de moi »',
+    queryEn: '“fast local plumber near me”',
+    icon: Wrench,
+    trackedFr: ['Clics directs sur « Appeler » et « WhatsApp »', 'Demandes de devis validées vs abandonnées', 'Recherches exactes qui déclenchent un appel'],
+    trackedEn: ['Direct Call and WhatsApp button clicks', 'Completed vs abandoned quote requests', 'Exact searches triggering phone calls'],
+    actionsFr: [
+      'Repérage des communes voisines où vous êtes absent du Top 3',
+      'Correction des fiches Google & annuaires même sans compte actif',
+      'Audit vitesse mobile pour charger instantanément en urgence',
+    ],
+    actionsEn: [
+      'Spots nearby towns where you rank outside the Top 3',
+      'Autonomous directory & local pages even without Google Business',
+      'Mobile speed fixes so urgent callers never bounce',
+    ],
+    impactFr: 'Ne laissez plus les appels urgents partir chez le concurrent d’à côté.',
+    impactEn: 'Stop losing urgent calls to the competitor down the street.',
+    grid: [5, 3, 2, 4, 5, 3, 2, 1, 1, 3, 1, 1, 1, 1, 2, 2, 1, 2, 3, 4, 4, 3, 2, 4, 5],
+  },
+  boutique: {
+    labelFr: 'Boutique & Showroom',
+    labelEn: 'Retail Shop & Showroom',
+    queryFr: '« boutique déco locale retrait magasin »',
+    queryEn: '“local home decor store pickup”',
+    icon: Store,
+    trackedFr: ['Passages du lien réseaux sociaux vers fiche produit', 'Clics « Voir en boutique » et itinéraire', 'Produits vus en ligne qui font venir en caisse'],
+    trackedEn: ['Social link journeys to product pages', 'In-store pickup & direction clicks', 'Top online products driving foot traffic'],
+    actionsFr: [
+      'Alliage parfait entre boutique physique et catalogue e-commerce',
+      'Détection automatique des produits en rupture ou mal décrits',
+      'Suivi clair des campagnes flyers, e-mails et QR codes caisse',
+    ],
+    actionsEn: [
+      'Unified bridge between brick-and-mortar store and online catalog',
+      'Automatic alerts for out-of-stock or weak product pages',
+      'Clear tracking for flyers, emails, and checkout QR codes',
+    ],
+    impactFr: 'Reliez enfin vos clics en ligne à vos ventes réelles en magasin.',
+    impactEn: 'Finally connect your online clicks to real in-store sales.',
+    grid: [6, 4, 3, 4, 6, 4, 2, 1, 2, 4, 3, 1, 1, 2, 3, 4, 2, 2, 3, 4, 6, 5, 3, 4, 7],
+  },
+};
+
+const XRAY_LENSES: Record<
+  XrayLensKey,
+  {
+    labelFr: string;
+    labelEn: string;
+    icon: React.ComponentType<{ className?: string }>;
+    problemFr: string;
+    problemEn: string;
+    impactFr: string;
+    impactEn: string;
+    fixFr: string;
+    fixEn: string;
+    exampleBefore: string;
+    exampleAfter: string;
+  }
+> = {
+  speed: {
+    labelFr: 'Vitesse & Images',
+    labelEn: 'Speed & Media',
+    icon: Gauge,
+    problemFr: 'Image d’accueil trop lourde (4,2 Mo) qui ralentit l’ouverture sur téléphone.',
+    problemEn: 'Oversized hero image (4.2 MB) slowing down mobile page load.',
+    impactFr: 'Plus de la moitié des visiteurs quittent une page qui met plus de 3 secondes à s’afficher.',
+    impactEn: 'Over half of mobile visitors abandon pages that take more than 3 seconds to open.',
+    fixFr: 'Conversion automatique en format léger et génération de carte de partage optimisée.',
+    fixEn: 'Automatic lightweight conversion and optimized social share card generation.',
+    exampleBefore: '4,2 Mo · Chargement 4,8 s',
+    exampleAfter: '148 Ko · Chargement 0,9 s',
+  },
+  structure: {
+    labelFr: 'Titres & Structure',
+    labelEn: 'Titles & Headings',
+    icon: ScanSearch,
+    problemFr: 'Titre principal absent ou méta-description dupliquée sur plusieurs pages clés.',
+    problemEn: 'Missing main heading or duplicated meta descriptions across key pages.',
+    impactFr: 'Google et les visiteurs ne comprennent pas immédiatement ce que vous vendez.',
+    impactEn: 'Search engines and readers cannot instantly tell what your page offers.',
+    fixFr: 'Réécriture claire en 1 clic avec sauvegarde de l’ancien texte pour annuler si besoin.',
+    fixEn: 'One-click rewrite with full backup snapshot so you can revert anytime.',
+    exampleBefore: '<title>Accueil - Site</title>',
+    exampleAfter: '<title>Boulangerie Artisanale Paris 9 · Pain au Levain</title>',
+  },
+  links: {
+    labelFr: 'Liens Cassés',
+    labelEn: 'Broken Links',
+    icon: Link2,
+    problemFr: 'Un bouton « Commander » ou une page produit renvoie vers une erreur 404.',
+    problemEn: 'A checkout button or product link sends visitors to a 404 error page.',
+    impactFr: 'Chaque clic mort fait perdre une vente directe et dégrade votre réputation Google.',
+    impactEn: 'Every dead click loses real revenue and weakens your search rankings.',
+    fixFr: 'Détection immédiate sur tout le site et proposition de redirection propre.',
+    fixEn: 'Instant full-site detection with ready-to-apply clean redirect fixes.',
+    exampleBefore: 'GET /promo-ete → 404 Introuvable',
+    exampleAfter: 'Redirigé 301 → /boutique/offres',
+  },
+  schema: {
+    labelFr: 'Étoiles & FAQ',
+    labelEn: 'Stars & FAQ',
+    icon: Star,
+    problemFr: 'Aucune donnée enrichie (FAQ, prix, stock ou avis) détectée sur la page.',
+    problemEn: 'No rich structured data (FAQ, price, stock, or ratings) found on the page.',
+    impactFr: 'Vos concurrents affichent des étoiles et des questions dépliables qui volent les clics.',
+    impactEn: 'Competitors display stars and expandable Q&As that capture more clicks.',
+    fixFr: 'Génération automatique du bloc FAQ, Produit ou Avis prêt à être injecté.',
+    fixEn: 'Automatic generation of FAQ, Product, or Review schema ready to apply.',
+    exampleBefore: 'Résultat Google simple (2 lignes)',
+    exampleAfter: 'Résultat enrichi + FAQ + Disponibilité',
+  },
+  mobile: {
+    labelFr: 'Confort Mobile',
+    labelEn: 'Mobile UX',
+    icon: Smartphone,
+    problemFr: 'Boutons trop rapprochés et texte trop petit pour une lecture au pouce.',
+    problemEn: 'Tap targets too close together and tiny text on phone screens.',
+    impactFr: 'La majorité de vos clients locaux et réseaux sociaux arrivent depuis un smartphone.',
+    impactEn: 'Most local and social shoppers discover your business from their phone.',
+    fixFr: 'Alerte précise zone par zone avec recommandations simples et lisibles.',
+    fixEn: 'Precise zone-by-zone alert with plain-language actionable fixes.',
+    exampleBefore: 'Zones cliquables < 30 px',
+    exampleAfter: 'Zones confortables ≥ 44 px',
+  },
+};
+
+const getGridCellTone = (rank: number) => {
+  if (rank <= 2) return 'bg-emerald-500 text-white shadow-xs';
+  if (rank <= 4) return 'bg-amber-400 text-slate-950';
+  return 'bg-rose-500/85 text-white';
+};
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   lang,
@@ -59,16 +323,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   identity,
   settings,
   onToggleTheme,
-  onToggleLang,
   onEnterWorkspace,
   onOpenWordPressPage,
+  onOpenExtensionPage,
   onOpenPublicPage,
+  publicPages,
   onOpenAuth,
   onDemoLogin,
   isAuthenticated = false,
   testAccountsEnabled = false,
 }) => {
-  const { formatPlanPriceLabel, t: lt } = useLocale();
+  const { countryCode, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
   const { showLogo, showText } = getBrandDisplayFlags(identity);
   const activeLogo = resolveBrandAssetUrl(
@@ -81,8 +346,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [auditUrl, setAuditUrl] = useState('https://example.com');
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState('');
-  const [auditResult, setAuditResult] = useState<{ report: AuditReport; readOnlyNotice: string } | null>(null);
+  const [auditResult, setAuditResult] = useState<{
+    kind: 'web' | 'youtube';
+    report?: AuditReport;
+    youtubeReport?: YouTubeAuditResult;
+    readOnlyNotice: string;
+    targetUrl: string;
+  } | null>(null);
+  const [reportLang, setReportLang] = useState<ReportLang>(lang === 'en' ? 'en' : 'fr');
+  const [issueFilter, setIssueFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  // Interactive creative controls
+  const [compareTab, setCompareTab] = useState<TrackingCompareTab>('analytics');
+  const [activeLens, setActiveLens] = useState<XrayLensKey>('speed');
+  const [activeBusiness, setActiveBusiness] = useState<LocalBusinessKey>('bakery');
 
   useEffect(() => {
     api
@@ -93,27 +371,68 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const handleExpressAudit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!auditUrl.trim() || auditing) return;
+    const raw = auditUrl.trim();
+    if (!raw || auditing) return;
+    const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    setAuditUrl(normalized);
     setAuditing(true);
     setAuditError('');
+    setIssueFilter('all');
     try {
-      const res = await api.publicExpressAudit(auditUrl.trim());
-      setAuditResult({ report: res.report, readOnlyNotice: res.readOnlyNotice });
+      const res = await api.publicExpressAudit(normalized, { countryCode, language: lang });
+      if (res.kind === 'youtube' && res.youtubeReport) {
+        setAuditResult({
+          kind: 'youtube',
+          youtubeReport: res.youtubeReport,
+          readOnlyNotice: res.readOnlyNotice,
+          targetUrl: normalized,
+        });
+      } else if (res.report) {
+        setAuditResult({
+          kind: 'web',
+          report: res.report,
+          readOnlyNotice: res.readOnlyNotice,
+          targetUrl: normalized,
+        });
+      } else {
+        throw new Error(lang === 'fr' ? 'Réponse d’audit incomplète.' : 'Incomplete audit response.');
+      }
+      try {
+        sessionStorage.setItem('gseo_pending_audit_url', normalized);
+      } catch {
+        // ignore storage quota errors
+      }
     } catch (err) {
       setAuditError(
         err instanceof Error
           ? err.message
           : lang === 'fr'
-            ? 'Audit express impossible sur cette URL.'
-            : 'Express audit failed on this URL.'
+            ? 'Audit express impossible sur cette URL. Vérifiez le domaine.'
+            : 'Express audit failed on this URL. Please verify the domain.'
       );
     } finally {
       setAuditing(false);
     }
   };
 
+  const handleOpenAuditedInStudio = () => {
+    const target = auditResult?.targetUrl || auditUrl.trim();
+    if (target) {
+      try {
+        sessionStorage.setItem('gseo_pending_audit_url', /^https?:\/\//i.test(target) ? target : `https://${target}`);
+      } catch {
+        // ignore
+      }
+    }
+    onEnterWorkspace('audit');
+  };
+
+  const currentBusiness = LOCAL_BUSINESS_PROFILES[activeBusiness];
+  const currentLens = XRAY_LENSES[activeLens];
+  const CurrentBusinessIcon = currentBusiness.icon;
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-teal-500 selection:text-white">
       {/* Optional Global Announcement Banner from Admin */}
       {settings?.announcementEnabled && settings.announcementText && (
         <div className="bg-teal-600 text-white text-xs font-medium text-center px-4 py-2">
@@ -121,9 +440,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
 
-      {/* Strict Single-Row Editorial Top Navigation */}
-      <header className="sticky top-0 z-40 h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
+      {/* Top Navigation Bar: Clean single-row contract */}
+      <header className="sticky top-0 z-40 h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3.5 shrink-0">
             {showLogo && (
               <img
@@ -133,41 +452,46 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                 }}
-                className={`${showText ? 'h-20 sm:h-24 max-w-[340px]' : 'h-24 sm:h-[104px] max-w-[400px]'} w-auto rounded-lg object-contain shrink-0`}
+                className={`${showText ? 'h-16 sm:h-[74px] max-w-[260px]' : 'h-[72px] sm:h-20 max-w-[300px]'} w-auto rounded-lg object-contain shrink-0`}
               />
             )}
             {showText && (
-              <span className="font-display font-bold text-lg sm:text-xl tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
+              <a
+                href="/"
+                className="font-display font-bold text-lg sm:text-xl tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
+              >
                 {brandName}
-              </span>
+              </a>
             )}
           </div>
 
-          <nav aria-label="Navigation principale" className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav aria-label="Navigation principale" className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
             <a href="#analytics-search" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
-              {lang === 'fr' ? 'Analytics & Search' : 'Analytics & Search'}
+              {lang === 'fr' ? 'Liens & Search+' : 'Links & Search+'}
             </a>
-            <a href="#innovations" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
-              {lang === 'fr' ? 'Suite SEO & GEO' : 'SEO & GEO Suite'}
+            <a href="#audit-xray" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
+              {lang === 'fr' ? 'Audit SEO' : 'SEO Audit'}
             </a>
-            <button
-              type="button"
-              onClick={onOpenWordPressPage}
-              className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors"
-            >
-              Plugin WordPress
-            </button>
-            <a href="#pricing" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
-              {lang === 'fr' ? 'Offres & Crédits' : 'Plans & Credits'}
+            <a href="#reparation" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
+              {lang === 'fr' ? 'Réparation' : '1-Click Fix'}
+            </a>
+            <a href="#commerces-locaux" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
+              {lang === 'fr' ? 'Commerces locaux' : 'Local Business'}
+            </a>
+            <a href="#espace-agence" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
+              {lang === 'fr' ? 'Agences' : 'Agencies'}
+            </a>
+            <a href="#tarifs" className="hover:text-teal-600 dark:hover:text-teal-400 whitespace-nowrap shrink-0 transition-colors">
+              {lang === 'fr' ? 'Tarifs' : 'Pricing'}
             </a>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -176,9 +500,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => onEnterWorkspace('overview')}
-                className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-medium inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors shadow-xs"
               >
-                <span>{lang === 'fr' ? 'Ouvrir la plateforme' : lt.getStarted}</span>
+                <span>{lang === 'fr' ? 'Mon tableau de bord' : lt.getStarted}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
@@ -196,9 +520,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <button
                   type="button"
                   onClick={() => (onOpenAuth ? onOpenAuth('signup') : onEnterWorkspace('overview'))}
-                  className="hidden sm:inline-flex min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-medium items-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                  className="hidden sm:inline-flex min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold items-center gap-2 whitespace-nowrap shrink-0 transition-colors shadow-xs"
                 >
-                  <span>{lang === 'fr' ? 'Créer un compte' : 'Create account'}</span>
+                  <span>{lang === 'fr' ? 'Inscription gratuite' : 'Free sign up'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </>
@@ -208,31 +532,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => setMobileNavOpen((prev) => !prev)}
               aria-expanded={mobileNavOpen}
               aria-label={lang === 'fr' ? 'Menu mobile' : 'Mobile menu'}
-              className="md:hidden min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="lg:hidden min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {mobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
 
+        {/* Mobile Navigation Drawer */}
         {mobileNavOpen && (
           <nav
             aria-label={lang === 'fr' ? 'Navigation mobile' : 'Mobile navigation'}
-            className="md:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F19] px-4 py-3 space-y-1 shadow-lg"
+            className="lg:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F19] px-4 py-3 space-y-1 shadow-lg"
           >
-            <a
-              href="#analytics-search"
-              onClick={() => setMobileNavOpen(false)}
-              className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {lang === 'fr' ? 'Analytics & Search' : 'Analytics & Search'}
+            <a href="#analytics-search" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Suivi des liens & Search Console+' : 'Links & Search Console+'}
             </a>
-            <a
-              href="#innovations"
-              onClick={() => setMobileNavOpen(false)}
-              className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {lang === 'fr' ? 'Suite SEO & GEO' : 'SEO & GEO Suite'}
+            <a href="#audit-xray" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Audit SEO Rayons X' : 'X-Ray SEO Audit'}
+            </a>
+            <a href="#reparation" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Réparation 1-Clic' : '1-Click Fix'}
+            </a>
+            <a href="#commerces-locaux" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Commerces locaux' : 'Local Businesses'}
+            </a>
+            <a href="#espace-agence" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Espace Agence' : 'Agency Studio'}
             </a>
             <button
               type="button"
@@ -242,14 +568,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               }}
               className="w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              Plugin WordPress
+              Plugin WordPress V1.0
             </button>
-            <a
-              href="#pricing"
-              onClick={() => setMobileNavOpen(false)}
-              className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              {lang === 'fr' ? 'Offres & Crédits' : 'Plans & Credits'}
+            <a href="#tarifs" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Tarifs & Crédits' : 'Plans & Credits'}
             </a>
             {!isAuthenticated && (
               <button
@@ -259,9 +581,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   if (onOpenAuth) onOpenAuth('signup');
                   else onEnterWorkspace('overview');
                 }}
-                className="w-full mt-2 min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium flex items-center justify-center gap-2"
+                className="w-full mt-2 min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
               >
-                <span>{lang === 'fr' ? 'Créer un compte' : 'Create account'}</span>
+                <span>{lang === 'fr' ? 'Créer un compte gratuit' : 'Create free account'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
@@ -269,108 +591,136 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         )}
       </header>
 
-      {/* Hero Editorial Section with Real Express Audit */}
-      <section className="max-w-7xl mx-auto px-4 lg:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+      {/* HERO SECTION : Promesse Complète (Tracking Liens + Search Console+ + Audit + Réparation + Local) */}
+      <section className="max-w-7xl mx-auto px-4 lg:px-8 pt-10 pb-16 lg:pt-14 lg:pb-22">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-6 space-y-6">
-            <p className="text-xs font-mono uppercase tracking-wider text-teal-700 dark:text-teal-400">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+              <span className="font-semibold text-teal-700 dark:text-teal-400">{brandName}</span>
+              <span aria-hidden="true">·</span>
+              <span>Bien plus que Google Analytics</span>
+              <span aria-hidden="true">·</span>
+              <span>Bien plus que Search Console</span>
+              <span aria-hidden="true">·</span>
+              <span>Audit &amp; Réparation 1-Clic</span>
+            </div>
+
+            <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-950 dark:text-white leading-[1.08] text-balance">
               {lang === 'fr'
-                ? 'Groupe Genuis Box · SaaS SEO, Analytics & Search Control'
-                : 'Genuis Box Group · SaaS SEO, Analytics & Search Control'}
-            </p>
-            <h1 className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-slate-950 dark:text-white leading-[1.08]">
-              {lang === 'fr'
-                ? 'Télémétrie SEO, Genuis Analytics et Search Control réunis.'
-                : 'SEO Telemetry, Genuis Analytics, and Search Control unified.'}
+                ? 'Suivez tout votre trafic, dominez Google et réparez votre site en 1 clic.'
+                : 'Track every link, master search data, and fix your site in 1 click.'}
             </h1>
-            <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
+
+            <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl text-balance">
               {lang === 'fr'
-                ? 'Dépassez les mesures fragmentées de GA4 et Search Console. Analysez votre trafic réel sans cookie tiers, croisez Google, Bing, Yandex et vos logs bots, et exécutez des corrections SEO traçables.'
-                : 'Move beyond fragmented GA4 and Search Console views. Measure cookieless traffic, cross-check Google, Bing, Yandex, and bot logs, and ship verifiable SEO fixes.'}
+                ? 'Tracez chaque lien et chaque action bien au-delà de Google Analytics. Analysez Google, Bing et Yandex bien plus loin que Search Console. Passez votre site aux rayons X, réparez vos erreurs et attirez plus de clients dans votre commerce local.'
+                : 'Track every link and visitor action far beyond Google Analytics. Analyze Google, Bing, and Yandex far beyond Search Console. X-ray audit your pages, fix errors automatically, and grow your local business.'}
             </p>
 
-            {/* Auth + 3 Test Accounts: User, Agence, Admin */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            {/* Instant Demo Accounts */}
+            {testAccountsEnabled && (
+              <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {lang === 'fr' ? 'Explorer en direct :' : 'Live demo access:'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold hover:border-teal-500 hover:text-teal-600 transition-colors"
+                >
+                  Utilisateur
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
+                  className="px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold hover:border-amber-500 transition-colors"
+                >
+                  Agence Pro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 font-semibold hover:border-indigo-500 transition-colors"
+                >
+                  Administrateur
+                </button>
+              </div>
+            )}
+
+            {/* Primary Signup & Login CTA directly under Demo Accounts and above Audit Bar */}
+            <div className="flex flex-wrap items-center gap-3">
               {isAuthenticated ? (
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace('overview')}
-                  className="min-h-[42px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
+                  className="min-h-[46px] px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
                 >
-                  <span>{lang === 'fr' ? 'Ouvrir la plateforme' : 'Open platform'}</span>
+                  <span>{lang === 'fr' ? 'Ouvrir mon tableau de bord' : 'Open my dashboard'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
-                onOpenAuth && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenAuth('signup')}
-                    className="min-h-[42px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
-                  >
-                    <Lock className="w-4 h-4" />
-                    <span>{lang === 'fr' ? 'Créer un compte' : 'Create account'}</span>
-                  </button>
-                )
-              )}
-              {testAccountsEnabled && (
                 <>
                   <button
                     type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
-                    className="min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
+                    onClick={() => (onOpenAuth ? onOpenAuth('signup') : onEnterWorkspace('overview'))}
+                    className="min-h-[46px] px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-sm"
                   >
-                    <span>{lang === 'fr' ? 'Test User' : 'Test User'}</span>
+                    <span>{lang === 'fr' ? 'Créer un compte gratuit' : 'Create free account'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
-                    className="min-h-[42px] px-4 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/40 hover:border-amber-500 text-amber-800 dark:text-amber-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{lang === 'fr' ? 'Test Agence' : 'Test Agency'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                    className="min-h-[42px] px-4 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50/80 dark:bg-indigo-950/40 hover:border-indigo-500 text-indigo-800 dark:text-indigo-200 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors"
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{lang === 'fr' ? 'Test Admin' : 'Test Admin'}</span>
-                  </button>
+                  {onOpenAuth && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('login')}
+                      className="min-h-[46px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-slate-900 dark:text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                    >
+                      <Lock className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                      <span>{lang === 'fr' ? 'Se connecter' : 'Sign in'}</span>
+                    </button>
+                  )}
                 </>
               )}
             </div>
 
-            {/* Free Instant Public Express Audit */}
+            {/* Instant Free Express Audit Form (accepts bare domains like mon-site.com) */}
             <form
               onSubmit={handleExpressAudit}
-              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 shadow-sm space-y-3"
+              noValidate
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 shadow-sm space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  {lang === 'fr' ? 'Audit Express gratuit immédiat (sans inscription)' : 'Instant Free Express Audit (No Sign-Up)'}
+                  {lang === 'fr'
+                    ? 'Auditez un site web, une application, une boutique ou une vidéo YouTube'
+                    : 'Audit a website, app, store, or YouTube video'}
                 </span>
-                <span className="font-mono text-slate-500 dark:text-slate-400">
-                  Recommandation seulement — écriture absente
+                <span className="text-slate-500 dark:text-slate-400">
+                  {lang === 'fr'
+                    ? 'Sans inscription · Aperçu live & 7 piliers vérifiés'
+                    : 'No signup · Live preview & 7 verified pillars'}
                 </span>
               </div>
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <input
-                  type="url"
+                  type="text"
+                  inputMode="url"
                   required
                   value={auditUrl}
                   onChange={(e) => setAuditUrl(e.target.value)}
-                  placeholder="https://votre-site.com"
-                  className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                  placeholder={
+                    lang === 'fr'
+                      ? 'mon-site.com, boutique.fr ou lien YouTube'
+                      : 'my-site.com, store.com or YouTube link'
+                  }
+                  className="flex-1 min-h-[46px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                 />
                 <button
                   type="submit"
                   disabled={auditing}
-                  className="min-h-[44px] px-5 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  className="min-h-[46px] px-6 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors shadow-xs"
                 >
-                  {auditing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  <span>{auditing ? (lang === 'fr' ? 'Audit en cours…' : 'Auditing…') : (lang === 'fr' ? 'Lancer un audit' : 'Run Audit')}</span>
+                  {auditing ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
+                  <span>{auditing ? (lang === 'fr' ? 'Scan en cours…' : 'Scanning…') : (lang === 'fr' ? 'Auditer gratuitement' : 'Audit for free')}</span>
                 </button>
               </div>
               {auditError && (
@@ -378,33 +728,47 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               )}
             </form>
 
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
-              <button
-                type="button"
-                onClick={() => onEnterWorkspace('comparator')}
-                className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+            {/* Quick Capability Jump Row */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+              <a
+                href="#analytics-search"
+                onClick={() => setCompareTab('analytics')}
+                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
               >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{lang === 'fr' ? 'Comparer GA4 vs Genuis Analytics' : 'Compare GA4 vs Genuis Analytics'}</span>
-              </button>
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={onOpenWordPressPage}
-                className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:underline whitespace-nowrap"
+                <Link2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                <span>Suivi des liens</span>
+              </a>
+              <a
+                href="#analytics-search"
+                onClick={() => setCompareTab('search')}
+                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>{lang === 'fr' ? 'Télécharger le plugin WordPress V1.0' : 'Download WordPress Plugin V1.0'}</span>
-              </button>
+                <Search className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                <span>Search Console+</span>
+              </a>
+              <a
+                href="#audit-xray"
+                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+              >
+                <ScanSearch className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                <span>Audit Rayons X</span>
+              </a>
+              <a
+                href="#commerces-locaux"
+                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+              >
+                <Store className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                <span>Commerce local</span>
+              </a>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-md">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
               <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
                 <img
-                  src={heroWorkspaceImg}
-                  alt="Poste d'analyse SEO Genuis Analytics en plein jour"
+                  src={heroCockpitImg}
+                  alt="Cockpit de diagnostic et réparation automatique Genuis SEO"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -412,193 +776,1021 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <div>
                   <p className="font-semibold text-slate-900 dark:text-white">
-                    Genuis Unified Data Layer
+                    Cockpit Tout-en-Un : Mesure · Audit · Réparation
                   </p>
                   <p className="text-slate-500 dark:text-slate-400">
-                    Data Lineage explicite : <span className="font-mono">observed_tracker</span> · <span className="font-mono">gsc_api</span> · <span className="font-mono">crawler</span>
+                    Un seul espace pour vos liens, vos recherches, vos pages et vos boutiques locales
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onEnterWorkspace('analytics')}
-                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  onClick={() => onEnterWorkspace('audit')}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 transition-colors"
                 >
-                  {lang === 'fr' ? 'Explorer les tableaux' : 'Explore Dashboards'}
+                  {lang === 'fr' ? 'Ouvrir le cockpit' : 'Open cockpit'}
                 </button>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Live Public Express Audit Results Drawer */}
-        {auditResult && (
-          <div className="mt-8 rounded-2xl border border-teal-500/30 bg-white dark:bg-[#0F1623] p-6 space-y-5 shadow-sm">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+        {auditResult && auditResult.kind === 'youtube' && auditResult.youtubeReport && (
+          <div className="mt-8 rounded-3xl border border-rose-500/30 bg-white dark:bg-[#0B1220] p-6 sm:p-8 space-y-5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-mono text-teal-700 dark:text-teal-400">
-                  {auditResult.readOnlyNotice} · source: crawler
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">
+                  {auditResult.readOnlyNotice} · Studio Vidéo
                 </p>
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white mt-0.5">
-                  Résultat d’audit réel — {auditResult.report.summary.title || auditUrl}
+                <h2 className="text-lg sm:text-xl font-display font-extrabold text-slate-950 dark:text-white">
+                  {auditResult.youtubeReport.title || auditResult.targetUrl}
                 </h2>
               </div>
-              <div className="flex items-center gap-4">
-                <div className="text-right">
-                  <p className="text-[11px] text-slate-500">Score technique</p>
-                  <p className="font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                    {auditResult.report.seoScore}/100
-                  </p>
+              <div className="flex flex-wrap gap-2">
+                {!isAuthenticated && onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth('signup')}
+                    className="min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    Créer un compte gratuit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleOpenAuditedInStudio}
+                  className="min-h-[40px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2"
+                >
+                  <span>Ouvrir le Studio Vidéo</span>
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <YouTubeStudioCard report={auditResult.youtubeReport} />
+          </div>
+        )}
+
+        {/* Enriched Live Public Express Audit Results Drawer (Miroir Live + Radar 6 Axes + 7 Pillars + Security + Sampled Pages + All Issues) */}
+        {auditResult && auditResult.kind === 'web' && auditResult.report && (() => {
+          const r = auditResult.report;
+          const filteredIssues = r.issues.filter((iss) =>
+            issueFilter === 'all' ? true : iss.severity === issueFilter
+          );
+          const secHeaders = r.dynamicAudit?.securityHeaders || [];
+          const sampled = r.dynamicAudit?.sampledPages || [];
+          return (
+            <div className="mt-8 rounded-3xl border border-teal-500/40 bg-white dark:bg-[#0B1220] p-6 sm:p-8 space-y-6 shadow-xl">
+              {/* Language Switcher + Miroir Live Visual Preview */}
+              <ReportLanguageBar
+                reportLang={reportLang}
+                onChangeReportLang={setReportLang}
+                languageProfile={r.languageProfile}
+              />
+              {r.visualPreview && (
+                <MiroirLiveCard
+                  preview={r.visualPreview}
+                  languageProfile={r.languageProfile}
+                  reportLang={reportLang}
+                  autoFetchScreenshot
+                />
+              )}
+
+              {/* Top Score & Radial Gauge */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-5">
+                  <RadialScoreGauge
+                    value={r.seoScore}
+                    size={96}
+                    strokeWidth={9}
+                    sublabel={r.seoScore >= 80 ? 'Bon' : r.seoScore >= 55 ? 'À optimiser' : 'Critique'}
+                  />
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
+                      {auditResult.readOnlyNotice} · {r.summary.fetchNote}
+                    </p>
+                    <h2 className="text-xl sm:text-2xl font-display font-extrabold text-slate-950 dark:text-white">
+                      {r.summary.title || auditResult.targetUrl}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 break-all">
+                      {auditResult.targetUrl} · {r.summary.httpsEnabled ? 'HTTPS actif' : 'HTTP non sécurisé'} ·{' '}
+                      {r.summary.hasRobotsTxt ? 'robots.txt trouvé' : 'robots.txt absent'} ·{' '}
+                      {r.summary.hasSitemapXml ? `sitemap (${r.summary.sitemapUrlsCount || 0} URL)` : 'sitemap absent'}
+                    </p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-[11px] text-slate-500">TTFB mesuré</p>
-                  <p className="font-mono text-lg font-semibold tabular-nums text-slate-800 dark:text-slate-200">
-                    {auditResult.report.loadSpeedMs} ms
-                  </p>
+
+                <div className="grid grid-cols-4 gap-3 text-center shrink-0">
+                  <div className="px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/80 dark:border-slate-800">
+                    <p className="text-[11px] text-slate-500">Vitesse</p>
+                    <p className="font-mono text-base font-extrabold tabular-nums text-slate-950 dark:text-white">{r.loadSpeedMs} ms</p>
+                  </div>
+                  <div className="px-3 py-2.5 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/60">
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">Critiques</p>
+                    <p className="font-mono text-base font-extrabold tabular-nums text-rose-700 dark:text-rose-300">{r.criticalCount}</p>
+                  </div>
+                  <div className="px-3 py-2.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/60">
+                    <p className="text-[11px] text-amber-700 dark:text-amber-400">Alertes</p>
+                    <p className="font-mono text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-300">{r.warningCount}</p>
+                  </div>
+                  <div className="px-3 py-2.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60">
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400">Validés</p>
+                    <p className="font-mono text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300">{r.passedCount}</p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Radar 6 Axes + Quick Wins */}
+              {r.insightRadar && r.insightRadar.length > 0 && (
+                <InsightRadarCard
+                  axes={r.insightRadar}
+                  issues={r.issues}
+                  reportLang={reportLang}
+                />
+              )}
+
+              {/* 7 Technical Pillars Bars */}
+              {r.pillars && r.pillars.length > 0 && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                  <div className="lg:col-span-7 space-y-3">
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Scores détaillés sur les 7 piliers analysés
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3.5 p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800">
+                      {r.pillars.map((pil) => (
+                        <CleanProgressRow
+                          key={pil.id}
+                          label={pil.label}
+                          score={pil.score}
+                          meta={`${pil.passed} ok · ${pil.issues} pt(s)`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Quick Snapshot: Pages, Words, Frameworks & Security Headers */}
+                  <div className="lg:col-span-5 space-y-3">
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                      Fiche technique &amp; Sécurité HTTP
+                    </h3>
+                    <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 space-y-3 text-xs">
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+                        <span>Mots : <b className="tabular-nums text-slate-950 dark:text-white">{r.summary.wordCount ?? 0}</b></span>
+                        <span>·</span>
+                        <span>Pages sitemap : <b className="tabular-nums text-slate-950 dark:text-white">{r.indexedPagesCount > 0 ? r.indexedPagesCount : 'Non vérifié'}</b></span>
+                        <span>·</span>
+                        <span>Liens : <b className="tabular-nums text-slate-950 dark:text-white">{r.summary.internalLinks} int. / {r.summary.externalLinks} ext.</b></span>
+                      </div>
+                      {r.dynamicAudit?.frameworkHints && r.dynamicAudit.frameworkHints.length > 0 && (
+                        <p className="text-slate-600 dark:text-slate-300">
+                          Technologies détectées : <b className="text-slate-950 dark:text-white">{r.dynamicAudit.frameworkHints.join(', ')}</b>
+                        </p>
+                      )}
+                      {secHeaders.length > 0 && (
+                        <div className="grid grid-cols-1 gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                          {secHeaders.map((h) => (
+                            <div key={h.name} className="flex items-center justify-between gap-2">
+                              <span className="text-slate-600 dark:text-slate-400 truncate">{h.name}</span>
+                              <span className={`font-semibold shrink-0 ${h.present ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                {h.present ? 'Présent' : 'Absent'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Issues Filter Bar & Complete List */}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-bold text-slate-950 dark:text-white">
+                    Toutes les recommandations détectées ({filteredIssues.length}/{r.issues.length})
+                  </h3>
+                  <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs">
+                    {([
+                      ['all', `Toutes (${r.issues.length})`],
+                      ['critical', `Critiques (${r.criticalCount})`],
+                      ['warning', `Alertes (${r.warningCount})`],
+                      ['info', 'Infos'],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setIssueFilter(key)}
+                        className={`px-3 py-1.5 rounded-lg font-semibold transition-colors whitespace-nowrap ${
+                          issueFilter === key
+                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
+                  {filteredIssues.map((issue) => (
+                    <div key={issue.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-white">{issue.title}</span>
+                        <span className={`font-semibold text-[11px] shrink-0 ${issue.severity === 'critical' ? 'text-rose-600 dark:text-rose-400' : issue.severity === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-teal-600 dark:text-teal-400'}`}>
+                          {issue.severity === 'critical' ? 'Critique' : issue.severity === 'warning' ? 'Alerte' : 'Info'}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-400">Constat : {issue.evidence}</p>
+                      <p className="text-teal-700 dark:text-teal-400 font-medium">Action : {issue.recommendation}</p>
+                    </div>
+                  ))}
+                  {filteredIssues.length === 0 && (
+                    <p className="text-xs text-slate-500 py-4 col-span-2 text-center">
+                      Aucune anomalie dans cette catégorie.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Sampled Internal Pages */}
+              {sampled.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Pages internes échantillonnées en direct ({sampled.length})
+                  </h3>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                        <tr>
+                          <th className="py-2 pr-3 font-medium">URL</th>
+                          <th className="py-2 px-2 font-medium">HTTP</th>
+                          <th className="py-2 px-2 font-medium">Vitesse</th>
+                          <th className="py-2 px-2 font-medium">Mots</th>
+                          <th className="py-2 px-2 font-medium">H1</th>
+                          <th className="py-2 pl-2 font-medium">Images sans alt</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        {sampled.map((pg) => (
+                          <tr key={pg.url}>
+                            <td className="py-2 pr-3 font-mono text-[11px] text-slate-800 dark:text-slate-200 max-w-[300px] truncate">{pg.url}</td>
+                            <td className="py-2 px-2 tabular-nums font-semibold">{pg.httpStatus || 'err'}</td>
+                            <td className="py-2 px-2 tabular-nums">{pg.loadMs} ms</td>
+                            <td className="py-2 px-2 tabular-nums">{pg.wordCount}</td>
+                            <td className="py-2 px-2 tabular-nums">{pg.h1Count}</td>
+                            <td className="py-2 pl-2 tabular-nums">{pg.imgMissingAlt}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Sync CTA into Studio */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Votre URL <b className="text-slate-900 dark:text-white">{auditResult.targetUrl}</b> sera transmise automatiquement au Studio pour correction en 1 clic avec sauvegarde.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {!isAuthenticated && onOpenAuth && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAuth('signup')}
+                      className="min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      Créer un compte gratuit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenAuditedInStudio}
+                    className="min-h-[42px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-2"
+                  >
+                    <span>Réparer dans le Studio</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             </div>
+          );
+        })()}
+      </section>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {auditResult.report.issues.slice(0, 6).map((issue) => (
-                <div key={issue.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-3.5 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-white">{issue.title}</span>
-                    <span className={`font-mono uppercase text-[10px] ${issue.severity === 'critical' ? 'text-rose-600 dark:text-rose-400' : issue.severity === 'warning' ? 'text-amber-600 dark:text-amber-400' : 'text-teal-600 dark:text-teal-400'}`}>
-                      {issue.severity}
-                    </span>
-                  </div>
-                  <p className="text-slate-600 dark:text-slate-400">Constat : {issue.evidence}</p>
-                  <p className="text-teal-700 dark:text-teal-400">Action : {issue.recommendation}</p>
-                </div>
-              ))}
+      {/* RUBRIQUE 1 (NOUVEAU — ULTRA INNOVANT) : Bien plus que Google Analytics & Bien plus que Google Search Console */}
+      <section id="analytics-search" className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-16 lg:py-24">
+        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-10">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-3xl space-y-3">
+              <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                01. Mesure Complète &amp; Intelligence de Recherche
+              </p>
+              <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+                Bien plus complet que Google Analytics. Bien plus puissant que Search Console.
+              </h2>
+              <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+                Suivez chaque clic sur chacun de vos liens, chaque geste de vos visiteurs et chaque requête sur Google, Bing et Yandex dans un seul tableau de bord limpide.
+              </p>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-              <p className="text-xs text-slate-500">
-                Aucune écriture n’a été effectuée sur ce site. Pour appliquer ou automatiser les correctifs avec snapshot et rollback :
-              </p>
+            {/* Interactive Segmented Switcher */}
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start shrink-0">
               <button
                 type="button"
-                onClick={() => onEnterWorkspace('audit')}
-                className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium whitespace-nowrap"
+                onClick={() => setCompareTab('analytics')}
+                className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                  compareTab === 'analytics'
+                    ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
               >
-                Ouvrir le War Room SEO
+                Suivi des liens (vs GA4)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompareTab('search')}
+                className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                  compareTab === 'search'
+                    ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Search Console+ (vs GSC)
               </button>
             </div>
           </div>
-        )}
+
+          {compareTab === 'analytics' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] bg-slate-900 relative overflow-hidden">
+                      <img
+                        src={linkTrafficTrackerImg}
+                        alt="Traqueur complet de liens et parcours visiteur affichant les clics bio, campagnes, WhatsApp, appels et achats"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          Chaque lien, chaque source, chaque action — en temps réel
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Lien bio · Campagnes pub · E-mails · QR codes · Boutons appel &amp; WhatsApp
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace('analytics')}
+                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                      >
+                        <span>Voir mon trafic réel</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Creative Live Link Journey Breakdown */}
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Link2,
+                      title: 'Traquez chaque lien que vous partagez',
+                      desc: 'Bio Instagram, TikTok, LinkedIn, campagnes publicitaires, newsletters, signatures e-mail ou QR codes en boutique : vous savez exactement quel lien ramène des visiteurs… et des ventes.',
+                    },
+                    {
+                      icon: MousePointerClick,
+                      title: 'Voyez le parcours réel de chaque visiteur',
+                      desc: 'Là où Google Analytics s’arrête à une courbe floue, Genuis suit la profondeur de lecture, le temps d’hésitation avant d’envoyer un formulaire, les clics sur WhatsApp, téléphone et itinéraire.',
+                    },
+                    {
+                      icon: Eye,
+                      title: 'Récupérez les visites invisibles sur GA4',
+                      desc: 'Sans cookies intrusifs et avec un script minuscule (< 2 Ko), vous récupérez les ~30 % d’audience perdus à cause des bloqueurs de publicité et des bannières de refus.',
+                    },
+                    {
+                      icon: QrCode,
+                      title: 'Questions en français sur vos chiffres',
+                      desc: 'Posez une question simple (« Quel lien m’a apporté le plus d’appels cette semaine ? ») et obtenez la réponse claire tirée de vos vraies données, sans créer de rapports complexes.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Clean Comparison Strip: GA4 vs Genuis */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi vous voyez bien plus qu’avec Google Analytics 4</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Trafic réel malgré bloqueurs & refus cookies', 'Perd ~30 % des visites', 'Mesure directe complète (sans cookie)'],
+                    ['Suivi détaillé par lien (bio, QR, e-mail, WhatsApp)', 'Configuration complexe', 'Prêt à l’emploi en un clic'],
+                    ['Hésitation sur formulaire & intention de lecture', 'Non disponible', 'Inclus dans le parcours visiteur'],
+                    ['Protection contre les faux robots & faux clics', 'Filtrage limité', 'Bouclier qualité 7 couches intégré'],
+                  ].map(([feature, ga4, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{ga4}</span>
+                      <span className="md:col-span-4 font-semibold text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] bg-slate-900 relative overflow-hidden">
+                      <img
+                        src={searchConsolePlusImg}
+                        alt="Centre Search Console avancé réunissant Google, Bing, Yandex, opportunités Top 3 et alertes de cannibalisation"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div>
+                        <p className="font-semibold text-slate-900 dark:text-white">
+                          Search Console+ : Google, Bing, Yandex &amp; IA réunis
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400">
+                          Opportunités positions 5–20 · Cannibalisation · Indexation réelle · Récupération
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace('searchControl')}
+                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                      >
+                        <span>Explorer Search Control</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: TrendingUp,
+                      title: 'Les victoires rapides (positions 5 à 20)',
+                      desc: 'Détecte instantanément les mots-clés coincés en bas de 1re ou 2e page. Un léger ajustement de titre suffit souvent pour bondir dans le Top 3 et doubler vos clics.',
+                    },
+                    {
+                      icon: Crosshair,
+                      title: 'Alerte de cannibalisation automatique',
+                      desc: 'Google Search Console ne vous le dira jamais clairement : Genuis repère lorsque deux de vos pages se battent sur le même mot-clé et freinent mutuellement votre classement.',
+                    },
+                    {
+                      icon: Globe,
+                      title: 'Google + Bing + Yandex sur le même écran',
+                      desc: 'Ne passez plus à côté d’un tiers de votre potentiel. Croisez vos vraies données de recherche issues des trois grands moteurs sans jamais mélanger les chiffres.',
+                    },
+                    {
+                      icon: RefreshCw,
+                      title: 'Centre de récupération après chute',
+                      desc: 'Une page a perdu du trafic ? Identifiez la date exacte, reliez la chute à une modification ou une mise à jour Google et lancez le plan de redressement.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Clean Comparison Strip: GSC vs Genuis */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi vous allez beaucoup plus loin que Google Search Console</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Moteurs analysés côte à côte', 'Google uniquement', 'Google, Bing, Yandex & citations IA'],
+                    ['Opportunités prêtes à passer Top 3', 'Export manuel Excel', 'Matrice automatique avec potentiel'],
+                    ['Détection des pages concurrentes internes', 'Invisible nativement', 'Alerte visuelle immédiate'],
+                    ['Action directe quand une page baisse', 'Constat seul', 'Plan de récupération & correctif 1-clic'],
+                  ].map(([feature, gsc, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{gsc}</span>
+                      <span className="md:col-span-4 font-semibold text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* Editorial Showcase: Analytics + Search Control + GEO */}
-      <section id="analytics-search" className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-14 lg:py-20">
-        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-12">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-mono uppercase tracking-wider text-teal-700 dark:text-teal-400">
-              Architecture multi-moteurs
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white">
-              Plus détaillé que GA4, plus exhaustif que Google Search Console.
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300">
-              Chaque tableau distingue strictement la télémétrie propriétaire sans cookie (<span className="font-mono text-xs">observed_tracker</span>) et les API officielles (<span className="font-mono text-xs">gsc_api</span>, <span className="font-mono text-xs">bing_api</span>, <span className="font-mono text-xs">yandex_api</span>).
-            </p>
-          </div>
+      {/* RUBRIQUE 2 (NOUVEAU — ULTRA CRÉATIF) : L'Audit SEO aux Rayons X (Explorateur Interactif) */}
+      <section id="audit-xray" className="max-w-7xl mx-auto px-4 lg:px-8 py-16 lg:py-24 space-y-10">
+        <div className="max-w-3xl space-y-3">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+            02. Audit SEO aux Rayons X
+          </p>
+          <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+            Passez votre site aux rayons X avant que vos clients ne partent ailleurs.
+          </h2>
+          <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+            Notre robot explore votre site comme un client exigeant et comme Google. Il repère chaque frein caché et vous traduit chaque anomalie en français clair — avec le correctif prêt à appliquer.
+          </p>
+        </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+        {/* Interactive Diagnostic Lenses */}
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(XRAY_LENSES) as XrayLensKey[]).map((key) => {
+            const lens = XRAY_LENSES[key];
+            const Icon = lens.icon;
+            const active = activeLens === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveLens(key)}
+                className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-slate-950 dark:bg-white text-white dark:text-slate-950 shadow-xs'
+                    : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{lang === 'fr' ? lens.labelFr : lens.labelEn}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+          <div className="lg:col-span-7">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg h-full flex flex-col">
+              <div className="aspect-[4/3] bg-slate-900 relative overflow-hidden">
                 <img
-                  src={analyticsTeamImg}
-                  alt="Équipe analysant les entonnoirs Genuis Analytics"
+                  src={seoAuditXrayImg}
+                  alt="Audit SEO aux rayons X pointant les freins de vitesse, structure H1, liens cassés, étoiles FAQ et mobile"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
-                    <BarChart3 className="w-4 h-4" />
-                    <span>Genuis Analytics</span>
+              <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">
+                    Exemple d’inspection complète : de 58/100 à 96/100
+                  </p>
+                  <p className="text-slate-500 dark:text-slate-400">
+                    Scan multi-pages · Preuve visuelle · Recommandation concrète
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                  className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold transition-colors whitespace-nowrap"
+                >
+                  Tester mon site gratuitement
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Selected Lens Card */}
+          <div className="lg:col-span-5 flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 sm:p-7 shadow-sm space-y-6">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-semibold text-teal-700 dark:text-teal-400">
+                  Loupe active : {lang === 'fr' ? currentLens.labelFr : currentLens.labelEn}
+                </span>
+                <span>Exemple concret</span>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">Ce que l’audit repère</p>
+                <p className="text-base sm:text-lg font-bold text-slate-950 dark:text-white leading-snug">
+                  {lang === 'fr' ? currentLens.problemFr : currentLens.problemEn}
+                </p>
+              </div>
+
+              <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Pourquoi c’est important pour votre business</p>
+                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {lang === 'fr' ? currentLens.impactFr : currentLens.impactEn}
+                </p>
+              </div>
+
+              <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">Comment Genuis répare</p>
+                <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {lang === 'fr' ? currentLens.fixFr : currentLens.fixEn}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
+                <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/60">
+                  <p className="font-semibold text-rose-700 dark:text-rose-300 mb-1">Avant</p>
+                  <p className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-words">{currentLens.exampleBefore}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60">
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300 mb-1">Après</p>
+                  <p className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-words">{currentLens.exampleAfter}</p>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onEnterWorkspace('audit')}
+              className="w-full min-h-[44px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
+            >
+              <span>Ouvrir le module d’audit complet</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* RUBRIQUE 3 : Le Studio de Réparation Instantanée (Fix Engine) */}
+      <section id="reparation" className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-16 lg:py-24">
+        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-12">
+          <div className="max-w-3xl space-y-3">
+            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+              03. Studio de Réparation Immédiate
+            </p>
+            <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+              De l’erreur détectée au correctif en ligne en 1 clic.
+            </h2>
+            <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+              Un audit ne sert à rien s’il reste dans un tiroir. Notre Studio rédige vos balises, crée vos images de partage et applique les réparations avec sauvegarde immédiate.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-5 space-y-4">
+              {[
+                {
+                  icon: Zap,
+                  title: 'Correction des titres, descriptions & FAQ',
+                  desc: 'Des textes optimisés rédigés et injectés proprement sans toucher à la mise en page de votre site.',
+                },
+                {
+                  icon: Sparkles,
+                  title: 'Images de partage 1200×630 prêtes à briller',
+                  desc: 'Génération automatique d’un visuel net dès que vos liens sont partagés sur WhatsApp, LinkedIn ou Facebook.',
+                },
+                {
+                  icon: Undo2,
+                  title: 'Bouton Annuler rassurant à tout moment',
+                  desc: 'Chaque changement conserve une copie exacte de l’état précédent : un clic restaure votre page en une seconde.',
+                },
+                {
+                  icon: ShieldCheck,
+                  title: 'Relecture par des experts humains disponible',
+                  desc: 'Pour vos pages les plus stratégiques, confiez la vérification finale à un spécialiste SEO certifié.',
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                    <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="space-y-1">
+                      <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                    </div>
                   </div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                    Visitor Journey, Funnel Builder & AI Analytics
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
+                <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                  <img
+                    src={fixEngineStudioImg}
+                    alt="Studio de réparation SEO montrant l'avant-après, la sécurité de retour arrière et la validation humaine"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      Avant / Après visible avant chaque publication
+                    </p>
+                    <p className="text-slate-500 dark:text-slate-400">
+                      Zéro ligne de code à taper · Annulation garantie
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onEnterWorkspace('audit')}
+                    className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <span>Lancer une réparation</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* RUBRIQUE 4 (NOUVEAU — ULTRA CRÉATIF) : Commerces Locaux en Lumière */}
+      <section id="commerces-locaux" className="max-w-7xl mx-auto px-4 lg:px-8 py-16 lg:py-24 space-y-12">
+        <div className="max-w-3xl space-y-3">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+            04. Spécial Commerces Locaux &amp; Indépendants
+          </p>
+          <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+            Faites entrer plus de clients dans votre commerce, rue par rue.
+          </h2>
+          <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+            Que vous teniez une boulangerie, un restaurant, un cabinet médical, un atelier ou une boutique de quartier : voyez exactement où vos clients vous trouvent et ce qui les fait appeler ou se déplacer.
+          </p>
+        </div>
+
+        {/* Full-bleed Editorial Local Spotlight Visual */}
+        <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
+          <div className="aspect-[16/9] sm:aspect-[21/9] bg-slate-900 relative overflow-hidden">
+            <img
+              src={localBusinessSpotlightImg}
+              alt="Commerces locaux dynamiques — boulangerie artisanale et cabinet dentaire — connectés au suivi de classement local et d'appels"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent flex items-end p-5 sm:p-8">
+              <div className="max-w-2xl text-white space-y-1.5">
+                <p className="text-xs font-semibold text-emerald-300">
+                  Pensé pour les commerces de proximité · 100 % autonome
+                </p>
+                <p className="font-display text-lg sm:text-2xl font-bold leading-snug">
+                  Vos voisins vous cherchent sur leur téléphone avant de franchir la porte. Soyez leur premier choix.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Interactive Local Business Selector */}
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-2">
+            {(Object.keys(LOCAL_BUSINESS_PROFILES) as LocalBusinessKey[]).map((key) => {
+              const biz = LOCAL_BUSINESS_PROFILES[key];
+              const Icon = biz.icon;
+              const isActive = activeBusiness === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveBusiness(key)}
+                  className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                    isActive
+                      ? 'bg-teal-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{lang === 'fr' ? biz.labelFr : biz.labelEn}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+            {/* Concrete Benefits for Chosen Business */}
+            <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-5 flex flex-col justify-between">
+              <div className="space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                    <CurrentBusinessIcon className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-slate-950 dark:text-white">
+                      {lang === 'fr' ? currentBusiness.labelFr : currentBusiness.labelEn}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Recherche type : {lang === 'fr' ? currentBusiness.queryFr : currentBusiness.queryEn}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-teal-700 dark:text-teal-400 flex items-center gap-1.5">
+                    <PhoneCall className="w-3.5 h-3.5" />
+                    <span>Ce que vous suivez automatiquement</span>
+                  </p>
+                  <ul className="space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+                    {(lang === 'fr' ? currentBusiness.trackedFr : currentBusiness.trackedEn).map((line) => (
+                      <li key={line} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="space-y-2 pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Navigation className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Ce que Genuis optimise pour vous</span>
+                  </p>
+                  <ul className="space-y-2 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                    {(lang === 'fr' ? currentBusiness.actionsFr : currentBusiness.actionsEn).map((line) => (
+                      <li key={line} className="flex items-start gap-2">
+                        <ChevronRight className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <p className="text-xs font-medium text-teal-800 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/40 rounded-xl p-3.5">
+                  Résultat concret : {lang === 'fr' ? currentBusiness.impactFr : currentBusiness.impactEn}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onEnterWorkspace('specialty')}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <span>Ouvrir l’espace SEO Local</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Interactive 5x5 Local Visibility Grid + Real Radar Asset */}
+            <div className="lg:col-span-7 grid grid-cols-1 md:grid-cols-12 gap-5">
+              <div className="md:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-teal-600" />
+                      <span>Grille locale 5×5</span>
+                    </span>
+                    <span className="text-slate-400">Aperçu illustratif</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Position estimée selon la rue où le client lance sa recherche.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-5 gap-2 py-2">
+                  {currentBusiness.grid.map((rank, idx) => (
+                    <div
+                      key={`${activeBusiness}-${idx}`}
+                      className={`aspect-square rounded-full flex items-center justify-center font-mono text-xs font-bold tabular-nums transition-transform duration-200 ${getGridCellTone(rank)} ${idx === 12 ? 'ring-2 ring-slate-950 dark:ring-white scale-110' : ''}`}
+                      title={idx === 12 ? 'Emplacement de votre commerce' : `Position #${rank}`}
+                    >
+                      #{rank}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" /> Top 2</span>
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" /> #3–4</span>
+                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> #5+</span>
+                </div>
+              </div>
+
+              <div className="md:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden flex flex-col">
+                <div className="aspect-[4/3] bg-slate-900 overflow-hidden flex-1">
+                  <img
+                    src={localSeoRadarImg}
+                    alt="Radar géo-grille local montrant la position exacte dans un quartier et la synchronisation sur 34 annuaires"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 text-xs">
+                  <p className="font-semibold text-slate-900 dark:text-white">
+                    Cohérence sur 34 annuaires &amp; zéro dépendance
+                  </p>
+                  <p className="text-slate-500 dark:text-slate-400 mt-0.5">
+                    Fonctionne même si votre fiche Google Business est bloquée ou pas encore créée.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* RUBRIQUE 5 : Comparateur d'Audience & Bouclier Anti-Faux Trafic (Duo Visuel) */}
+      <section className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-16 lg:py-24">
+        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-10">
+          <div className="max-w-3xl space-y-3">
+            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+              05. Des chiffres propres et honnêtes
+            </p>
+            <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+              Retrouvez les vrais clients manquants. Écartez les faux robots.
+            </h2>
+            <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+              D’un côté, les outils classiques oublient vos vrais visiteurs sans cookies. De l’autre, les robots polluent vos rapports. Genuis rétablit l’équilibre exact.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
+              <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
+                <img
+                  src={audienceComparatorImg}
+                  alt="Comparateur d'audience côte à côte entre Google Analytics 4 et Genuis Direct Telemetry"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                    <BarChart3 className="w-4 h-4" />
+                    <span>Comparateur direct Genuis vs GA4</span>
+                  </div>
+                  <h3 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+                    Voyez enfin les visites que GA4 laissait dans l’ombre
                   </h3>
                   <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Script <span className="font-mono">/t.js</span> &lt; 2 Ko gzippé, temps réel, cohortes/rétention, UTM, pages d’entrée/sortie, Traffic Quality et interrogations en langage naturel sur vos données SQL réelles.
+                    Comparez sur un même graphique vos chiffres Google Analytics habituels et la vraie audience captée par Genuis sans déposer de cookie intrusif.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onEnterWorkspace('comparator')}
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline self-start pt-1"
+                >
+                  <span>Ouvrir le comparateur</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </article>
+
+            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
+              <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
+                <img
+                  src={trafficShieldImg}
+                  alt="Bouclier qualité filtrant les vrais visiteurs humains et Googlebot tout en isolant les faux robots en quarantaine"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>Bouclier Anti-Faux Trafic (7 couches)</span>
+                  </div>
+                  <h3 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+                    Gardez les vrais acheteurs et Google. Bloquez les robots pirates.
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                    Les faux clics et aspirateurs de contenu sont isolés automatiquement en quarantaine pour que votre taux de conversion reflète uniquement vos vrais clients.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace('analytics')}
-                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline"
+                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline self-start pt-1"
                 >
-                  <span>Ouvrir Genuis Analytics</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </article>
-
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 overflow-hidden">
-                <img
-                  src={crawlerArchImg}
-                  alt="Architecture d'indexation et logs crawlers Search Control"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
-                    <Search className="w-4 h-4" />
-                    <span>Genuis Search Control</span>
-                  </div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                    4 sources distinctes & Recovery Center
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Performance, Requêtes, Pages pos. 5–20 (Search Opportunities), Indexing Intelligence, Cannibalization Monitor, Sitemaps, CWV et comparateur côte à côte sans fusion silencieuse.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onEnterWorkspace('searchControl')}
-                  className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline"
-                >
-                  <span>Ouvrir Search Control</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </article>
-
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 overflow-hidden">
-                <img
-                  src={geoVisibilityImg}
-                  alt="Télémétrie GEO et citations dans les réponses IA"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <div className="p-6 flex-1 flex flex-col justify-between space-y-4">
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-400 text-xs font-semibold">
-                    <Bot className="w-4 h-4" />
-                    <span>GEO Telemetry & /llms.txt</span>
-                  </div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
-                    Visibilité LLM & Bots IA en temps réel
-                  </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Suivez les citations dans ChatGPT, Perplexity, Claude et AI Overviews, croisez les hits GPTBot/ClaudeBot et pilotez votre fichier <span className="font-mono">/llms.txt</span>.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onEnterWorkspace('innovations')}
-                  className="text-xs font-semibold text-indigo-700 dark:text-indigo-400 inline-flex items-center gap-1.5 hover:underline"
-                >
-                  <span>{lang === 'fr' ? 'Explorer la Suite SEO & GEO' : 'Explore SEO & GEO Suite'}</span>
+                  <span>Voir la qualité de mon trafic</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -607,169 +1799,274 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* The 5 Never-Assembled Innovations */}
-      <section id="innovations" className="max-w-7xl mx-auto px-4 lg:px-8 py-14 lg:py-20 space-y-10">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-mono uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-              Suite SEO &amp; GEO
+      {/* RUBRIQUE 6 : E-Commerce, Vidéo & Visibilité dans les IA */}
+      <section className="max-w-7xl mx-auto px-4 lg:px-8 py-16 lg:py-24 space-y-10">
+        <div className="max-w-3xl space-y-3">
+          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+            06. Boutiques en ligne, Vidéos &amp; Moteurs IA
+          </p>
+          <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+            Gagnez des clics sur Google, sur YouTube et jusque dans ChatGPT.
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+            <div className="space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
+                <ShoppingBag className="w-5 h-5" />
+              </div>
+              <h3 className="font-display font-bold text-lg text-slate-950 dark:text-white">
+                E-Commerce &amp; Catalogues
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Analyse complète sur WooCommerce, Shopify et PrestaShop : produits en rupture masqués, prix mal affichés sur Google et fiches trop pauvres pour vendre.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onEnterWorkspace('specialty')}
+              className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline pt-2 self-start"
+            >
+              <span>Auditer ma boutique</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+            <div className="space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
+                <Video className="w-5 h-5" />
+              </div>
+              <h3 className="font-display font-bold text-lg text-slate-950 dark:text-white">
+                Vidéos &amp; Podcasts
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Découpage automatique des chapitres clés de vos vidéos YouTube, TikTok et podcasts pour afficher des vignettes attractives directement dans les résultats Google.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onEnterWorkspace('specialty')}
+              className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline pt-2 self-start"
+            >
+              <span>Optimiser mes vidéos</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+            <div className="space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
+                <Bot className="w-5 h-5" />
+              </div>
+              <h3 className="font-display font-bold text-lg text-slate-950 dark:text-white">
+                Visibilité dans les IA (GEO)
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                Découvrez si ChatGPT, Perplexity et Claude citent votre marque quand vos clients posent des questions, et publiez votre fichier guide dédié aux assistants IA.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onEnterWorkspace('innovations')}
+              className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5 hover:underline pt-2 self-start"
+            >
+              <span>Explorer ma visibilité IA</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* RUBRIQUE 7 : L'Espace Agence Pro en Marque Blanche */}
+      <section id="espace-agence" className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-16 lg:py-24">
+        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-12">
+          <div className="max-w-3xl space-y-3">
+            <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+              07. Espace Agence Pro en Marque Blanche
             </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white">
-              {lang === 'fr' ? '5 capacités avancées réunies dans une seule plateforme.' : '5 advanced capabilities unified in one platform.'}
+            <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
+              Revendez notre plateforme à vos couleurs et gardez vos marges.
             </h2>
+            <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
+              Idéal pour les agences web, freelances et équipes marketing : vos clients se connectent à votre propre portail, avec votre logo et vos devis intégrés.
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onEnterWorkspace('innovations')}
-            className="min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-2 whitespace-nowrap self-start md:self-auto"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
-            <span>Voir le laboratoire complet</span>
-          </button>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {[
-            {
-              title: '1. GEO & AI Answer Telemetry',
-              desc: 'Citations ChatGPT/Perplexity/Claude + hits serveur GPTBot/ClaudeBot + trafic référent issu des assistants IA.',
-              tag: 'serp_probe · crawler',
-            },
-            {
-              title: '2. Proof-of-Index & Log-to-Revenue Matrix',
-              desc: 'Croise les logs bots, l’indexation réelle et les conversions Analytics pour chiffrer le budget crawl gaspillé.',
-              tag: 'crawler · observed_tracker',
-            },
-            {
-              title: '3. Zero-Party Intent Graph',
-              desc: 'Profondeur de scroll, hésitation formulaire (ms), recherche interne et parcours sans cookie tiers.',
-              tag: 'observed_tracker · cookieless',
-            },
-            {
-              title: '4. Économie Give-to-Get (Data Network v2)',
-              desc: 'Partage opt-in k-anonymity (seuil ≥ 5 domaines) débloquant +25 crédits crawl/SERP et benchmarks sectoriels.',
-              tag: 'network_agg · k ≥ 5',
-            },
-            {
-              title: '5. Autonomous SEO Diff & Rollback Guard',
-              desc: 'Fenêtre avant/après normalisée sur la saisonnalité après chaque modif (title, schema, canonical) avec rollback 1 clic.',
-              tag: 'measured · rollback 1-clic',
-            },
-          ].map((item) => (
-            <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-3">
-              <div className="space-y-2">
-                <h3 className="font-display font-semibold text-base text-slate-900 dark:text-white">{item.title}</h3>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-              </div>
-              <p className="text-[11px] font-mono text-slate-500">{item.tag}</p>
-            </div>
-          ))}
-
-          {/* WordPress Distribution Feature Card */}
-          <div className="rounded-2xl border border-teal-500/30 bg-teal-50/50 dark:bg-teal-950/20 p-5 flex flex-col justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <img
-                src={wpEcosystemImg}
-                alt="Plugin WordPress Genuis SEO"
-                referrerPolicy="no-referrer"
-                className="w-16 h-16 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-800"
-              />
-              <div>
-                <h3 className="font-display font-semibold text-base text-slate-900 dark:text-white">
-                  Plugin WordPress V1.0 libre
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                  ZIP public sans compte, SEO local actif hors ligne, coexistence Yoast / Rank Math.
-                </p>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+            <div className="lg:col-span-7">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg">
+                <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
+                  <img
+                    src={agencyWhiteLabelImg}
+                    alt="Portail client en marque blanche pour agence avec devis, calcul de marge et mode fantôme"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+                <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      Votre logo · Votre domaine · Vos rapports
+                    </p>
+                    <p className="text-slate-500 dark:text-slate-400">
+                      Accès client sécurisé · Devis rapides · Mode assistance discret
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
+                    className="min-h-[38px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Tester le Mode Agence
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <a
-                href="/api/wordpress/download"
-                download="genuis-seo-connector-1.0.0.zip"
-                className="min-h-[36px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Télécharger ZIP</span>
-              </a>
-              <button
-                type="button"
-                onClick={onOpenWordPressPage}
-                className="min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800"
-              >
-                Fiche & SHA-256
-              </button>
+
+            <div className="lg:col-span-5 space-y-4">
+              {[
+                {
+                  icon: Building2,
+                  title: 'Marque blanche intégrale',
+                  desc: 'Vos couleurs, votre logo et votre propre adresse web. Le nom Genuis disparaît complètement pour vos clients.',
+                },
+                {
+                  icon: Lock,
+                  title: 'Assistance discrète en 1 clic',
+                  desc: 'Consultez l’espace d’un client pour vérifier ses chiffres ou appliquer une correction sans demander ses mots de passe.',
+                },
+                {
+                  icon: Clock,
+                  title: 'Devis rapides & marges maîtrisées',
+                  desc: 'Transformez automatiquement chaque erreur détectée en proposition commerciale prête à envoyer.',
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.title} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] space-y-2">
+                    <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                      <Icon className="w-5 h-5 text-amber-600" />
+                      <h3 className="text-base">{item.title}</h3>
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       </section>
 
-      {/* Dynamic Pricing & Genuis Credits */}
-      <section id="pricing" className="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0D1320] py-14 lg:py-20">
-        <div className="max-w-7xl mx-auto px-4 lg:px-8 space-y-10">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div className="space-y-2 max-w-2xl">
-              <p className="text-xs font-mono uppercase tracking-wider text-teal-700 dark:text-teal-400">
-                Plans configurables & Genuis Credits
-              </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-slate-950 dark:text-white">
-                Généreux sur les fondamentaux gratuits, transparent sur les coûts.
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400">
-                Tarifs pilotés dynamiquement depuis l’administration centrale. Zéro BYOK obligatoire — paiements via FeexPay, Crypto (MetaMask / Trust Wallet) et virement bancaire.
+      {/* RUBRIQUE 8 : Plugin WordPress Libre & Tarifs transparents */}
+      <section id="tarifs" className="max-w-7xl mx-auto px-4 lg:px-8 py-16 lg:py-24 space-y-12">
+        {/* WordPress Download Card */}
+        <div className="rounded-3xl border border-teal-500/30 bg-teal-50/60 dark:bg-teal-950/20 p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="flex items-center gap-4">
+            <img
+              src={wpEcosystemImg}
+              alt="Extension WordPress officielle Genuis SEO V1.0"
+              referrerPolicy="no-referrer"
+              className="w-20 h-20 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-slate-800 shadow-sm"
+            />
+            <div className="space-y-1">
+              <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                Installation sans code en 2 minutes
+              </span>
+              <h3 className="font-display font-bold text-xl sm:text-2xl text-slate-950 dark:text-white">
+                Plugin WordPress Genuis SEO V1.0
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl">
+                Téléchargement gratuit sans compte. Compatible avec Yoast et Rank Math. Active le suivi de vos liens et la réparation en un clic dès son installation.
               </p>
             </div>
           </div>
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <a
+              href="/api/wordpress/download"
+              download="genuis-seo-connector-1.0.0.zip"
+              className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-xs transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              <span>Télécharger le plugin</span>
+            </a>
+            <button
+              type="button"
+              onClick={onOpenWordPressPage}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-sm font-semibold hover:bg-white dark:hover:bg-slate-800 transition-colors"
+            >
+              Voir la fiche technique
+            </button>
+          </div>
+        </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+        {/* Pricing Plans */}
+        <div className="space-y-4">
+          <div className="max-w-2xl space-y-2">
+            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+              08. Offres claires &amp; Crédits d’action
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white">
+              Commencez gratuitement, évoluez selon vos besoins.
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Chaque offre inclut le suivi complet de vos liens, l’audit SEO et un quota clair de crédits pour vos réparations automatiques.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-4">
             {plans.map((p) => (
               <div
                 key={p.code}
-                className={`rounded-2xl border p-5 flex flex-col justify-between gap-5 ${
+                className={`rounded-2xl border p-6 flex flex-col justify-between gap-6 transition-all ${
                   p.code === 'professional'
-                    ? 'border-teal-500/50 bg-[#F8FAFC] dark:bg-[#0F1623] shadow-sm'
-                    : 'border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623]'
+                    ? 'border-teal-500 bg-white dark:bg-[#0F1623] shadow-md ring-1 ring-teal-500/30'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623]'
                 }`}
               >
-                <div className="space-y-3">
+                <div className="space-y-4">
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display font-semibold text-base text-slate-900 dark:text-white">{p.name}</h3>
-                    <span className="font-mono text-xs text-teal-700 dark:text-teal-400 uppercase">{p.code}</span>
+                    <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">{p.name}</h3>
+                    {p.code === 'professional' && (
+                      <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                        Recommandé
+                      </span>
+                    )}
                   </div>
-                  <p className="font-display text-2xl font-bold tabular-nums text-slate-950 dark:text-white">
+                  <p className="font-display text-3xl font-extrabold tabular-nums text-slate-950 dark:text-white">
                     {formatPlanPriceLabel(p.priceMonthlyLabel)}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
                     {lt.pricingSubtitle}
                   </p>
-                  <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-200/70 dark:border-slate-800">
+                  <ul className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300 pt-3 border-t border-slate-200/80 dark:border-slate-800">
                     <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span className="tabular-nums">{p.sitesLimit} site(s) géré(s)</span>
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                      <span className="tabular-nums font-medium">{p.sitesLimit} site(s) connecté(s)</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span className="tabular-nums">{p.eventsPerMonth.toLocaleString('fr-FR')} événements / mois</span>
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                      <span className="tabular-nums font-medium">{p.eventsPerMonth.toLocaleString('fr-FR')} clics &amp; visites / mois</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span className="tabular-nums">{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} URL crawlées / mois</span>
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                      <span className="tabular-nums font-medium">{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} pages auditées / mois</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                      <span className="tabular-nums">{p.creditsIncluded} Genuis Credits inclus</span>
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
+                      <span className="tabular-nums font-medium">{p.creditsIncluded} Crédits Genuis inclus</span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
                       <span>
-                        Autopilot :{' '}
                         {p.code === 'free'
-                          ? 'Assisté limité'
+                          ? 'Audit & suivi de base'
                           : p.code === 'starter'
-                            ? 'Assisté'
+                            ? 'Réparation 1-clic assistée'
                             : p.code === 'professional'
-                              ? 'Sécurisé / Avancé'
-                              : 'Avancé + Marque blanche'}
+                              ? 'Réparation auto + annulation'
+                              : 'Marque blanche agence complète'}
                       </span>
                     </li>
                   </ul>
@@ -782,9 +2079,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       ? onOpenAuth('signup')
                       : onEnterWorkspace(p.code === 'free' ? 'overview' : 'integrations')
                   }
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-950 text-xs font-medium text-slate-900 dark:text-white transition-colors"
+                  className={`w-full min-h-[42px] rounded-xl text-xs font-semibold transition-colors ${
+                    p.code === 'professional'
+                      ? 'bg-teal-600 hover:bg-teal-700 text-white shadow-xs'
+                      : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-950 text-slate-900 dark:text-white'
+                  }`}
                 >
-                  {p.code === 'free' ? 'Démarrer gratuitement' : 'Configurer / Souscrire'}
+                  {p.code === 'free' ? 'Commencer gratuitement' : 'Choisir cette offre'}
                 </button>
               </div>
             ))}
@@ -792,11 +2093,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
-      {/* Clean Editorial Footer with Live Identity, Contacts & Legal Pages */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-10 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-6">
+      {/* Clean Editorial Footer */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 py-12 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-8">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-3.5 flex-wrap">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 flex-wrap">
               {showLogo && (
                 <img
                   key={`ftr-${activeLogo}`}
@@ -805,16 +2106,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onError={(e) => {
                     if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                   }}
-                  className={`${showText ? 'h-20 sm:h-24 max-w-[340px]' : 'h-24 sm:h-28 max-w-[420px]'} w-auto rounded-lg object-contain shrink-0`}
+                  className={`${showText ? 'h-16 sm:h-[74px] max-w-[260px]' : 'h-[72px] sm:h-20 max-w-[300px]'} w-auto rounded-lg object-contain shrink-0`}
                 />
               )}
               {showText ? (
-                <p className="font-semibold text-base text-slate-900 dark:text-white">
+                <p className="font-bold text-base text-slate-950 dark:text-white">
                   {brandName} — {identity?.companyLegalName || 'Groupe Genuis Box'}
                 </p>
               ) : (
                 identity?.companyLegalName && (
-                  <p className="font-medium text-xs text-slate-600 dark:text-slate-300">
+                  <p className="font-semibold text-xs text-slate-700 dark:text-slate-300">
                     {identity.companyLegalName}
                   </p>
                 )
@@ -822,10 +2123,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
             <p className="max-w-lg text-slate-500 dark:text-slate-400">
               {identity?.shortDescription ||
-                'Plateforme tout-en-un de mesure d’audience, d’audit technique et de croissance organique.'}
+                'Suivi complet des liens et du trafic, analyse multi-moteurs avancée, audit SEO aux rayons X, réparation en 1 clic et croissance locale.'}
             </p>
             {(identity?.contactEmail || identity?.phone) && (
-              <p className="flex flex-wrap items-center gap-3 text-[11px] text-slate-600 dark:text-slate-300">
+              <p className="flex flex-wrap items-center gap-3 text-xs text-slate-600 dark:text-slate-300 pt-1">
                 {identity?.contactEmail && <span>{identity.contactEmail}</span>}
                 {identity?.phone && <span>· {identity.phone}</span>}
                 {identity?.city && <span>· {identity.city}{identity.country ? `, ${identity.country}` : ''}</span>}
@@ -833,50 +2134,70 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs">
+          <div className="flex flex-wrap items-center gap-5 text-xs font-medium">
             {onOpenPublicPage && (
               <>
-                <button type="button" onClick={() => onOpenPublicPage('about')} className="hover:text-teal-600 dark:hover:text-teal-400">
-                  {lang === 'fr' ? 'À propos' : 'About'}
-                </button>
-                <button type="button" onClick={() => onOpenPublicPage('privacy')} className="hover:text-teal-600 dark:hover:text-teal-400">
-                  {lang === 'fr' ? 'Confidentialité' : 'Privacy Policy'}
-                </button>
-                <button type="button" onClick={() => onOpenPublicPage('legal')} className="hover:text-teal-600 dark:hover:text-teal-400">
-                  {lang === 'fr' ? 'Mentions légales' : 'Legal Notice'}
-                </button>
-                <button type="button" onClick={() => onOpenPublicPage('terms')} className="hover:text-teal-600 dark:hover:text-teal-400">
-                  {lang === 'fr' ? 'Conditions d’utilisation' : 'Terms of Use'}
-                </button>
+                {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
+                  .filter((s) => {
+                    const found = publicPages?.find((p) => p.slug === s);
+                    return found ? found.published !== false : true;
+                  })
+                  .map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => onOpenPublicPage(s)}
+                      className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                    >
+                      {s === 'about'
+                        ? lang === 'fr' ? 'À propos' : 'About'
+                        : s === 'privacy'
+                          ? lang === 'fr' ? 'Confidentialité & RGPD' : 'Privacy & GDPR'
+                          : s === 'legal'
+                            ? lang === 'fr' ? 'Mentions légales' : 'Legal Notice'
+                            : lang === 'fr' ? 'Conditions d’utilisation' : 'Terms of Use'}
+                    </button>
+                  ))}
               </>
             )}
-            <button type="button" onClick={onOpenWordPressPage} className="hover:text-slate-900 dark:hover:text-white">
-              WordPress V1.0
+            <button type="button" onClick={onOpenWordPressPage} className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
+              Plugin WordPress V1.0
             </button>
+            {onOpenExtensionPage && (
+              <button type="button" onClick={onOpenExtensionPage} className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
+                {lang === 'fr' ? 'Extension Navigateur' : 'Browser Extension'}
+              </button>
+            )}
           </div>
         </div>
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-400">
-          <span>© {new Date().getFullYear()} {identity?.companyLegalName || brandName}. Tous droits réservés.</span>
+
+        <div className="pt-6 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
+          <span>
+            © {new Date().getFullYear()} {identity?.companyLegalName || brandName} —{' '}
+            {lang === 'fr'
+              ? `${brandName} fait partie du groupe Genuis Box (propriétaire de Geniis et de WhatsAds).`
+              : `${brandName} is part of Groupe Genuis Box (owner of Geniis and WhatsAds).`}
+          </span>
           {testAccountsEnabled && (
             <div className="flex items-center gap-4">
               <button
                 type="button"
                 onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
-                className="text-teal-700 dark:text-teal-400 font-medium hover:underline"
+                className="text-teal-700 dark:text-teal-400 font-semibold hover:underline"
               >
                 Test User
               </button>
               <button
                 type="button"
                 onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
-                className="text-amber-700 dark:text-amber-400 font-medium hover:underline"
+                className="text-amber-700 dark:text-amber-400 font-semibold hover:underline"
               >
                 {lang === 'fr' ? 'Test Agence' : 'Test Agency'}
               </button>
               <button
                 type="button"
                 onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                className="text-indigo-700 dark:text-indigo-400 font-medium hover:underline"
+                className="text-indigo-700 dark:text-indigo-400 font-semibold hover:underline"
               >
                 Test Admin
               </button>

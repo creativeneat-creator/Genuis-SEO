@@ -24,7 +24,7 @@ export async function generateLaravelSdkZip(params: {
     JSON.stringify(
       {
         name: 'genuis-box/genius-seo-laravel',
-        description: 'Official GENIUS SEO V1.0 Laravel / Composer SDK (Bridge V1 HMAC + /v1/collect/bot AI crawler telemetry)',
+        description: 'Official Genuis SEO V1.0 (Groupe Genuis Box) Laravel / Composer SDK (Bridge V1 HMAC + /v1/collect/bot AI crawler telemetry)',
         type: 'library',
         license: 'MIT',
         require: {
@@ -53,8 +53,8 @@ export async function generateLaravelSdkZip(params: {
     `<?php
 
 return [
-    'base_url' => env('GENIUS_SEO_URL', '${safeAppUrl}'),
-    'site_key' => env('GENIUS_SEO_SITE_KEY', '${safeKey}'),
+    'base_url' => env('GENUIS_SEO_URL', env('GENIUS_SEO_URL', '${safeAppUrl}')),
+    'site_key' => env('GENUIS_SEO_SITE_KEY', env('GENIUS_SEO_SITE_KEY', '${safeKey}')),
     'bridge_key_id' => env('GENUIS_BRIDGE_KEY_ID', 'geniis-prod-v1'),
     'bridge_secret' => env('GENUIS_BRIDGE_SECRET', ''),
     'timeout_seconds' => (int) env('GENIUS_SEO_TIMEOUT', 5),

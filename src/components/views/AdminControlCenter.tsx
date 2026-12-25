@@ -10,7 +10,10 @@ import {
   Layers,
   LayoutDashboard,
   Palette,
+  Plug,
   Plus,
+  Puzzle,
+  RefreshCw,
   Save,
   Search,
   Settings,
@@ -46,9 +49,10 @@ import { getBrandDisplayFlags, resolveBrandDisplayMode, resolveBrandAssetUrl } f
 import { compressImageInBrowser, formatBytes } from '../../lib/mediaCompression';
 import { WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
 import { AdminInfraView } from './AdminInfraView';
+import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
 
-type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing';
+type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'wp_plugin' | 'browser_ext';
 
 interface AdminControlCenterProps {
   lang: Lang;
@@ -77,6 +81,8 @@ interface AdminControlCenterProps {
   onSettingsUpdated: (settings: GeneralSettingsConfig) => void;
   onPagesUpdated: (pages: PublicPageRecord[]) => void;
   onOpenPublicPage: (slug: PublicPageSlug) => void;
+  onOpenWordPressPage?: () => void;
+  onOpenExtensionPage?: () => void;
   onArchiveSite?: (siteId: string) => Promise<void>;
 }
 
@@ -128,6 +134,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   onSettingsUpdated,
   onPagesUpdated,
   onOpenPublicPage,
+  onOpenWordPressPage,
+  onOpenExtensionPage,
   onArchiveSite,
 }) => {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -410,6 +418,23 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     }
   };
 
+  const handleResetPage = async () => {
+    if (!pageDraft) return;
+    setSavingPage(true);
+    try {
+      const res = await api.resetPublicPage(pageDraft.slug);
+      onPagesUpdated(res.pages);
+      const refreshed = res.pages.find((p) => p.slug === pageDraft.slug);
+      if (refreshed) setPageDraft(refreshed);
+      flash(`Page « ${PAGE_LABELS[pageDraft.slug]} » réinitialisée aux modèles dynamiques Groupe Genuis Box.`);
+      onRefresh();
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Erreur réinitialisation page', false);
+    } finally {
+      setSavingPage(false);
+    }
+  };
+
   const updatePageSection = (idx: number, field: keyof PublicPageSection, value: string) => {
     if (!pageDraft) return;
     const key = pageLang === 'fr' ? 'sectionsFr' : 'sectionsEn';
@@ -443,6 +468,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     { id: 'settings', label: 'Paramètres généraux', icon: Settings },
     { id: 'pages', label: 'Pages légales & À propos', icon: FileText },
     { id: 'sites', label: 'Tous les sites', icon: Layers },
+    { id: 'wp_plugin', label: 'Plugin WordPress', icon: Plug },
+    { id: 'browser_ext', label: 'Extension Navigateur', icon: Puzzle },
     { id: 'billing', label: 'Forfaits, Paiements & Système', icon: CreditCard },
   ];
 
@@ -568,6 +595,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               { id: 'settings' as AdminTab, title: 'Paramètres généraux', desc: 'Langue, devise, fuseau horaire, mode maintenance, bannière d’annonce.' },
               { id: 'pages' as AdminTab, title: 'Pages légales & À propos', desc: 'Éditer directement Politique de confidentialité, Mentions légales, À propos et CGU.' },
               { id: 'sites' as AdminTab, title: 'Supervision des sites', desc: 'Contrôler tous les sites enregistrés, leur clé unique et leur statut de suivi.' },
+              { id: 'wp_plugin' as AdminTab, title: 'Suivi Plugin WordPress', desc: 'Téléchargements, activations, actions, désactivations, suppressions et motifs facultatifs.' },
+              { id: 'browser_ext' as AdminTab, title: 'Suivi Extension Navigateur', desc: 'Installations par navigateur, audits lancés, désinstallations et commentaires utilisateurs.' },
               { id: 'billing' as AdminTab, title: 'Forfaits & Paiements', desc: 'Configurer les offres, crédits, règles d’injection, paiements et journaux d’audit.' },
             ].map((card) => (
               <button
@@ -1141,6 +1170,20 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 <span className="font-medium text-slate-800 dark:text-slate-200">Page publiée publiquement</span>
               </label>
               <label className="space-y-1 md:col-span-2">
+                <span className="font-medium text-slate-700 dark:text-slate-300">Surtitre / Kicker ({pageLang.toUpperCase()})</span>
+                <input
+                  value={(pageLang === 'fr' ? pageDraft.kickerFr : pageDraft.kickerEn) || ''}
+                  onChange={(e) =>
+                    setPageDraft({
+                      ...pageDraft,
+                      ...(pageLang === 'fr' ? { kickerFr: e.target.value } : { kickerEn: e.target.value }),
+                    })
+                  }
+                  placeholder="Ex: Gouvernance, éditeur & groupe Genuis Box"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                />
+              </label>
+              <label className="space-y-1 md:col-span-2">
                 <span className="font-medium text-slate-700 dark:text-slate-300">Sous-titre ({pageLang.toUpperCase()})</span>
                 <input
                   value={pageLang === 'fr' ? pageDraft.subtitleFr : pageDraft.subtitleEn}
@@ -1153,6 +1196,31 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
                 />
               </label>
+              <label className="space-y-1 md:col-span-2">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  Points clés affichés en haut (1 par ligne, {pageLang.toUpperCase()})
+                </span>
+                <textarea
+                  rows={3}
+                  value={((pageLang === 'fr' ? pageDraft.highlightsFr : pageDraft.highlightsEn) || []).join('\n')}
+                  onChange={(e) => {
+                    const list = e.target.value.split('\n');
+                    setPageDraft({
+                      ...pageDraft,
+                      ...(pageLang === 'fr' ? { highlightsFr: list } : { highlightsEn: list }),
+                    });
+                  }}
+                  placeholder="Ex: {{companyLegalName}} · {{city}}, {{country}}"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-slate-900 dark:text-white"
+                />
+              </label>
+              <div className="md:col-span-2 rounded-xl border border-indigo-200/70 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300">
+                <strong className="text-indigo-700 dark:text-indigo-300">Variables dynamiques auto-synchronisées :</strong>{' '}
+                <code>{'{{siteName}}'}</code>, <code>{'{{companyLegalName}}'}</code>, <code>{'{{registrationNumber}}'}</code>,{' '}
+                <code>{'{{hostingProvider}}'}</code>, <code>{'{{fullAddress}}'}</code>, <code>{'{{city}}'}</code>,{' '}
+                <code>{'{{country}}'}</code>, <code>{'{{contactEmail}}'}</code>, <code>{'{{supportEmail}}'}</code>,{' '}
+                <code>{'{{phone}}'}</code>, <code>{'{{openingHours}}'}</code>. Toute modification dans l’onglet Identité s’applique automatiquement.
+              </div>
             </div>
 
             <div className="space-y-4 pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -1196,7 +1264,16 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               ))}
             </div>
 
-            <div className="flex justify-end pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <button
+                type="button"
+                disabled={savingPage}
+                onClick={handleResetPage}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Réinitialiser par défaut (Groupe Genuis Box)</span>
+              </button>
               <button
                 type="submit"
                 disabled={savingPage}
@@ -1281,6 +1358,23 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           adminAuditLogs={adminAuditLogs}
           adaptersStatus={adaptersStatus}
           onRefresh={onRefresh}
+        />
+      )}
+      {/* TAB 8: WORDPRESS PLUGIN LIFECYCLE */}
+      {tab === 'wp_plugin' && (
+        <AdminLifecyclePanel
+          product="wordpress_plugin"
+          lang={lang}
+          onOpenPublicPage={onOpenWordPressPage}
+        />
+      )}
+
+      {/* TAB 9: BROWSER EXTENSION LIFECYCLE */}
+      {tab === 'browser_ext' && (
+        <AdminLifecyclePanel
+          product="browser_extension"
+          lang={lang}
+          onOpenPublicPage={onOpenExtensionPage}
         />
       )}
     </div>

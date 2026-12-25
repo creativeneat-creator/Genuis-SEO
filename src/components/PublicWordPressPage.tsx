@@ -252,7 +252,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             {[
               { step: '01', title: 'Télécharger l’extension', desc: 'Cliquez sur le bouton ci-dessus pour récupérer le fichier officiel prêt à l’emploi, sans création de compte.' },
               { step: '02', title: 'Activer dans WordPress', desc: 'Dans votre espace WordPress, ouvrez Extensions → Ajouter → Téléverser une extension puis activez-la.' },
-              { step: '03', title: 'Relier sans mot de passe', desc: 'Renseignez votre clé de site pour connecter vos statistiques et votre veille en toute sécurité.' },
+              { step: '03', title: 'Relier sans mot de passe (HMAC)', desc: 'Collez votre Site Key, Key ID et secret HMAC généré dans Intégrations → WordPress pour activer audits, veille et injection signée.' },
             ].map((s) => (
               <div key={s.step} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
                 <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">{s.step}</span>
@@ -260,6 +260,10 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{s.desc}</p>
               </div>
             ))}
+          </div>
+          <div className="rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/20 p-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+            <strong className="text-teal-800 dark:text-teal-300">Inclus nativement (niveau Rank Math Pro+ sans surcoût) :</strong>{' '}
+            Score SEO 0–100 en direct (jusqu’à 5 mots-clés), garde Anti-Cannibalisation locale, Sitemaps XML &amp; HTML, <code className="font-mono">/llms.txt</code> &amp; <code className="font-mono">robots.txt</code>, Schema Graph &amp; Breadcrumbs, OpenGraph &amp; Twitter Cards, Redirections Regex/410/auto-slug &amp; import CSV, IndexNow instantané, Image SEO (auto alt/title &amp; CLS), WooCommerce Product Schema, <code className="font-mono">hreflang</code> Polylang/WPML, Liens internes &amp; pages orphelines, Détection Content Decay et liens suivis WhatsApp/Téléphone/QR.
           </div>
         </section>
 

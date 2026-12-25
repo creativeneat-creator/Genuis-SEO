@@ -2,6 +2,13 @@ import crypto from 'crypto';
 import dns from 'dns/promises';
 import type { AuditIssue, AuditReport, CrawlJob, CrawlPageSummary, SiteRecord } from '../shared/types.js';
 import { hashSha256, validateSafePublicUrl } from './security.js';
+import {
+  buildInsightRadar,
+  buildQuickChecklistAndProminence,
+  detectEntityKind,
+  detectSiteLanguage,
+  extractVisualPreview,
+} from './auditVisualAndIntel.js';
 
 const MAX_HTML_BYTES = 1_500_000;
 const FETCH_TIMEOUT_MS = 8_000;
@@ -871,64 +878,90 @@ export async function runRealSeoAudit(
   const estimatedCls = explicitImgDimensionsPct >= 85 ? 0.03 : explicitImgDimensionsPct >= 50 ? 0.12 : 0.24;
   const estimatedInpMs = Math.min(600, Math.round(90 + externalScriptsCount * 14 + inlineJsKb * 3));
 
+  const summaryObj: AuditReport['summary'] = {
+    title,
+    metaDescription,
+    hasCanonical,
+    hasRobotsTxt,
+    hasSitemapXml,
+    hasSchemaJsonLd,
+    hasViewport,
+    hasOpenGraph,
+    h1Count,
+    imgCount: imgTags.length,
+    imgMissingAlt,
+    internalLinks,
+    externalLinks,
+    htmlBytes: Buffer.byteLength(html, 'utf8'),
+    httpsEnabled,
+    hreflangCount,
+    fetchNote,
+    titleWidthPxEst,
+    wordCount,
+    robotsDirectives: pageRobotsDirectives || undefined,
+    sitemapUrlsCount,
+    schemaTypes,
+  };
+
+  const entityKind = detectEntityKind(finalUrl, html);
+  const visualPreview = extractVisualPreview(finalUrl, html, entityKind);
+  const languageProfile = detectSiteLanguage(finalUrl, html, undefined);
+  const { checklist: quickChecklist, prominence: keywordProminence } = buildQuickChecklistAndProminence(
+    finalUrl,
+    html,
+    summaryObj,
+    languageProfile
+  );
+  const dynamicAuditObj: AuditReport['dynamicAudit'] = {
+    spaDetected,
+    frameworkHints,
+    renderBlockingScripts,
+    renderBlockingStyles,
+    externalScriptsCount,
+    inlineJsKb,
+    htmlVsJsRisk,
+    noscriptFallback,
+    estimatedLcpSec,
+    estimatedCls,
+    estimatedInpMs,
+    cacheControlHeader,
+    compressionEncoding,
+    securityHeaders,
+    headingJumps,
+    modernImagePct,
+    explicitImgDimensionsPct,
+    docLang: languageProfile.detectedLang || docLang || 'absent',
+    mixedContentCount,
+    sampledPages,
+  };
+  const seoScoreFinal = Math.max(18, Math.min(100, weightedScore));
+  const insightRadar = buildInsightRadar({
+    pillars,
+    dynamicAudit: dynamicAuditObj,
+    summary: summaryObj,
+    seoScore: seoScoreFinal,
+  });
+
   return {
     id: auditId,
     siteId: site.id,
     auditType,
-    seoScore: Math.max(18, Math.min(100, weightedScore)),
+    seoScore: seoScoreFinal,
     loadSpeedMs: loadSpeedMs || site.loadSpeedMs || 420,
-    indexedPagesCount: site.indexedPages || (sitemapUrlsCount > 0 ? sitemapUrlsCount : 12),
+    indexedPagesCount: site.indexedPages || sitemapUrlsCount,
     criticalCount,
     warningCount,
     passedCount,
     source: fetchSuccess ? 'crawler_live' : 'diagnostic_heuristic',
-    summary: {
-      title,
-      metaDescription,
-      hasCanonical,
-      hasRobotsTxt,
-      hasSitemapXml,
-      hasSchemaJsonLd,
-      hasViewport,
-      hasOpenGraph,
-      h1Count,
-      imgCount: imgTags.length,
-      imgMissingAlt,
-      internalLinks,
-      externalLinks,
-      htmlBytes: Buffer.byteLength(html, 'utf8'),
-      httpsEnabled,
-      hreflangCount,
-      fetchNote,
-      titleWidthPxEst,
-      wordCount,
-      robotsDirectives: pageRobotsDirectives || undefined,
-      sitemapUrlsCount,
-      schemaTypes,
-    },
+    summary: summaryObj,
     pillars,
-    dynamicAudit: {
-      spaDetected,
-      frameworkHints,
-      renderBlockingScripts,
-      renderBlockingStyles,
-      externalScriptsCount,
-      inlineJsKb,
-      htmlVsJsRisk,
-      noscriptFallback,
-      estimatedLcpSec,
-      estimatedCls,
-      estimatedInpMs,
-      cacheControlHeader,
-      compressionEncoding,
-      securityHeaders,
-      headingJumps,
-      modernImagePct,
-      explicitImgDimensionsPct,
-      docLang: docLang || 'absent',
-      mixedContentCount,
-      sampledPages,
-    },
+    dynamicAudit: dynamicAuditObj,
+    entityKind,
+    visualPreview,
+    languageProfile,
+    quickChecklist,
+    insightRadar,
+    keywordProminence,
     reportB2Key: `orgs/${site.organizationId}/sites/${site.id}/reports/${auditId}.json`,
     createdAt: now,
     issues: issues.sort((a, b) => (b.impactScore || 0) - (a.impactScore || 0)),

@@ -1,17 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Code2,
   Download,
   FileText,
   Gauge,
+  GitCompare,
   Globe,
+  Link2,
   Printer,
   Radar,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
+  Video,
   Wrench,
 } from 'lucide-react';
 import type {
@@ -21,11 +25,21 @@ import type {
   AutopilotRun,
   CrawlJob,
   Lang,
+  LinkProspectRecord,
   ProjectRecord,
+  ReportLang,
   ScheduledAuditRecord,
   SiteRecord,
+  YouTubeAuditResult,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import {
+  InsightRadarCard,
+  MiroirLiveCard,
+  QuickChecklistPanel,
+  ReportLanguageBar,
+  YouTubeStudioCard,
+} from '../AuditVisualComponents';
 import { AuditExtrasPanel } from './AuditExtrasPanel';
 import { FixEnginePanel } from './FixEnginePanel';
 
@@ -62,7 +76,22 @@ export const AuditView: React.FC<AuditViewProps> = ({
   onRunAudit,
   onRefresh,
 }) => {
-  const [tab, setTab] = useState<'static' | 'repairs' | 'dynamic' | 'pages' | 'crawler' | 'autopilot' | 'pagespeed' | 'images' | 'scheduled'>('static');
+  const [tab, setTab] = useState<
+    | 'static'
+    | 'repairs'
+    | 'dynamic'
+    | 'pages'
+    | 'crawler'
+    | 'autopilot'
+    | 'pagespeed'
+    | 'images'
+    | 'scheduled'
+    | 'radar'
+    | 'checklist'
+    | 'video'
+    | 'links'
+  >('static');
+  const [reportLang, setReportLang] = useState<ReportLang>(lang === 'en' ? 'en' : 'fr');
   const [filter, setFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [pillarFilter, setPillarFilter] = useState<string>('all');
   const [busyIssueId, setBusyIssueId] = useState<string | null>(null);
@@ -71,10 +100,160 @@ export const AuditView: React.FC<AuditViewProps> = ({
   const [crawlMsg, setCrawlMsg] = useState('');
   const [savingMode, setSavingMode] = useState(false);
 
+  // Studio Vidéo state
+  const [ytUrl, setYtUrl] = useState('');
+  const [ytBusy, setYtBusy] = useState(false);
+  const [ytError, setYtError] = useState('');
+  const [ytReport, setYtReport] = useState<YouTubeAuditResult | null>(null);
+
+  // Liens & Partenariats CRM state
+  const [prospects, setProspects] = useState<LinkProspectRecord[]>([]);
+  const [prospectsLoading, setProspectsLoading] = useState(false);
+  const [prospectDomain, setProspectDomain] = useState('');
+  const [prospectEmail, setProspectEmail] = useState('');
+  const [prospectAnchor, setProspectAnchor] = useState('');
+  const [prospectCsv, setProspectCsv] = useState('');
+  const [prospectMsg, setProspectMsg] = useState('');
+
+  useEffect(() => {
+    if (!site?.id || tab !== 'links') return;
+    let cancelled = false;
+    setProspectsLoading(true);
+    api
+      .getLinkProspects(site.id)
+      .then((res) => {
+        if (!cancelled) setProspects(res.prospects || []);
+      })
+      .catch(() => {
+        if (!cancelled) setProspects([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProspectsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [site?.id, tab]);
+
   const latest = audits[0];
   const latestCrawl = crawlJobs[0];
+  const previousCrawl = crawlJobs[1];
   const dyn = latest?.dynamicAudit;
   const pillars = latest?.pillars || [];
+
+  const crawlDiff = useMemo(() => {
+    if (!latestCrawl || !previousCrawl) return null;
+    const prevMap = new Map(previousCrawl.pages.map((p) => [p.url, p]));
+    const currMap = new Map(latestCrawl.pages.map((p) => [p.url, p]));
+    const addedUrls = latestCrawl.pages.filter((p) => !prevMap.has(p.url)).map((p) => p.url);
+    const removedUrls = previousCrawl.pages.filter((p) => !currMap.has(p.url)).map((p) => p.url);
+    const changedHashCount = latestCrawl.pages.filter((p) => {
+      const prev = prevMap.get(p.url);
+      return prev && prev.contentHash && p.contentHash && prev.contentHash !== p.contentHash;
+    }).length;
+    return {
+      deltaPages: latestCrawl.pagesCrawled - previousCrawl.pagesCrawled,
+      deltaOrphans: latestCrawl.orphanCount - previousCrawl.orphanCount,
+      deltaThin: latestCrawl.thinContentCount - previousCrawl.thinContentCount,
+      addedUrls,
+      removedUrls,
+      changedHashCount,
+    };
+  }, [latestCrawl, previousCrawl]);
+
+  const handleRunYouTubeAudit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = ytUrl.trim();
+    if (!raw || ytBusy) return;
+    setYtBusy(true);
+    setYtError('');
+    try {
+      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      const res = await api.auditYouTube(normalized);
+      setYtReport(res.youtubeReport);
+    } catch (err) {
+      setYtError(err instanceof Error ? err.message : lang === 'fr' ? 'Analyse vidéo impossible.' : 'Video audit failed.');
+    } finally {
+      setYtBusy(false);
+    }
+  };
+
+  const handleAddProspect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!site || !prospectDomain.trim()) return;
+    setProspectMsg('');
+    try {
+      const res = await api.createLinkProspect({
+        siteId: site.id,
+        domain: prospectDomain.trim(),
+        contactEmail: prospectEmail.trim() || undefined,
+        anchorPlanned: prospectAnchor.trim() || undefined,
+        status: 'to_contact',
+        source: 'manual',
+      });
+      setProspects(res.prospects || []);
+      setProspectDomain('');
+      setProspectEmail('');
+      setProspectAnchor('');
+      setProspectMsg(lang === 'fr' ? 'Partenaire ajouté.' : 'Partner added.');
+    } catch (err) {
+      setProspectMsg(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const handleImportProspectsCsv = async () => {
+    if (!site || !prospectCsv.trim()) return;
+    const lines = prospectCsv
+      .split(/\r?\n/)
+      .map((l) => l.split(/[,;]/)[0]?.trim())
+      .filter((d): d is string => Boolean(d && d.includes('.') && !d.toLowerCase().includes('domain')));
+    const unique = Array.from(new Set(lines)).slice(0, 25);
+    if (unique.length === 0) {
+      setProspectMsg(lang === 'fr' ? 'Aucun domaine valide détecté.' : 'No valid domain detected.');
+      return;
+    }
+    let added = 0;
+    for (const domain of unique) {
+      try {
+        const res = await api.createLinkProspect({
+          siteId: site.id,
+          domain,
+          status: 'to_contact',
+          source: 'gsc_import',
+        });
+        setProspects(res.prospects || []);
+        added += 1;
+      } catch {
+        // skip invalid or duplicate line
+      }
+    }
+    setProspectCsv('');
+    setProspectMsg(
+      lang === 'fr'
+        ? `${added} domaine(s) réel(s) importé(s) depuis votre liste.`
+        : `${added} real domain(s) imported from your list.`
+    );
+  };
+
+  const handleUpdateProspectStatus = async (id: string, status: LinkProspectRecord['status']) => {
+    if (!site) return;
+    try {
+      const res = await api.updateLinkProspect(id, { siteId: site.id, status });
+      setProspects(res.prospects || []);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteProspect = async (id: string) => {
+    if (!site) return;
+    try {
+      const res = await api.deleteLinkProspect(id, site.id);
+      setProspects(res.prospects || []);
+    } catch {
+      // ignore
+    }
+  };
 
   const issues = useMemo(() => {
     const list = latest?.issues || [];
@@ -189,13 +368,17 @@ export const AuditView: React.FC<AuditViewProps> = ({
         <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 min-w-max">
           {([
             { id: 'static', label: lang === 'fr' ? 'Audit Statique (7 Piliers)' : 'Static Audit (7 Pillars)' },
+            { id: 'radar', label: lang === 'fr' ? 'Radar 6 Axes' : '6-Axis Radar' },
+            { id: 'checklist', label: lang === 'fr' ? 'Diagnostic Rapide' : 'Quick Diagnostic' },
             { id: 'repairs', label: lang === 'fr' ? 'Réparations & Experts' : 'Fixes & Experts' },
             { id: 'dynamic', label: lang === 'fr' ? 'Audit Dynamique & JS' : 'Dynamic & JS Audit' },
             { id: 'pagespeed', label: lang === 'fr' ? 'PageSpeed Officiel' : 'Official PageSpeed' },
             { id: 'images', label: lang === 'fr' ? 'Audit Images' : 'Image Audit' },
             { id: 'scheduled', label: lang === 'fr' ? 'Audits Programmés' : 'Scheduled Audits' },
             { id: 'pages', label: lang === 'fr' ? `Pages Échantillonnées (${dyn?.sampledPages?.length || 0})` : `Sampled Pages (${dyn?.sampledPages?.length || 0})` },
-            { id: 'crawler', label: lang === 'fr' ? 'Search Crawler multi-URL' : 'Search Crawler' },
+            { id: 'crawler', label: lang === 'fr' ? 'Spider Multi-Pages' : 'Multi-Page Spider' },
+            { id: 'video', label: lang === 'fr' ? 'Studio Vidéo' : 'Video Studio' },
+            { id: 'links', label: lang === 'fr' ? 'Liens & Partenariats' : 'Links & Partnerships' },
             { id: 'autopilot', label: lang === 'fr' ? 'Autopilot (11 étapes)' : 'Autopilot (11 steps)' },
           ] as const).map((item) => (
             <button
@@ -212,6 +395,26 @@ export const AuditView: React.FC<AuditViewProps> = ({
           ))}
         </div>
       </div>
+
+      {/* Multilingual Report Switcher + Miroir Live Visual Preview */}
+      {latest &&
+        (tab === 'static' || tab === 'dynamic' || tab === 'pages' || tab === 'radar' || tab === 'checklist') && (
+          <div className="space-y-4 print:hidden">
+            <ReportLanguageBar
+              reportLang={reportLang}
+              onChangeReportLang={setReportLang}
+              languageProfile={latest.languageProfile}
+            />
+            {latest.visualPreview && (
+              <MiroirLiveCard
+                preview={latest.visualPreview}
+                languageProfile={latest.languageProfile}
+                reportLang={reportLang}
+                autoFetchScreenshot
+              />
+            )}
+          </div>
+        )}
 
       {/* Top Executive Summary (shown on static/dynamic/pages) */}
       {(tab === 'static' || tab === 'dynamic' || tab === 'pages') && latest && (
@@ -777,6 +980,74 @@ export const AuditView: React.FC<AuditViewProps> = ({
 
           {crawlMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{crawlMsg}</p>}
 
+          {crawlDiff && previousCrawl && latestCrawl && (
+            <div className="rounded-2xl border border-teal-500/30 bg-teal-50/40 dark:bg-teal-950/20 p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <GitCompare className="w-4 h-4 text-teal-600" />
+                  <span>
+                    {lang === 'fr'
+                      ? 'Comparaison Crawl A (dernier) vs Crawl B (précédent)'
+                      : 'Crawl A (latest) vs Crawl B (previous) diff'}
+                  </span>
+                </h3>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {new Date(previousCrawl.createdAt).toLocaleDateString()} → {new Date(latestCrawl.createdAt).toLocaleDateString()}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 p-3">
+                  <p className="text-slate-500">{lang === 'fr' ? 'Delta pages' : 'Pages delta'}</p>
+                  <p className="font-mono text-base font-bold text-slate-900 dark:text-white">
+                    {crawlDiff.deltaPages > 0 ? `+${crawlDiff.deltaPages}` : crawlDiff.deltaPages}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 p-3">
+                  <p className="text-slate-500">{lang === 'fr' ? 'Delta orphelines' : 'Orphans delta'}</p>
+                  <p className="font-mono text-base font-bold text-slate-900 dark:text-white">
+                    {crawlDiff.deltaOrphans > 0 ? `+${crawlDiff.deltaOrphans}` : crawlDiff.deltaOrphans}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 p-3">
+                  <p className="text-slate-500">{lang === 'fr' ? 'Contenus modifiés' : 'Changed content'}</p>
+                  <p className="font-mono text-base font-bold text-amber-600 dark:text-amber-400">
+                    {crawlDiff.changedHashCount}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 p-3">
+                  <p className="text-slate-500">{lang === 'fr' ? 'URL ajoutées / retirées' : 'Added / removed URLs'}</p>
+                  <p className="font-mono text-base font-bold text-slate-900 dark:text-white">
+                    +{crawlDiff.addedUrls.length} / -{crawlDiff.removedUrls.length}
+                  </p>
+                </div>
+              </div>
+              {(crawlDiff.addedUrls.length > 0 || crawlDiff.removedUrls.length > 0) && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
+                  {crawlDiff.addedUrls.length > 0 && (
+                    <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-emerald-200/70 dark:border-emerald-900/50 p-3 space-y-1">
+                      <p className="font-sans font-semibold text-emerald-700 dark:text-emerald-400">
+                        {lang === 'fr' ? 'Nouvelles URL' : 'New URLs'}
+                      </p>
+                      {crawlDiff.addedUrls.slice(0, 6).map((u) => (
+                        <p key={u} className="truncate text-slate-700 dark:text-slate-300">+ {u}</p>
+                      ))}
+                    </div>
+                  )}
+                  {crawlDiff.removedUrls.length > 0 && (
+                    <div className="rounded-xl bg-white dark:bg-[#0F1623] border border-rose-200/70 dark:border-rose-900/50 p-3 space-y-1">
+                      <p className="font-sans font-semibold text-rose-700 dark:text-rose-400">
+                        {lang === 'fr' ? 'URL retirées' : 'Removed URLs'}
+                      </p>
+                      {crawlDiff.removedUrls.slice(0, 6).map((u) => (
+                        <p key={u} className="truncate text-slate-700 dark:text-slate-300">- {u}</p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {latestCrawl ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
@@ -904,6 +1175,222 @@ export const AuditView: React.FC<AuditViewProps> = ({
           initialScheduled={scheduledAudits}
           onRefreshBootstrap={onRefresh}
         />
+      )}
+
+      {tab === 'radar' && (
+        latest?.insightRadar && latest.insightRadar.length > 0 ? (
+          <InsightRadarCard
+            axes={latest.insightRadar}
+            issues={latest.issues || []}
+            reportLang={reportLang}
+          />
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center text-sm text-slate-500">
+            {lang === 'fr'
+              ? 'Lancez un audit complet pour afficher le Radar 6 Axes et les gains rapides.'
+              : 'Run a full audit to display the 6-Axis Radar and quick wins.'}
+          </div>
+        )
+      )}
+
+      {tab === 'checklist' && (
+        latest?.quickChecklist && latest.quickChecklist.length > 0 ? (
+          <QuickChecklistPanel
+            items={latest.quickChecklist}
+            prominence={latest.keywordProminence || []}
+            reportLang={reportLang}
+          />
+        ) : (
+          <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center text-sm text-slate-500">
+            {lang === 'fr'
+              ? 'Lancez un audit pour générer la check-list actionnable et la proéminence sémantique.'
+              : 'Run an audit to generate the actionable checklist and keyword prominence table.'}
+          </div>
+        )
+      )}
+
+      {tab === 'video' && (
+        <div className="space-y-5">
+          <form
+            onSubmit={handleRunYouTubeAudit}
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Video className="w-4 h-4 text-rose-500" />
+                <span>{lang === 'fr' ? 'Studio Vidéo — Diagnostic de vidéo & chaîne' : 'Video Studio — Video & channel audit'}</span>
+              </h2>
+              <span className="text-[11px] text-slate-500">
+                {lang === 'fr'
+                  ? 'Métadonnées publiques en direct · enrichissement temps réel si clé serveur active'
+                  : 'Live public metadata · real-time enrichment when server key is active'}
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                inputMode="url"
+                value={ytUrl}
+                onChange={(e) => setYtUrl(e.target.value)}
+                placeholder="https://www.youtube.com/watch?v=... ou https://youtube.com/@chaine"
+                className="flex-1 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={ytBusy || !ytUrl.trim()}
+                className="min-h-[42px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-60 whitespace-nowrap"
+              >
+                {ytBusy ? (lang === 'fr' ? 'Analyse…' : 'Analyzing…') : (lang === 'fr' ? 'Analyser la vidéo' : 'Analyze video')}
+              </button>
+            </div>
+            {ytError && <p className="text-xs text-rose-600 dark:text-rose-400">{ytError}</p>}
+          </form>
+
+          {ytReport ? (
+            <YouTubeStudioCard report={ytReport} />
+          ) : (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center text-sm text-slate-500">
+              {lang === 'fr'
+                ? 'Collez un lien YouTube (vidéo, Short ou chaîne) pour obtenir l’aperçu miniature, le score titre, la structure et la check-list d’optimisation.'
+                : 'Paste a YouTube link (video, Short, or channel) to get thumbnail preview, title score, structure, and optimization checklist.'}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'links' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-teal-500" />
+                <span>{lang === 'fr' ? 'Liens & Partenariats — CRM réel' : 'Links & Partnerships — Real CRM'}</span>
+              </h2>
+              <span className="text-[11px] text-slate-500">
+                {lang === 'fr'
+                  ? 'Aucun lien inventé : ajoutez vos partenaires ou importez votre export Search Console.'
+                  : 'Zero fabricated links: add real partners or import your Search Console export.'}
+              </span>
+            </div>
+
+            <form onSubmit={handleAddProspect} className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <input
+                type="text"
+                required
+                value={prospectDomain}
+                onChange={(e) => setProspectDomain(e.target.value)}
+                placeholder="domaine-partenaire.com"
+                className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
+              />
+              <input
+                type="email"
+                value={prospectEmail}
+                onChange={(e) => setProspectEmail(e.target.value)}
+                placeholder="contact@domaine.com"
+                className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
+              />
+              <input
+                type="text"
+                value={prospectAnchor}
+                onChange={(e) => setProspectAnchor(e.target.value)}
+                placeholder={lang === 'fr' ? 'Ancre souhaitée' : 'Target anchor'}
+                className="min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={!site}
+                className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-60"
+              >
+                {lang === 'fr' ? 'Ajouter au pipeline' : 'Add to pipeline'}
+              </button>
+            </form>
+
+            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                {lang === 'fr'
+                  ? 'Import rapide CSV (1 domaine par ligne ou colonne 1 de votre export Search Console)'
+                  : 'Quick CSV import (1 domain per line or column 1 of your Search Console export)'}
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <textarea
+                  value={prospectCsv}
+                  onChange={(e) => setProspectCsv(e.target.value)}
+                  rows={2}
+                  placeholder={'media-local.bj\nblog-expert.fr'}
+                  className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleImportProspectsCsv}
+                  disabled={!site || !prospectCsv.trim()}
+                  className="min-h-[40px] px-4 rounded-xl border border-teal-500 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 text-xs font-semibold disabled:opacity-50 shrink-0"
+                >
+                  {lang === 'fr' ? 'Importer la liste' : 'Import list'}
+                </button>
+              </div>
+              {prospectMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{prospectMsg}</p>}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+            {prospectsLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500">{lang === 'fr' ? 'Chargement…' : 'Loading…'}</div>
+            ) : prospects.length === 0 ? (
+              <div className="p-10 text-center text-sm text-slate-500">
+                {lang === 'fr'
+                  ? 'Aucun domaine enregistré pour ce site. Ajoutez vos partenaires ci-dessus.'
+                  : 'No domains saved for this site yet. Add your partners above.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2.5 px-5 font-medium">{lang === 'fr' ? 'Domaine' : 'Domain'}</th>
+                      <th className="py-2.5 px-3 font-medium">Contact</th>
+                      <th className="py-2.5 px-3 font-medium">{lang === 'fr' ? 'Ancre' : 'Anchor'}</th>
+                      <th className="py-2.5 px-3 font-medium">Source</th>
+                      <th className="py-2.5 px-3 font-medium">{lang === 'fr' ? 'Statut' : 'Status'}</th>
+                      <th className="py-2.5 px-5 font-medium text-right">{lang === 'fr' ? 'Action' : 'Action'}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {prospects.map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white">{p.domain}</td>
+                        <td className="py-2.5 px-3 text-slate-500">{p.contactEmail || '—'}</td>
+                        <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">{p.anchorPlanned || '—'}</td>
+                        <td className="py-2.5 px-3 text-slate-500">{p.source === 'gsc_import' ? 'Import GSC' : p.source}</td>
+                        <td className="py-2.5 px-3">
+                          <select
+                            value={p.status}
+                            onChange={(e) => handleUpdateProspectStatus(p.id, e.target.value as LinkProspectRecord['status'])}
+                            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1 text-xs"
+                          >
+                            <option value="to_contact">{lang === 'fr' ? 'À contacter' : 'To contact'}</option>
+                            <option value="contacted">{lang === 'fr' ? 'Contacté' : 'Contacted'}</option>
+                            <option value="acquired">{lang === 'fr' ? 'Obtenu' : 'Acquired'}</option>
+                            <option value="lost">{lang === 'fr' ? 'Perdu' : 'Lost'}</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteProspect(p.id)}
+                            aria-label="Supprimer"
+                            className="inline-flex items-center justify-center p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
