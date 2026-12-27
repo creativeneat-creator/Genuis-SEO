@@ -324,9 +324,14 @@ export function AdminUsersPanel({
     }
     setSavingDetail(true);
     try {
-      await api.updateManagedUser(activeUserId, draft);
-      onNotify(`Profil de ${draft.fullName} enregistré avec succès.`);
-      onRefresh();
+      const res = await api.updateManagedUser(activeUserId, draft);
+      onNotify(
+        res.syncWarning
+          ? `Profil enregistré localement, mais sync Supabase : ${res.syncWarning}`
+          : `Profil de ${draft.fullName} enregistré avec succès.`,
+        Boolean(res.syncWarning)
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde du profil.', true);
     } finally {
@@ -337,8 +342,13 @@ export function AdminUsersPanel({
   const handleDuplicate = async (userId: string) => {
     try {
       const res = await api.duplicateManagedUser(userId);
-      onNotify(`Compte dupliqué : ${res.user.email}`);
-      onRefresh();
+      onNotify(
+        res.syncWarning
+          ? `Compte dupliqué (${res.user.email}), mais sync Supabase : ${res.syncWarning}`
+          : `Compte dupliqué : ${res.user.email}`,
+        Boolean(res.syncWarning)
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Impossible de dupliquer ce compte.', true);
     }
@@ -346,11 +356,16 @@ export function AdminUsersPanel({
 
   const handleDelete = async (userId: string) => {
     try {
-      await api.deleteManagedUser(userId);
-      onNotify('Utilisateur supprimé.');
+      const res = await api.deleteManagedUser(userId);
+      onNotify(
+        res.syncWarning
+          ? `Utilisateur supprimé localement, mais sync Supabase : ${res.syncWarning}`
+          : 'Utilisateur supprimé.',
+        Boolean(res.syncWarning)
+      );
       closeDetail();
       setSelectedIds((prev) => prev.filter((id) => id !== userId));
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la suppression.', true);
     }
@@ -365,12 +380,17 @@ export function AdminUsersPanel({
     setCreating(true);
     try {
       const cMeta = getCountryByCode(newUser.countryCode);
-      await api.createManagedUser({
+      const res = await api.createManagedUser({
         ...newUser,
         continent: cMeta?.continent,
         creditsBalance: Number(newUser.creditsBalance) || 0,
       });
-      onNotify(`Utilisateur ${newUser.fullName} créé.`);
+      onNotify(
+        res.syncWarning
+          ? `Utilisateur ${newUser.fullName} créé localement, mais sync Supabase : ${res.syncWarning}`
+          : `Utilisateur ${newUser.fullName} créé.`,
+        Boolean(res.syncWarning)
+      );
       setCreateOpen(false);
       setNewUser({
         fullName: '',
@@ -386,7 +406,7 @@ export function AdminUsersPanel({
         creditsBalance: 250,
         notes: '',
       });
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de la création.', true);
     } finally {
@@ -399,9 +419,14 @@ export function AdminUsersPanel({
     setBulkBusy(true);
     try {
       const res = await api.bulkUpdateManagedUsers(selectedIds, patch);
-      onNotify(`${res.updatedCount} compte(s) mis à jour.`);
+      onNotify(
+        res.syncWarning
+          ? `${res.updatedCount} compte(s) mis à jour localement, mais sync Supabase : ${res.syncWarning}`
+          : `${res.updatedCount} compte(s) mis à jour.`,
+        Boolean(res.syncWarning)
+      );
       setSelectedIds([]);
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erreur lors de l’action groupée.', true);
     } finally {

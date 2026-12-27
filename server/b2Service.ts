@@ -76,7 +76,7 @@ export function getB2Config() {
   const region = inferredRegion || cleanEnvValue(process.env.B2_REGION) || 'us-west-004';
   const rawBucketEnv = cleanEnvValue(process.env.B2_BUCKET_NAME);
   const hasExplicitBucket = Boolean(rawBucketEnv && !isPlaceholderValue(rawBucketEnv));
-  const bucket = hasExplicitBucket ? rawBucketEnv : 'genius-seo-media';
+  const bucket = hasExplicitBucket ? rawBucketEnv : '';
   const accessKeyId = cleanEnvValue(process.env.B2_KEY_ID);
   const secretAccessKey = cleanEnvValue(process.env.B2_APPLICATION_KEY);
   const publicCdnUrl = normalizeHttpUrl(process.env.B2_PUBLIC_CDN_URL, true);

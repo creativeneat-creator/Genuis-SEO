@@ -135,7 +135,7 @@ export interface VerifiedActor {
   email: string;
   role: ActorRole;
   organizationId: string;
-  source: 'supabase_auth' | 'geniis_sso' | 'test_account' | 'local_degraded';
+  source: 'supabase_auth' | 'geniis_sso' | 'test_account';
   testAccountType?: TestAccountType;
   ssoSiteId?: string;
 }
@@ -401,23 +401,8 @@ export async function resolveApiActor(
     };
   }
 
-  // 3. Require authentication strictly in production or when ENFORCE_API_AUTH=true
-  if (process.env.NODE_ENV === 'production' || process.env.ENFORCE_API_AUTH === 'true') {
-    return { ok: false, status: 401, error: 'auth_required' };
-  }
-
-  // 4. Local sandbox fallback only in non-production environments when no auth header is sent
-  return {
-    ok: true,
-    actor: {
-      authenticated: false,
-      userId: 'usr_editor_local',
-      email: 'editor@genius-seo.local',
-      role: 'editor',
-      organizationId: DEFAULT_ORG_UUID,
-      source: 'local_degraded',
-    },
-  };
+  // 3. Strictly require authentication (no phantom local account outside the 3 explicit test accounts)
+  return { ok: false, status: 401, error: 'auth_required' };
 }
 
 export function requireApiActor(minRole: ActorRole = 'viewer') {
@@ -481,9 +466,6 @@ export function getActorAllowedSiteIds(actor?: VerifiedActor): string[] | null {
     const firstClient = store.getAgencyClients()[0];
     if (firstClient?.assignedSiteIds?.length) return [...firstClient.assignedSiteIds];
     return allSites[0]?.id ? [allSites[0].id] : [];
-  }
-  if (actor.source === 'local_degraded' || actor.userId === 'usr_editor_local') {
-    return allSites.map((s) => s.id);
   }
   if (actor.source === 'geniis_sso' && actor.ssoSiteId) {
     return [actor.ssoSiteId];

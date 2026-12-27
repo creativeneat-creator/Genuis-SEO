@@ -1,15 +1,23 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
-  Copy,
   Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Crosshair,
+  Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
+  Image as ImageIcon,
   Languages,
   Maximize2,
   Monitor,
   Play,
+  RefreshCw,
   Share2,
   Smartphone,
   Sparkles,
@@ -26,6 +34,7 @@ import {
   Tooltip,
 } from 'recharts';
 import type {
+  AuditedImageIssueTag,
   AuditEntityKind,
   AuditIssue,
   InsightRadarAxis,
@@ -34,6 +43,9 @@ import type {
   ReportLang,
   SiteLanguageProfile,
   SiteVisualPreview,
+  VisualXrayAnnotation,
+  VisualXrayCategory,
+  VisualXrayEngineStatus,
   YouTubeAuditResult,
 } from '../../shared/types';
 import { api } from '../lib/api';
@@ -46,6 +58,7 @@ const REPORT_DICT: Record<
     previewTitle: string;
     desktop: string;
     mobile: string;
+    imagesTab: string;
     googleCard: string;
     socialCard: string;
     liveCapture: string;
@@ -61,6 +74,30 @@ const REPORT_DICT: Record<
     prominenceTitle: string;
     copySnippet: string;
     copied: string;
+    xrayOn: string;
+    xrayOff: string;
+    xrayAll: string;
+    xrayCategories: Record<VisualXrayCategory, string>;
+    engineCloud: string;
+    engineExt: string;
+    enginePsi: string;
+    engineNone: string;
+    b2Stored: string;
+    refreshCapture: string;
+    downloadExtCta: string;
+    pixelNoteFallback: string;
+    noImages: string;
+    altMissing: string;
+    altEmpty: string;
+    noDim: string;
+    noMetaDesc: string;
+    ogMissing: string;
+    zoomLabel: string;
+    closeLabel: string;
+    selectorLabel: string;
+    fixLabel: string;
+    severityLabel: Record<'critical' | 'warning' | 'info', string>;
+    imgIssueTags: Record<AuditedImageIssueTag, string>;
     axes: Record<InsightRadarAxis['id'], string>;
     entities: Record<AuditEntityKind, string>;
   }
@@ -71,6 +108,7 @@ const REPORT_DICT: Record<
     previewTitle: 'Aperçu Miroir Live',
     desktop: 'Bureau',
     mobile: 'Mobile',
+    imagesTab: 'Images',
     googleCard: 'Google',
     socialCard: 'Réseaux',
     liveCapture: 'Capture réelle',
@@ -86,6 +124,44 @@ const REPORT_DICT: Record<
     prominenceTitle: 'Proéminence des termes détectés',
     copySnippet: 'Copier',
     copied: 'Copié',
+    xrayOn: 'Rayons X actifs',
+    xrayOff: 'Rayons X masqués',
+    xrayAll: 'Tous',
+    xrayCategories: {
+      image: 'Images',
+      tap_target: 'Boutons',
+      link: 'Liens',
+      heading: 'Titres',
+      contrast: 'Contraste',
+      font: 'Texte',
+    },
+    engineCloud: 'Cloud Browser · Coordonnées au pixel',
+    engineExt: 'Extension Rayons X · Capture en direct',
+    enginePsi: 'Google PageSpeed + Images réelles',
+    engineNone: 'Aperçu OpenGraph (aucune capture live)',
+    b2Stored: 'Stocké sur B2',
+    refreshCapture: 'Actualiser',
+    downloadExtCta: 'Extension v1.1.0',
+    pixelNoteFallback: 'Activez l’extension ou un moteur cloud pour entourer chaque bouton au pixel.',
+    noImages: 'Aucune balise image exploitable détectée sur cette page.',
+    altMissing: 'Alt absent',
+    altEmpty: 'Alt vide',
+    noDim: 'Sans dimensions',
+    noMetaDesc: 'Aucune meta description définie sur la page.',
+    ogMissing: 'Image og:image non définie',
+    zoomLabel: 'Agrandir',
+    closeLabel: 'Fermer',
+    selectorLabel: 'Élément',
+    fixLabel: 'Correction recommandée',
+    severityLabel: { critical: 'Critique', warning: 'À vérifier', info: 'Info' },
+    imgIssueTags: {
+      missing_alt: 'Alt absent',
+      empty_alt: 'Alt vide',
+      legacy_format: 'Format ancien',
+      missing_dimensions: 'Dimensions manquantes',
+      non_descriptive_name: 'Nom générique',
+      no_lazy: 'Sans lazy-load',
+    },
     axes: {
       technical: 'Technique',
       content: 'Contenu',
@@ -109,6 +185,7 @@ const REPORT_DICT: Record<
     previewTitle: 'Live Mirror Preview',
     desktop: 'Desktop',
     mobile: 'Mobile',
+    imagesTab: 'Images',
     googleCard: 'Google',
     socialCard: 'Social',
     liveCapture: 'Live capture',
@@ -124,6 +201,44 @@ const REPORT_DICT: Record<
     prominenceTitle: 'Detected keyword prominence',
     copySnippet: 'Copy',
     copied: 'Copied',
+    xrayOn: 'X-Ray on',
+    xrayOff: 'X-Ray hidden',
+    xrayAll: 'All',
+    xrayCategories: {
+      image: 'Images',
+      tap_target: 'Buttons',
+      link: 'Links',
+      heading: 'Headings',
+      contrast: 'Contrast',
+      font: 'Text',
+    },
+    engineCloud: 'Cloud Browser · Pixel-exact',
+    engineExt: 'Extension X-Ray · Live capture',
+    enginePsi: 'Google PageSpeed + Real images',
+    engineNone: 'OpenGraph preview (no live capture)',
+    b2Stored: 'Stored on B2',
+    refreshCapture: 'Refresh',
+    downloadExtCta: 'Extension v1.1.0',
+    pixelNoteFallback: 'Use the extension or a cloud browser to outline every button to the pixel.',
+    noImages: 'No inspectable image tags detected on this page.',
+    altMissing: 'Missing alt',
+    altEmpty: 'Empty alt',
+    noDim: 'No dimensions',
+    noMetaDesc: 'No meta description set on this page.',
+    ogMissing: 'No og:image set',
+    zoomLabel: 'Expand',
+    closeLabel: 'Close',
+    selectorLabel: 'Selector',
+    fixLabel: 'Recommended fix',
+    severityLabel: { critical: 'Critical', warning: 'Warning', info: 'Info' },
+    imgIssueTags: {
+      missing_alt: 'Missing alt',
+      empty_alt: 'Empty alt',
+      legacy_format: 'Legacy format',
+      missing_dimensions: 'No dimensions',
+      non_descriptive_name: 'Generic filename',
+      no_lazy: 'No lazy-load',
+    },
     axes: {
       technical: 'Technical',
       content: 'Content',
@@ -147,6 +262,7 @@ const REPORT_DICT: Record<
     previewTitle: 'Vista Previa Espejo',
     desktop: 'Escritorio',
     mobile: 'Móvil',
+    imagesTab: 'Imágenes',
     googleCard: 'Google',
     socialCard: 'Redes',
     liveCapture: 'Captura real',
@@ -162,6 +278,44 @@ const REPORT_DICT: Record<
     prominenceTitle: 'Prominencia de términos clave',
     copySnippet: 'Copiar',
     copied: 'Copiado',
+    xrayOn: 'Rayos X activos',
+    xrayOff: 'Rayos X ocultos',
+    xrayAll: 'Todos',
+    xrayCategories: {
+      image: 'Imágenes',
+      tap_target: 'Botones',
+      link: 'Enlaces',
+      heading: 'Títulos',
+      contrast: 'Contraste',
+      font: 'Texto',
+    },
+    engineCloud: 'Navegador Cloud · Precisión al píxel',
+    engineExt: 'Extensión Rayos X · Captura en vivo',
+    enginePsi: 'Google PageSpeed + Imágenes reales',
+    engineNone: 'Vista OpenGraph (sin captura en vivo)',
+    b2Stored: 'Guardado en B2',
+    refreshCapture: 'Actualizar',
+    downloadExtCta: 'Extensión v1.1.0',
+    pixelNoteFallback: 'Usa la extensión o un navegador cloud para marcar cada botón al píxel.',
+    noImages: 'No se detectaron imágenes analizables en esta página.',
+    altMissing: 'Sin alt',
+    altEmpty: 'Alt vacío',
+    noDim: 'Sin dimensiones',
+    noMetaDesc: 'No hay meta descripción definida.',
+    ogMissing: 'Imagen og:image no definida',
+    zoomLabel: 'Ampliar',
+    closeLabel: 'Cerrar',
+    selectorLabel: 'Elemento',
+    fixLabel: 'Corrección recomendada',
+    severityLabel: { critical: 'Crítico', warning: 'Revisar', info: 'Info' },
+    imgIssueTags: {
+      missing_alt: 'Sin alt',
+      empty_alt: 'Alt vacío',
+      legacy_format: 'Formato antiguo',
+      missing_dimensions: 'Sin dimensiones',
+      non_descriptive_name: 'Nombre genérico',
+      no_lazy: 'Sin lazy-load',
+    },
     axes: {
       technical: 'Técnico',
       content: 'Contenido',
@@ -185,6 +339,7 @@ const REPORT_DICT: Record<
     previewTitle: 'Prévia Espelho ao Vivo',
     desktop: 'Desktop',
     mobile: 'Celular',
+    imagesTab: 'Imagens',
     googleCard: 'Google',
     socialCard: 'Redes',
     liveCapture: 'Captura real',
@@ -200,6 +355,44 @@ const REPORT_DICT: Record<
     prominenceTitle: 'Proeminência de termos',
     copySnippet: 'Copiar',
     copied: 'Copiado',
+    xrayOn: 'Raio-X ativo',
+    xrayOff: 'Raio-X oculto',
+    xrayAll: 'Todos',
+    xrayCategories: {
+      image: 'Imagens',
+      tap_target: 'Botões',
+      link: 'Links',
+      heading: 'Títulos',
+      contrast: 'Contraste',
+      font: 'Texto',
+    },
+    engineCloud: 'Navegador Cloud · Precisão ao pixel',
+    engineExt: 'Extensão Raio-X · Captura ao vivo',
+    enginePsi: 'Google PageSpeed + Imagens reais',
+    engineNone: 'Prévia OpenGraph (sem captura ao vivo)',
+    b2Stored: 'Salvo no B2',
+    refreshCapture: 'Atualizar',
+    downloadExtCta: 'Extensão v1.1.0',
+    pixelNoteFallback: 'Use a extensão ou navegador cloud para destacar cada botão ao pixel.',
+    noImages: 'Nenhuma imagem analisável encontrada nesta página.',
+    altMissing: 'Sem alt',
+    altEmpty: 'Alt vazio',
+    noDim: 'Sem dimensões',
+    noMetaDesc: 'Nenhuma meta descrição definida.',
+    ogMissing: 'Imagem og:image não definida',
+    zoomLabel: 'Ampliar',
+    closeLabel: 'Fechar',
+    selectorLabel: 'Elemento',
+    fixLabel: 'Correção recomendada',
+    severityLabel: { critical: 'Crítico', warning: 'Atenção', info: 'Info' },
+    imgIssueTags: {
+      missing_alt: 'Sem alt',
+      empty_alt: 'Alt vazio',
+      legacy_format: 'Formato antigo',
+      missing_dimensions: 'Sem dimensões',
+      non_descriptive_name: 'Nome genérico',
+      no_lazy: 'Sem lazy-load',
+    },
     axes: {
       technical: 'Técnico',
       content: 'Conteúdo',
@@ -223,6 +416,7 @@ const REPORT_DICT: Record<
     previewTitle: 'معاينة المرآة المباشرة',
     desktop: 'سطح المكتب',
     mobile: 'الهاتف',
+    imagesTab: 'الصور',
     googleCard: 'Google',
     socialCard: 'التواصل',
     liveCapture: 'لقطة فعلية',
@@ -238,6 +432,44 @@ const REPORT_DICT: Record<
     prominenceTitle: 'أبرز الكلمات المكتشفة',
     copySnippet: 'نسخ',
     copied: 'تم النسخ',
+    xrayOn: 'الأشعة مفعّلة',
+    xrayOff: 'الأشعة مخفية',
+    xrayAll: 'الكل',
+    xrayCategories: {
+      image: 'الصور',
+      tap_target: 'الأزرار',
+      link: 'الروابط',
+      heading: 'العناوين',
+      contrast: 'التباين',
+      font: 'النص',
+    },
+    engineCloud: 'متصفح سحابي · دقة بالبكسل',
+    engineExt: 'إضافة الأشعة · التقاط مباشر',
+    enginePsi: 'Google PageSpeed + صور حقيقية',
+    engineNone: 'معاينة OpenGraph (بدون لقطة مباشرة)',
+    b2Stored: 'محفوظ في B2',
+    refreshCapture: 'تحديث',
+    downloadExtCta: 'الإضافة v1.1.0',
+    pixelNoteFallback: 'استخدم الإضافة أو المتصفح السحابي لتحديد كل زر بالبكسل.',
+    noImages: 'لم يتم العثور على صور قابلة للفحص في هذه الصفحة.',
+    altMissing: 'بدون alt',
+    altEmpty: 'alt فارغ',
+    noDim: 'بدون أبعاد',
+    noMetaDesc: 'لا يوجد وصف تعريفي لهذه الصفحة.',
+    ogMissing: 'لم يتم تعيين og:image',
+    zoomLabel: 'تكبير',
+    closeLabel: 'إغلاق',
+    selectorLabel: 'العنصر',
+    fixLabel: 'الإصلاح الموصى به',
+    severityLabel: { critical: 'حرج', warning: 'تنبيه', info: 'معلومة' },
+    imgIssueTags: {
+      missing_alt: 'بدون alt',
+      empty_alt: 'alt فارغ',
+      legacy_format: 'صيغة قديمة',
+      missing_dimensions: 'بدون أبعاد',
+      non_descriptive_name: 'اسم عام',
+      no_lazy: 'بدون lazy-load',
+    },
     axes: {
       technical: 'تقني',
       content: 'المحتوى',
@@ -259,8 +491,18 @@ const REPORT_DICT: Record<
 
 function proxyImg(url?: string): string | undefined {
   if (!url) return undefined;
-  if (url.startsWith('data:image/')) return url;
+  if (url.startsWith('data:image/') || url.startsWith('/api/')) return url;
   return `/api/proxy/image?url=${encodeURIComponent(url)}`;
+}
+
+function getFileLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const seg = parsed.pathname.split('/').filter(Boolean).pop();
+    return seg ? decodeURIComponent(seg).slice(0, 40) : parsed.hostname;
+  } catch {
+    return url.slice(0, 40);
+  }
 }
 
 export const ReportLanguageBar: React.FC<{
@@ -310,6 +552,72 @@ export const ReportLanguageBar: React.FC<{
   );
 };
 
+interface ShotState {
+  desktopUrl?: string;
+  mobileUrl?: string;
+  desktop?: string;
+  mobile?: string;
+  desktopViewport?: { width: number; height: number };
+  mobileViewport?: { width: number; height: number };
+  annotations: VisualXrayAnnotation[];
+  xraySource: 'cloud_browser' | 'extension_dom' | 'pagespeed_only' | 'none';
+  engineStatus?: VisualXrayEngineStatus;
+  loading: boolean;
+  live: boolean;
+}
+
+function buildInitialShots(preview: SiteVisualPreview): ShotState {
+  const hasDesktop = Boolean(preview.desktopScreenshotUrl || preview.desktopScreenshotDataUrl);
+  const hasMobile = Boolean(preview.mobileScreenshotUrl || preview.mobileScreenshotDataUrl);
+  const source: ShotState['xraySource'] =
+    preview.xraySource && preview.xraySource !== 'none'
+      ? preview.xraySource
+      : preview.screenshotSource === 'cloud_browser_b2'
+        ? 'cloud_browser'
+        : preview.screenshotSource === 'extension_capture'
+          ? 'extension_dom'
+          : preview.screenshotSource === 'pagespeed_live' && (hasDesktop || hasMobile)
+            ? 'pagespeed_only'
+            : 'none';
+  return {
+    desktopUrl: preview.desktopScreenshotUrl,
+    mobileUrl: preview.mobileScreenshotUrl,
+    desktop: preview.desktopScreenshotDataUrl,
+    mobile: preview.mobileScreenshotDataUrl,
+    desktopViewport: preview.desktopViewport,
+    mobileViewport: preview.mobileViewport,
+    annotations: preview.xrayAnnotations || [],
+    xraySource: source,
+    loading: false,
+    live: hasDesktop || hasMobile,
+  };
+}
+
+function severityStyles(severity: VisualXrayAnnotation['severity'], active: boolean) {
+  if (severity === 'critical') {
+    return {
+      border: active ? 'border-rose-500 ring-2 ring-rose-400/70' : 'border-rose-500/90',
+      fill: active ? 'bg-rose-500/20' : 'bg-rose-500/10 hover:bg-rose-500/20',
+      badge: 'bg-rose-600 text-white',
+      text: 'text-rose-700 dark:text-rose-300',
+    };
+  }
+  if (severity === 'warning') {
+    return {
+      border: active ? 'border-amber-500 ring-2 ring-amber-400/70' : 'border-amber-500/90',
+      fill: active ? 'bg-amber-500/20' : 'bg-amber-500/10 hover:bg-amber-500/20',
+      badge: 'bg-amber-500 text-slate-950',
+      text: 'text-amber-700 dark:text-amber-300',
+    };
+  }
+  return {
+    border: active ? 'border-sky-500 ring-2 ring-sky-400/70' : 'border-sky-500/90',
+    fill: active ? 'bg-sky-500/20' : 'bg-sky-500/10 hover:bg-sky-500/20',
+    badge: 'bg-sky-600 text-white',
+    text: 'text-sky-700 dark:text-sky-300',
+  };
+}
+
 export const MiroirLiveCard: React.FC<{
   preview: SiteVisualPreview;
   languageProfile?: SiteLanguageProfile;
@@ -317,37 +625,97 @@ export const MiroirLiveCard: React.FC<{
   autoFetchScreenshot?: boolean;
 }> = ({ preview, languageProfile, reportLang, autoFetchScreenshot = true }) => {
   const dict = REPORT_DICT[reportLang];
-  const [mode, setMode] = useState<'desktop' | 'mobile' | 'google' | 'social'>('desktop');
-  const [shots, setShots] = useState<{ desktop?: string; mobile?: string; loading: boolean; live: boolean }>({
-    desktop: preview.desktopScreenshotDataUrl,
-    mobile: preview.mobileScreenshotDataUrl,
-    loading: false,
-    live: Boolean(preview.desktopScreenshotDataUrl || preview.mobileScreenshotDataUrl),
-  });
+  const [mode, setMode] = useState<'desktop' | 'mobile' | 'images' | 'google' | 'social'>('desktop');
+  const [shots, setShots] = useState<ShotState>(() => buildInitialShots(preview));
+  const [xrayVisible, setXrayVisible] = useState(true);
+  const [xrayFilter, setXrayFilter] = useState<'all' | VisualXrayCategory>('all');
+  const [selectedAnnId, setSelectedAnnId] = useState<string | null>(null);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+
+  const fetchShots = (forceRefresh = false) => {
+    setShots((s) => ({ ...s, loading: true }));
+    return api
+      .fetchAuditScreenshots(preview.finalUrl, forceRefresh ? { forceRefresh: true } : undefined)
+      .then((res) => {
+        const hasAny = Boolean(
+          res.desktopScreenshotUrl ||
+            res.mobileScreenshotUrl ||
+            res.desktopScreenshotDataUrl ||
+            res.mobileScreenshotDataUrl
+        );
+        const mappedSource: ShotState['xraySource'] =
+          res.source === 'cloud_browser'
+            ? 'cloud_browser'
+            : res.source === 'extension_dom'
+              ? 'extension_dom'
+              : res.source === 'pagespeed_live' && hasAny
+                ? 'pagespeed_only'
+                : 'none';
+        setShots({
+          desktopUrl: res.desktopScreenshotUrl,
+          mobileUrl: res.mobileScreenshotUrl,
+          desktop: res.desktopScreenshotDataUrl,
+          mobile: res.mobileScreenshotDataUrl,
+          desktopViewport: res.desktopViewport,
+          mobileViewport: res.mobileViewport,
+          annotations: res.annotations || [],
+          xraySource: mappedSource,
+          engineStatus: res.engineStatus,
+          loading: false,
+          live: hasAny,
+        });
+        setSelectedAnnId(null);
+      })
+      .catch(() => {
+        setShots((s) => ({ ...s, loading: false }));
+      });
+  };
 
   useEffect(() => {
     setLogoFailed(false);
-    setShots({
-      desktop: preview.desktopScreenshotDataUrl,
-      mobile: preview.mobileScreenshotDataUrl,
-      loading: false,
-      live: Boolean(preview.desktopScreenshotDataUrl || preview.mobileScreenshotDataUrl),
-    });
-    if (!autoFetchScreenshot || preview.desktopScreenshotDataUrl || preview.mobileScreenshotDataUrl) return;
+    setFailedImages({});
+    setSelectedAnnId(null);
+    setXrayFilter('all');
+    const initial = buildInitialShots(preview);
+    setShots(initial);
+    const hasInitialLive = Boolean(initial.desktopUrl || initial.desktop || initial.mobileUrl || initial.mobile);
+    const hasInitialAnnotations = initial.annotations.length > 0;
+    if (!autoFetchScreenshot || (hasInitialLive && hasInitialAnnotations)) return;
     let cancelled = false;
     setShots((s) => ({ ...s, loading: true }));
     api
       .fetchAuditScreenshots(preview.finalUrl)
       .then((res) => {
         if (cancelled) return;
-        setShots({
-          desktop: res.desktopScreenshotDataUrl,
-          mobile: res.mobileScreenshotDataUrl,
+        const hasAny = Boolean(
+          res.desktopScreenshotUrl ||
+            res.mobileScreenshotUrl ||
+            res.desktopScreenshotDataUrl ||
+            res.mobileScreenshotDataUrl
+        );
+        const mappedSource: ShotState['xraySource'] =
+          res.source === 'cloud_browser'
+            ? 'cloud_browser'
+            : res.source === 'extension_dom'
+              ? 'extension_dom'
+              : res.source === 'pagespeed_live' && hasAny
+                ? 'pagespeed_only'
+                : initial.xraySource;
+        setShots((prev) => ({
+          desktopUrl: res.desktopScreenshotUrl || prev.desktopUrl,
+          mobileUrl: res.mobileScreenshotUrl || prev.mobileUrl,
+          desktop: res.desktopScreenshotDataUrl || prev.desktop,
+          mobile: res.mobileScreenshotDataUrl || prev.mobile,
+          desktopViewport: res.desktopViewport || prev.desktopViewport,
+          mobileViewport: res.mobileViewport || prev.mobileViewport,
+          annotations: res.annotations && res.annotations.length > 0 ? res.annotations : prev.annotations,
+          xraySource: mappedSource,
+          engineStatus: res.engineStatus || prev.engineStatus,
           loading: false,
-          live: res.source === 'pagespeed_live' && Boolean(res.desktopScreenshotDataUrl || res.mobileScreenshotDataUrl),
-        });
+          live: hasAny || prev.live,
+        }));
       })
       .catch(() => {
         if (!cancelled) setShots((s) => ({ ...s, loading: false }));
@@ -355,10 +723,54 @@ export const MiroirLiveCard: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [preview.finalUrl, preview.desktopScreenshotDataUrl, preview.mobileScreenshotDataUrl, autoFetchScreenshot]);
+  }, [
+    preview.finalUrl,
+    preview.desktopScreenshotUrl,
+    preview.desktopScreenshotDataUrl,
+    preview.mobileScreenshotUrl,
+    preview.mobileScreenshotDataUrl,
+    autoFetchScreenshot,
+  ]);
 
-  const activeDesktopImg = shots.desktop || proxyImg(preview.ogImageUrl);
-  const activeMobileImg = shots.mobile || shots.desktop || proxyImg(preview.ogImageUrl);
+  const rawDesktopLive = shots.desktopUrl || shots.desktop;
+  const rawMobileLive = shots.mobileUrl || shots.mobile;
+  const activeDesktopImg = rawDesktopLive || proxyImg(preview.ogImageUrl);
+  const activeMobileImg = rawMobileLive || rawDesktopLive || proxyImg(preview.ogImageUrl);
+  const usingB2 = Boolean(
+    (shots.desktopUrl && shots.desktopUrl.startsWith('/api/storage/b2/')) ||
+      (shots.mobileUrl && shots.mobileUrl.startsWith('/api/storage/b2/'))
+  );
+
+  const auditedImages = preview.auditedImages || [];
+  const auditedImagesWithIssuesCount = useMemo(
+    () => auditedImages.filter((im) => im.issueTags.length > 0).length,
+    [auditedImages]
+  );
+
+  const activeViewportAnnotations = useMemo(() => {
+    if (mode !== 'desktop' && mode !== 'mobile') return [];
+    const hasMatchingLiveImg = mode === 'desktop' ? Boolean(rawDesktopLive) : Boolean(rawMobileLive);
+    if (!hasMatchingLiveImg) return [];
+    return shots.annotations.filter((a) => a.viewport === mode);
+  }, [mode, rawDesktopLive, rawMobileLive, shots.annotations]);
+
+  const categoryCounts = useMemo(() => {
+    const map: Partial<Record<VisualXrayCategory, number>> = {};
+    for (const a of activeViewportAnnotations) {
+      map[a.category] = (map[a.category] || 0) + 1;
+    }
+    return map;
+  }, [activeViewportAnnotations]);
+
+  const visibleAnnotations = useMemo(() => {
+    if (xrayFilter === 'all') return activeViewportAnnotations;
+    return activeViewportAnnotations.filter((a) => a.category === xrayFilter);
+  }, [activeViewportAnnotations, xrayFilter]);
+
+  const selectedIndex = visibleAnnotations.findIndex((a) => a.id === selectedAnnId);
+  const selectedAnn = selectedIndex >= 0 ? visibleAnnotations[selectedIndex] : null;
+  const showOverlay = xrayVisible && visibleAnnotations.length > 0;
+
   const badgeText = shots.loading
     ? dict.loadingCapture
     : shots.live
@@ -366,6 +778,98 @@ export const MiroirLiveCard: React.FC<{
       : preview.ogImageUrl
         ? dict.ogPreview
         : dict.minimalCard;
+
+  const engineLabel =
+    shots.xraySource === 'cloud_browser'
+      ? dict.engineCloud
+      : shots.xraySource === 'extension_dom'
+        ? dict.engineExt
+        : shots.xraySource === 'pagespeed_only'
+          ? dict.enginePsi
+          : dict.engineNone;
+
+  const renderAnnotatedViewport = (
+    imgSrc: string | undefined,
+    viewportKey: 'desktop' | 'mobile',
+    hasLiveShot: boolean
+  ) => {
+    const fallbackVp = viewportKey === 'desktop' ? shots.desktopViewport : shots.mobileViewport;
+    const isExactOverlayReady = hasLiveShot && activeViewportAnnotations.length > 0;
+
+    if (!imgSrc) {
+      return (
+        <div
+          className={`${
+            viewportKey === 'mobile' ? 'p-5 h-[240px] flex flex-col justify-center' : 'p-8'
+          } text-center space-y-2`}
+        >
+          <p className="text-sm font-semibold text-slate-900 dark:text-white">{preview.title}</p>
+          {preview.description && (
+            <p className="text-xs text-slate-500 max-w-md mx-auto line-clamp-4">{preview.description}</p>
+          )}
+        </div>
+      );
+    }
+
+    if (!isExactOverlayReady) {
+      return (
+        <img
+          src={imgSrc}
+          alt={preview.title}
+          onClick={viewportKey === 'mobile' ? () => setZoomImg(imgSrc) : undefined}
+          className={
+            viewportKey === 'mobile'
+              ? 'w-full h-[360px] object-cover object-top cursor-zoom-in block'
+              : 'w-full max-h-[360px] object-cover object-top block'
+          }
+        />
+      );
+    }
+
+    return (
+      <div className="relative w-full">
+        <img src={imgSrc} alt={preview.title} className="w-full h-auto block select-none" />
+        {showOverlay && (
+          <div className="absolute inset-0 pointer-events-none">
+            {visibleAnnotations.map((ann, idx) => {
+              const vw = ann.viewportWidth || fallbackVp?.width || (viewportKey === 'desktop' ? 1280 : 390);
+              const vh = ann.viewportHeight || fallbackVp?.height || (viewportKey === 'desktop' ? 800 : 844);
+              const leftPct = Math.max(0, Math.min(98, (ann.x / vw) * 100));
+              const topPct = Math.max(0, Math.min(98, (ann.y / vh) * 100));
+              const widthPct = Math.max(2.2, Math.min(100 - leftPct, (ann.width / vw) * 100));
+              const heightPct = Math.max(2.4, Math.min(100 - topPct, (ann.height / vh) * 100));
+              const isSelected = ann.id === selectedAnnId;
+              const style = severityStyles(ann.severity, isSelected);
+              return (
+                <button
+                  key={ann.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedAnnId((prev) => (prev === ann.id ? null : ann.id));
+                  }}
+                  title={`${ann.label}${ann.metric ? ` · ${ann.metric}` : ''}`}
+                  style={{
+                    left: `${leftPct}%`,
+                    top: `${topPct}%`,
+                    width: `${widthPct}%`,
+                    height: `${heightPct}%`,
+                  }}
+                  className={`pointer-events-auto absolute border-2 border-dashed rounded-[3px] transition-all cursor-pointer ${style.border} ${style.fill}`}
+                >
+                  <span
+                    className={`absolute -top-2.5 -left-1 min-w-[16px] h-[16px] px-1 rounded-full text-[9px] font-bold leading-[16px] text-center shadow ${style.badge}`}
+                  >
+                    {idx + 1}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -409,17 +913,24 @@ export const MiroirLiveCard: React.FC<{
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-medium text-slate-500 mr-2">{badgeText}</span>
-          {([
-            ['desktop', dict.desktop, Monitor],
-            ['mobile', dict.mobile, Smartphone],
-            ['google', dict.googleCard, Globe],
-            ['social', dict.socialCard, Share2],
-          ] as const).map(([key, label, Icon]) => (
+          <span className="text-[11px] font-medium text-slate-500 mr-1.5">{badgeText}</span>
+          {(
+            [
+              ['desktop', dict.desktop, Monitor, 0],
+              ['mobile', dict.mobile, Smartphone, 0],
+              ['images', dict.imagesTab, ImageIcon, auditedImagesWithIssuesCount || auditedImages.length],
+              ['google', dict.googleCard, Globe, 0],
+              ['social', dict.socialCard, Share2, 0],
+            ] as const
+          ).map(([key, label, Icon, count]) => (
             <button
               key={key}
               type="button"
-              onClick={() => setMode(key)}
+              onClick={() => {
+                setMode(key);
+                setSelectedAnnId(null);
+                setXrayFilter('all');
+              }}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
                 mode === key
                   ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
@@ -428,15 +939,83 @@ export const MiroirLiveCard: React.FC<{
             >
               <Icon className="w-3 h-3" />
               <span>{label}</span>
+              {key === 'images' && count > 0 && (
+                <span
+                  className={`font-mono text-[10px] ${
+                    mode === key
+                      ? 'text-amber-300 dark:text-amber-600'
+                      : auditedImagesWithIssuesCount > 0
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
             </button>
           ))}
         </div>
       </div>
 
+      {/* Real X-Ray filter bar (only rendered when real pixel annotations exist) */}
+      {(mode === 'desktop' || mode === 'mobile') && activeViewportAnnotations.length > 0 && (
+        <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setXrayVisible((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                xrayVisible
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              {xrayVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+              <span>{xrayVisible ? dict.xrayOn : dict.xrayOff}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setXrayFilter('all');
+                setSelectedAnnId(null);
+              }}
+              className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                xrayFilter === 'all'
+                  ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              {dict.xrayAll} ({activeViewportAnnotations.length})
+            </button>
+            {(Object.keys(categoryCounts) as VisualXrayCategory[]).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => {
+                  setXrayFilter(cat);
+                  setSelectedAnnId(null);
+                }}
+                className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                  xrayFilter === cat
+                    ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                }`}
+              >
+                {dict.xrayCategories[cat]} ({categoryCounts[cat]})
+              </button>
+            ))}
+          </div>
+          <span className="inline-flex items-center gap-1 text-[10px] font-mono text-teal-700 dark:text-teal-300">
+            <Crosshair className="w-3 h-3" />
+            <span>{visibleAnnotations.length} zones</span>
+          </span>
+        </div>
+      )}
+
       {/* Preview stage */}
-      <div className="p-4 bg-slate-50/70 dark:bg-slate-950/40">
+      <div className="p-4 bg-slate-50/70 dark:bg-slate-950/40 space-y-3">
         {mode === 'desktop' && (
-          <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-2xl mx-auto">
+          <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 max-w-3xl mx-auto">
             <div className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
               <span className="w-2 h-2 rounded-full bg-rose-400" />
               <span className="w-2 h-2 rounded-full bg-amber-400" />
@@ -447,43 +1026,195 @@ export const MiroirLiveCard: React.FC<{
                   type="button"
                   onClick={() => setZoomImg(activeDesktopImg)}
                   className="ml-auto p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                  title="Agrandir"
+                  title={dict.zoomLabel}
                 >
                   <Maximize2 className="w-3 h-3" />
                 </button>
               )}
             </div>
-            {activeDesktopImg ? (
-              <img
-                src={activeDesktopImg}
-                alt={preview.title}
-                className="w-full max-h-[300px] object-cover object-top"
-              />
-            ) : (
-              <div className="p-8 text-center space-y-2">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">{preview.title}</p>
-                {preview.description && <p className="text-xs text-slate-500 max-w-md mx-auto">{preview.description}</p>}
-              </div>
-            )}
+            {renderAnnotatedViewport(activeDesktopImg, 'desktop', Boolean(rawDesktopLive))}
           </div>
         )}
 
         {mode === 'mobile' && (
-          <div className="w-[220px] mx-auto rounded-[28px] border-4 border-slate-800 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-lg">
+          <div className="w-[260px] mx-auto rounded-[28px] border-4 border-slate-800 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden shadow-lg">
             <div className="h-4 bg-slate-800 dark:bg-slate-700 flex items-center justify-center">
               <span className="w-10 h-1 rounded-full bg-slate-600" />
             </div>
-            {activeMobileImg ? (
-              <img
-                src={activeMobileImg}
-                alt={preview.title}
-                onClick={() => setZoomImg(activeMobileImg)}
-                className="w-full h-[320px] object-cover object-top cursor-zoom-in"
-              />
+            {renderAnnotatedViewport(activeMobileImg, 'mobile', Boolean(rawMobileLive))}
+          </div>
+        )}
+
+        {/* Selected annotation inspector card */}
+        {(mode === 'desktop' || mode === 'mobile') && selectedAnn && (
+          <div className="max-w-3xl mx-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3.5 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    className={`font-semibold uppercase text-[10px] tracking-wider ${
+                      severityStyles(selectedAnn.severity, true).text
+                    }`}
+                  >
+                    {dict.severityLabel[selectedAnn.severity]}
+                  </span>
+                  <span className="text-slate-400">·</span>
+                  <span className="text-slate-500 font-medium">{dict.xrayCategories[selectedAnn.category]}</span>
+                  {selectedAnn.metric && (
+                    <span className="font-mono text-[11px] font-semibold text-slate-900 dark:text-white">
+                      {selectedAnn.metric}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">{selectedAnn.label}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">{selectedAnn.detail}</p>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                {visibleAnnotations.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const prevIdx = (selectedIndex - 1 + visibleAnnotations.length) % visibleAnnotations.length;
+                        setSelectedAnnId(visibleAnnotations[prevIdx].id);
+                      }}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="font-mono text-[11px] text-slate-500 px-1">
+                      {selectedIndex + 1}/{visibleAnnotations.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextIdx = (selectedIndex + 1) % visibleAnnotations.length;
+                        setSelectedAnnId(visibleAnnotations[nextIdx].id);
+                      }}
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedAnnId(null)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                  title={dict.closeLabel}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="mt-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-[11px]">
+              <div className="min-w-0 truncate">
+                <span className="text-slate-400 mr-1.5">{dict.selectorLabel} :</span>
+                <code className="font-mono text-slate-700 dark:text-slate-300">{selectedAnn.selector}</code>
+              </div>
+              <div className="text-teal-700 dark:text-teal-300 sm:text-right">
+                <span className="font-semibold mr-1">{dict.fixLabel} :</span>
+                <span>{selectedAnn.fixHint}</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Real crawler-extracted images tab */}
+        {mode === 'images' && (
+          <div className="space-y-3">
+            {auditedImages.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
+                {dict.noImages}
+              </div>
             ) : (
-              <div className="p-5 h-[240px] flex flex-col justify-center text-center space-y-2">
-                <p className="text-xs font-semibold text-slate-900 dark:text-white">{preview.title}</p>
-                <p className="text-[11px] text-slate-500 line-clamp-4">{preview.description}</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {auditedImages.map((img) => {
+                  const thumbSrc = proxyImg(img.url);
+                  const broken = Boolean(failedImages[img.url]);
+                  const hasCritical = img.issueTags.includes('missing_alt');
+                  return (
+                    <div
+                      key={img.url}
+                      className={`rounded-xl border bg-white dark:bg-slate-900 p-3 flex gap-3 items-start ${
+                        hasCritical
+                          ? 'border-rose-200 dark:border-rose-900/60'
+                          : img.issueTags.length > 0
+                            ? 'border-amber-200 dark:border-amber-900/60'
+                            : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => !broken && thumbSrc && setZoomImg(thumbSrc)}
+                        className="w-20 h-20 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shrink-0 flex items-center justify-center cursor-zoom-in"
+                      >
+                        {thumbSrc && !broken ? (
+                          <img
+                            src={thumbSrc}
+                            alt={img.alt || ''}
+                            onError={() => setFailedImages((prev) => ({ ...prev, [img.url]: true }))}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <ImageIcon className="w-5 h-5 text-slate-400" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <a
+                            href={img.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs font-semibold text-slate-900 dark:text-white hover:text-teal-600 truncate"
+                            title={img.url}
+                          >
+                            {getFileLabel(img.url)}
+                          </a>
+                          <span className="font-mono text-[10px] uppercase text-slate-500 shrink-0">
+                            {img.format}
+                          </span>
+                        </div>
+
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1">
+                          {img.hasAlt && img.alt.trim() ? (
+                            <span>alt: “{img.alt}”</span>
+                          ) : img.hasAlt ? (
+                            <span className="text-amber-600 dark:text-amber-400">{dict.altEmpty}</span>
+                          ) : (
+                            <span className="text-rose-600 dark:text-rose-400 font-medium">{dict.altMissing}</span>
+                          )}
+                        </p>
+
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-mono text-slate-500">
+                          <span>
+                            {img.width && img.height ? `${img.width}×${img.height}px` : dict.noDim}
+                          </span>
+                          {img.loading && <span>loading={img.loading}</span>}
+                        </div>
+
+                        {img.issueTags.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {img.issueTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                                  tag === 'missing_alt'
+                                    ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                {dict.imgIssueTags[tag]}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -503,7 +1234,7 @@ export const MiroirLiveCard: React.FC<{
             </div>
             <p className="text-base font-medium text-blue-700 dark:text-blue-400 leading-snug">{preview.title}</p>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-2">
-              {preview.description || 'Aucune meta description définie sur la page.'}
+              {preview.description || dict.noMetaDesc}
             </p>
           </div>
         )}
@@ -514,7 +1245,7 @@ export const MiroirLiveCard: React.FC<{
               <img src={proxyImg(preview.ogImageUrl)} alt={preview.title} className="w-full h-44 object-cover" />
             ) : (
               <div className="w-full h-28 bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-500">
-                Image og:image non définie
+                {dict.ogMissing}
               </div>
             )}
             <div className="p-3.5 space-y-1" dir={languageProfile?.direction || 'ltr'}>
@@ -526,11 +1257,53 @@ export const MiroirLiveCard: React.FC<{
         )}
 
         {languageProfile?.mismatchWarning && (
-          <div className="mt-3 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-lg px-3 py-2">
+          <div className="flex items-center gap-2 text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-lg px-3 py-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{languageProfile.mismatchWarning}</span>
           </div>
         )}
+      </div>
+
+      {/* Honest engine status footer strip */}
+      <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-[#0F1623] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span
+            className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+              shots.xraySource === 'cloud_browser'
+                ? 'bg-emerald-500'
+                : shots.xraySource === 'extension_dom'
+                  ? 'bg-indigo-500'
+                  : shots.xraySource === 'pagespeed_only'
+                    ? 'bg-amber-500'
+                    : 'bg-slate-400'
+            }`}
+          />
+          <span className="font-medium text-slate-700 dark:text-slate-300">{engineLabel}</span>
+          {usingB2 && <span className="font-mono text-[10px] text-teal-600 dark:text-teal-400">· {dict.b2Stored}</span>}
+          {shots.annotations.length === 0 && (
+            <span className="text-slate-400 hidden md:inline">· {dict.pixelNoteFallback}</span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {shots.annotations.length === 0 && (
+            <a
+              href="/api/extension/download?browser=chromium"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 font-medium transition-colors"
+            >
+              <Download className="w-3 h-3" />
+              <span>{dict.downloadExtCta}</span>
+            </a>
+          )}
+          <button
+            type="button"
+            disabled={shots.loading}
+            onClick={() => fetchShots(true)}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 font-medium transition-colors"
+          >
+            <RefreshCw className={`w-3 h-3 ${shots.loading ? 'animate-spin' : ''}`} />
+            <span>{dict.refreshCapture}</span>
+          </button>
+        </div>
       </div>
 
       {zoomImg && (
@@ -543,6 +1316,7 @@ export const MiroirLiveCard: React.FC<{
               type="button"
               onClick={() => setZoomImg(null)}
               className="absolute top-3 right-3 p-2 rounded-full bg-slate-900/70 text-white hover:bg-slate-900"
+              title={dict.closeLabel}
             >
               <X className="w-4 h-4" />
             </button>

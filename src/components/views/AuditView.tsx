@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bot,
   Check,
   Code2,
   Download,
@@ -14,7 +15,9 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
+  UserCheck,
   Video,
   Wrench,
 } from 'lucide-react';
@@ -24,6 +27,8 @@ import type {
   AutopilotMode,
   AutopilotRun,
   CrawlJob,
+  FixEngineStatePayload,
+  FixItemRecord,
   Lang,
   LinkProspectRecord,
   ProjectRecord,
@@ -33,6 +38,13 @@ import type {
   YouTubeAuditResult,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { useLocale } from '../../lib/locale';
+import { formatMoneyConverted } from '../../../shared/worldData';
+import {
+  classifyFixCategoryFromIssue,
+  classifyFixRouting,
+  computePerIssuePricing,
+} from '../../../shared/fixModeration';
 import {
   InsightRadarCard,
   MiroirLiveCard,
@@ -42,6 +54,8 @@ import {
 } from '../AuditVisualComponents';
 import { AuditExtrasPanel } from './AuditExtrasPanel';
 import { FixEnginePanel } from './FixEnginePanel';
+import { FixStudioModal, type FixStudioMode } from './FixStudioModal';
+import { BatchSelectionCheckoutModal } from './BatchSelectionCheckoutModal';
 
 interface AuditViewProps {
   lang: Lang;
@@ -55,6 +69,12 @@ interface AuditViewProps {
   isAdmin?: boolean;
   onRunAudit: (auditType?: 'express' | 'deep') => void;
   onRefresh: () => void;
+  onOpenFeexPay?: (opts: {
+    kind: 'expert_mission' | 'credits_pack' | 'service_purchase';
+    mission?: { id: string; title: string; priceUsd: number };
+    creditsAmount?: number;
+    serviceId?: string;
+  }) => void;
 }
 
 const EFFORT_LABELS: Record<'low' | 'medium' | 'high', string> = {
@@ -75,6 +95,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
   isAdmin = false,
   onRunAudit,
   onRefresh,
+  onOpenFeexPay,
 }) => {
   const [tab, setTab] = useState<
     | 'static'
@@ -91,6 +112,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
     | 'video'
     | 'links'
   >('static');
+  const { currency: localeCurrency } = useLocale();
   const [reportLang, setReportLang] = useState<ReportLang>(lang === 'en' ? 'en' : 'fr');
   const [filter, setFilter] = useState<'all' | 'critical' | 'warning' | 'info'>('all');
   const [pillarFilter, setPillarFilter] = useState<string>('all');
@@ -99,6 +121,15 @@ export const AuditView: React.FC<AuditViewProps> = ({
   const [maxUrls, setMaxUrls] = useState(6);
   const [crawlMsg, setCrawlMsg] = useState('');
   const [savingMode, setSavingMode] = useState(false);
+
+  // Per-issue live Fix Engine integration in AuditView
+  const [fixState, setFixState] = useState<FixEngineStatePayload | null>(null);
+  const [checkedIssueIds, setCheckedIssueIds] = useState<string[]>([]);
+  const [studioModalItem, setStudioModalItem] = useState<FixItemRecord | null>(null);
+  const [studioModalMode, setStudioModalMode] = useState<FixStudioMode>('simple');
+  const [batchModalMode, setBatchModalMode] = useState<'ai' | 'human' | null>(null);
+  const [batchPreparing, setBatchPreparing] = useState(false);
+  const [auditNotice, setAuditNotice] = useState<string | null>(null);
 
   // Studio Vidéo state
   const [ytUrl, setYtUrl] = useState('');
@@ -114,6 +145,29 @@ export const AuditView: React.FC<AuditViewProps> = ({
   const [prospectAnchor, setProspectAnchor] = useState('');
   const [prospectCsv, setProspectCsv] = useState('');
   const [prospectMsg, setProspectMsg] = useState('');
+
+  const latest = audits[0];
+  const latestCrawl = crawlJobs[0];
+  const previousCrawl = crawlJobs[1];
+  const dyn = latest?.dynamicAudit;
+  const pillars = latest?.pillars || [];
+
+  const refreshFixState = useCallback(async () => {
+    if (!site?.id) {
+      setFixState(null);
+      return;
+    }
+    try {
+      const res = await api.getFixEngineState(site.id, false);
+      setFixState(res);
+    } catch {
+      // non-fatal
+    }
+  }, [site?.id]);
+
+  useEffect(() => {
+    void refreshFixState();
+  }, [refreshFixState, latest?.id]);
 
   useEffect(() => {
     if (!site?.id || tab !== 'links') return;
@@ -134,12 +188,6 @@ export const AuditView: React.FC<AuditViewProps> = ({
       cancelled = true;
     };
   }, [site?.id, tab]);
-
-  const latest = audits[0];
-  const latestCrawl = crawlJobs[0];
-  const previousCrawl = crawlJobs[1];
-  const dyn = latest?.dynamicAudit;
-  const pillars = latest?.pillars || [];
 
   const crawlDiff = useMemo(() => {
     if (!latestCrawl || !previousCrawl) return null;
@@ -276,6 +324,73 @@ export const AuditView: React.FC<AuditViewProps> = ({
       onRefresh();
     } finally {
       setBusyIssueId(null);
+    }
+  };
+
+  const fixByIssueId = useMemo(() => {
+    const map = new Map<string, FixItemRecord>();
+    for (const f of fixState?.items || []) {
+      if (f.issueId) map.set(f.issueId, f);
+    }
+    return map;
+  }, [fixState?.items]);
+
+  const checkedIssuesPricing = useMemo(() => {
+    const all = latest?.issues || [];
+    const chosen = all.filter((i) => checkedIssueIds.includes(i.id));
+    let aiCredits = 0;
+    let expertUsd = 0;
+    for (const iss of chosen) {
+      const cat = classifyFixCategoryFromIssue(iss);
+      const p = computePerIssuePricing({ category: cat, severity: iss.severity, title: iss.title });
+      const existing = fixByIssueId.get(iss.id);
+      aiCredits += existing?.aiCreditsCost ?? p.aiCredits;
+      expertUsd += existing?.expertPriceUsd ?? p.expertUsd;
+    }
+    return {
+      count: chosen.length,
+      aiCredits,
+      expertUsd: chosen.length > 0 ? Math.max(29, expertUsd) : 0,
+    };
+  }, [latest?.issues, checkedIssueIds, fixByIssueId]);
+
+  const openFixModalForIssue = async (issue: AuditIssue, mode: FixStudioMode = 'simple') => {
+    if (!site?.id) return;
+    const existing = fixByIssueId.get(issue.id);
+    if (existing) {
+      setStudioModalMode(mode);
+      setStudioModalItem(existing);
+      return;
+    }
+    setBusyIssueId(issue.id);
+    try {
+      const res = await api.ensureIssueFix(site.id, issue.id);
+      await refreshFixState();
+      setStudioModalMode(mode);
+      setStudioModalItem(res.item);
+    } catch (err) {
+      setAuditNotice(err instanceof Error ? err.message : 'Erreur chargement studio');
+    } finally {
+      setBusyIssueId(null);
+    }
+  };
+
+  const openBatchModalFromIssues = async (mode: 'ai' | 'human') => {
+    if (!site?.id || checkedIssueIds.length === 0 || batchPreparing) return;
+    setBatchPreparing(true);
+    setAuditNotice(null);
+    try {
+      for (const issueId of checkedIssueIds) {
+        if (!fixByIssueId.has(issueId)) {
+          await api.ensureIssueFix(site.id, issueId);
+        }
+      }
+      await refreshFixState();
+      setBatchModalMode(mode);
+    } catch (err) {
+      setAuditNotice(err instanceof Error ? err.message : 'Erreur préparation sélection');
+    } finally {
+      setBatchPreparing(false);
     }
   };
 
@@ -644,129 +759,257 @@ export const AuditView: React.FC<AuditViewProps> = ({
               </section>
             )}
 
-            {/* Issues Filter */}
-            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit print:hidden">
-              {(['all', 'critical', 'warning', 'info'] as const).map((sev) => (
-                <button
-                  key={sev}
-                  onClick={() => setFilter(sev)}
-                  className={`px-3 py-2 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
-                    filter === sev
-                      ? 'bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  {sev === 'all' ? 'Tout' : sev === 'critical' ? 'Critiques' : sev === 'warning' ? 'Avertissements' : 'Infos'}
-                </button>
-              ))}
+            {/* Issues Filter + Live Batch Selection Bar */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 print:hidden">
+              <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit">
+                {(['all', 'critical', 'warning', 'info'] as const).map((sev) => (
+                  <button
+                    key={sev}
+                    onClick={() => setFilter(sev)}
+                    className={`px-3 py-2 min-h-[36px] text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
+                      filter === sev
+                        ? 'bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {sev === 'all' ? 'Tout' : sev === 'critical' ? 'Critiques' : sev === 'warning' ? 'Avertissements' : 'Infos'}
+                  </button>
+                ))}
+              </div>
+
+              {checkedIssuesPricing.count > 0 && (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-teal-500/35 bg-teal-500/[0.06] px-3.5 py-2">
+                  <span className="text-xs font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                    {checkedIssuesPricing.count} {lang === 'fr' ? 'anomalie(s)' : 'issue(s)'} · IA {checkedIssuesPricing.aiCredits} cr. · Expert {formatMoneyConverted(checkedIssuesPricing.expertUsd, 'USD', localeCurrency, lang)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCheckedIssueIds([])}
+                    className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white px-1"
+                  >
+                    {lang === 'fr' ? 'Effacer' : 'Clear'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={batchPreparing}
+                    onClick={() => void openBatchModalFromIssues('ai')}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    <span>{lang === 'fr' ? `Expert IA (${checkedIssuesPricing.aiCredits} cr.)` : `AI Expert (${checkedIssuesPricing.aiCredits} cr.)`}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={batchPreparing}
+                    onClick={() => void openBatchModalFromIssues('human')}
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>{lang === 'fr' ? `Expert Humain → Caisse` : `Human Expert → Checkout`}</span>
+                  </button>
+                </div>
+              )}
             </div>
+
+            {auditNotice && (
+              <div className="rounded-xl border border-teal-500/30 bg-teal-500/10 px-4 py-2.5 text-xs text-teal-800 dark:text-teal-300 flex items-center justify-between gap-2">
+                <span>{auditNotice}</span>
+                <button type="button" onClick={() => setAuditNotice(null)} className="underline">
+                  {lang === 'fr' ? 'Fermer' : 'Dismiss'}
+                </button>
+              </div>
+            )}
 
             {/* Prioritized Issues List */}
             <div className="space-y-3">
-              {issues.map((iss) => (
-                <div
-                  key={iss.id}
-                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                        <span
-                          className={`font-medium ${
-                            iss.severity === 'critical'
-                              ? 'text-rose-600 dark:text-rose-400'
-                              : iss.severity === 'warning'
-                                ? 'text-amber-600 dark:text-amber-400'
-                                : 'text-slate-500'
-                          }`}
-                        >
-                          {iss.severity === 'critical' ? 'Critique' : iss.severity === 'warning' ? 'Avertissement' : 'Info'}
-                        </span>
-                        <span className="text-slate-400">·</span>
-                        <span className="text-slate-500 dark:text-slate-400">{iss.category}</span>
-                        {typeof iss.impactScore === 'number' && (
-                          <>
-                            <span className="text-slate-400">·</span>
-                            <span className="font-mono text-teal-600 dark:text-teal-400">
-                              Impact {iss.impactScore}/100
+              {issues.map((iss) => {
+                const cat = classifyFixCategoryFromIssue(iss);
+                const routing = classifyFixRouting({
+                  category: cat,
+                  title: iss.title,
+                  fieldLabel: iss.category,
+                  hasLiveConnector: fixState?.hasLiveConnector,
+                });
+                const pricing = computePerIssuePricing({
+                  category: cat,
+                  severity: iss.severity,
+                  title: iss.title,
+                });
+                const linkedFix = fixByIssueId.get(iss.id);
+                const unitAi = linkedFix?.aiCreditsCost ?? pricing.aiCredits;
+                const unitUsd = linkedFix?.expertPriceUsd ?? pricing.expertUsd;
+                const isChecked = checkedIssueIds.includes(iss.id);
+                const liveBefore = linkedFix?.beforeValue || iss.snapshotBefore || iss.evidence;
+                const liveAfter = linkedFix?.afterValue || iss.proposedPatch || iss.recommendation;
+
+                return (
+                  <div
+                    key={iss.id}
+                    className={`rounded-2xl border bg-white dark:bg-[#0F1623] p-5 transition-colors ${
+                      isChecked ? 'border-teal-500 ring-1 ring-teal-500/20' : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
+                        {iss.fixStatus !== 'applied' && (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setCheckedIssueIds((prev) =>
+                                e.target.checked ? [...prev, iss.id] : prev.filter((id) => id !== iss.id)
+                              )
+                            }
+                            aria-label={iss.title}
+                            className="mt-1 h-4 w-4 rounded border-slate-300 dark:border-slate-600 text-teal-600 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                            <span
+                              className={`font-medium ${
+                                iss.severity === 'critical'
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : iss.severity === 'warning'
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {iss.severity === 'critical' ? 'Critique' : iss.severity === 'warning' ? 'Avertissement' : 'Info'}
                             </span>
-                          </>
-                        )}
-                        {iss.effortLevel && (
-                          <>
                             <span className="text-slate-400">·</span>
-                            <span className="text-slate-500">Effort {EFFORT_LABELS[iss.effortLevel]}</span>
-                          </>
-                        )}
-                        <span className="text-slate-400">·</span>
-                        <span className="text-slate-500 dark:text-slate-400">
-                          {iss.fixStatus === 'applied'
-                            ? 'Appliqué'
-                            : iss.fixStatus === 'rolled_back'
-                              ? 'Annulé (rollback)'
-                              : iss.fixStatus === 'pending_approval'
-                                ? 'Validation humaine requise'
-                                : iss.fixStatus === 'previewed'
-                                  ? 'Prévisualisé'
-                                  : 'Détecté'}
-                        </span>
+                            <span className="text-slate-500 dark:text-slate-400">{iss.category}</span>
+                            <span className="text-slate-400">·</span>
+                            <span className={routing.feasibilityMode === 'auto_console' ? 'text-teal-700 dark:text-teal-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                              {lang === 'fr' ? routing.badgeLabelFr : routing.badgeLabelEn}
+                            </span>
+                            {typeof iss.impactScore === 'number' && (
+                              <>
+                                <span className="text-slate-400">·</span>
+                                <span className="font-mono text-teal-600 dark:text-teal-400">
+                                  Impact {iss.impactScore}/100
+                                </span>
+                              </>
+                            )}
+                            {iss.effortLevel && (
+                              <>
+                                <span className="text-slate-400">·</span>
+                                <span className="text-slate-500">Effort {EFFORT_LABELS[iss.effortLevel]}</span>
+                              </>
+                            )}
+                            <span className="text-slate-400">·</span>
+                            <span className="text-slate-500 dark:text-slate-400">
+                              {iss.fixStatus === 'applied'
+                                ? 'Appliqué'
+                                : iss.fixStatus === 'rolled_back'
+                                  ? 'Annulé (rollback)'
+                                  : iss.fixStatus === 'pending_approval'
+                                    ? 'Validation humaine requise'
+                                    : iss.fixStatus === 'previewed'
+                                      ? 'Prévisualisé'
+                                      : 'Détecté'}
+                            </span>
+                          </div>
+                          <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">{iss.title}</h3>
+                          <p className="text-xs font-mono text-slate-500 break-all">{iss.targetUrl}</p>
+                        </div>
                       </div>
-                      <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">{iss.title}</h3>
-                      <p className="text-xs font-mono text-slate-500 break-all">{iss.targetUrl}</p>
+                      <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                          {lang === 'fr' ? 'Coût :' : 'Cost:'} 0 cr. | IA {unitAi} cr. | Expert {formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)}
+                        </span>
+                        {iss.requiresHumanApproval && iss.fixStatus !== 'applied' && (
+                          <span className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400">
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            Validation humaine
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    {iss.requiresHumanApproval && iss.fixStatus !== 'applied' && (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-amber-600 dark:text-amber-400 shrink-0">
-                        <ShieldAlert className="w-3.5 h-3.5" />
-                        Validation humaine
-                      </span>
-                    )}
-                  </div>
 
-                  <dl className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs border-t border-slate-100 dark:border-slate-800 pt-3">
-                    <div>
-                      <dt className="text-slate-500">Preuve</dt>
-                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.evidence}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500">Conséquence</dt>
-                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.consequence}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-500">Recommandation & vérification</dt>
-                      <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.recommendation}</dd>
-                    </div>
-                  </dl>
+                    <dl className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs border-t border-slate-100 dark:border-slate-800 pt-3">
+                      <div>
+                        <dt className="text-slate-500">Preuve</dt>
+                        <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.evidence}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Conséquence</dt>
+                        <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.consequence}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-500">Recommandation & vérification</dt>
+                        <dd className="mt-0.5 text-slate-800 dark:text-slate-200">{iss.recommendation}</dd>
+                      </div>
+                    </dl>
 
-                  {iss.proposedPatch && (
-                    <pre className="mt-3 p-3 rounded-xl bg-slate-950 text-teal-300 text-[11px] font-mono overflow-x-auto">
-                      {iss.proposedPatch}
-                    </pre>
-                  )}
+                    {/* Live Avant / Après Preview directly on the anomaly */}
+                    <div className="mt-3.5 grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+                      <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.03] p-3">
+                        <p className="text-[11px] uppercase tracking-wider text-rose-700 dark:text-rose-400 font-semibold mb-1">
+                          {lang === 'fr' ? 'Avant (actuel)' : 'Before (current)'}
+                        </p>
+                        <pre className="font-mono text-[11px] text-slate-700 dark:text-slate-300 whitespace-pre-wrap break-words leading-relaxed">
+                          {liveBefore}
+                        </pre>
+                      </div>
+                      <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3">
+                        <p className="text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400 font-semibold mb-1">
+                          {lang === 'fr' ? 'Proposition Après en live' : 'Live After Proposal'}
+                        </p>
+                        <pre className="font-mono text-[11px] text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                          {liveAfter}
+                        </pre>
+                      </div>
+                    </div>
 
-                  <div className="mt-4 flex flex-wrap gap-2 print:hidden">
-                    {iss.fixStatus !== 'applied' && (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 print:hidden">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busyIssueId === iss.id}
+                          onClick={() => void openFixModalForIssue(iss, 'simple')}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{busyIssueId === iss.id ? (lang === 'fr' ? 'Ouverture…' : 'Opening…') : (lang === 'fr' ? 'Corriger (4 options)' : 'Fix (4 options)')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyIssueId === iss.id}
+                          onClick={() => void openFixModalForIssue(iss, 'ai_expert')}
+                          className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <Bot className="w-3.5 h-3.5" />
+                          <span>{lang === 'fr' ? `Expert IA (${unitAi} cr.)` : `AI Expert (${unitAi} cr.)`}</span>
+                        </button>
+                        {iss.fixStatus === 'applied' && (
+                          <button
+                            disabled={busyIssueId === iss.id}
+                            onClick={() => changeIssueStatus(iss, 'rolled_back')}
+                            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-amber-500/40 text-amber-700 dark:text-amber-300 text-xs font-medium hover:bg-amber-500/10"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Rollback snapshot</span>
+                          </button>
+                        )}
+                      </div>
                       <button
+                        type="button"
                         disabled={busyIssueId === iss.id}
-                        onClick={() => changeIssueStatus(iss, 'applied')}
-                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-50"
+                        onClick={() => void openFixModalForIssue(iss, 'human_expert')}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold text-indigo-700 dark:text-indigo-400 hover:bg-indigo-500/10"
                       >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{iss.requiresHumanApproval ? 'Approuver & appliquer' : 'Appliquer (snapshot prêt)'}</span>
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'fr'
+                            ? `Expert Humain (${formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)})`
+                            : `Human Expert (${formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)})`}
+                        </span>
                       </button>
-                    )}
-                    {iss.fixStatus === 'applied' && (
-                      <button
-                        disabled={busyIssueId === iss.id}
-                        onClick={() => changeIssueStatus(iss, 'rolled_back')}
-                        className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Rollback snapshot</span>
-                      </button>
-                    )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </>
         ) : (
@@ -1165,6 +1408,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
           isAdmin={isAdmin}
           lang={lang}
           onRefreshAudit={onRefresh}
+          onOpenFeexPay={onOpenFeexPay}
         />
       )}
 
@@ -1392,6 +1636,71 @@ export const AuditView: React.FC<AuditViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* 4-Mode Interactive Fix Studio Modal triggered from any Audit anomaly */}
+      <FixStudioModal
+        open={Boolean(studioModalItem)}
+        item={studioModalItem}
+        site={site}
+        lang={lang}
+        initialMode={studioModalMode}
+        studioAvailable={Boolean(fixState?.studioAvailable)}
+        hasLiveConnector={Boolean(fixState?.hasLiveConnector)}
+        creditsBalance={fixState?.creditsBalance ?? 0}
+        onClose={() => setStudioModalItem(null)}
+        onUpdated={async (updatedItem) => {
+          if (updatedItem) setStudioModalItem(updatedItem);
+          await refreshFixState();
+          onRefresh();
+        }}
+        onMissionCreated={(msn) => {
+          setAuditNotice(
+            lang === 'fr'
+              ? `Mission #${msn.id} créée (${msn.quotedPriceUsd} $). Retrouvez le suivi & chat expert dans l’onglet Réparations.`
+              : `Mission #${msn.id} created ($${msn.quotedPriceUsd}). Track progress & chat in the Repairs tab.`
+          );
+          setTab('repairs');
+        }}
+        onOpenFeexPay={onOpenFeexPay}
+      />
+
+      {/* Batch Per-Fix Pricing & Vault Checkout Modal */}
+      <BatchSelectionCheckoutModal
+        open={batchModalMode !== null}
+        mode={batchModalMode || 'ai'}
+        items={fixState?.items || []}
+        initialSelectedIds={checkedIssueIds
+          .map((id) => fixByIssueId.get(id)?.id)
+          .filter((x): x is string => Boolean(x))}
+        site={site}
+        lang={lang}
+        studioAvailable={Boolean(fixState?.studioAvailable)}
+        hasLiveConnector={Boolean(fixState?.hasLiveConnector)}
+        creditsBalance={fixState?.creditsBalance ?? 0}
+        onClose={() => setBatchModalMode(null)}
+        onCompletedAi={async (processedCount, creditsCharged) => {
+          setAuditNotice(
+            lang === 'fr'
+              ? `Expert IA terminé : ${processedCount} correction(s) optimisée(s) (${creditsCharged} crédits).`
+              : `AI Expert done: ${processedCount} fix(es) upgraded (${creditsCharged} credits).`
+          );
+          setCheckedIssueIds([]);
+          await refreshFixState();
+          onRefresh();
+        }}
+        onCompletedHuman={async (mission) => {
+          setAuditNotice(
+            lang === 'fr'
+              ? `Mission #${mission.id} transmise à nos experts (${mission.quotedPriceUsd} $).`
+              : `Mission #${mission.id} submitted to experts ($${mission.quotedPriceUsd}).`
+          );
+          setCheckedIssueIds([]);
+          setTab('repairs');
+          await refreshFixState();
+          onRefresh();
+        }}
+        onOpenFeexPay={onOpenFeexPay}
+      />
     </div>
   );
 };

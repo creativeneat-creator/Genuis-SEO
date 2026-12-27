@@ -157,6 +157,27 @@ export interface TrackingEventBuffer {
   utmCampaign?: string;
   revenueUsd?: number;
   sessionHint?: string;
+  browser?: string;
+  os?: string;
+  deviceModel?: string;
+  screenSize?: string;
+  browserLang?: string;
+  timezone?: string;
+  connectionType?: string;
+  fingerprintHash?: string;
+  trafficKind?: 'human' | 'bot_search' | 'bot_ai' | 'bot_social' | 'bot_suspect';
+  botName?: string;
+  occurredAt: string;
+}
+
+export interface AudienceSurveyResponse {
+  id: string;
+  siteId: string;
+  ageRange?: '18-24' | '25-34' | '35-44' | '45-54' | '55+';
+  roleType?: 'individual' | 'merchant' | 'smb' | 'agency' | 'enterprise';
+  goalTag?: string;
+  countryCode: string;
+  deviceType: string;
   occurredAt: string;
 }
 
@@ -283,6 +304,54 @@ export type AuditEntityKind =
 
 export type ReportLang = 'fr' | 'en' | 'es' | 'pt' | 'ar';
 
+export type VisualXrayCategory = 'image' | 'tap_target' | 'heading' | 'link' | 'contrast' | 'font';
+export type VisualXraySeverity = 'critical' | 'warning' | 'info';
+
+export interface VisualXrayAnnotation {
+  id: string;
+  category: VisualXrayCategory;
+  severity: VisualXraySeverity;
+  viewport: 'desktop' | 'mobile';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  selector: string;
+  label: string;
+  detail: string;
+  fixHint: string;
+  metric?: string;
+  source: 'cloud_browser' | 'extension_dom';
+}
+
+export type AuditedImageIssueTag =
+  | 'missing_alt'
+  | 'empty_alt'
+  | 'legacy_format'
+  | 'missing_dimensions'
+  | 'non_descriptive_name'
+  | 'no_lazy';
+
+export interface AuditedImageItem {
+  url: string;
+  alt: string;
+  hasAlt: boolean;
+  format: string;
+  width?: number;
+  height?: number;
+  loading?: string;
+  issueTags: AuditedImageIssueTag[];
+}
+
+export interface VisualXrayEngineStatus {
+  cloudConfigured: boolean;
+  provider: 'browserless' | 'cloudflare' | 'custom_endpoint' | 'pagespeed_fallback';
+  b2Configured: boolean;
+  extensionVersion: string;
+}
+
 export interface SiteVisualPreview {
   capturedUrl: string;
   finalUrl: string;
@@ -297,7 +366,20 @@ export interface SiteVisualPreview {
   themeColor?: string;
   desktopScreenshotDataUrl?: string;
   mobileScreenshotDataUrl?: string;
-  screenshotSource: 'pagespeed_live' | 'og_preview' | 'youtube_hd' | 'minimal_card';
+  desktopScreenshotUrl?: string;
+  mobileScreenshotUrl?: string;
+  desktopViewport?: { width: number; height: number };
+  mobileViewport?: { width: number; height: number };
+  xrayAnnotations?: VisualXrayAnnotation[];
+  xraySource?: 'cloud_browser' | 'extension_dom' | 'pagespeed_only' | 'none';
+  auditedImages?: AuditedImageItem[];
+  screenshotSource:
+    | 'cloud_browser_b2'
+    | 'extension_capture'
+    | 'pagespeed_live'
+    | 'og_preview'
+    | 'youtube_hd'
+    | 'minimal_card';
   capturedAt: string;
 }
 
@@ -733,10 +815,13 @@ export interface ResourceCostMetrics {
 }
 
 export interface InfrastructureMetrics {
-  storageMode: 'supabase_live' | 'local_sandbox_ready';
-  environmentLabel: 'production' | 'demo_sandbox';
+  storageMode: 'supabase_live' | 'local_store';
+  environmentLabel: 'production' | 'staging';
   supabase: {
     configured: boolean;
+    synced?: boolean;
+    lastSyncAt?: string;
+    lastSyncError?: string;
     authConfigured: boolean;
     diagnosticHint?: string;
     estimatedDiskBytes: number;
@@ -820,6 +905,11 @@ export interface PlanConfig {
   name: string;
   audience: string;
   priceMonthlyLabel: string;
+  priceAnnualLabel?: string;
+  annualDiscountPercent?: number;
+  annualBillingEnabled?: boolean;
+  highlighted?: boolean;
+  features?: string[];
   sitesLimit: number;
   crawlUrlsPerMonth: number;
   eventsPerMonth: number;
@@ -831,6 +921,66 @@ export interface PlanConfig {
   manualSemanticInjectionEnabled?: boolean;
   autoSemanticInjectionEnabled?: boolean;
   autoInjectionMonthlyLimit?: number;
+}
+
+export interface CreditPackConfig {
+  id: string;
+  credits: number;
+  priceUsd: number;
+  bonusLabel?: string;
+  enabled: boolean;
+  highlighted?: boolean;
+}
+
+export type PaidServiceBillingMode = 'included' | 'credits' | 'direct_payment';
+
+export interface PaidServiceConfig {
+  id: string;
+  labelFr: string;
+  labelEn: string;
+  descriptionFr?: string;
+  descriptionEn?: string;
+  category: 'expert_mission' | 'studio_ai' | 'feature_addon';
+  billingMode: PaidServiceBillingMode;
+  priceUsd: number;
+  creditsCost: number;
+  enabled: boolean;
+}
+
+export type SignupRoleChoice = 'user' | 'agency';
+
+export interface FixCategoryPriceRule {
+  category: FixCategory;
+  labelFr: string;
+  labelEn: string;
+  aiCreditsBase: number;
+  aiVisualExtraCredits: number;
+  expertUsdBase: number;
+  enabled: boolean;
+}
+
+export interface ActionCreditCostItem {
+  id: string;
+  labelFr: string;
+  labelEn: string;
+  descriptionFr: string;
+  creditsCost: number;
+  freeIncluded: boolean;
+  enabled: boolean;
+}
+
+export interface DynamicPricingMatrixConfig {
+  fixCategories: FixCategoryPriceRule[];
+  severityBonusAi: { critical: number; warning: number; info: number };
+  severityBonusExpertUsd: { critical: number; warning: number; info: number };
+  serverActionSurchargeUsd: number;
+  batchDiscountThreshold: number;
+  batchDiscountPercent: number;
+  agencyWholesaleDiscountPercent: number;
+  globalPromoPercent: number;
+  globalPromoLabel: string;
+  actionCosts: ActionCreditCostItem[];
+  updatedAt: string;
 }
 
 export interface BotHitRecord {
@@ -931,17 +1081,25 @@ export interface PaymentTransactionRecord {
   id: string;
   organizationId: string;
   provider: PaymentProvider;
-  kind: 'subscription' | 'credits_pack' | 'expert_mission';
+  kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
   planCode?: PlanCode;
+  billingCycle?: 'monthly' | 'annual';
+  serviceId?: string;
   creditsAmount?: number;
   amountUsd: number;
   amountXof: number;
-  currency: 'USD' | 'XOF' | 'EUR' | 'USDT';
+  currency: string;
   referenceCode: string;
   txHash?: string;
   walletAddress?: string;
   bankProofNote?: string;
   status: PaymentStatus;
+  externalReference?: string;
+  paymentUrl?: string;
+  operatorId?: string;
+  phoneMasked?: string;
+  feexpayMode?: 'sandbox' | 'live';
+  failureReason?: string;
   idempotencyKey: string;
   createdAt: string;
   updatedAt: string;
@@ -1091,6 +1249,12 @@ export interface ManagedUserRecord {
   createdAt: string;
   updatedAt?: string;
   notes?: string;
+  signupOriginRole?: SignupRoleChoice;
+  businessActivity?: string;
+  firstSiteUrl?: string;
+  agencyName?: string;
+  agencyClientRange?: string;
+  agencyWebsite?: string;
 }
 
 export type BrandDisplayMode = 'logo_only' | 'text_only' | 'logo_and_text';
@@ -1136,6 +1300,9 @@ export interface GeneralSettingsConfig {
   announcementText: string;
   autoTrackingDefault: boolean;
   cookieConsentBanner: boolean;
+  agencyAutoApprove?: boolean;
+  defaultNewUserRole?: ManagedUserRole;
+  defaultRolePermissions?: Partial<Record<ManagedUserRole, UserModulePermissions>>;
   updatedAt: string;
 }
 
@@ -1529,6 +1696,17 @@ export interface FixItemRecord {
   visualAssetUrl?: string;
   guideline: GoogleGuidelineRef;
   sourceLabel: string;
+  feasibilityMode?: 'auto_console' | 'cms_manual';
+  aiCreditsCost?: number;
+  expertPriceUsd?: number;
+  requiredAccessChannels?: string[];
+  liveVerification?: {
+    status: 'verified_live' | 'not_detected_yet' | 'unreachable';
+    checkedAt: string;
+    httpStatus?: number | null;
+    detail: string;
+    observedValue?: string;
+  };
   appliedAt?: string;
   rolledBackAt?: string;
   createdAt: string;
@@ -1616,6 +1794,7 @@ export interface ExpertMissionRecord {
   scopeLabel: string;
   status: ExpertMissionStatus;
   issueIds: string[];
+  fixIds?: string[];
   issuesCount: number;
   criticalCount: number;
   quotedPriceUsd: number;
@@ -1628,6 +1807,15 @@ export interface ExpertMissionRecord {
   j30VerifiedAt?: string;
   j30ScoreBefore?: number;
   j30ScoreAfter?: number;
+  accessVaultEncrypted?: string;
+  accessVaultSummary?: {
+    channels: string[];
+    loginUrlHost?: string;
+    maskedUsername?: string;
+    hasSecret: boolean;
+    submittedAt: string;
+    status: 'locked_encrypted' | 'viewed_by_expert' | 'purged';
+  };
   milestones: ExpertMissionMilestone[];
   notes: ExpertMissionNote[];
   createdBy: string;
@@ -1669,6 +1857,7 @@ export interface FixEngineStatePayload {
   experiments: TitleExperimentRecord[];
   expertMissions: ExpertMissionRecord[];
   studioAvailable: boolean;
+  hasLiveConnector?: boolean;
   creditsBalance: number;
   pricing: {
     standardAuto: number;
@@ -1783,4 +1972,39 @@ export interface LifecycleAnalyticsPayload {
     createdAt: string;
   }>;
 }
+
+export interface WordPressLiveSiteStatus {
+  siteId: string;
+  siteName: string;
+  normalizedDomain: string;
+  siteUrl: string;
+  genuisSiteKey: string;
+  wpBridgeSecretConfigured: boolean;
+  wpBridgeKeyId?: string;
+  status: 'active' | 'deactivated' | 'uninstalled' | 'downloaded' | 'not_installed';
+  isOnline: boolean;
+  pluginVersion: string;
+  wpVersion?: string;
+  phpVersion?: string;
+  actionsCount: number;
+  downloadsCount: number;
+  lastActionName?: string;
+  lastEventType?: LifecycleEventType;
+  lastSeenAt?: string;
+  firstSeenAt?: string;
+}
+
+export interface WordPressLiveStatusPayload {
+  totals: {
+    totalSites: number;
+    activeSites: number;
+    onlineNow: number;
+    totalActions: number;
+    totalDownloads: number;
+  };
+  sites: WordPressLiveSiteStatus[];
+  recentEvents: LifecycleEventRecord[];
+  syncedAt: string;
+}
+
 

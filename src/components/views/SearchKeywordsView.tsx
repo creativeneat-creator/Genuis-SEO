@@ -15,6 +15,7 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { InjectionPlacementModal } from '../InjectionPlacementModal';
+import { KeywordTelemetryStrip, buildKeywordSeries } from '../ui/KeywordMiniCharts';
 import { KeywordAnalysisModal } from './KeywordAnalysisModal';
 
 interface SearchKeywordsViewProps {
@@ -728,7 +729,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               rows={3}
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
-              placeholder={'term,intent,cluster,targetUrl\nseo cotonou,local,Acquisition,/'}
+              placeholder={'term,intent,cluster,targetUrl\nmot-cle-principal,local,Acquisition,/'}
               className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-3 text-xs font-mono text-slate-900 dark:text-white"
             />
             <div className="flex items-center gap-3">
@@ -770,11 +771,27 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-              {filtered.map((kw) => (
+              {filtered.map((kw) => {
+                const telemetry = buildKeywordSeries(kw, serpObservations, lang);
+                return (
                 <tr key={kw.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
                   <td className="py-3 px-5">
-                    <p className="font-medium text-slate-900 dark:text-white">{kw.term}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{kw.cluster} · {kw.targetUrl}</p>
+                    <div className="flex items-center gap-3 min-w-[260px]">
+                      <KeywordTelemetryStrip
+                        compact
+                        points={telemetry.points}
+                        bars={telemetry.bars}
+                        tone={telemetry.tone}
+                        badgeText={telemetry.badgeText}
+                        caption={telemetry.isRealSerp ? (lang === 'fr' ? 'SERP Live' : 'SERP Live') : (lang === 'fr' ? 'Courbe' : 'Trend')}
+                        onClick={() => setAnalyzedKeyword(kw)}
+                        title={lang === 'fr' ? 'Ouvrir l’analyse détaillée et l’historique SERP' : 'Open detailed SERP analysis'}
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium text-slate-900 dark:text-white">{kw.term}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{kw.cluster} · {kw.targetUrl}</p>
+                      </div>
+                    </div>
                   </td>
                   <td className="py-3 px-4 text-slate-600 dark:text-slate-300 capitalize">{kw.intent}</td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums">
@@ -817,7 +834,8 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

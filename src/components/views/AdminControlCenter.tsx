@@ -3,6 +3,7 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Database,
   ExternalLink,
   FileText,
   Globe,
@@ -27,6 +28,7 @@ import {
 import type {
   AdminAuditEntry,
   BrandDisplayMode,
+  CreditPackConfig,
   CreditTransaction,
   GeneralSettingsConfig,
   InfrastructureMetrics,
@@ -35,9 +37,11 @@ import type {
   ManagedUserRole,
   ManagedUserStatus,
   Organization,
+  PaidServiceConfig,
   PaymentTransactionRecord,
   PlanCode,
   PlanConfig,
+  DynamicPricingMatrixConfig,
   PublicPageRecord,
   PublicPageSection,
   PublicPageSlug,
@@ -52,8 +56,9 @@ import { useLocale } from '../../lib/locale';
 import { AdminInfraView } from './AdminInfraView';
 import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
+import { AdminSupabaseView } from '../admin/AdminSupabaseView';
 
-type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'wp_plugin' | 'browser_ext';
+type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'supabase' | 'wp_plugin' | 'browser_ext';
 
 const VALID_ADMIN_TABS: AdminTab[] = [
   'overview',
@@ -63,6 +68,7 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'pages',
   'sites',
   'billing',
+  'supabase',
   'wp_plugin',
   'browser_ext',
 ];
@@ -87,6 +93,9 @@ interface AdminControlCenterProps {
   organization: Organization;
   infra: InfrastructureMetrics;
   plans: PlanConfig[];
+  creditPacks?: CreditPackConfig[];
+  paidServices?: PaidServiceConfig[];
+  pricingMatrix?: DynamicPricingMatrixConfig;
   featureFlags: Record<string, boolean>;
   creditTransactions: CreditTransaction[];
   paymentTransactions: PaymentTransactionRecord[];
@@ -150,6 +159,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   organization,
   infra,
   plans,
+  creditPacks,
+  paidServices,
+  pricingMatrix,
   featureFlags,
   creditTransactions,
   paymentTransactions,
@@ -172,7 +184,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   onInspectSite,
   autoOpenNewUserToken = 0,
 }) => {
-  const { currency: localeCurrency } = useLocale();
+  const { currency: localeCurrency, setLanguage: setLocaleLanguage, setCurrency: setLocaleCurrency } = useLocale();
   const [extSubTab, setExtSubTab] = useState<'wp_plugin' | 'browser_ext'>('wp_plugin');
   const [tab, setTab] = useState<AdminTab>(() => {
     if (controlledTab === 'extensions') return 'wp_plugin';
@@ -245,21 +257,45 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       publicUrl?: string;
     }>
   >([]);
-  const lastSyncedIdentityRef = useRef<string>('');
+  const lastSyncedIdentityRef = useRef<string>(siteIdentity ? JSON.stringify(siteIdentity) : '');
   useEffect(() => {
     if (!siteIdentity) return;
     const serialized = JSON.stringify(siteIdentity);
-    if (serialized !== lastSyncedIdentityRef.current) {
-      lastSyncedIdentityRef.current = serialized;
-      setIdentityDraft(siteIdentity);
-    }
+    setIdentityDraft((prev) => {
+      if (!prev) {
+        lastSyncedIdentityRef.current = serialized;
+        return siteIdentity;
+      }
+      const isDirty = lastSyncedIdentityRef.current !== '' && JSON.stringify(prev) !== lastSyncedIdentityRef.current;
+      if (isDirty) return prev;
+      if (serialized !== lastSyncedIdentityRef.current) {
+        lastSyncedIdentityRef.current = serialized;
+        return siteIdentity;
+      }
+      return prev;
+    });
   }, [siteIdentity]);
 
   // General settings state
   const [settingsDraft, setSettingsDraft] = useState<GeneralSettingsConfig | null>(generalSettings || null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const lastSyncedSettingsRef = useRef<string>(generalSettings ? JSON.stringify(generalSettings) : '');
   useEffect(() => {
-    if (generalSettings) setSettingsDraft(generalSettings);
+    if (!generalSettings) return;
+    const serialized = JSON.stringify(generalSettings);
+    setSettingsDraft((prev) => {
+      if (!prev) {
+        lastSyncedSettingsRef.current = serialized;
+        return generalSettings;
+      }
+      const isDirty = lastSyncedSettingsRef.current !== '' && JSON.stringify(prev) !== lastSyncedSettingsRef.current;
+      if (isDirty) return prev;
+      if (serialized !== lastSyncedSettingsRef.current) {
+        lastSyncedSettingsRef.current = serialized;
+        return generalSettings;
+      }
+      return prev;
+    });
   }, [generalSettings]);
 
   // Public pages CMS state
@@ -267,10 +303,26 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   const [pageDraft, setPageDraft] = useState<PublicPageRecord | null>(null);
   const [pageLang, setPageLang] = useState<'fr' | 'en'>('fr');
   const [savingPage, setSavingPage] = useState(false);
+  const lastSyncedPageRef = useRef<{ slug: string; json: string }>({ slug: '', json: '' });
 
   useEffect(() => {
     const found = publicPages.find((p) => p.slug === activePageSlug) || publicPages[0] || null;
-    if (found) setPageDraft(JSON.parse(JSON.stringify(found)));
+    if (!found) return;
+    const serialized = JSON.stringify(found);
+    setPageDraft((prev) => {
+      const switchedSlug = lastSyncedPageRef.current.slug !== found.slug;
+      if (switchedSlug || !prev) {
+        lastSyncedPageRef.current = { slug: found.slug, json: serialized };
+        return JSON.parse(serialized) as PublicPageRecord;
+      }
+      const isDirty = lastSyncedPageRef.current.json !== '' && JSON.stringify(prev) !== lastSyncedPageRef.current.json;
+      if (isDirty) return prev;
+      if (serialized !== lastSyncedPageRef.current.json) {
+        lastSyncedPageRef.current = { slug: found.slug, json: serialized };
+        return JSON.parse(serialized) as PublicPageRecord;
+      }
+      return prev;
+    });
   }, [activePageSlug, publicPages]);
 
   const filteredUsers = useMemo(() => {
@@ -294,7 +346,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       if (editingUser.id) {
         const res = await api.updateManagedUser(editingUser.id, editingUser);
         setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
-        flash('Profil utilisateur mis à jour avec succès.');
+        flash(
+          res.syncWarning
+            ? `Profil mis à jour localement, mais sync Supabase : ${res.syncWarning}`
+            : 'Profil utilisateur mis à jour avec succès.',
+          !res.syncWarning
+        );
       } else {
         const res = await api.createManagedUser({
           fullName: editingUser.fullName,
@@ -308,10 +365,15 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           notes: editingUser.notes,
         });
         setUsers((prev) => [res.user, ...prev]);
-        flash('Nouvel utilisateur créé.');
+        flash(
+          res.syncWarning
+            ? `Utilisateur créé localement, mais sync Supabase : ${res.syncWarning}`
+            : 'Nouvel utilisateur créé.',
+          !res.syncWarning
+        );
       }
       setEditingUser(null);
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Erreur enregistrement utilisateur', false);
     } finally {
@@ -321,10 +383,15 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
 
   const handleDeleteUser = async (id: string) => {
     try {
-      await api.deleteManagedUser(id);
+      const res = await api.deleteManagedUser(id);
       setUsers((prev) => prev.filter((u) => u.id !== id));
-      flash('Utilisateur supprimé.');
-      onRefresh();
+      flash(
+        res.syncWarning
+          ? `Utilisateur supprimé localement, mais sync Supabase : ${res.syncWarning}`
+          : 'Utilisateur supprimé.',
+        !res.syncWarning
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Suppression impossible', false);
     }
@@ -471,10 +538,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       lastSyncedIdentityRef.current = JSON.stringify(res.identity);
       setIdentityDraft(res.identity);
       onIdentityUpdated(res.identity);
-      const okText = 'Identité du site, logos, favicon et contacts enregistrés avec succès !';
-      setIdentitySaveMsg({ ok: true, text: okText });
-      flash(okText, true);
-      onRefresh();
+      const okText = res.syncWarning
+        ? `Identité enregistrée localement, mais synchronisation Supabase en erreur : ${res.syncWarning}`
+        : 'Identité du site, logos, favicon et contacts enregistrés avec succès !';
+      setIdentitySaveMsg({ ok: !res.syncWarning, text: okText });
+      flash(okText, !res.syncWarning);
+      await Promise.resolve(onRefresh());
     } catch (err) {
       const errText = err instanceof Error ? err.message : 'Erreur mise à jour identité';
       setIdentitySaveMsg({ ok: false, text: errText });
@@ -505,9 +574,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         text_only: 'Mode activé : Texte seul (le logo est masqué).',
         logo_and_text: 'Mode activé : Logo + Texte.',
       };
-      setIdentitySaveMsg({ ok: true, text: labels[nextMode] });
-      flash(labels[nextMode], true);
-      onRefresh();
+      const text = res.syncWarning ? `${labels[nextMode]} (Sync Supabase : ${res.syncWarning})` : labels[nextMode];
+      setIdentitySaveMsg({ ok: !res.syncWarning, text });
+      flash(text, !res.syncWarning);
+      await Promise.resolve(onRefresh());
     } catch (err) {
       setIdentityDraft((prev) =>
         prev ? { ...prev, brandDisplayMode: prevMode, showSiteNameWithLogo: prevMode !== 'logo_only' } : prev
@@ -526,10 +596,21 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setSavingSettings(true);
     try {
       const res = await api.updateGeneralSettings(settingsDraft);
+      lastSyncedSettingsRef.current = JSON.stringify(res.settings);
       setSettingsDraft(res.settings);
       onSettingsUpdated(res.settings);
-      flash('Paramètres généraux enregistrés.');
-      onRefresh();
+      if (res.settings.defaultLanguage && res.settings.defaultLanguage !== generalSettings?.defaultLanguage) {
+        setLocaleLanguage(res.settings.defaultLanguage);
+      }
+      if (res.settings.currency && res.settings.currency !== generalSettings?.currency) {
+        setLocaleCurrency(res.settings.currency);
+      }
+      if (res.syncWarning) {
+        flash(`Paramètres enregistrés localement, mais synchronisation Supabase en erreur : ${res.syncWarning}`, false);
+      } else {
+        flash('Paramètres généraux enregistrés et synchronisés avec Supabase.');
+      }
+      await Promise.resolve(onRefresh());
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Erreur mise à jour paramètres', false);
     } finally {
@@ -543,10 +624,16 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     setSavingPage(true);
     try {
       const res = await api.updatePublicPage(pageDraft.slug, pageDraft);
+      lastSyncedPageRef.current = { slug: res.page.slug, json: JSON.stringify(res.page) };
+      setPageDraft(JSON.parse(JSON.stringify(res.page)) as PublicPageRecord);
       const nextPages = publicPages.map((p) => (p.slug === res.page.slug ? res.page : p));
       onPagesUpdated(nextPages);
-      flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée et publiée.`);
-      onRefresh();
+      if (res.syncWarning) {
+        flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée localement, mais sync Supabase : ${res.syncWarning}`, false);
+      } else {
+        flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée et publiée.`);
+      }
+      await Promise.resolve(onRefresh());
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Erreur enregistrement page', false);
     } finally {
@@ -561,9 +648,17 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       const res = await api.resetPublicPage(pageDraft.slug);
       onPagesUpdated(res.pages);
       const refreshed = res.pages.find((p) => p.slug === pageDraft.slug);
-      if (refreshed) setPageDraft(refreshed);
-      flash(`Page « ${PAGE_LABELS[pageDraft.slug]} » réinitialisée aux modèles dynamiques Groupe Genuis Box.`);
-      onRefresh();
+      if (refreshed) {
+        const json = JSON.stringify(refreshed);
+        lastSyncedPageRef.current = { slug: refreshed.slug, json };
+        setPageDraft(JSON.parse(json) as PublicPageRecord);
+      }
+      if (res.syncWarning) {
+        flash(`Page réinitialisée localement, mais sync Supabase : ${res.syncWarning}`, false);
+      } else {
+        flash(`Page « ${PAGE_LABELS[pageDraft.slug]} » réinitialisée aux modèles dynamiques Groupe Genuis Box.`);
+      }
+      await Promise.resolve(onRefresh());
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Erreur réinitialisation page', false);
     } finally {
@@ -607,6 +702,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     { id: 'wp_plugin', label: 'Plugin WordPress', icon: Plug },
     { id: 'browser_ext', label: 'Extension Navigateur', icon: Puzzle },
     { id: 'billing', label: 'Forfaits, Paiements & Système', icon: CreditCard },
+    { id: 'supabase', label: 'Gestion Supabase', icon: Database },
   ];
 
   const activeUsersCount = users.filter((u) => u.status === 'active').length;
@@ -770,6 +866,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               { id: 'wp_plugin' as AdminTab, title: 'Suivi Plugin WordPress', desc: 'Téléchargements, activations, actions, désactivations, suppressions et motifs facultatifs.' },
               { id: 'browser_ext' as AdminTab, title: 'Suivi Extension Navigateur', desc: 'Installations par navigateur, audits lancés, désinstallations et commentaires utilisateurs.' },
               { id: 'billing' as AdminTab, title: 'Forfaits & Paiements', desc: 'Configurer les offres, crédits, règles d’injection, paiements et journaux d’audit.' },
+              { id: 'supabase' as AdminTab, title: 'Gestion Supabase', desc: 'Déployer les scripts SQL et synchroniser toutes les données (hors médias et base64).' },
             ].map((card) => (
               <button
                 key={card.id}
@@ -1290,6 +1387,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           <div className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-5 text-xs">
             {[
               { key: 'registrationEnabled', label: 'Autoriser les nouvelles inscriptions' },
+              { key: 'agencyAutoApprove', label: 'Activer automatiquement les nouvelles Agences inscrites (sinon validation manuelle Admin)' },
               { key: 'autoTrackingDefault', label: 'Activer automatiquement la vérification du script sur les nouveaux sites' },
               { key: 'cookieConsentBanner', label: 'Afficher l’information de respect de la vie privée' },
               { key: 'announcementEnabled', label: 'Afficher une bannière d’annonce globale' },
@@ -1299,12 +1397,34 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 <span className="font-medium text-slate-800 dark:text-slate-200">{item.label}</span>
                 <input
                   type="checkbox"
-                  checked={Boolean((settingsDraft as unknown as Record<string, boolean>)[item.key])}
+                  checked={item.key === 'agencyAutoApprove'
+                    ? settingsDraft.agencyAutoApprove !== false
+                    : Boolean((settingsDraft as unknown as Record<string, boolean>)[item.key])}
                   onChange={(e) => setSettingsDraft({ ...settingsDraft, [item.key]: e.target.checked })}
                   className="w-4 h-4 accent-indigo-600"
                 />
               </label>
             ))}
+
+            <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-100 dark:border-slate-800 px-4 py-3">
+              <span className="font-medium text-slate-800 dark:text-slate-200">
+                Rôle attribué par défaut aux nouveaux inscrits « Utilisateur »
+              </span>
+              <select
+                value={settingsDraft.defaultNewUserRole || 'editor'}
+                onChange={(e) =>
+                  setSettingsDraft({
+                    ...settingsDraft,
+                    defaultNewUserRole: e.target.value as ManagedUserRole,
+                  })
+                }
+                className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-slate-900 dark:text-white"
+              >
+                <option value="editor">Utilisateur / Éditeur (standard)</option>
+                <option value="analyst">Analyste (lecture + rapports)</option>
+                <option value="viewer">Lecteur (consultation seule)</option>
+              </select>
+            </label>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -1604,6 +1724,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           organization={organization}
           infra={infra}
           plans={plans}
+          creditPacks={creditPacks}
+          paidServices={paidServices}
+          pricingMatrix={pricingMatrix}
           featureFlags={featureFlags}
           creditTransactions={creditTransactions}
           paymentTransactions={paymentTransactions}
@@ -1627,6 +1750,16 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           product="browser_extension"
           lang={lang}
           onOpenPublicPage={onOpenExtensionPage}
+        />
+      )}
+
+      {/* TAB 10: SUPABASE MANAGER */}
+      {tab === 'supabase' && (
+        <AdminSupabaseView
+          lang={lang}
+          infra={infra}
+          onRefresh={onRefresh}
+          onNotify={flash}
         />
       )}
     </div>

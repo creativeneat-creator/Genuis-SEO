@@ -31,6 +31,7 @@ export interface LocaleContextValue {
   setCountry: (code: string, applyDefaults?: boolean) => void;
   setLanguage: (langCode: string) => void;
   setCurrency: (currencyCode: string) => void;
+  hydrateFromAccount: (prefs: { countryCode?: string; currency?: string; language?: string }) => void;
   resetAutoLocale: () => void;
   formatPrice: (amountEur: number) => string;
   formatPlanPriceLabel: (rawLabel: string) => string;
@@ -102,10 +103,19 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       const finalCountryCode =
         authoritativeServerCountry || tzCountry?.code || server.countryCode || browserFallback.countryCode || 'BJ';
       const finalCountry = getCountryByCode(finalCountryCode);
+      const isPlatformDefault = server.source === 'platform_default' && !authoritativeServerCountry && !tzCountry;
       const next: StoredLocalePrefs = {
         countryCode: finalCountry?.code || 'BJ',
-        language: getLanguageByCode(finalCountry?.lang || server.language || browserFallback.language || 'fr').code,
-        currency: getCurrencyByCode(finalCountry?.currency || server.currency || browserFallback.currency || 'XOF').code,
+        language: getLanguageByCode(
+          isPlatformDefault
+            ? server.language || browserFallback.language || 'fr'
+            : finalCountry?.lang || server.language || browserFallback.language || 'fr'
+        ).code,
+        currency: getCurrencyByCode(
+          isPlatformDefault
+            ? server.currency || browserFallback.currency || 'XOF'
+            : finalCountry?.currency || server.currency || browserFallback.currency || 'XOF'
+        ).code,
         manual: false,
       };
       setPrefs(next);
@@ -165,6 +175,39 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const hydrateFromAccount = useCallback(
+    (incoming: { countryCode?: string; currency?: string; language?: string }) => {
+      setPrefs((prev) => {
+        const nextCountry = incoming.countryCode
+          ? getCountryByCode(incoming.countryCode)?.code || incoming.countryCode.toUpperCase()
+          : prev.countryCode;
+        const nextCurrency = incoming.currency
+          ? getCurrencyByCode(incoming.currency).code
+          : prev.currency;
+        const nextLanguage = incoming.language
+          ? getLanguageByCode(incoming.language).code
+          : prev.language;
+        if (
+          nextCountry === prev.countryCode &&
+          nextCurrency === prev.currency &&
+          nextLanguage === prev.language &&
+          prev.manual
+        ) {
+          return prev;
+        }
+        const next: StoredLocalePrefs = {
+          countryCode: nextCountry,
+          currency: nextCurrency,
+          language: nextLanguage,
+          manual: true,
+        };
+        writeStoredPrefs(next);
+        return next;
+      });
+    },
+    []
+  );
+
   const resetAutoLocale = useCallback(() => {
     void runServerDetect(true);
   }, [runServerDetect]);
@@ -194,7 +237,11 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       else if (/£|gbp/i.test(clean)) amountEur = numeric / getCurrencyByCode('GBP').rateFromEur;
 
       const hasMonthly = /\/?\s*(mois|mo|month|mes|mês|monat|mese)/i.test(clean);
+      const hasAnnual = /\/?\s*(an|ans|year|yr|año|ano|jahr|anno)/i.test(clean);
       const formatted = formatMoneyFromEur(amountEur, currencyMeta.code, langMeta.code);
+      if (hasAnnual && !hasMonthly) {
+        return `${formatted}${langMeta.code === 'fr' ? ' / an' : ' / yr'}`;
+      }
       return hasMonthly ? `${formatted}${t.perMonth}` : formatted;
     },
     [currencyMeta.code, langMeta.code, t.freeLabel, t.perMonth]
@@ -213,6 +260,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       setCountry,
       setLanguage,
       setCurrency,
+      hydrateFromAccount,
       resetAutoLocale,
       formatPrice,
       formatPlanPriceLabel,
@@ -228,6 +276,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       setCountry,
       setLanguage,
       setCurrency,
+      hydrateFromAccount,
       resetAutoLocale,
       formatPrice,
       formatPlanPriceLabel,

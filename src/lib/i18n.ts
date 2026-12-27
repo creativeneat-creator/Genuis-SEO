@@ -14,6 +14,7 @@ export type ViewId =
   | 'intelligence'
   | 'specialty'
   | 'integrations'
+  | 'pricing'
   | 'admin'
   | 'adminHome'
   | 'adminUsers'
@@ -23,6 +24,7 @@ export type ViewId =
   | 'adminPages'
   | 'adminExtensions'
   | 'adminSettings'
+  | 'adminSupabase'
   | 'agencyHome'
   | 'agencyClients'
   | 'agencyBilling'
@@ -37,7 +39,7 @@ export const DICT = {
     addSite: 'Ajouter un site',
     installApp: 'Installer l’app',
     offline: 'Mode hors ligne — Données en cache utilisées.',
-    demoNotice: 'Espace local actif · Toutes vos données sont sauvegardées en sécurité',
+    localNotice: 'Espace local actif · Toutes vos données sont sauvegardées en sécurité',
     liveNotice: 'Espace cloud sécurisé et synchronisé en temps réel',
     nav: {
       overview: 'Vue d’ensemble',
@@ -51,8 +53,9 @@ export const DICT = {
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Médias',
       intelligence: 'IA, Veille & Recovery',
-      specialty: 'Métiers & Agence',
+      specialty: 'Solutions par Activité',
       integrations: 'WordPress & Connecteurs',
+      pricing: 'Prix & Facturation',
       admin: 'Paiements, Coûts & Admin',
       adminHome: 'Vue globale Admin',
       adminUsers: 'Utilisateurs & Agences',
@@ -62,6 +65,7 @@ export const DICT = {
       adminPages: 'Pages légales & À propos',
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'Paramètres généraux',
+      adminSupabase: 'Gestion Supabase',
       agencyHome: 'Vue globale Agence',
       agencyClients: 'Gestion des clients',
       agencyBilling: 'Factures & Devis',
@@ -113,7 +117,7 @@ export const DICT = {
     addSite: 'Add Site',
     installApp: 'Install App',
     offline: 'Offline mode — Using cached data.',
-    demoNotice: 'Local workspace active · Your data is safely saved',
+    localNotice: 'Local workspace active · Your data is safely saved',
     liveNotice: 'Secure cloud workspace synced in real time',
     nav: {
       overview: 'Overview',
@@ -127,8 +131,9 @@ export const DICT = {
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Media',
       intelligence: 'AI, Watch & Recovery',
-      specialty: 'Specialties & Agency',
+      specialty: 'Business Toolkits',
       integrations: 'WordPress & Connectors',
+      pricing: 'Pricing & Billing',
       admin: 'Payments, Costs & Admin',
       adminHome: 'Admin Overview',
       adminUsers: 'Users & Agencies',
@@ -138,6 +143,7 @@ export const DICT = {
       adminPages: 'Legal & About Pages',
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'General Settings',
+      adminSupabase: 'Supabase Manager',
       agencyHome: 'Agency Overview',
       agencyClients: 'Client Management',
       agencyBilling: 'Invoices & Quotes',

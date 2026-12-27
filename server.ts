@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
+import type { ExpertMissionRecord, FixItemRecord } from './shared/types.js';
 import {
   checkB2Connectivity,
   checkB2ObjectExists,
@@ -43,7 +44,6 @@ import {
 } from './server/crawlerService.js';
 import { runDeepImageAudit, runOfficialPageSpeedAudit } from './server/pageSpeedService.js';
 import {
-  fetchPageSpeedScreenshots,
   isYouTubeUrl,
   runYouTubeAudit,
 } from './server/auditVisualAndIntel.js';
@@ -52,6 +52,12 @@ import {
   generateBrowserExtensionZip,
   getBrowserExtensionInfo,
 } from './server/browserExtension.js';
+import {
+  getCachedVisualXray,
+  getVisualXrayEngineStatus,
+  ingestExtensionVisualXray,
+  runVisualXrayScan,
+} from './server/visualXrayService.js';
 import {
   analyzeIdeaIntelligence,
   generateStructuredContentBrief,
@@ -62,16 +68,24 @@ import {
 } from './server/geminiService.js';
 import {
   buildBaselineFromAudit,
+  buildFixItemForSingleIssue,
   buildInitialMilestones,
   buildUniversalDeployPack,
   calculateExpertQuote,
+  calculateItemizedExpertQuote,
   detectBaselineRegressions,
   EXPERT_SCOPE_CATALOG,
   generateSeoVisualWebpBuffer,
   generateStandardFixesFromAudit,
+  sanitizeExpertMissionForClient,
   STUDIO_COPY_CREDITS,
   STUDIO_VISUAL_CREDITS,
 } from './server/fixEngineService.js';
+import {
+  computePerIssuePricing,
+  enrichFixItemMetadata,
+  evaluateFixLiveModeration,
+} from './shared/fixModeration.js';
 import { listAllGoogleGuidelines } from './server/googleGuidelines.js';
 import {
   analyticsSourceAdapter,
@@ -84,6 +98,8 @@ import {
 import { executeGeniisTool } from './server/geniisTools.js';
 import {
   computeHmacHex,
+  decryptVaultPayload,
+  encryptVaultPayload,
   getGeniisBridgeSecret,
   getOrCreateRuntimeSecret,
   rateLimitMiddleware,
@@ -96,11 +112,28 @@ import {
   buildCmsGuides,
   buildDeepLinks,
   buildSiteBridgeSummary,
+  buildAudienceSurveyScript,
   buildTrackingSnippet,
   buildUniversalTrackerScript,
   dispatchGeniisWebhook,
   getBridgeV1OpenApiSpec,
 } from './server/bridgeV1.js';
+import {
+  computeDailyFingerprintHash,
+  extractCountryHeader,
+  parseUserAgentAndHints,
+} from './server/telemetryHelper.js';
+import { getEffectivePlanPricing } from './shared/pricing.js';
+import {
+  checkFeexPayStatus,
+  findFeexPayOperator,
+  getFeexPayConfig,
+  getFeexPayFxRate,
+  getFeexPayPublicConfig,
+  initiateFeexPayPayment,
+  maskPhoneNumber,
+  verifyFeexPayWebhookSignature,
+} from './server/feexpayService.js';
 import { store } from './server/store.js';
 import {
   type ActorRole,
@@ -152,7 +185,43 @@ import type {
   SiteIdentityConfig,
   SiteRecord,
 } from './shared/types.js';
-import { getCountryByCode, getCurrencyByCode, getLanguageByCode, guessCountryFromTimezone } from './shared/worldData.js';
+import { getCountryByCode, getCurrencyByCode, getLanguageByCode, guessCountryFromTimezone, WORLD_CURRENCIES } from './shared/worldData.js';
+
+function resolveValidCurrencyCode(raw?: unknown, fallbackCountryCode?: string): string {
+  const clean = typeof raw === 'string' ? raw.trim().toUpperCase().slice(0, 6) : '';
+  const match = WORLD_CURRENCIES.find((c) => c.code === clean);
+  if (match) return match.code;
+  const country = getCountryByCode(fallbackCountryCode);
+  return country?.currency || 'EUR';
+}
+
+function getActorLocalePrefs(actor?: { userId?: string; email?: string; role?: string } | null): {
+  countryCode?: string;
+  continent?: string;
+  preferredCurrency?: string;
+  preferredLanguage?: string;
+} | null {
+  if (!actor) return null;
+  const emailLower = (actor.email || '').toLowerCase();
+  const managed = store.getManagedUsers().find(
+    (u) => (actor.userId && u.id === actor.userId) || (emailLower && u.email.toLowerCase() === emailLower)
+  );
+  const agencyCur =
+    actor.role === 'agency' ? store.getAgencyProfile(actor.email)?.defaultCurrency : undefined;
+  const countryCode = managed?.countryCode || undefined;
+  const countryMeta = countryCode ? getCountryByCode(countryCode) : undefined;
+  const rawCur = managed?.preferredCurrency || agencyCur || countryMeta?.currency;
+  const preferredCurrency = rawCur && WORLD_CURRENCIES.some((c) => c.code === rawCur.toUpperCase())
+    ? rawCur.toUpperCase()
+    : undefined;
+  if (!countryCode && !preferredCurrency && !managed?.preferredLanguage) return null;
+  return {
+    countryCode,
+    continent: managed?.continent || countryMeta?.continent,
+    preferredCurrency,
+    preferredLanguage: managed?.preferredLanguage || undefined,
+  };
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -190,7 +259,7 @@ app.use((req, res, next) => {
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self';"
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; frame-src 'self' blob:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self';"
   );
   const origJson = res.json.bind(res);
   res.json = (body: unknown) => {
@@ -268,7 +337,14 @@ app.get('/api/health', (_req, res) => {
 // Public SaaS Endpoints (Landing Page, Free Express Audit, Public WP ZIP info)
 // ==============================================================================
 app.get('/api/public/plans', (_req, res) => {
-  return res.json({ ok: true, plans: store.getPlans() });
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  return res.json({
+    ok: true,
+    plans: store.getPlans(),
+    creditPacks: store.getCreditPacks().filter((p) => p.enabled),
+    paidServices: store.getPaidServices().filter((s) => s.enabled),
+    pricingMatrix: store.getPricingMatrix(),
+  });
 });
 
 app.get('/api/public/site-config', (req, res) => {
@@ -280,7 +356,7 @@ app.get('/api/public/site-config', (req, res) => {
   };
   const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'public, max-age=30, must-revalidate');
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   if (req.headers['if-none-match'] === etag) {
     return res.status(304).end();
   }
@@ -662,56 +738,217 @@ app.post('/api/public/express-audit', auditLimiter, async (req, res) => {
 });
 
 // Safe image proxy (SSRF-checked, image/* only, 2.5 MB max) for logos, favicons, OG cards & thumbnails
-app.get('/api/proxy/image', async (req, res) => {
+app.get('/api/proxy/image', auditLimiter, async (req, res) => {
   const rawUrl = String(req.query.url || '').trim();
   if (!rawUrl || rawUrl.length > 800) {
     return res.status(400).end();
   }
-  const safe = await validateSafePublicUrl(rawUrl, { requireHttps: false, resolveDns: true });
-  if (!safe.ok || !safe.normalizedUrl) {
-    return res.status(400).end();
-  }
   try {
-    const upstream = await fetch(safe.normalizedUrl, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(6_000),
-      headers: {
-        'User-Agent': 'GenuisSEO-Preview/1.0',
-        Accept: 'image/avif,image/webp,image/png,image/jpeg,image/svg+xml,image/x-icon,image/*;q=0.8',
-      },
-    });
-    if (!upstream.ok) return res.status(404).end();
-    const ct = (upstream.headers.get('content-type') || '').toLowerCase();
-    if (!ct.startsWith('image/')) return res.status(415).end();
+    let currentUrl = rawUrl;
+    let upstream: globalThis.Response | null = null;
+    for (let hop = 0; hop <= 3; hop += 1) {
+      const safe = await validateSafePublicUrl(currentUrl, { requireHttps: false, resolveDns: true });
+      if (!safe.ok || !safe.normalizedUrl) {
+        return res.status(400).end();
+      }
+      const resp = await fetch(safe.normalizedUrl, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(6_000),
+        headers: {
+          'User-Agent': 'GenuisSEO-Preview/1.0',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/svg+xml,image/x-icon,image/*;q=0.8',
+        },
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        const location = resp.headers.get('location');
+        if (!location || hop === 3) return res.status(400).end();
+        currentUrl = new URL(location, safe.normalizedUrl).toString();
+        continue;
+      }
+      upstream = resp;
+      break;
+    }
+    if (!upstream || !upstream.ok) return res.status(404).end();
+    const ct = (upstream.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+    const safeRasterTypes = new Set([
+      'image/png',
+      'image/jpeg',
+      'image/jpg',
+      'image/webp',
+      'image/avif',
+      'image/gif',
+      'image/x-icon',
+      'image/vnd.microsoft.icon',
+    ]);
+    if (!safeRasterTypes.has(ct)) return res.status(415).end();
     const ab = await upstream.arrayBuffer();
     if (ab.byteLength > 2_500_000) return res.status(413).end();
-    res.setHeader('Content-Type', ct);
+    res.setHeader('Content-Type', ct === 'image/jpg' ? 'image/jpeg' : ct);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', 'sandbox');
     return res.send(Buffer.from(ab));
   } catch {
     return res.status(502).end();
   }
 });
 
-// Optional live desktop & mobile screenshots via Google PageSpeed Insights (cached 2h, SSRF-safe)
-app.post('/api/audit/screenshot', auditLimiter, async (req, res) => {
-  const rawUrl = String(req.body?.url || '').trim();
+// Visual X-Ray Engine status (Cloud Browser + Backblaze B2 + Extension version)
+app.get('/api/audit/visual-xray/status', (_req, res) => {
+  return res.json({ ok: true, status: getVisualXrayEngineStatus() });
+});
+
+// Latest cached/ingested pixel-exact Visual X-Ray data for a URL
+app.get('/api/audit/visual-xray/latest', requireApiActor('viewer'), auditLimiter, (req: AuthenticatedRequest, res) => {
+  const rawUrl = String(req.query.url || '').trim();
   if (!rawUrl || rawUrl.length > 400) {
     return res.status(400).json({ ok: false, error: 'invalid_url' });
   }
   const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-  const result = await fetchPageSpeedScreenshots(normalized);
+  try {
+    const host = new URL(normalized).hostname.toLowerCase().replace(/^www\./, '');
+    const matchedSite = store.getSites(false).find((s) => s.normalizedDomain.toLowerCase().replace(/^www\./, '') === host);
+    if (matchedSite && !canActorAccessSite(req.actor, matchedSite.id)) {
+      return res.status(403).json({ ok: false, error: 'site_access_denied' });
+    }
+  } catch {
+    return res.status(400).json({ ok: false, error: 'invalid_url' });
+  }
+  const cached = getCachedVisualXray(normalized);
+  if (!cached) {
+    return res.json({ ok: true, found: false, status: getVisualXrayEngineStatus() });
+  }
   return res.json({
     ok: true,
-    source: result.source,
-    desktopScreenshotDataUrl: result.desktop,
-    mobileScreenshotDataUrl: result.mobile,
+    found: true,
+    source: cached.source,
+    provider: cached.provider,
+    desktopScreenshotUrl: cached.desktopScreenshotUrl,
+    mobileScreenshotUrl: cached.mobileScreenshotUrl,
+    desktopScreenshotDataUrl: cached.desktopScreenshotDataUrl,
+    mobileScreenshotDataUrl: cached.mobileScreenshotDataUrl,
+    desktopViewport: cached.desktopViewport,
+    mobileViewport: cached.mobileViewport,
+    annotations: cached.annotations,
+    capturedAt: cached.capturedAt,
+    status: getVisualXrayEngineStatus(),
+  });
+});
+
+// Ingest live pixel-exact Visual X-Ray scan + optional screenshot from the Browser Extension v1.1.0
+app.post('/api/audit/visual-xray/ingest', auditLimiter, async (req, res) => {
+  const annotationSchema = z.object({
+    id: z.string().max(60).optional(),
+    category: z.enum(['image', 'tap_target', 'heading', 'link', 'contrast', 'font']),
+    severity: z.enum(['critical', 'warning', 'info']).optional(),
+    viewport: z.enum(['desktop', 'mobile']).optional(),
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+    viewportWidth: z.number().finite().positive().optional(),
+    viewportHeight: z.number().finite().positive().optional(),
+    selector: z.string().max(120).optional(),
+    label: z.string().max(120).optional(),
+    detail: z.string().max(320).optional(),
+    fixHint: z.string().max(260).optional(),
+    metric: z.string().max(60).optional(),
+  });
+  const payloadSchema = z.object({
+    url: z.string().min(4).max(500),
+    viewport: z.enum(['desktop', 'mobile']).optional(),
+    viewportWidth: z.number().finite().min(200).max(4000).optional(),
+    viewportHeight: z.number().finite().min(200).max(8000).optional(),
+    annotations: z.array(annotationSchema).max(60).default([]),
+    screenshotDataUrl: z.string().max(2_000_000).optional(),
+    siteId: z.string().max(120).optional(),
+  });
+  const parsed = payloadSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_xray_payload' });
+  }
+  const safeTarget = await validateSafePublicUrl(parsed.data.url, { requireHttps: false, resolveDns: false });
+  if (!safeTarget.ok || !safeTarget.normalizedUrl) {
+    return res.status(400).json({ ok: false, error: 'invalid_url' });
+  }
+  // Prevent anonymous overwrites of Visual X-Ray cache belonging to registered customer sites
+  const targetHost = (safeTarget.normalizedDomain || '').toLowerCase().replace(/^www\./, '');
+  const matchedSite = store.getSites(false).find((s) => s.normalizedDomain.toLowerCase().replace(/^www\./, '') === targetHost);
+  if (matchedSite) {
+    const providedKey = String(req.header('X-Genuis-Site-Key') || req.body?.siteKey || '').trim();
+    const keyMatches = providedKey && providedKey === matchedSite.genuisSiteKey;
+    if (!keyMatches) {
+      const actorRes = await resolveApiActor(req);
+      if (!actorRes.ok || !canActorAccessSite(actorRes.actor, matchedSite.id)) {
+        return res.status(403).json({ ok: false, error: 'site_auth_required_for_ingest' });
+      }
+    }
+  }
+  try {
+    const out = await ingestExtensionVisualXray({
+      url: safeTarget.normalizedUrl,
+      viewport: parsed.data.viewport || ((parsed.data.viewportWidth || 1440) <= 768 ? 'mobile' : 'desktop'),
+      viewportWidth: parsed.data.viewportWidth || 1440,
+      viewportHeight: parsed.data.viewportHeight || 900,
+      annotations: parsed.data.annotations,
+      screenshotDataUrl: parsed.data.screenshotDataUrl,
+      organizationId: 'org_public',
+      siteId: parsed.data.siteId,
+    });
+    return res.json({
+      ok: true,
+      storedInB2: out.storedInB2,
+      count: out.cached.annotations.length,
+      capturedAt: out.cached.capturedAt,
+    });
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: err instanceof Error ? err.message : 'xray_ingest_failed',
+    });
+  }
+});
+
+// Live desktop & mobile screenshots + optional pixel-exact Cloud Browser X-Ray (B2-cached, PageSpeed fallback)
+app.post('/api/audit/screenshot', requireApiActor('viewer'), auditLimiter, async (req, res) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  const forceRefresh = Boolean(req.body?.forceRefresh);
+  const siteId = typeof req.body?.siteId === 'string' ? req.body.siteId.trim().slice(0, 120) : undefined;
+  if (!rawUrl || rawUrl.length > 400) {
+    return res.status(400).json({ ok: false, error: 'invalid_url' });
+  }
+  const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  const xray = await runVisualXrayScan({
+    url: normalized,
+    organizationId: 'org_public',
+    siteId,
+    forceRefresh,
+  });
+  const mappedSource =
+    xray.source === 'cloud_browser'
+      ? 'cloud_browser'
+      : xray.source === 'extension_dom'
+        ? 'extension_dom'
+        : xray.source === 'pagespeed_only'
+          ? 'pagespeed_live'
+          : 'unavailable';
+  return res.json({
+    ok: true,
+    source: mappedSource,
+    provider: xray.provider,
+    desktopScreenshotUrl: xray.desktopScreenshotUrl,
+    mobileScreenshotUrl: xray.mobileScreenshotUrl,
+    desktopScreenshotDataUrl: xray.desktopScreenshotDataUrl,
+    mobileScreenshotDataUrl: xray.mobileScreenshotDataUrl,
+    desktopViewport: xray.desktopViewport,
+    mobileViewport: xray.mobileViewport,
+    annotations: xray.annotations,
+    engineStatus: getVisualXrayEngineStatus(),
   });
 });
 
 // Dashboard Studio Vidéo (YouTube audit via public oEmbed + optional YouTube Data API v3)
-app.post('/api/audit/youtube', auditLimiter, async (req, res) => {
+app.post('/api/audit/youtube', requireApiActor('viewer'), auditLimiter, async (req, res) => {
   const rawUrl = String(req.body?.url || '').trim();
   if (!rawUrl || !isYouTubeUrl(rawUrl)) {
     return res.status(400).json({ ok: false, error: 'invalid_youtube_url' });
@@ -817,12 +1054,14 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
       agencyPortalTokens,
       actorCreditsBalance: store.getActorCreditsBalance(req.actor?.email),
       actor: req.actor,
+      actorLocale: getActorLocalePrefs(req.actor),
       actorPermissions: getActorEffectivePermissions(req.actor),
       testAccounts: getTestAccountsAvailability(),
     };
     const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(full)).digest('hex')}"`;
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
     if (req.headers['if-none-match'] === etag) {
       res.setHeader('X-Cache', 'HIT-304');
       return res.status(304).end();
@@ -886,6 +1125,9 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
     wordpressPackage: wpInfo,
     featureFlags: store.getFeatureFlags(),
     plans: store.getPlans(),
+    creditPacks: store.getCreditPacks(),
+    paidServices: store.getPaidServices(),
+    pricingMatrix: store.getPricingMatrix(),
     siteIdentity: store.getSiteIdentity(),
     generalSettings: store.getGeneralSettings(),
     publicPages: store.getPublicPages(),
@@ -932,13 +1174,15 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
     agencyPortalTokens,
     actorCreditsBalance: store.getActorCreditsBalance(req.actor?.email),
     actor: req.actor,
+    actorLocale: getActorLocalePrefs(req.actor),
     actorPermissions: getActorEffectivePermissions(req.actor),
     testAccounts: getTestAccountsAvailability(),
   };
   const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(full)).digest('hex')}"`;
   res.setHeader('X-Cache', 'MISS');
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'private, max-age=15, must-revalidate');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   return res.json(full);
 });
 
@@ -1017,6 +1261,7 @@ app.post('/api/sites', requireApiActor('editor'), async (req: AuthenticatedReque
     }
   }
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   const detectedCompetitors = store.getCompetitors(site.id).length;
   return res.status(201).json({
     ok: true,
@@ -1036,6 +1281,7 @@ app.post('/api/sites/:id/verify-tracking', requireApiActor('editor'), async (req
   // WhatsAds & Geniis connected sites bypass script validation automatically
   if (site.sourceProduct === 'whatsads' || site.sourceProduct === 'geniis') {
     const updated = store.markSiteTrackingVerified(site.id, 'bridge_auto', req.actor?.email) || site;
+    store.flushSupabaseNow();
     return res.json({
       ok: true,
       verified: true,
@@ -1049,6 +1295,7 @@ app.post('/api/sites/:id/verify-tracking', requireApiActor('editor'), async (req
   const hasEvent = store.getEventsBuffer(site.id).length > 0;
   if (site.trackingStatus === 'tracking_active' || hasEvent) {
     const updated = store.markSiteTrackingVerified(site.id, 'event_hit', req.actor?.email) || site;
+    store.flushSupabaseNow();
     return res.json({
       ok: true,
       verified: true,
@@ -1104,6 +1351,7 @@ app.post('/api/sites/:id/verify-tracking', requireApiActor('editor'), async (req
 
     if (keyFound) {
       const updated = store.markSiteTrackingVerified(site.id, 'html_script', req.actor?.email) || site;
+      store.flushSupabaseNow();
       return res.json({
         ok: true,
         verified: true,
@@ -1152,6 +1400,7 @@ app.post('/api/sites/:id/verify-ownership', requireApiActor('editor'), async (re
   }
 
   const updatedSite = store.markSiteOwnershipVerified(site.id, method, req.actor?.email) || site;
+  store.flushSupabaseNow();
   return res.json({
     ok: true,
     verified: true,
@@ -1187,6 +1436,7 @@ app.post('/api/projects', requireApiActor('editor'), (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_project' });
   const project = store.addProject(parsed.data);
+  store.flushSupabaseNow();
   store.invalidateCache('bootstrap');
   return res.status(201).json({ ok: true, project });
 });
@@ -1227,6 +1477,8 @@ app.post('/api/crawl/run', requireApiActor('editor'), requireModulePermission('a
   try {
     const job = await runMultiPageCrawl(site, maxUrls);
     store.saveCrawlJob(job);
+    store.invalidateCache('bootstrap');
+    store.flushSupabaseNow();
     return res.json({ ok: true, job });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'crawl_failed' });
@@ -1264,6 +1516,8 @@ app.post('/api/audit/run', requireApiActor('editor'), requireModulePermission('a
       });
     }
 
+    store.invalidateCache('bootstrap');
+    store.flushSupabaseNow();
     return res.json({ ok: true, report, site: store.getSiteById(site.id) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'audit_failed' });
@@ -1377,6 +1631,14 @@ app.get('/t.js', (req, res) => {
   return res.send(script);
 });
 
+app.get('/survey.js', (req, res) => {
+  const key = String(req.query.key || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const script = buildAudienceSurveyScript(APP_URL, key);
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  return res.send(script);
+});
+
 app.post('/v1/collect', collectLimiter, (req, res) => {
   const schema = z.object({
     siteKey: z.string().min(4).max(80),
@@ -1385,6 +1647,11 @@ app.post('/v1/collect', collectLimiter, (req, res) => {
     referrerHost: z.string().max(120).optional(),
     deviceType: z.string().max(20).optional(),
     countryCode: z.string().max(4).optional(),
+    screenSize: z.string().max(24).optional(),
+    browserLang: z.string().max(24).optional(),
+    timezone: z.string().max(64).optional(),
+    connectionType: z.string().max(24).optional(),
+    isWebdriver: z.boolean().optional(),
     scrollDepth: z.number().min(0).max(100).optional(),
     durationSec: z.number().min(0).max(86_400).optional(),
     formHesitationMs: z.number().min(0).max(120_000).optional(),
@@ -1417,8 +1684,54 @@ app.post('/v1/collect', collectLimiter, (req, res) => {
       return res.status(429).json({ ok: false, error: 'monthly_events_quota_exceeded' });
     }
   }
-  const result = store.recordTrackingEvent(parsed.data);
+  const siteLookup = store.getSiteByKey(parsed.data.siteKey);
+  if (!siteLookup) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
+
+  const uaRaw = String(req.headers['user-agent'] || '');
+  const signals = parseUserAgentAndHints({
+    userAgent: req.headers['user-agent'],
+    secChUa: req.headers['sec-ch-ua'],
+    secChUaPlatform: req.headers['sec-ch-ua-platform'],
+    secChUaMobile: req.headers['sec-ch-ua-mobile'],
+    reportedDeviceType: parsed.data.deviceType,
+    isWebdriver: parsed.data.isWebdriver,
+  });
+  const headerLang = String(req.headers['accept-language'] || '').split(',')[0]?.trim().slice(0, 16);
+  const browserLang = parsed.data.browserLang || headerLang || undefined;
+  const countryCode = parsed.data.countryCode || extractCountryHeader(req.headers) || undefined;
+  const ipRaw = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0]?.trim();
+  const fingerprintHash = computeDailyFingerprintHash({
+    ip: ipRaw,
+    userAgent: uaRaw,
+    browserLang,
+    timezone: parsed.data.timezone,
+    siteId: siteLookup.id,
+  });
+
+  const result = store.recordTrackingEvent({
+    ...parsed.data,
+    deviceType: signals.deviceType,
+    countryCode,
+    browserLang,
+    browser: signals.browser,
+    os: signals.os,
+    deviceModel: signals.deviceModel,
+    fingerprintHash,
+    trafficKind: signals.trafficKind,
+    botName: signals.botName,
+  });
   if (!result.ok) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
+
+  if (signals.trafficKind !== 'human' && !result.duplicate) {
+    store.recordBotHit({
+      siteKey: parsed.data.siteKey,
+      userAgent: uaRaw || signals.botName || 'unknown_bot',
+      path: parsed.data.path || '/',
+      statusCode: 200,
+      source: 'tracker_v1_1',
+    });
+  }
+
   if (result.becameActive && result.site) {
     dispatchGeniisWebhook('tracking.verified', result.site, {
       trackingKey: result.site.genuisSiteKey,
@@ -1429,7 +1742,32 @@ app.post('/v1/collect', collectLimiter, (req, res) => {
     ok: true,
     duplicate: Boolean(result.duplicate),
     trackingStatus: result.site?.trackingStatus,
+    trafficKind: signals.trafficKind,
   });
+});
+
+app.post('/v1/collect/survey', collectLimiter, (req, res) => {
+  const schema = z.object({
+    siteKey: z.string().min(4).max(80),
+    ageRange: z.enum(['18-24', '25-34', '35-44', '45-54', '55+']).optional(),
+    roleType: z.enum(['individual', 'merchant', 'smb', 'agency', 'enterprise']).optional(),
+    goalTag: z.string().max(60).optional(),
+    deviceType: z.string().max(20).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || (!parsed.data.ageRange && !parsed.data.roleType && !parsed.data.goalTag)) {
+    return res.status(400).json({ ok: false, error: 'invalid_survey' });
+  }
+  const countryCode = extractCountryHeader(req.headers);
+  const saved = store.recordAudienceSurvey({ ...parsed.data, countryCode });
+  if (!saved) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
+  return res.status(201).json({ ok: true, id: saved.id });
+});
+
+app.get('/api/analytics/surveys', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const siteId = typeof req.query.siteId === 'string' ? req.query.siteId.trim() : undefined;
+  const responses = store.getAudienceSurveys(siteId);
+  return res.json({ ok: true, responses });
 });
 
 app.post('/v1/collect/bot', collectLimiter, (req, res) => {
@@ -2052,7 +2390,7 @@ app.get('/api/storage/b2/public/:assetId', async (req, res) => {
   }
 
   const isBrandingAsset = asset.classification === 'logo' || /^Branding\b/i.test(asset.altText || '');
-  if (isNoSuchKey && isBrandingAsset) {
+  if ((isNoSuchKey || !cfg.configured) && isBrandingAsset) {
     const fallbackIconPath = path.resolve(process.cwd(), 'public', 'icon.svg');
     if (fs.existsSync(fallbackIconPath)) {
       res.setHeader('Cache-Control', 'no-store');
@@ -2066,7 +2404,7 @@ app.get('/api/storage/b2/public/:assetId', async (req, res) => {
   if (lastB2ReadErr) {
     res.setHeader('X-B2-Read-Error', lastB2ReadErr.slice(0, 180));
   }
-  return res.status(404).send(lastB2ReadErr ? `Media object error: ${lastB2ReadErr}` : 'Media object awaiting Backblaze B2 sync');
+  return res.status(404).send(lastB2ReadErr ? `Media object error: ${lastB2ReadErr}` : 'Media object unavailable');
 });
 
 app.get('/api/storage/b2/health', requireApiActor('viewer'), async (_req, res) => {
@@ -2139,6 +2477,7 @@ app.delete('/api/storage/b2/:assetId', requireApiActor('editor'), async (req: Au
   const removed = store.deleteB2Asset(req.params.assetId);
   if (!removed) return res.status(404).json({ ok: false, error: 'asset_not_found' });
   const remote = await deleteB2Object(removed.b2ObjectKey, removed.b2Bucket);
+  store.flushSupabaseNow();
   store.invalidateCache('bootstrap');
   return res.json({ ok: true, deletedId: removed.id, ...remote });
 });
@@ -2615,12 +2954,14 @@ app.post('/api/innovations/diff-guard/:id/rollback', requireApiActor('editor'), 
 app.post('/api/payments/checkout', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     provider: z.enum(['feexpay', 'crypto_metamask', 'crypto_trustwallet', 'bank_transfer']),
-    kind: z.enum(['subscription', 'credits_pack']).default('subscription'),
+    kind: z.enum(['subscription', 'credits_pack', 'service_purchase']).default('subscription'),
     planCode: z.enum(['free', 'starter', 'professional', 'agency', 'pro']).optional(),
+    billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
+    serviceId: z.string().max(80).optional(),
     creditsAmount: z.number().int().min(0).max(1_000_000).optional(),
     creditsGranted: z.number().int().min(0).max(1_000_000).optional(),
     amountUsd: z.number().min(0).max(50_000),
-    currency: z.enum(['USD', 'XOF', 'EUR', 'USDT']).default('USD'),
+    currency: z.string().trim().min(3).max(6).regex(/^[A-Za-z]{3,6}$/).transform((s) => s.toUpperCase()).default('USD'),
     idempotencyKey: z.string().min(6).max(120),
     walletAddress: z.string().max(120).optional(),
     txHash: z.string().max(120).optional(),
@@ -2638,39 +2979,39 @@ app.post('/api/payments/checkout', requireApiActor('editor'), (req: Authenticate
     if (normalizedPlan === 'free') {
       serverAmountUsd = 0;
     } else {
-      const label = String(planCfg.priceMonthlyLabel || '');
-      const compactLabel = label.replace(/\s+/g, '');
-      const numericMatch = compactLabel.match(/\d+(?:[.,]\d{1,2})?/);
-      const parsedPrice = numericMatch ? Number(numericMatch[0].replace(',', '.')) : NaN;
-      if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      if (parsed.data.billingCycle === 'annual' && planCfg.annualBillingEnabled === false) {
+        return res.status(400).json({ ok: false, error: 'annual_billing_disabled' });
+      }
+      const pricing = getEffectivePlanPricing(planCfg, parsed.data.billingCycle);
+      if (!Number.isFinite(pricing.totalUsd) || pricing.totalUsd <= 0) {
         return res.status(400).json({ ok: false, error: 'plan_price_not_configured' });
       }
-      const upper = label.toUpperCase();
-      const usdDivisor =
-        upper.includes('FCFA') || upper.includes('XOF')
-          ? 600
-          : upper.includes('EUR') || label.includes('€')
-            ? 0.92
-            : upper.includes('GBP') || label.includes('£')
-              ? 0.79
-              : 1;
-      serverAmountUsd = Number((parsedPrice / usdDivisor).toFixed(2));
+      serverAmountUsd = pricing.totalUsd;
     }
     serverCredits = planCfg.creditsIncluded;
   } else if (parsed.data.kind === 'credits_pack') {
-    const CREDIT_PACKS: Record<number, number> = { 500: 29, 1500: 79, 5000: 199, 15000: 499 };
     const reqCredits = serverCredits || 500;
-    if (CREDIT_PACKS[reqCredits] !== undefined) {
-      serverCredits = reqCredits;
-      serverAmountUsd = CREDIT_PACKS[reqCredits];
+    const dynamicPack = store.getCreditPacks().find((p) => p.enabled && p.credits === reqCredits);
+    if (dynamicPack) {
+      serverCredits = dynamicPack.credits;
+      serverAmountUsd = dynamicPack.priceUsd;
     } else if (req.actor?.role !== 'admin' && req.actor?.role !== 'owner') {
       return res.status(400).json({ ok: false, error: 'invalid_credits_pack' });
     }
+  } else if (parsed.data.kind === 'service_purchase') {
+    const svc = parsed.data.serviceId ? store.getPaidServiceById(parsed.data.serviceId) : undefined;
+    if (!svc || !svc.enabled || svc.billingMode !== 'direct_payment') {
+      return res.status(400).json({ ok: false, error: 'invalid_paid_service' });
+    }
+    serverAmountUsd = Math.max(1, svc.priceUsd);
+    serverCredits = 0;
   }
   const result = store.createPaymentTransaction({
     provider: parsed.data.provider as PaymentProvider,
     kind: parsed.data.kind,
     planCode: normalizedPlan as PlanCode | undefined,
+    billingCycle: parsed.data.kind === 'subscription' ? parsed.data.billingCycle : undefined,
+    serviceId: parsed.data.serviceId,
     creditsAmount: serverCredits,
     amountUsd: serverAmountUsd,
     currency: parsed.data.currency,
@@ -2683,7 +3024,251 @@ app.post('/api/payments/checkout', requireApiActor('editor'), (req: Authenticate
   return res.status(201).json({ ok: true, ...result });
 });
 
-app.post('/api/payments/webhook/:provider', bridgeLimiter, (req: RawBodyRequest, res) => {
+app.get('/api/payments/feexpay/config', (_req, res) => {
+  return res.json({ ok: true, ...getFeexPayPublicConfig() });
+});
+
+app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    kind: z.enum(['subscription', 'credits_pack', 'expert_mission', 'service_purchase']).default('subscription'),
+    planCode: z.enum(['free', 'starter', 'professional', 'agency', 'pro']).optional(),
+    billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
+    creditsAmount: z.number().int().min(0).max(1_000_000).optional(),
+    missionId: z.string().max(120).optional(),
+    serviceId: z.string().max(80).optional(),
+    operatorId: z.string().min(2).max(40),
+    phoneNumber: z.string().max(24).optional(),
+    idempotencyKey: z.string().min(6).max(120).optional(),
+    firstName: z.string().trim().min(1).max(60).optional(),
+    lastName: z.string().trim().min(1).max(60).optional(),
+    customerName: z.string().max(80).optional(),
+    customerEmail: z.string().trim().email().max(120).optional(),
+    otp: z.string().max(12).optional(),
+    company: z.string().trim().max(80).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_feexpay_payload' });
+  }
+  const operator = findFeexPayOperator(parsed.data.operatorId);
+  if (!operator) {
+    return res.status(400).json({ ok: false, error: 'unsupported_operator' });
+  }
+
+  // Authoritative server-side pricing from Supabase-persisted catalog (never trust client amounts)
+  const normalizedPlan = parsed.data.planCode === 'pro' ? 'professional' : parsed.data.planCode;
+  let serverAmountUsd = 0;
+  let serverCredits = 0;
+  let description = 'Genuis SEO';
+  let linkedMissionId: string | undefined;
+
+  if (parsed.data.kind === 'subscription') {
+    const targetPlanCode = normalizedPlan || 'starter';
+    const planCfg = store.getPlans().find((p) => p.code === targetPlanCode);
+    if (!planCfg) return res.status(400).json({ ok: false, error: 'unknown_plan' });
+    if (targetPlanCode === 'free') {
+      return res.status(400).json({ ok: false, error: 'free_plan_no_payment' });
+    }
+    if (parsed.data.billingCycle === 'annual' && planCfg.annualBillingEnabled === false) {
+      return res.status(400).json({ ok: false, error: 'annual_billing_disabled' });
+    }
+    const pricing = getEffectivePlanPricing(planCfg, parsed.data.billingCycle);
+    if (!Number.isFinite(pricing.totalUsd) || pricing.totalUsd <= 0) {
+      return res.status(400).json({ ok: false, error: 'plan_price_not_configured' });
+    }
+    serverAmountUsd = pricing.totalUsd;
+    serverCredits = planCfg.creditsIncluded;
+    description =
+      pricing.cycle === 'annual'
+        ? `Plan ${planCfg.name} (Annuel) - Genuis SEO`
+        : `Plan ${planCfg.name} (Mensuel) - Genuis SEO`;
+  } else if (parsed.data.kind === 'credits_pack') {
+    const reqCredits = parsed.data.creditsAmount || 500;
+    const dynamicPack = store.getCreditPacks().find((p) => p.enabled && p.credits === reqCredits);
+    if (!dynamicPack) {
+      return res.status(400).json({ ok: false, error: 'invalid_credits_pack' });
+    }
+    serverCredits = dynamicPack.credits;
+    serverAmountUsd = dynamicPack.priceUsd;
+    description = `Pack ${dynamicPack.credits} credits - Genuis`;
+  } else if (parsed.data.kind === 'service_purchase') {
+    const svc = parsed.data.serviceId ? store.getPaidServiceById(parsed.data.serviceId) : undefined;
+    if (!svc || !svc.enabled || svc.billingMode !== 'direct_payment') {
+      return res.status(400).json({ ok: false, error: 'service_not_available_for_direct_payment' });
+    }
+    serverAmountUsd = Math.max(1, svc.priceUsd);
+    serverCredits = 0;
+    description = `${svc.labelFr} - Genuis`.slice(0, 120);
+  } else {
+    const mission = parsed.data.missionId ? store.getExpertMissions().find((m) => m.id === parsed.data.missionId) : undefined;
+    if (!mission) return res.status(404).json({ ok: false, error: 'mission_not_found' });
+    linkedMissionId = mission.id;
+    serverAmountUsd = Math.max(1, mission.quotedPriceUsd || 49);
+    serverCredits = 0;
+    description = `Mission SEO ${mission.id} - Genuis`;
+  }
+
+  const fxRate = getFeexPayFxRate(operator.currency === 'XAF' ? 'XAF' : 'XOF');
+  const amountXof = Math.max(operator.minAmount, Math.round(serverAmountUsd * fxRate));
+  const fxpCfg = getFeexPayConfig();
+  if (!fxpCfg.configured) {
+    return res.status(503).json({
+      ok: false,
+      configured: false,
+      mode: fxpCfg.mode,
+      amountUsd: serverAmountUsd,
+      amountXof,
+      error: 'feexpay_not_configured',
+      message: 'Passerelle FeexPay non configurée côté serveur. Ajoutez FEEXPAY_API_KEY et FEEXPAY_SHOP_ID dans les variables d’environnement.',
+    });
+  }
+
+  const idemKey = parsed.data.idempotencyKey || `fxp_${parsed.data.kind}_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+  const txCustomerNote = [
+    parsed.data.firstName || parsed.data.lastName
+      ? `${parsed.data.firstName || ''} ${parsed.data.lastName || ''}`.trim()
+      : parsed.data.customerName?.trim(),
+    parsed.data.customerEmail || req.actor?.email,
+    parsed.data.company,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 180);
+
+  const created = store.createPaymentTransaction({
+    provider: 'feexpay',
+    kind: parsed.data.kind,
+    planCode: normalizedPlan as PlanCode | undefined,
+    billingCycle: parsed.data.kind === 'subscription' ? parsed.data.billingCycle : undefined,
+    serviceId: parsed.data.serviceId,
+    creditsAmount: serverCredits,
+    amountUsd: serverAmountUsd,
+    currency: operator.currency === 'XAF' ? 'XAF' : 'XOF',
+    operatorId: operator.id,
+    phoneMasked: maskPhoneNumber(parsed.data.phoneNumber),
+    bankProofNote: txCustomerNote || undefined,
+    feexpayMode: fxpCfg.mode,
+    idempotencyKey: idemKey,
+    actor: req.actor?.email,
+  });
+
+  if (linkedMissionId && !created.duplicate) {
+    store.updateExpertMission(linkedMissionId, (cur) => ({
+      ...cur,
+      paymentTransactionId: created.transaction.id,
+      paymentStatus: 'pending',
+      updatedAt: new Date().toISOString(),
+    }));
+  }
+
+  if (created.duplicate) {
+    return res.json({
+      ok: true,
+      duplicate: true,
+      configured: true,
+      mode: fxpCfg.mode,
+      transaction: created.transaction,
+      reference: created.transaction.externalReference,
+      paymentUrl: created.transaction.paymentUrl,
+    });
+  }
+
+  const returnBase = APP_URL.replace(/\/$/, '');
+  const remote = await initiateFeexPayPayment({
+    operator,
+    amountXof,
+    phoneNumber: parsed.data.phoneNumber,
+    description,
+    orderId: created.transaction.referenceCode,
+    returnUrl: `${returnBase}/?feexpay_ref=${encodeURIComponent(created.transaction.id)}&status=return`,
+    cancelUrl: `${returnBase}/?feexpay_ref=${encodeURIComponent(created.transaction.id)}&status=cancel`,
+    firstName: parsed.data.firstName,
+    lastName: parsed.data.lastName,
+    customerEmail: parsed.data.customerEmail || req.actor?.email,
+    customerName: parsed.data.customerName,
+    otp: parsed.data.otp,
+    company: parsed.data.company,
+  });
+
+  if (!remote.ok) {
+    store.attachPaymentMeta(created.transaction.id, {
+      failureReason: remote.message || remote.error,
+    });
+    store.updatePaymentStatus(created.transaction.id, 'failed', 'feexpay_api');
+    return res.status(remote.error === 'invalid_phone' ? 400 : 502).json({
+      ok: false,
+      configured: remote.configured,
+      mode: remote.mode,
+      error: remote.error,
+      message: remote.message || 'Impossible d’initier la transaction FeexPay.',
+      transaction: store.getPaymentByIdOrRef(created.transaction.id),
+    });
+  }
+
+  const updated = store.attachPaymentMeta(created.transaction.id, {
+    externalReference: remote.reference,
+    paymentUrl: remote.paymentUrl,
+    feexpayMode: remote.mode,
+  });
+
+  if (remote.remoteStatus === 'SUCCESSFUL') {
+    store.updatePaymentStatus(created.transaction.id, 'confirmed', 'feexpay_instant');
+  } else if (remote.remoteStatus === 'FAILED' || remote.remoteStatus === 'CANCELLED') {
+    store.updatePaymentStatus(created.transaction.id, 'failed', 'feexpay_instant');
+  }
+
+  return res.status(201).json({
+    ok: true,
+    duplicate: false,
+    configured: true,
+    mode: remote.mode,
+    reference: remote.reference,
+    paymentUrl: remote.paymentUrl,
+    remoteStatus: remote.remoteStatus,
+    amountXof,
+    amountUsd: serverAmountUsd,
+    transaction: store.getPaymentByIdOrRef(created.transaction.id) || updated,
+  });
+});
+
+app.get('/api/payments/feexpay/status/:txId', requireApiActor('viewer'), async (req: AuthenticatedRequest, res) => {
+  const rec = store.getPaymentByIdOrRef(req.params.txId);
+  if (!rec) {
+    return res.status(404).json({ ok: false, error: 'transaction_not_found' });
+  }
+  const actorRole = req.actor?.role;
+  if (rec.organizationId !== store.getOrganization().id && actorRole !== 'admin' && actorRole !== 'owner') {
+    return res.status(403).json({ ok: false, error: 'payment_access_denied' });
+  }
+  if (rec.status === 'confirmed' || rec.status === 'refunded') {
+    return res.json({ ok: true, remoteStatus: 'SUCCESSFUL', transaction: rec });
+  }
+  if (!rec.externalReference) {
+    return res.json({
+      ok: true,
+      remoteStatus: rec.status === 'failed' ? 'FAILED' : 'PENDING',
+      transaction: rec,
+    });
+  }
+
+  const check = await checkFeexPayStatus(rec.externalReference);
+  if (check.ok) {
+    if (check.status === 'SUCCESSFUL') {
+      store.updatePaymentStatus(rec.id, 'confirmed', 'feexpay_status_api');
+    } else if (check.status === 'FAILED' || check.status === 'CANCELLED') {
+      store.attachPaymentMeta(rec.id, { failureReason: check.reason || check.status });
+      store.updatePaymentStatus(rec.id, 'failed', 'feexpay_status_api');
+    }
+  }
+  return res.json({
+    ok: true,
+    remoteStatus: check.status,
+    reason: check.reason,
+    transaction: store.getPaymentByIdOrRef(rec.id) || rec,
+  });
+});
+
+app.post('/api/payments/webhook/:provider', bridgeLimiter, async (req: RawBodyRequest, res) => {
   const provider = req.params.provider as PaymentProvider;
   if (!['feexpay', 'crypto_metamask', 'crypto_trustwallet', 'bank_transfer'].includes(provider)) {
     return res.status(404).json({ ok: false, error: 'unsupported_payment_provider' });
@@ -2694,19 +3279,54 @@ app.post('/api/payments/webhook/:provider', bridgeLimiter, (req: RawBodyRequest,
     process.env.GENIUS_BRIDGE_SECRET ||
     process.env.GENIIS_BRIDGE_SECRET ||
     '';
+  const rawBody = req.rawBody || JSON.stringify(req.body || {});
   if (!secret) {
     if (process.env.NODE_ENV === 'production' || process.env.ALLOW_UNSIGNED_WEBHOOKS_DEV !== 'true') {
       return res.status(503).json({ ok: false, error: 'webhook_secret_unconfigured' });
     }
   } else {
-    const sig = (req.header('X-Payment-Signature') || req.header('X-Genuis-Signature') || '').trim();
-    const expected = computeHmacHex(secret, req.rawBody || JSON.stringify(req.body || {}));
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expected);
-    if (!sig || sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    const fxpSig = (req.header('x-feexpay-signature') || '').trim();
+    const fxpTs = (req.header('x-feexpay-timestamp') || '').trim();
+    const legacySig = (req.header('X-Payment-Signature') || req.header('X-Genuis-Signature') || '').trim();
+    const verified = fxpSig
+      ? verifyFeexPayWebhookSignature({ secret, rawBody, signatureHeader: fxpSig, timestampHeader: fxpTs })
+      : (() => {
+          const expected = computeHmacHex(secret, rawBody);
+          const sigBuf = Buffer.from(legacySig);
+          const expBuf = Buffer.from(expected);
+          return Boolean(legacySig && sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf));
+        })();
+    if (!verified) {
       return res.status(401).json({ ok: false, error: 'invalid_payment_signature' });
     }
   }
+
+  // Accept both FeexPay v2 native webhook payload and internal schema
+  if (provider === 'feexpay' && (req.body?.reference || req.body?.order_id)) {
+    const refCandidate = String(req.body.reference || req.body.order_id || '');
+    const orderCandidate = String(req.body.order_id || req.body.callback_info?.order_id || '');
+    const rec = store.getPaymentByIdOrRef(refCandidate) || store.getPaymentByIdOrRef(orderCandidate);
+    if (!rec) return res.status(404).json({ ok: false, error: 'transaction_not_found' });
+
+    let nextStatus: PaymentStatus = 'pending';
+    const incoming = String(req.body.status || '').toUpperCase();
+    if (rec.externalReference && getFeexPayConfig().configured) {
+      // Double-verify authoritative status against FeexPay API v2
+      const verifiedCheck = await checkFeexPayStatus(rec.externalReference);
+      if (verifiedCheck.ok && verifiedCheck.status === 'SUCCESSFUL') nextStatus = 'confirmed';
+      else if (verifiedCheck.ok && (verifiedCheck.status === 'FAILED' || verifiedCheck.status === 'CANCELLED')) {
+        nextStatus = 'failed';
+        store.attachPaymentMeta(rec.id, { failureReason: verifiedCheck.reason });
+      } else {
+        nextStatus = incoming === 'SUCCESSFUL' ? 'confirmed' : incoming === 'FAILED' ? 'failed' : 'pending';
+      }
+    } else {
+      nextStatus = incoming === 'SUCCESSFUL' ? 'confirmed' : incoming === 'FAILED' ? 'failed' : 'pending';
+    }
+    const transaction = store.updatePaymentStatus(rec.id, nextStatus, 'webhook:feexpay');
+    return res.json({ ok: true, duplicate: false, transaction });
+  }
+
   const webhookSchema = z.object({
     txId: z.string().min(2).max(120),
     status: z.enum(['confirmed', 'pending', 'failed', 'expired', 'duplicate', 'refunded']),
@@ -2727,6 +3347,8 @@ app.post('/api/admin/payments/:id/action', requireApiActor('admin'), (req: Authe
   }
   const transaction = store.updatePaymentStatus(req.params.id, status, req.actor?.email);
   if (!transaction) return res.status(404).json({ ok: false, error: 'transaction_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, duplicate: false, transaction });
 });
 
@@ -3017,6 +3639,7 @@ app.post('/api/semantic-injection/apply', requireApiActor('editor'), async (req:
     }
   }
 
+  store.flushSupabaseNow();
   return res.json({
     ok: true,
     appliedAt: new Date().toISOString(),
@@ -3105,6 +3728,7 @@ app.post('/api/agency/clients', requireAgencyOrAdmin(), (req: AuthenticatedReque
   const finalClient =
     Object.keys(extraPatch).length > 0 ? store.updateAgencyClient(client.id, extraPatch, req.actor?.email, isAdmin) || client : client;
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, client: finalClient });
 });
 
@@ -3393,6 +4017,7 @@ app.patch('/api/agency/clients/:id', requireAgencyOrAdmin(), (req: Authenticated
   const client = store.updateAgencyClient(req.params.id, parsed.data, req.actor?.email, isAdmin);
   if (!client) return res.status(404).json({ ok: false, error: 'client_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, client });
 });
 
@@ -3406,6 +4031,7 @@ app.delete('/api/agency/clients/:id', requireAgencyOrAdmin(), (req: Authenticate
   const ok = store.deleteAgencyClient(req.params.id, req.actor?.email, isAdmin);
   if (!ok) return res.status(404).json({ ok: false, error: 'client_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3545,6 +4171,7 @@ app.post('/api/agency/quotes', requireAgencyOrAdmin(), (req: AuthenticatedReques
   }
   const quote = store.createAgencyQuote({ ...parsed.data, ownerAgencyEmail: req.actor?.email });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, quote });
 });
 
@@ -3562,15 +4189,13 @@ app.patch('/api/agency/quotes/:id', requireAgencyOrAdmin(), (req: AuthenticatedR
   const existing = store.getAgencyQuoteById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && existing.ownerAgencyEmail && existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase()) {
-    return res.status(403).json({ ok: false, error: 'agency_quote_access_denied' });
-  }
-  if (!isAdmin && !existing.ownerAgencyEmail && req.actor?.email?.toLowerCase() !== 'agence@genuis-seo.test') {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_quote_access_denied' });
   }
   const quote = store.updateAgencyQuote(req.params.id, parsed.data);
   if (!quote) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, quote });
 });
 
@@ -3578,12 +4203,13 @@ app.delete('/api/agency/quotes/:id', requireAgencyOrAdmin(), (req: Authenticated
   const existing = store.getAgencyQuoteById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_quote_access_denied' });
   }
   const ok = store.deleteAgencyQuote(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3591,12 +4217,13 @@ app.post('/api/agency/quotes/:id/convert', requireAgencyOrAdmin(), (req: Authent
   const existing = store.getAgencyQuoteById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_quote_access_denied' });
   }
   const invoice = store.convertQuoteToInvoice(req.params.id);
   if (!invoice) return res.status(404).json({ ok: false, error: 'quote_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, invoice });
 });
 
@@ -3622,6 +4249,7 @@ app.post('/api/agency/invoices', requireAgencyOrAdmin(), (req: AuthenticatedRequ
   }
   const invoice = store.createAgencyInvoice({ ...parsed.data, ownerAgencyEmail: req.actor?.email });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, invoice });
 });
 
@@ -3641,12 +4269,13 @@ app.patch('/api/agency/invoices/:id', requireAgencyOrAdmin(), (req: Authenticate
   const existing = store.getAgencyInvoiceById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'invoice_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_invoice_access_denied' });
   }
   const invoice = store.updateAgencyInvoice(req.params.id, parsed.data);
   if (!invoice) return res.status(404).json({ ok: false, error: 'invoice_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, invoice });
 });
 
@@ -3654,12 +4283,13 @@ app.delete('/api/agency/invoices/:id', requireAgencyOrAdmin(), (req: Authenticat
   const existing = store.getAgencyInvoiceById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'invoice_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_invoice_access_denied' });
   }
   const ok = store.deleteAgencyInvoice(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'invoice_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3677,8 +4307,18 @@ app.post('/api/agency/team', requireAgencyOrAdmin(), (req: AuthenticatedRequest,
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_team_member' });
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin) {
+    const unauthorizedClient = parsed.data.assignedClientIds.find(
+      (cid) => !store.canActorAccessAgencyClient(cid, req.actor?.email, false)
+    );
+    if (unauthorizedClient) {
+      return res.status(403).json({ ok: false, error: 'agency_client_access_denied' });
+    }
+  }
   const member = store.createAgencyTeamMember({ ...parsed.data, ownerAgencyEmail: req.actor?.email });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, member });
 });
 
@@ -3695,12 +4335,21 @@ app.patch('/api/agency/team/:id', requireAgencyOrAdmin(), (req: AuthenticatedReq
   const existing = store.getAgencyTeamMemberById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'member_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_team_access_denied' });
+  }
+  if (!isAdmin && Array.isArray(parsed.data.assignedClientIds)) {
+    const unauthorizedClient = parsed.data.assignedClientIds.find(
+      (cid) => !store.canActorAccessAgencyClient(cid, req.actor?.email, false)
+    );
+    if (unauthorizedClient) {
+      return res.status(403).json({ ok: false, error: 'agency_client_access_denied' });
+    }
   }
   const member = store.updateAgencyTeamMember(req.params.id, parsed.data);
   if (!member) return res.status(404).json({ ok: false, error: 'member_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, member });
 });
 
@@ -3708,12 +4357,13 @@ app.delete('/api/agency/team/:id', requireAgencyOrAdmin(), (req: AuthenticatedRe
   const existing = store.getAgencyTeamMemberById(req.params.id);
   if (!existing) return res.status(404).json({ ok: false, error: 'member_not_found' });
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  if (!isAdmin && (existing.ownerAgencyEmail || 'agence@genuis-seo.test') !== req.actor?.email?.toLowerCase()) {
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
     return res.status(403).json({ ok: false, error: 'agency_team_access_denied' });
   }
   const ok = store.deleteAgencyTeamMember(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'member_not_found' });
   store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3742,6 +4392,8 @@ app.put('/api/analytics/funnel', requireApiActor('editor'), (req: AuthenticatedR
     return res.status(403).json({ ok: false, error: 'site_access_denied' });
   }
   const steps = store.saveAnalyticsFunnel(parsed.data.siteId, parsed.data.steps);
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, siteId: parsed.data.siteId, steps });
 });
 
@@ -3756,6 +4408,8 @@ app.put('/api/local/grid', requireApiActor('editor'), (req: AuthenticatedRequest
     return res.status(403).json({ ok: false, error: 'site_access_denied' });
   }
   const gridRanks = store.setLocalGridRanks(parsed.data.siteId, parsed.data.gridRanks);
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, siteId: parsed.data.siteId, gridRanks });
 });
 
@@ -3797,6 +4451,8 @@ app.post('/api/local/branches', requireApiActor('editor'), (req: AuthenticatedRe
     bingPlacesLinked: Boolean(b.bingPlacesLinked ?? false),
     schemaType: String(b.schemaType || 'LocalBusiness').slice(0, 60),
   });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, branch });
 });
 
@@ -3830,6 +4486,8 @@ app.patch('/api/local/branches/:id', requireApiActor('editor'), (req: Authentica
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const branch = store.updateLocalBranch(req.params.id, parsed.data);
   if (!branch) return res.status(404).json({ ok: false, error: 'branch_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, branch });
 });
 
@@ -3839,6 +4497,8 @@ app.delete('/api/local/branches/:id', requireApiActor('editor'), (req: Authentic
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const ok = store.deleteLocalBranch(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'branch_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3862,6 +4522,8 @@ app.post('/api/local/pages', requireApiActor('editor'), (req: AuthenticatedReque
     faqAnswer: String(p.faqAnswer || `Oui, notre équipe accompagne les clients à ${p.city} et dans les zones voisines.`).slice(0, 600),
     status: p.status === 'injected' || p.status === 'ready' ? p.status : 'draft',
   });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, page });
 });
 
@@ -3886,6 +4548,8 @@ app.patch('/api/local/pages/:id', requireApiActor('editor'), (req: Authenticated
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const page = store.updateLocalPage(req.params.id, parsed.data);
   if (!page) return res.status(404).json({ ok: false, error: 'local_page_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, page });
 });
 
@@ -3895,6 +4559,8 @@ app.delete('/api/local/pages/:id', requireApiActor('editor'), (req: Authenticate
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const ok = store.deleteLocalPage(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'local_page_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3910,6 +4576,8 @@ app.post('/api/local/reviews', requireApiActor('editor'), (req: AuthenticatedReq
     source: ['direct_site', 'whatsapp', 'google_optional', 'facebook', 'directory'].includes(r.source) ? r.source : 'direct_site',
     comment: String(r.comment).slice(0, 1200),
   });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, review });
 });
 
@@ -3921,6 +4589,8 @@ app.post('/api/local/reviews/:id/reply', requireApiActor('editor'), (req: Authen
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const review = store.replyLocalReview(req.params.id, reply);
   if (!review) return res.status(404).json({ ok: false, error: 'review_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, review });
 });
 
@@ -3930,6 +4600,8 @@ app.delete('/api/local/reviews/:id', requireApiActor('editor'), (req: Authentica
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const ok = store.deleteLocalReview(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'review_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -3945,6 +4617,8 @@ app.post('/api/local/citations', requireApiActor('editor'), (req: AuthenticatedR
     napMatchStatus: ['consistent', 'mismatch', 'missing'].includes(c.napMatchStatus) ? c.napMatchStatus : 'missing',
     mismatchNote: c.mismatchNote ? String(c.mismatchNote).slice(0, 260) : undefined,
   });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.status(201).json({ ok: true, citation });
 });
 
@@ -3962,6 +4636,8 @@ app.patch('/api/local/citations/:id', requireApiActor('editor'), (req: Authentic
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const citation = store.updateLocalCitation(req.params.id, parsed.data);
   if (!citation) return res.status(404).json({ ok: false, error: 'citation_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true, citation });
 });
 
@@ -3971,6 +4647,8 @@ app.delete('/api/local/citations/:id', requireApiActor('editor'), (req: Authenti
   if (!canActorAccessSite(req.actor, existing.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const ok = store.deleteLocalCitation(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'citation_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: true });
 });
 
@@ -4057,6 +4735,21 @@ app.delete('/api/sites/:id/wordpress-credentials', requireApiActor('editor'), (r
 app.post('/api/integrations/wordpress/test-connection', bridgeLimiter, (req: RawBodyRequest, res) => {
   const site = requireWordPressBridgeAuth(req, res);
   if (!site) return;
+  try {
+    store.recordLifecycleEvent({
+      product: 'wordpress_plugin',
+      eventType: 'action',
+      instanceId: `wp_${site.genuisSiteKey}`,
+      siteKey: site.genuisSiteKey,
+      siteDomain: site.normalizedDomain,
+      pluginVersion: '1.0.0',
+      actionName: 'hmac_test_ok',
+      actionTarget: site.normalizedDomain,
+      source: 'wp_plugin',
+    });
+  } catch {
+    // non-fatal telemetry
+  }
   return res.json({
     ok: true,
     siteId: site.id,
@@ -4065,6 +4758,194 @@ app.post('/api/integrations/wordpress/test-connection', bridgeLimiter, (req: Raw
     keyId: req.header('X-Genuis-Key-Id') || site.wpBridgeKeyId || 'env-default',
     serverTime: new Date().toISOString(),
     message: 'Connexion Bridge V1 HMAC vérifiée avec succès.',
+  });
+});
+
+app.get('/api/integrations/wordpress/live', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const days = Math.min(Math.max(Number(req.query.days || 30), 1), 365);
+  const requestedSiteId = typeof req.query.siteId === 'string' ? req.query.siteId.trim() : '';
+  if (requestedSiteId && !canActorAccessSite(req.actor, requestedSiteId)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  }
+
+  const allowedIds = getActorAllowedSiteIds(req.actor);
+  const allSites = store.getSites(false);
+  const scopedSites =
+    allowedIds === null ? allSites : allSites.filter((s) => allowedIds.includes(s.id));
+  const targetSites = requestedSiteId
+    ? scopedSites.filter((s) => s.id === requestedSiteId)
+    : scopedSites;
+
+  const normalizeHost = (raw?: string) =>
+    String(raw || '')
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0];
+
+  const keyToSiteId = new Map<string, string>();
+  const domainToSiteId = new Map<string, string>();
+  for (const s of scopedSites) {
+    if (s.genuisSiteKey) keyToSiteId.set(s.genuisSiteKey, s.id);
+    const norm = normalizeHost(s.normalizedDomain || s.siteUrl);
+    if (norm) domainToSiteId.set(norm, s.id);
+  }
+
+  const analytics = store.getLifecycleAnalytics('wordpress_plugin', { days });
+  const resolveEventSiteId = (ev: { siteKey?: string; siteDomain?: string }) => {
+    if (ev.siteKey && keyToSiteId.has(ev.siteKey)) return keyToSiteId.get(ev.siteKey)!;
+    const dom = normalizeHost(ev.siteDomain);
+    if (dom && domainToSiteId.has(dom)) return domainToSiteId.get(dom)!;
+    return null;
+  };
+
+  const eventsBySite = new Map<string, typeof analytics.events>();
+  const filteredRecentEvents: typeof analytics.events = [];
+  for (const ev of analytics.events) {
+    const sid = resolveEventSiteId(ev);
+    if (!sid) continue;
+    if (requestedSiteId && sid !== requestedSiteId) continue;
+    if (!eventsBySite.has(sid)) eventsBySite.set(sid, []);
+    eventsBySite.get(sid)!.push(ev);
+    if (filteredRecentEvents.length < 40) filteredRecentEvents.push(ev);
+  }
+
+  const instanceBySite = new Map<string, (typeof analytics.instances)[number]>();
+  for (const inst of analytics.instances) {
+    const sid = resolveEventSiteId(inst);
+    if (!sid) continue;
+    if (!instanceBySite.has(sid)) {
+      instanceBySite.set(sid, inst);
+    }
+  }
+
+  const now = Date.now();
+  const ONLINE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+  const siteStatuses = targetSites.map((s) => {
+    const inst = instanceBySite.get(s.id);
+    const siteEvents = eventsBySite.get(s.id) || [];
+    const latestEv = siteEvents[0];
+    const status = inst?.status ?? 'not_installed';
+    const lastSeenAt = inst?.lastSeenAt || latestEv?.createdAt;
+    const lastSeenTs = lastSeenAt ? Date.parse(lastSeenAt) : NaN;
+    const recentSeen = Number.isFinite(lastSeenTs) && now - lastSeenTs <= ONLINE_WINDOW_MS;
+    const isOnline = status === 'active' && (recentSeen || Boolean(s.wpBridgeSecretConfigured));
+
+    return {
+      siteId: s.id,
+      siteName: s.siteName,
+      normalizedDomain: s.normalizedDomain,
+      siteUrl: s.siteUrl,
+      genuisSiteKey: s.genuisSiteKey,
+      wpBridgeSecretConfigured: Boolean(s.wpBridgeSecretConfigured),
+      wpBridgeKeyId: s.wpBridgeKeyId,
+      status,
+      isOnline,
+      pluginVersion: inst?.pluginVersion || latestEv?.pluginVersion || '1.0.0',
+      wpVersion: inst?.wpVersion || latestEv?.wpVersion,
+      phpVersion: inst?.phpVersion || latestEv?.phpVersion,
+      actionsCount: inst?.actionsCount ?? siteEvents.filter((e) => e.eventType === 'action').length,
+      downloadsCount: inst?.downloadsCount ?? siteEvents.filter((e) => e.eventType === 'download').length,
+      lastActionName: inst?.lastActionName || latestEv?.actionName,
+      lastEventType: latestEv?.eventType,
+      lastSeenAt,
+      firstSeenAt: inst?.firstSeenAt,
+    };
+  });
+
+  return res.json({
+    ok: true,
+    totals: {
+      totalSites: siteStatuses.length,
+      activeSites: siteStatuses.filter((s) => s.status === 'active').length,
+      onlineNow: siteStatuses.filter((s) => s.isOnline).length,
+      totalActions: siteStatuses.reduce((sum, s) => sum + s.actionsCount, 0),
+      totalDownloads: siteStatuses.reduce((sum, s) => sum + s.downloadsCount, 0),
+    },
+    sites: siteStatuses,
+    recentEvents: filteredRecentEvents,
+    syncedAt: new Date().toISOString(),
+  });
+});
+
+app.post('/api/integrations/wordpress/live-ping', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({ siteId: z.string().min(1).max(120) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_site_id' });
+  }
+  const site = store.getSiteById(parsed.data.siteId);
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  if (!canActorAccessSite(req.actor, site.id)) {
+    return res.status(403).json({ ok: false, error: 'forbidden_site' });
+  }
+
+  let httpStatus: number | null = null;
+  let snippetDetected = false;
+  let wpJsonDetected = false;
+  let probeNote = 'Site injoignable ou pare-feu distant actif';
+
+  const safeUrl = await validateSafePublicUrl(site.siteUrl, { requireHttps: false, resolveDns: true });
+  if (safeUrl.ok && safeUrl.normalizedUrl) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const resp = await fetch(safeUrl.normalizedUrl, {
+        method: 'GET',
+        signal: ctrl.signal,
+        redirect: 'manual',
+        headers: { 'User-Agent': 'GenuisSEO-WordPressMonitor/1.0' },
+      });
+      httpStatus = resp.status;
+      const html = await resp.text().catch(() => '');
+      snippetDetected =
+        html.includes(site.genuisSiteKey) ||
+        html.includes('/t.js') ||
+        html.toLowerCase().includes('genuis-seo');
+      wpJsonDetected = html.includes('wp-json') || html.includes('wp-content');
+      probeNote =
+        snippetDetected
+          ? `Connecteur & script détectés (HTTP ${httpStatus})`
+          : wpJsonDetected
+            ? `Site WordPress joignable (HTTP ${httpStatus}) · En attente d'activation du plugin`
+            : `Site joignable (HTTP ${httpStatus})`;
+    } catch {
+      probeNote = 'Délai dépassé lors de la sonde HTTP directe';
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    probeNote = `Sonde bloquée par sécurité (${safeUrl.reason || 'invalid_url'})`;
+  }
+
+  const event = store.recordLifecycleEvent({
+    product: 'wordpress_plugin',
+    eventType: snippetDetected ? 'action' : 'feedback',
+    instanceId: `wp_${site.genuisSiteKey}`,
+    userEmail: req.actor?.email,
+    siteKey: site.genuisSiteKey,
+    siteDomain: site.normalizedDomain,
+    pluginVersion: '1.0.0',
+    actionName: snippetDetected ? 'live_ping_verified' : 'live_ping_checked',
+    actionTarget: site.normalizedDomain,
+    meta: {
+      ...(httpStatus !== null ? { httpStatus } : {}),
+      snippetDetected,
+      wpJsonDetected,
+    },
+    source: 'wp_plugin',
+  });
+
+  return res.json({
+    ok: true,
+    siteId: site.id,
+    httpStatus,
+    snippetDetected,
+    wpJsonDetected,
+    probeNote,
+    event,
   });
 });
 
@@ -4434,38 +5315,45 @@ app.post('/api/integrations/geniis/run-audit', bridgeLimiter, async (req: RawBod
 });
 
 // Server-side interactive bridge simulator (demonstrates HMAC signing without leaking secrets to browser)
-app.post('/api/integrations/geniis/sandbox-test', requireApiActor('admin'), (req, res) => {
+app.post('/api/integrations/geniis/sandbox-test', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const configuredSecret = getGeniisBridgeSecret();
+  if (!configuredSecret) {
+    return res.status(503).json({
+      ok: false,
+      error: 'geniis_bridge_secret_missing',
+      message: 'Configurez GENIIS_BRIDGE_SECRET dans les variables d’environnement avant de tester le pont.',
+    });
+  }
   const action = String(req.body?.action || 'summary');
-  const demoSecret = getGeniisBridgeSecret() || crypto.randomBytes(32).toString('hex');
   const ts = String(Math.floor(Date.now() / 1000));
   const payload = JSON.stringify({
-    externalOrgId: 'geniis_org_789',
-    externalUserEmail: 'contact@horizon-digital.example.com',
-    externalSiteId: 'geniis_site_404',
+    externalOrgId: String(req.body?.externalOrgId || ''),
+    externalUserEmail: String(req.body?.externalUserEmail || req.actor?.email || ''),
+    externalSiteId: String(req.body?.externalSiteId || store.getSites()[0]?.id || ''),
     action,
   });
-  const signature = computeHmacHex(demoSecret, `${ts}.${payload}`);
+  const signature = computeHmacHex(configuredSecret, `${ts}.${payload}`);
   const verify = verifyBridgeSignature({
-    secret: demoSecret,
+    secret: configuredSecret,
     rawBody: payload,
     signatureHeader: signature,
     timestampHeader: ts,
     requireTimestamp: true,
   });
-  const site = store.getSiteByExternalId('geniis_site_404') || store.getSites()[0];
+  const site = store.getSites()[0];
   store.addAuditLog({
     sourceProduct: 'geniis',
-    endpoint: `SANDBOX ${action}`,
+    endpoint: `BRIDGE_TEST ${action}`,
     outcome: verify.ok ? 'success' : 'rejected',
     statusCode: verify.ok ? 200 : 401,
-    note: `Test HMAC-SHA256 anti-rejeu vérifié (${getGeniisBridgeSecret() ? 'secret env' : 'mode test local'})`,
+    note: 'Test HMAC-SHA256 anti-rejeu vérifié (secret env configuré)',
   });
   return res.json({
     ok: verify.ok,
     timestamp: ts,
     signaturePreview: `${signature.slice(0, 12)}…${signature.slice(-6)}`,
     antiReplayWindowSeconds: 300,
-    usingConfiguredEnvSecret: Boolean(getGeniisBridgeSecret()),
+    usingConfiguredEnvSecret: true,
     sampleResponse: {
       ok: true,
       genuisSeoSiteId: site?.id,
@@ -4517,7 +5405,7 @@ app.get('/api/bridge/v1/health', bridgeLimiter, (req: RawBodyRequest, res) => {
     ok: true,
     bridgeVersion: 'v1',
     service: 'genius-seo-v1',
-    storageMode: store.getSupabaseClient() ? 'supabase_live' : 'local_fallback',
+    storageMode: store.getSupabaseClient() ? 'supabase_live' : 'local_store',
     timestamp: new Date().toISOString(),
   });
 });
@@ -4837,10 +5725,15 @@ app.post('/api/data-network/consent', requireApiActor('admin'), (req: Authentica
   return res.json({ ok: true, organization: org });
 });
 
-app.patch('/api/admin/feature-flags/:flag', requireApiActor('admin'), (req, res) => {
+app.patch('/api/admin/feature-flags/:flag', requireApiActor('admin'), async (req, res) => {
   const flags = store.toggleFeatureFlag(req.params.flag);
   store.invalidateCache('bootstrap');
-  return res.json({ ok: true, featureFlags: flags });
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    featureFlags: flags,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
 app.post('/api/admin/prune', requireApiActor('admin'), async (_req, res) => {
@@ -4849,7 +5742,7 @@ app.post('/api/admin/prune', requireApiActor('admin'), async (_req, res) => {
   if (supabase) {
     try {
       await supabase.rpc('prune_genius_seo_storage');
-      await store.pushStateToSupabase();
+      await store.persistNow();
       await store.refreshSupabaseDbMetrics();
     } catch {
       // Keep local prune result if RPC unavailable
@@ -4859,13 +5752,20 @@ app.post('/api/admin/prune', requireApiActor('admin'), async (_req, res) => {
   return res.json({ ok: true, ...result, infrastructure: store.getInfrastructureMetrics() });
 });
 
-app.patch('/api/admin/plans/:code', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.patch('/api/admin/plans/:code', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const code = req.params.code as PlanCode;
   if (!['free', 'starter', 'professional', 'agency'].includes(code)) {
     return res.status(404).json({ ok: false, error: 'plan_not_found' });
   }
   const schema = z.object({
+    name: z.string().min(1).max(40).optional(),
+    audience: z.string().min(1).max(140).optional(),
     priceMonthlyLabel: z.string().min(1).max(60).optional(),
+    priceAnnualLabel: z.string().max(60).optional(),
+    annualDiscountPercent: z.number().int().min(0).max(80).optional(),
+    annualBillingEnabled: z.boolean().optional(),
+    highlighted: z.boolean().optional(),
+    features: z.array(z.string().max(120)).max(12).optional(),
     sitesLimit: z.number().int().min(1).max(10_000).optional(),
     crawlUrlsPerMonth: z.number().int().min(50).max(5_000_000).optional(),
     eventsPerMonth: z.number().int().min(1000).max(100_000_000).optional(),
@@ -4882,20 +5782,138 @@ app.patch('/api/admin/plans/:code', requireApiActor('admin'), (req: Authenticate
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_plan_patch' });
   const plan = store.updatePlanConfig(code, parsed.data, req.actor?.email);
   if (!plan) return res.status(404).json({ ok: false, error: 'plan_not_found' });
-  return res.json({ ok: true, plan, plans: store.getPlans() });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    plan,
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.patch('/api/admin/organization/plan', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.patch('/api/admin/billing/packs', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const packSchema = z.object({
+    id: z.string().min(1).max(48),
+    credits: z.number().int().min(10).max(1_000_000),
+    priceUsd: z.number().min(1).max(50_000),
+    bonusLabel: z.string().max(24).optional(),
+    enabled: z.boolean().default(true),
+    highlighted: z.boolean().optional(),
+  });
+  const schema = z.object({ packs: z.array(packSchema).min(1).max(12) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_credit_packs' });
+  const packs = store.updateCreditPacks(parsed.data.packs, req.actor?.email);
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    creditPacks: packs,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.patch('/api/admin/billing/services/:id', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    labelFr: z.string().min(2).max(100).optional(),
+    labelEn: z.string().min(2).max(100).optional(),
+    descriptionFr: z.string().max(220).optional(),
+    descriptionEn: z.string().max(220).optional(),
+    billingMode: z.enum(['included', 'credits', 'direct_payment']).optional(),
+    priceUsd: z.number().min(0).max(50_000).optional(),
+    creditsCost: z.number().int().min(0).max(100_000).optional(),
+    enabled: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_paid_service_patch' });
+  const updated = store.updatePaidService(req.params.id, parsed.data, req.actor?.email);
+  if (!updated) return res.status(404).json({ ok: false, error: 'service_not_found' });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    service: updated,
+    paidServices: store.getPaidServices(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.get('/api/admin/pricing-matrix', requireApiActor('admin'), (_req, res) => {
+  return res.json({ ok: true, pricingMatrix: store.getPricingMatrix() });
+});
+
+app.patch('/api/admin/pricing-matrix', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const catSchema = z.object({
+    category: z.enum([
+      'title_meta',
+      'canonical_index',
+      'crawl_redirects',
+      'structured_data',
+      'images_media',
+      'core_web_vitals',
+      'security_headers',
+      'content_links',
+    ]),
+    labelFr: z.string().min(1).max(80),
+    labelEn: z.string().min(1).max(80),
+    aiCreditsBase: z.number().min(0).max(5000),
+    aiVisualExtraCredits: z.number().min(0).max(5000),
+    expertUsdBase: z.number().min(0).max(50000),
+    enabled: z.boolean(),
+  });
+  const actionSchema = z.object({
+    id: z.string().min(1).max(60),
+    labelFr: z.string().min(1).max(100),
+    labelEn: z.string().min(1).max(100),
+    descriptionFr: z.string().max(220),
+    creditsCost: z.number().min(0).max(10000),
+    freeIncluded: z.boolean(),
+    enabled: z.boolean(),
+  });
+  const schema = z.object({
+    fixCategories: z.array(catSchema).optional(),
+    severityBonusAi: z.object({ critical: z.number().min(0).max(1000), warning: z.number().min(0).max(1000), info: z.number().min(0).max(1000) }).optional(),
+    severityBonusExpertUsd: z.object({ critical: z.number().min(0).max(10000), warning: z.number().min(0).max(10000), info: z.number().min(0).max(10000) }).optional(),
+    serverActionSurchargeUsd: z.number().min(0).max(5000).optional(),
+    batchDiscountThreshold: z.number().int().min(2).max(50).optional(),
+    batchDiscountPercent: z.number().min(0).max(70).optional(),
+    agencyWholesaleDiscountPercent: z.number().min(0).max(70).optional(),
+    globalPromoPercent: z.number().min(0).max(70).optional(),
+    globalPromoLabel: z.string().max(60).optional(),
+    actionCosts: z.array(actionSchema).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_pricing_matrix_payload' });
+  }
+  const pricingMatrix = store.updatePricingMatrix(parsed.data, req.actor?.email || 'admin');
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    pricingMatrix,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.patch('/api/admin/organization/plan', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const planCode = req.body?.planCode as PlanCode;
   if (!['free', 'starter', 'professional', 'agency'].includes(planCode)) {
     return res.status(400).json({ ok: false, error: 'invalid_plan_code' });
   }
   const organization = store.setOrganizationPlan(planCode, req.actor?.email);
   if (!organization) return res.status(404).json({ ok: false, error: 'plan_not_found' });
-  return res.json({ ok: true, organization });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    organization,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.post('/api/admin/credits/adjust', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/credits/adjust', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     delta: z.number().int().min(-100_000).max(100_000).refine((n) => n !== 0),
     reason: z.string().min(2).max(120),
@@ -4903,7 +5921,13 @@ app.post('/api/admin/credits/adjust', requireApiActor('admin'), (req: Authentica
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_credit_adjustment' });
   const result = store.adjustCredits(parsed.data.delta, parsed.data.reason, req.actor?.email);
-  return res.json({ ok: true, ...result });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    ...result,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
 app.get('/api/admin/memberships', requireApiActor('admin'), async (_req, res) => {
@@ -4935,14 +5959,13 @@ app.put('/api/admin/identity', requireApiActor('admin'), async (req: Authenticat
     });
   }
   const identity = store.updateSiteIdentity(body, req.actor?.email || 'admin');
-  if (store.getSupabaseClient()) {
-    try {
-      await store.pushStateToSupabase();
-    } catch (syncErr) {
-      console.warn('[Supabase immediate identity sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
-    }
-  }
-  return res.json({ ok: true, identity });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    identity,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
 app.get('/api/admin/storage/b2/branding-objects', requireApiActor('admin'), async (_req, res) => {
@@ -5016,39 +6039,58 @@ app.post('/api/admin/storage/b2/reattach-branding', requireApiActor('admin'), as
     : `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
   store.setB2AssetPublicUrl(asset.id, publicUrl);
   const identity = store.updateSiteIdentity({ [field]: publicUrl }, req.actor?.email || 'admin');
-  if (store.getSupabaseClient()) {
-    try {
-      await store.pushStateToSupabase();
-    } catch (syncErr) {
-      console.warn('[Supabase immediate reattach sync warning]', syncErr instanceof Error ? syncErr.message : syncErr);
-    }
-  }
-  return res.json({ ok: true, identity, asset, publicUrl });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    identity,
+    asset,
+    publicUrl,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.put('/api/admin/settings', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.put('/api/admin/settings', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const settings = store.updateGeneralSettings(req.body || {}, req.actor?.email || 'admin');
-  return res.json({ ok: true, settings });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    settings,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.put('/api/admin/pages/:slug', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.put('/api/admin/pages/:slug', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const slug = req.params.slug as PublicPageSlug;
   if (!['privacy', 'legal', 'about', 'terms'].includes(slug)) {
     return res.status(400).json({ ok: false, error: 'invalid_page_slug' });
   }
   const updated = store.updatePublicPage(slug, req.body || {}, req.actor?.email || 'admin');
   if (!updated) return res.status(404).json({ ok: false, error: 'page_not_found' });
-  return res.json({ ok: true, page: updated });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    page: updated,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.post('/api/admin/pages/reset', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/pages/reset', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const rawSlug = typeof req.body?.slug === 'string' ? req.body.slug : undefined;
   const slug =
     rawSlug && ['privacy', 'legal', 'about', 'terms'].includes(rawSlug)
       ? (rawSlug as PublicPageSlug)
       : undefined;
   const pages = store.resetPublicPages(slug, req.actor?.email || 'admin');
-  return res.json({ ok: true, pages });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    pages,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
 app.get('/api/admin/users', requireApiActor('admin'), (_req, res) => {
@@ -5074,7 +6116,7 @@ function hasBase64Avatar(url: unknown): boolean {
   return typeof url === 'string' && (/^data:/i.test(url.trim()) || url.includes(';base64,'));
 }
 
-app.post('/api/admin/users', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/users', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   if (hasBase64Avatar(req.body?.avatarUrl)) {
     return res.status(400).json({
       ok: false,
@@ -5121,10 +6163,16 @@ app.post('/api/admin/users', requireApiActor('admin'), (req: AuthenticatedReques
     return res.status(400).json({ ok: false, error: 'invalid_user_payload', details: parsed.error.flatten() });
   }
   const user = store.createManagedUser(parsed.data, req.actor?.email || 'admin');
-  return res.status(201).json({ ok: true, user });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.status(201).json({
+    ok: true,
+    user,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.post('/api/admin/users/bulk', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/users/bulk', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     ids: z.array(z.string().min(1).max(80)).min(1).max(200),
     status: z.enum(['active', 'invited', 'suspended']).optional(),
@@ -5135,21 +6183,54 @@ app.post('/api/admin/users/bulk', requireApiActor('admin'), (req: AuthenticatedR
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: 'invalid_bulk_payload' });
   }
+  const demotesOrSuspends =
+    (parsed.data.role && parsed.data.role !== 'admin' && parsed.data.role !== 'owner') ||
+    (parsed.data.status && parsed.data.status !== 'active');
+  if (demotesOrSuspends) {
+    const affectedActiveAdmins = store
+      .getManagedUsers()
+      .filter(
+        (u) =>
+          parsed.data.ids.includes(u.id) &&
+          u.status === 'active' &&
+          (u.role === 'admin' || u.role === 'owner')
+      ).length;
+    if (affectedActiveAdmins > 0 && store.countActiveAdmins() - affectedActiveAdmins < 1) {
+      return res.status(400).json({
+        ok: false,
+        error: 'last_admin_protected',
+        message: 'Impossible de retirer ou suspendre le dernier administrateur actif.',
+      });
+    }
+  }
   const users = store.bulkUpdateManagedUsers(
     parsed.data.ids,
     { status: parsed.data.status, planCode: parsed.data.planCode, role: parsed.data.role },
     req.actor?.email || 'admin'
   );
-  return res.json({ ok: true, updatedCount: users.length, users });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    updatedCount: users.length,
+    users,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.post('/api/admin/users/:id/duplicate', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/users/:id/duplicate', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const copy = store.duplicateManagedUser(req.params.id, req.actor?.email || 'admin');
   if (!copy) return res.status(404).json({ ok: false, error: 'user_not_found' });
-  return res.status(201).json({ ok: true, user: copy });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.status(201).json({
+    ok: true,
+    user: copy,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.patch('/api/admin/users/:id', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.patch('/api/admin/users/:id', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const body = req.body || {};
   if (hasBase64Avatar(body.avatarUrl)) {
     return res.status(400).json({
@@ -5197,22 +6278,62 @@ app.patch('/api/admin/users/:id', requireApiActor('admin'), (req: AuthenticatedR
   if (typeof body.lastIpCountry === 'string') patch.lastIpCountry = body.lastIpCountry;
   if (typeof body.notes === 'string') patch.notes = body.notes;
   if (typeof body.sitesCount === 'number') patch.sitesCount = body.sitesCount;
+  const targetUser = store.getManagedUsers().find((u) => u.id === req.params.id);
+  if (!targetUser) return res.status(404).json({ ok: false, error: 'user_not_found' });
+  const isTargetAdmin = (targetUser.role === 'admin' || targetUser.role === 'owner') && targetUser.status === 'active';
+  const nextIsAdmin =
+    ((patch.role as ManagedUserRole | undefined) ?? targetUser.role) === 'admin' ||
+    ((patch.role as ManagedUserRole | undefined) ?? targetUser.role) === 'owner';
+  const nextIsActive = ((patch.status as ManagedUserStatus | undefined) ?? targetUser.status) === 'active';
+  if (isTargetAdmin && (!nextIsAdmin || !nextIsActive) && store.countActiveAdmins() <= 1) {
+    return res.status(400).json({
+      ok: false,
+      error: 'last_admin_protected',
+      message: 'Impossible de rétrograder ou suspendre le dernier administrateur actif.',
+    });
+  }
   const updated = store.updateManagedUser(req.params.id, patch, req.actor?.email || 'admin');
   if (!updated) return res.status(404).json({ ok: false, error: 'user_not_found' });
-  return res.json({ ok: true, user: updated });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    user: updated,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.delete('/api/admin/users/:id', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.delete('/api/admin/users/:id', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const targetUser = store.getManagedUsers().find((u) => u.id === req.params.id);
+  if (!targetUser) return res.status(404).json({ ok: false, error: 'user_not_found' });
+  if ((targetUser.role === 'admin' || targetUser.role === 'owner') && targetUser.status === 'active' && store.countActiveAdmins() <= 1) {
+    return res.status(400).json({
+      ok: false,
+      error: 'last_admin_protected',
+      message: 'Impossible de supprimer le dernier administrateur actif.',
+    });
+  }
   const removed = store.deleteManagedUser(req.params.id, req.actor?.email || 'admin');
   if (!removed) return res.status(404).json({ ok: false, error: 'user_not_found' });
-  return res.json({ ok: true });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
-app.post('/api/admin/account-links/disassociate', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.post('/api/admin/account-links/disassociate', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const siteId = String(req.body?.siteId || '');
   const site = store.disassociateSiteExternalLinks(siteId, req.actor?.email);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
-  return res.json({ ok: true, site });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    site,
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
 });
 
 // Structured Geniis Agent Tool Gateway (§14.3 — 10 authorized business capabilities)
@@ -5317,6 +6438,13 @@ app.post('/api/auth/signup/request-otp', otpLimiter, async (req, res) => {
     password: z.string().min(8).max(128),
     fullName: z.string().min(2).max(120),
     countryCode: z.string().max(4).optional(),
+    requestedRole: z.enum(['user', 'agency']).optional().default('user'),
+    businessActivity: z.string().max(80).optional(),
+    firstSiteUrl: z.string().max(200).optional(),
+    agencyName: z.string().max(120).optional(),
+    agencyClientRange: z.string().max(40).optional(),
+    agencyWebsite: z.string().max(200).optional(),
+    preferredCurrency: z.string().max(6).optional(),
     lang: z.enum(['fr', 'en']).optional(),
   });
   const parsed = schema.safeParse(req.body || {});
@@ -5328,6 +6456,13 @@ app.post('/api/auth/signup/request-otp', otpLimiter, async (req, res) => {
     password: parsed.data.password,
     fullName: parsed.data.fullName,
     countryCode: parsed.data.countryCode,
+    requestedRole: parsed.data.requestedRole,
+    businessActivity: parsed.data.businessActivity,
+    firstSiteUrl: parsed.data.firstSiteUrl,
+    agencyName: parsed.data.agencyName,
+    agencyClientRange: parsed.data.agencyClientRange,
+    agencyWebsite: parsed.data.agencyWebsite,
+    preferredCurrency: parsed.data.preferredCurrency,
     lang: parsed.data.lang || 'fr',
     ip: req.ip || 'unknown',
     userAgent: req.header('user-agent') || 'unknown',
@@ -5481,7 +6616,8 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       };
       const token = createSignedUserSessionToken(actor);
       store.logAdminAction('auth.login', 'user', `Connexion e-mail vérifiée : ${managed.email}`, managed.email);
-      return res.json({ ok: true, token, actor });
+      store.flushSupabaseNow();
+      return res.json({ ok: true, token, actor, actorLocale: getActorLocalePrefs(actor) });
     }
   }
 
@@ -5522,7 +6658,8 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
           undefined,
           'email'
         );
-        return res.json({ ok: true, token: sbData.access_token, actor });
+        store.flushSupabaseNow();
+        return res.json({ ok: true, token: sbData.access_token, actor, actorLocale: getActorLocalePrefs(actor) });
       }
     } catch {
       // Fall through to generic invalid_credentials response
@@ -5601,27 +6738,189 @@ app.post('/api/auth/oauth/sync', authLimiter, async (req, res) => {
     const actor = await ensureUserMembership(verified.userId, verified.email);
     const resolvedEmail = actor.email || verified.email || `${actor.userId}@oauth.user`;
     const fullName = String(req.body?.fullName || '').trim() || resolvedEmail.split('@')[0];
+    const requestedRoleRaw = String(req.body?.requestedRole || '').toLowerCase();
+    const requestedRole: 'user' | 'agency' = requestedRoleRaw === 'agency' ? 'agency' : 'user';
+    const agencyNameInput = typeof req.body?.agencyName === 'string' ? req.body.agencyName.trim().slice(0, 120) : '';
+    const countryMeta = getCountryByCode(typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined) || getCountryByCode('FR');
+    const countryCodeInput = countryMeta?.code || 'FR';
+    const currencyInput = resolveValidCurrencyCode(req.body?.preferredCurrency, countryCodeInput);
+
+    // CRITICAL: Preserve existing user's real persisted role/status so OAuth login never overwrites or escalates/demotes!
+    const existing = store.getManagedUsers().find(
+      (u) => u.id === actor.userId || u.email.toLowerCase() === resolvedEmail.toLowerCase()
+    );
+
+    if (existing) {
+      if (existing.status === 'suspended') {
+        return res.status(403).json({
+          ok: false,
+          error: 'account_suspended',
+          message: 'Ce compte est suspendu.',
+        });
+      }
+      store.updateManagedUser(existing.id, { lastLoginAt: new Date().toISOString() }, resolvedEmail);
+      store.flushSupabaseNow();
+      const effectiveRole: ActorRole =
+        actor.role === 'owner' || actor.role === 'admin' ? actor.role : (existing.role as ActorRole);
+      return res.json({
+        ok: true,
+        isNewAccount: false,
+        needsAgencySetup: false,
+        actor: { ...actor, role: effectiveRole },
+        actorLocale: getActorLocalePrefs({ userId: existing.id, email: existing.email, role: effectiveRole }),
+      });
+    }
+
+    const assignedRole: ActorRole =
+      actor.role === 'owner' || actor.role === 'admin'
+        ? actor.role
+        : requestedRole === 'agency'
+          ? 'agency'
+          : (store.getGeneralSettings().defaultNewUserRole === 'analyst' || store.getGeneralSettings().defaultNewUserRole === 'viewer'
+              ? store.getGeneralSettings().defaultNewUserRole!
+              : 'editor');
+
+    const agencyAutoApprove = store.getGeneralSettings().agencyAutoApprove !== false;
+    const defaultRolePerms = store.getGeneralSettings().defaultRolePermissions?.[assignedRole];
+
     store.upsertRegisteredManagedUser(
       {
         id: actor.userId,
         email: resolvedEmail,
         fullName,
-        role: actor.role === 'owner' || actor.role === 'admin' ? 'admin' : 'editor',
-        status: 'active',
-        planCode: 'free',
-        countryCode: 'FR',
+        role: assignedRole,
+        status: requestedRole === 'agency' && !agencyAutoApprove ? 'invited' : 'active',
+        planCode: requestedRole === 'agency' ? 'agency' : 'free',
+        continent: countryMeta?.continent,
+        countryCode: countryCodeInput,
+        preferredCurrency: currencyInput,
+        company: requestedRole === 'agency' ? (agencyNameInput || fullName) : undefined,
+        signupOriginRole: requestedRole,
+        agencyName: requestedRole === 'agency' ? agencyNameInput || undefined : undefined,
+        permissions: defaultRolePerms ? { ...defaultRolePerms } : undefined,
         sitesCount: 0,
         emailVerified: true,
         createdAt: new Date().toISOString(),
         lastLoginAt: new Date().toISOString(),
+        notes: `Inscription sociale ${authProvider} · Profil ${requestedRole === 'agency' ? 'Agence' : 'Utilisateur'}`,
       },
       undefined,
       authProvider
     );
-    return res.json({ ok: true, actor });
+
+    if (requestedRole === 'agency') {
+      store.updateAgencyProfile(
+        {
+          agencyName: agencyNameInput || `${fullName} Studio`,
+          contactEmail: resolvedEmail,
+          defaultCurrency: currencyInput,
+        },
+        resolvedEmail
+      );
+    }
+
+    store.flushSupabaseNow();
+    return res.json({
+      ok: true,
+      isNewAccount: true,
+      needsAgencySetup: requestedRole === 'agency' && !agencyNameInput,
+      actor: { ...actor, role: assignedRole },
+      actorLocale: {
+        countryCode: countryCodeInput,
+        continent: countryMeta?.continent,
+        preferredCurrency: currencyInput,
+      },
+    });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'oauth_sync_failed' });
   }
+});
+
+app.post('/api/auth/oauth/complete-agency', requireApiActor('agency'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    agencyName: z.string().min(2).max(120),
+    defaultCurrency: z.string().min(3).max(6).optional(),
+    agencyClientRange: z.string().max(40).optional(),
+    agencyWebsite: z.string().max(200).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_agency_setup_payload' });
+  }
+  const cleanCur = (parsed.data.defaultCurrency || 'EUR').trim().toUpperCase();
+  if (!WORLD_CURRENCIES.some((c) => c.code === cleanCur)) {
+    return res.status(400).json({ ok: false, error: 'invalid_currency' });
+  }
+  const email = req.actor?.email || '';
+  if (email) {
+    store.updateAgencyProfile(
+      {
+        agencyName: parsed.data.agencyName.trim(),
+        contactEmail: email,
+        defaultCurrency: cleanCur,
+      },
+      email
+    );
+    const managed = store.getManagedUsers().find((u) => u.email.toLowerCase() === email.toLowerCase());
+    if (managed) {
+      store.updateManagedUser(
+        managed.id,
+        {
+          company: parsed.data.agencyName.trim(),
+          agencyName: parsed.data.agencyName.trim(),
+          preferredCurrency: cleanCur,
+          agencyClientRange: parsed.data.agencyClientRange,
+          agencyWebsite: parsed.data.agencyWebsite,
+        },
+        email
+      );
+    }
+  }
+  store.invalidateCache('bootstrap');
+  await store.persistNow();
+  return res.json({ ok: true, actorLocale: getActorLocalePrefs(req.actor) });
+});
+
+app.patch('/api/me/locale', requireApiActor('viewer'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    countryCode: z.string().min(2).max(4).optional(),
+    preferredCurrency: z.string().min(3).max(6).optional(),
+    preferredLanguage: z.string().min(2).max(10).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_locale_payload' });
+  }
+  const patch: Partial<import('./shared/types.js').ManagedUserRecord> = {};
+  if (parsed.data.countryCode) {
+    const country = getCountryByCode(parsed.data.countryCode);
+    if (!country) return res.status(400).json({ ok: false, error: 'invalid_country_code' });
+    patch.countryCode = country.code;
+    patch.continent = country.continent;
+  }
+  if (parsed.data.preferredCurrency) {
+    const cleanCur = parsed.data.preferredCurrency.trim().toUpperCase();
+    if (!WORLD_CURRENCIES.some((c) => c.code === cleanCur)) {
+      return res.status(400).json({ ok: false, error: 'invalid_currency' });
+    }
+    patch.preferredCurrency = cleanCur;
+  }
+  if (parsed.data.preferredLanguage) {
+    patch.preferredLanguage = getLanguageByCode(parsed.data.preferredLanguage).code;
+  }
+  const emailLower = (req.actor?.email || '').toLowerCase();
+  const managed = store.getManagedUsers().find(
+    (u) => (req.actor?.userId && u.id === req.actor.userId) || (emailLower && u.email.toLowerCase() === emailLower)
+  );
+  if (managed && Object.keys(patch).length > 0) {
+    store.updateManagedUser(managed.id, patch, req.actor?.email || 'user');
+    if (req.actor?.role === 'agency' && patch.preferredCurrency) {
+      store.updateAgencyProfile({ defaultCurrency: patch.preferredCurrency }, req.actor.email);
+    }
+    store.invalidateCache('bootstrap');
+    await store.persistNow();
+  }
+  return res.json({ ok: true, actorLocale: getActorLocalePrefs(req.actor) });
 });
 
 app.get('/api/auth/status', async (req, res) => {
@@ -5654,6 +6953,7 @@ app.get('/api/auth/status', async (req, res) => {
     testAccounts: getTestAccountsAvailability(),
     authenticated: resolved.actor.authenticated,
     actor: resolved.actor,
+    actorLocale: getActorLocalePrefs(resolved.actor),
     permissions: getActorEffectivePermissions(resolved.actor),
   });
 });
@@ -5685,13 +6985,28 @@ app.post('/api/auth/ensure-membership', async (req, res) => {
 });
 
 app.get('/api/admin/supabase-schema/:file', requireApiActor('admin'), (req, res) => {
-  const allowlist = new Set([
+  const orderedFiles = [
     '001_genius_seo_v4_schema.sql',
     '002_genius_seo_v4_full_core.sql',
     '003_rls_policies_complete.sql',
     '004_bridge_v1_and_whatsads_contracts.sql',
     '005_auth_otp_agency_local_sync.sql',
-  ]);
+    '006_dynamic_billing_catalog.sql',
+  ];
+  if (req.params.file === 'all_migrations_001_006.sql') {
+    const chunks = orderedFiles
+      .map((name) => {
+        const p = path.resolve(process.cwd(), 'supabase/migrations', name);
+        return fs.existsSync(p) ? `-- >>> ${name}\n${fs.readFileSync(p, 'utf8')}` : '';
+      })
+      .filter(Boolean);
+    if (chunks.length === 0) return res.status(404).send('Migrations introuvables');
+    chunks.push(`NOTIFY pgrst, 'reload schema';`);
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="all_migrations_001_006.sql"');
+    return res.send(chunks.join('\n\n'));
+  }
+  const allowlist = new Set(orderedFiles);
   if (!allowlist.has(req.params.file)) {
     return res.status(404).json({ ok: false, error: 'schema_not_allowed' });
   }
@@ -5700,6 +7015,107 @@ app.get('/api/admin/supabase-schema/:file', requireApiActor('admin'), (req, res)
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${req.params.file}"`);
   return res.send(fs.readFileSync(sqlPath, 'utf8'));
+});
+
+function buildCombinedSupabaseSqlBundle(): string {
+  const orderedFiles = [
+    '001_genius_seo_v4_schema.sql',
+    '002_genius_seo_v4_full_core.sql',
+    '003_rls_policies_complete.sql',
+    '004_bridge_v1_and_whatsads_contracts.sql',
+    '005_auth_otp_agency_local_sync.sql',
+    '006_dynamic_billing_catalog.sql',
+  ];
+  const chunks = orderedFiles
+    .map((name) => {
+      const p = path.resolve(process.cwd(), 'supabase/migrations', name);
+      return fs.existsSync(p) ? `-- >>> ${name}\n${fs.readFileSync(p, 'utf8')}` : '';
+    })
+    .filter(Boolean);
+  if (chunks.length > 0) {
+    chunks.push(
+      `CREATE TABLE IF NOT EXISTS public.schema_migrations (filename text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());`,
+      `INSERT INTO public.schema_migrations (filename) VALUES ${orderedFiles.map((f) => `('${f}')`).join(', ')} ON CONFLICT (filename) DO NOTHING;`,
+      `GRANT USAGE ON SCHEMA public TO service_role, authenticated;\nGRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;\nGRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;\nGRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;\nNOTIFY pgrst, 'reload schema';`
+    );
+  }
+  return chunks.join('\n\n');
+}
+
+app.get('/api/admin/supabase/status', requireApiActor('admin'), async (_req, res) => {
+  const status = await store.getSupabaseManagementStatus();
+  const sqlScript = buildCombinedSupabaseSqlBundle();
+  return res.json({
+    ok: true,
+    status,
+    sqlScript,
+  });
+});
+
+app.post('/api/admin/supabase/sync-all', requireApiActor('admin'), async (req, res) => {
+  const excludeMedia = req.body?.excludeMedia !== false;
+  const runMigrations = req.body?.runMigrations !== false;
+  const preStatus = await store.getSupabaseManagementStatus();
+  let migration: { ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string; skippedBecauseReady?: boolean } | undefined;
+
+  if (runMigrations && preStatus.missingTablesCount > 0 && (process.env.DATABASE_URL || '').trim()) {
+    migration = await ensureDatabaseMigrations();
+    if (migration.ok) {
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  } else if (preStatus.missingTablesCount === 0) {
+    store.setMigrationError(null);
+    migration = {
+      ok: true,
+      dbConfigured: preStatus.databaseUrlConfigured,
+      newlyApplied: 0,
+      skippedBecauseReady: true,
+    };
+  }
+
+  const sync = await store.syncAllDataWithoutMediaToSupabase({ excludeMedia });
+  store.invalidateCache('bootstrap');
+  const status = await store.getSupabaseManagementStatus();
+  return res.json({
+    ok: sync.ok,
+    migration,
+    sync,
+    status,
+    infrastructure: store.getInfrastructureMetrics(),
+  });
+});
+
+app.post('/api/admin/supabase-migrations/run', requireApiActor('admin'), async (_req, res) => {
+  const migration = await ensureDatabaseMigrations();
+  if (!migration.ok) {
+    const postStatus = await store.getSupabaseManagementStatus();
+    if (postStatus.missingTablesCount === 0) {
+      store.setMigrationError(null);
+      const sync = await store.persistNow();
+      return res.json({
+        ok: sync.synced,
+        migration: { ...migration, ok: true, skippedBecauseReady: true },
+        sync,
+        warning: `Les 14 tables sont déjà créées dans Supabase. Note DATABASE_URL : ${migration.error}`,
+        infrastructure: store.getInfrastructureMetrics(),
+      });
+    }
+    return res.status(migration.dbConfigured ? 500 : 400).json({
+      ok: false,
+      migration,
+      error: migration.error || 'migration_failed',
+    });
+  }
+  await new Promise((r) => setTimeout(r, 700));
+  await store.initSupabaseSync();
+  const sync = await store.persistNow();
+  store.invalidateCache('bootstrap');
+  return res.json({
+    ok: sync.synced,
+    migration,
+    sync,
+    infrastructure: store.getInfrastructureMetrics(),
+  });
 });
 
 app.get('/api/admin/supabase-schema', requireApiActor('admin'), (_req, res) => {
@@ -5765,6 +7181,22 @@ app.get('/api/fix-engine/state', requireApiActor('viewer'), (req: AuthenticatedR
   const requestedSiteId = typeof req.query.siteId === 'string' ? req.query.siteId : '';
   const fallbackId = allowedIds === null ? (store.getSites(false)[0]?.id || '') : (allowedIds[0] || '');
   const siteId = requestedSiteId || fallbackId;
+  const dynamicServices = store.getPaidServices();
+  const svcCopy = dynamicServices.find((s) => s.id === 'studio_copy');
+  const svcVisual = dynamicServices.find((s) => s.id === 'studio_visual');
+  const dynamicStudioCopy = svcCopy?.billingMode === 'included' ? 0 : svcCopy?.creditsCost ?? STUDIO_COPY_CREDITS;
+  const dynamicStudioVisual = svcVisual?.billingMode === 'included' ? 0 : svcVisual?.creditsCost ?? STUDIO_VISUAL_CREDITS;
+  const dynamicExpertScopes = EXPERT_SCOPE_CATALOG.map((sc) => {
+    const svc = dynamicServices.find((s) => s.id === `expert_${sc.scope}`);
+    if (!svc) return sc;
+    return {
+      ...sc,
+      label: svc.labelFr.replace(/^Mission Expert\s*:\s*/i, '') || sc.label,
+      description: svc.descriptionFr || sc.description,
+      baseUsd: svc.billingMode === 'included' ? 0 : svc.priceUsd,
+    };
+  });
+
   if (!siteId) {
     return res.json({
       ok: true,
@@ -5778,9 +7210,9 @@ app.get('/api/fix-engine/state', requireApiActor('viewer'), (req: AuthenticatedR
       creditsBalance: store.getActorCreditsBalance(req.actor?.email),
       pricing: {
         standardAuto: 0,
-        studioCopyCredits: STUDIO_COPY_CREDITS,
-        studioVisualCredits: STUDIO_VISUAL_CREDITS,
-        expertScopes: EXPERT_SCOPE_CATALOG,
+        studioCopyCredits: dynamicStudioCopy,
+        studioVisualCredits: dynamicStudioVisual,
+        expertScopes: dynamicExpertScopes,
       },
       guidelinesCount: listAllGoogleGuidelines().length,
     });
@@ -5789,30 +7221,88 @@ app.get('/api/fix-engine/state', requireApiActor('viewer'), (req: AuthenticatedR
     return res.status(403).json({ ok: false, error: 'site_access_denied' });
   }
   const latestAudit = store.getAudits(siteId)[0];
+  const siteRecord = store.getSiteById(siteId);
   const baseline = store.getFixBaseline(siteId);
   const regressions = detectBaselineRegressions(baseline, latestAudit);
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-  const expertMissions = isAdmin && req.query.allMissions === 'true'
+  const rawExpertMissions = isAdmin && req.query.allMissions === 'true'
     ? store.getExpertMissions()
     : store.getExpertMissions(siteId);
+  const expertMissions = rawExpertMissions.map(sanitizeExpertMissionForClient);
+
+  const wpLifecycle = store.getLifecycleAnalytics('wordpress_plugin', { days: 7 });
+  const normHost = (siteRecord?.normalizedDomain || '').toLowerCase().replace(/^www\./, '');
+  const hasWpActive = Boolean(
+    siteRecord?.wpBridgeSecretConfigured ||
+      wpLifecycle.instances.some(
+        (inst) =>
+          inst.status === 'active' &&
+          ((siteRecord?.genuisSiteKey && inst.siteKey === siteRecord.genuisSiteKey) ||
+            (normHost && (inst.siteDomain || '').toLowerCase().replace(/^www\./, '') === normHost))
+      )
+  );
+  const hasLiveConnector = Boolean(hasWpActive || siteRecord?.trackingStatus === 'tracking_active');
+  const activePricingMatrix = store.getPricingMatrix();
+  const isAgencyActor = req.actor?.role === 'agency';
+  const enrichedItems = store.getFixItems(siteId).map((item) =>
+    enrichFixItemMetadata(item, { hasLiveConnector, matrix: activePricingMatrix, isAgency: isAgencyActor })
+  );
 
   return res.json({
     ok: true,
     siteId,
-    items: store.getFixItems(siteId),
+    items: enrichedItems,
     baseline,
     regressions,
     experiments: store.getTitleExperiments(siteId),
     expertMissions,
     studioAvailable: isStudioGenerationAvailable(),
+    hasLiveConnector,
     creditsBalance: store.getActorCreditsBalance(req.actor?.email),
     pricing: {
       standardAuto: 0,
-      studioCopyCredits: STUDIO_COPY_CREDITS,
-      studioVisualCredits: STUDIO_VISUAL_CREDITS,
-      expertScopes: EXPERT_SCOPE_CATALOG,
+      studioCopyCredits: dynamicStudioCopy,
+      studioVisualCredits: dynamicStudioVisual,
+      expertScopes: dynamicExpertScopes,
     },
     guidelinesCount: listAllGoogleGuidelines().length,
+  });
+});
+
+app.post('/api/fix-engine/ensure-issue-fix', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
+  const siteId = String(req.body?.siteId || '');
+  const issueId = String(req.body?.issueId || '');
+  if (!siteId || !issueId || !canActorAccessSite(req.actor, siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = store.getSiteById(siteId);
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+
+  const existing = store.getFixItems(siteId).find((f) => f.issueId === issueId);
+  if (existing) {
+    return res.json({ ok: true, item: enrichFixItemMetadata(existing, { hasLiveConnector: Boolean(site.wpBridgeSecretConfigured || site.trackingStatus === 'tracking_active') }) });
+  }
+
+  const audits = store.getAudits(siteId);
+  const latestAudit = audits[0];
+  let matchedIssue = latestAudit?.issues.find((i) => i.id === issueId);
+  if (!matchedIssue) {
+    for (const a of audits) {
+      const found = a.issues.find((i) => i.id === issueId);
+      if (found) {
+        matchedIssue = found;
+        break;
+      }
+    }
+  }
+  if (!matchedIssue) return res.status(404).json({ ok: false, error: 'issue_not_found' });
+
+  const built = buildFixItemForSingleIssue(site, latestAudit, matchedIssue);
+  store.mergeGeneratedFixItems(siteId, [built]);
+  const stored = store.getFixItems(siteId).find((f) => f.issueId === issueId) || built;
+  return res.json({
+    ok: true,
+    item: enrichFixItemMetadata(stored, { hasLiveConnector: Boolean(site.wpBridgeSecretConfigured || site.trackingStatus === 'tracking_active') }),
   });
 });
 
@@ -5978,12 +7468,265 @@ app.post('/api/fix-engine/items/:id/select-variant', requireApiActor('editor'), 
   return res.json({ ok: true, item: updated });
 });
 
+app.post('/api/fix-engine/batch-ai', requireApiActor('editor'), requireModulePermission('audits'), async (req: AuthenticatedRequest, res) => {
+  const siteId = String(req.body?.siteId || '');
+  const itemIds = Array.isArray(req.body?.itemIds) ? req.body.itemIds.map(String).slice(0, 15) : [];
+  const includeVisual = Boolean(req.body?.includeVisual);
+  const lang = req.body?.lang === 'en' ? 'en' : 'fr';
+  if (!siteId || !canActorAccessSite(req.actor, siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = store.getSiteById(siteId);
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  if (itemIds.length === 0) {
+    return res.status(400).json({ ok: false, error: 'no_items_selected' });
+  }
+
+  const targetItems: FixItemRecord[] = (itemIds as string[])
+    .map((id: string) => store.getFixItemById(id))
+    .filter((i: FixItemRecord | undefined): i is FixItemRecord => Boolean(i && i.siteId === siteId));
+  if (targetItems.length === 0) {
+    return res.status(404).json({ ok: false, error: 'fix_items_not_found' });
+  }
+
+  if (!isStudioGenerationAvailable()) {
+    return res.status(503).json({
+      ok: false,
+      error: 'studio_unavailable',
+      message:
+        lang === 'fr'
+          ? 'L’Expert IA n’est pas encore activé sur ce serveur. Aucun crédit n’a été débité — utilisez la correction simple (0 cr.) ou l’Expert humain.'
+          : 'AI Expert is not enabled on this server yet. No credits charged — use Simple Fix (0 cr.) or Human Expert.',
+    });
+  }
+
+  const totalCost = targetItems.reduce((sum: number, it: FixItemRecord) => {
+    const p = computePerIssuePricing({ category: it.category, severity: it.severity, title: it.title });
+    return sum + (includeVisual ? p.aiVisualCredits : p.aiCredits);
+  }, 0);
+
+  if (store.getActorCreditsBalance(req.actor?.email) < totalCost) {
+    return res.status(402).json({
+      ok: false,
+      error: 'insufficient_credits',
+      requiredCredits: totalCost,
+      message:
+        lang === 'fr'
+          ? `Solde insuffisant : ${totalCost} crédits requis pour ces ${targetItems.length} corrections.`
+          : `Insufficient credits: ${totalCost} credits required for ${targetItems.length} fixes.`,
+    });
+  }
+
+  const keywords = store.getKeywords(site.id).slice(0, 6).map((k) => k.term);
+  const updatedItems = [];
+  let creditsCharged = 0;
+
+  const activePricingMatrix = store.getPricingMatrix();
+  const isAgencyActor = req.actor?.role === 'agency';
+  for (const item of targetItems) {
+    const p = computePerIssuePricing({
+      category: item.category,
+      severity: item.severity,
+      title: item.title,
+      matrix: activePricingMatrix,
+      isAgency: isAgencyActor,
+      feasibilityMode: item.feasibilityMode,
+    });
+    const unitCost = includeVisual ? p.aiVisualCredits : p.aiCredits;
+    const tx = store.chargeCredits(`Expert IA lot : ${item.fieldLabel}`, unitCost, 'editorial_studio', req.actor?.email);
+    try {
+      const result = await generateStudioFixVariants({
+        siteName: site.siteName,
+        domain: site.normalizedDomain,
+        targetUrl: item.targetUrl,
+        category: item.category,
+        fieldLabel: item.fieldLabel,
+        currentValue: item.beforeValue,
+        guidelineTitle: item.guideline.title,
+        guidelineRequirement: item.guideline.requirement,
+        keywords,
+        lang,
+      });
+      const firstVar = result.variants[0];
+      const nextAfter = firstVar?.title
+        ? `<title>${firstVar.title}</title>${firstVar.metaDescription ? `\n<meta name="description" content="${firstVar.metaDescription}" />` : ''}`
+        : firstVar?.metaDescription
+          ? `<meta name="description" content="${firstVar.metaDescription}" />`
+          : firstVar?.altText || firstVar?.contentSnippet || item.afterValue;
+      const updated = store.updateFixItem(item.id, {
+        tier: 'studio_advanced',
+        creditCost: unitCost,
+        variants: result.variants,
+        selectedVariantId: firstVar?.id,
+        afterValue: nextAfter,
+        visualBrief: result.visualBrief,
+        sourceLabel: 'Expert IA Google-conforme',
+      });
+      creditsCharged += unitCost;
+      if (updated) updatedItems.push(enrichFixItemMetadata(updated));
+    } catch {
+      store.refundCredits(tx.id, req.actor?.email);
+    }
+  }
+
+  return res.json({
+    ok: true,
+    processedCount: updatedItems.length,
+    items: updatedItems,
+    creditsCharged,
+    creditsBalance: store.getActorCreditsBalance(req.actor?.email),
+  });
+});
+
+app.post('/api/fix-engine/verify-live', requireApiActor('editor'), requireModulePermission('audits'), async (req: AuthenticatedRequest, res) => {
+  const itemId = String(req.body?.itemId || '');
+  const lang = req.body?.lang === 'en' ? 'en' : 'fr';
+  const item = store.getFixItemById(itemId);
+  if (!item) return res.status(404).json({ ok: false, error: 'fix_item_not_found' });
+  if (!canActorAccessSite(req.actor, item.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+
+  const safeTarget = await validateSafePublicUrl(item.targetUrl, { resolveDns: true });
+  if (!safeTarget.ok || !safeTarget.normalizedUrl) {
+    return res.status(400).json({ ok: false, error: safeTarget.reason || 'unsafe_target_url' });
+  }
+
+  const checkedAt = new Date().toISOString();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 7500);
+  try {
+    const response = await fetch(safeTarget.normalizedUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; GenuisSEO-Verifier/1.0)',
+        Accept: 'text/html,application/xhtml+xml,application/xml,text/plain;q=0.9,*/*;q=0.8',
+      },
+    });
+    const rawText = (await response.text()).slice(0, 380_000);
+    const httpStatus = response.status;
+    let detected = false;
+    let observedValue = '';
+    let detail = '';
+
+    if (item.category === 'title_meta') {
+      const titleMatch = rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const descMatch =
+        rawText.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["']/i) ||
+        rawText.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["']/i);
+      const liveTitle = titleMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+      const liveDesc = descMatch?.[1]?.replace(/\s+/g, ' ').trim() || '';
+      observedValue = liveTitle || liveDesc || '(vide)';
+      detected = Boolean(
+        (liveTitle && liveTitle.length >= 20 && liveTitle.length <= 65) ||
+          (liveDesc && liveDesc.length >= 70 && liveDesc.length <= 165)
+      );
+      detail = detected
+        ? lang === 'fr'
+          ? `Balise détectée en direct (HTTP ${httpStatus}) : « ${observedValue.slice(0, 90)} ».`
+          : `Live tag detected (HTTP ${httpStatus}): "${observedValue.slice(0, 90)}".`
+        : lang === 'fr'
+          ? `HTTP ${httpStatus} : la balise en production reste hors plage optimale (« ${observedValue.slice(0, 80)} »).`
+          : `HTTP ${httpStatus}: live tag is still outside optimal bounds.`;
+    } else if (item.category === 'canonical_index') {
+      const canMatch = rawText.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i);
+      observedValue = canMatch?.[1] || '(absente)';
+      detected = Boolean(canMatch?.[1] && /^https:\/\//i.test(canMatch[1]));
+      detail = detected
+        ? lang === 'fr'
+          ? `Canonique HTTPS détectée : ${observedValue}`
+          : `HTTPS canonical verified: ${observedValue}`
+        : lang === 'fr'
+          ? `HTTP ${httpStatus} : aucune balise canonical HTTPS absolue détectée sur cette URL.`
+          : `HTTP ${httpStatus}: no absolute HTTPS canonical found.`;
+    } else if (item.category === 'structured_data') {
+      const hasJsonLd = /application\/ld\+json/i.test(rawText);
+      const hasOg = /property=["']og:title["']/i.test(rawText);
+      detected = hasJsonLd || hasOg;
+      observedValue = hasJsonLd ? 'JSON-LD détecté' : hasOg ? 'OpenGraph détecté' : 'Absent';
+      detail = detected
+        ? lang === 'fr'
+          ? `${observedValue} en direct sur la page (HTTP ${httpStatus}).`
+          : `${observedValue} verified live (HTTP ${httpStatus}).`
+        : lang === 'fr'
+          ? `Aucun bloc JSON-LD ou OpenGraph détecté en direct (HTTP ${httpStatus}).`
+          : `No live JSON-LD or OpenGraph detected (HTTP ${httpStatus}).`;
+    } else if (item.category === 'security_headers') {
+      const hsts = response.headers.get('strict-transport-security');
+      const xcto = response.headers.get('x-content-type-options');
+      detected = Boolean(hsts && xcto);
+      observedValue = `HSTS=${hsts ? 'OK' : 'absent'} · nosniff=${xcto ? 'OK' : 'absent'}`;
+      detail = detected
+        ? `En-têtes confirmés en direct (${observedValue}).`
+        : `En-têtes encore incomplets en production (${observedValue}).`;
+    } else if (item.category === 'crawl_redirects') {
+      detected = httpStatus >= 200 && httpStatus < 400 && (/<urlset/i.test(rawText) || /User-agent:/i.test(rawText) || response.redirected);
+      observedValue = `HTTP ${httpStatus}${response.redirected ? ` → ${response.url}` : ''}`;
+      detail = detected
+        ? `Réponse confirmée en direct : ${observedValue}`
+        : `Vérification en direct (${observedValue}) — ressource non conforme ou absente.`;
+    } else {
+      const hasViewport = /name=["']viewport["']/i.test(rawText);
+      detected = httpStatus >= 200 && httpStatus < 400 && hasViewport;
+      observedValue = `HTTP ${httpStatus}`;
+      detail = detected
+        ? `Page accessible en direct (${observedValue}) et signal technique détecté.`
+        : `HTTP ${httpStatus} — mise à jour non encore détectée sur la page publique.`;
+    }
+
+    const verification = {
+      status: detected ? ('verified_live' as const) : ('not_detected_yet' as const),
+      checkedAt,
+      httpStatus,
+      detail,
+      observedValue: observedValue.slice(0, 180),
+    };
+    const updated = store.updateFixItem(item.id, { liveVerification: verification });
+    return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, verification });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'fetch_failed';
+    const verification = {
+      status: 'unreachable' as const,
+      checkedAt,
+      httpStatus: null,
+      detail:
+        lang === 'fr'
+          ? `Site inaccessible depuis ce serveur de contrôle (${msg}). Vérifiez que l’URL publique répond sans blocage pare-feu.`
+          : `Public URL unreachable from verifier (${msg}).`,
+    };
+    const updated = store.updateFixItem(item.id, { liveVerification: verification });
+    return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, verification });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.post('/api/fix-engine/items/:id/apply', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
   const item = store.getFixItemById(req.params.id);
   if (!item) return res.status(404).json({ ok: false, error: 'fix_item_not_found' });
   if (!canActorAccessSite(req.actor, item.siteId)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const customAfter = typeof req.body?.customAfterValue === 'string' ? req.body.customAfterValue.slice(0, 4000) : undefined;
-  const effectiveAfter = customAfter ?? item.afterValue;
+  const effectiveAfter = (customAfter ?? item.afterValue).trim();
+
+  const moderation = evaluateFixLiveModeration({
+    category: item.category,
+    fieldLabel: item.fieldLabel,
+    beforeValue: item.beforeValue,
+    afterValue: effectiveAfter,
+    lang: req.body?.lang === 'en' ? 'en' : 'fr',
+  });
+  if (!moderation.canApply) {
+    const blocker = moderation.checks.find((c) => c.status === 'fail');
+    return res.status(400).json({
+      ok: false,
+      error: 'moderation_blocked',
+      message: blocker ? `${blocker.label} : ${blocker.detail}` : 'Correction bloquée par la modération Google.',
+      moderation,
+    });
+  }
+
   const updated = store.updateFixItem(item.id, {
     status: 'applied',
     afterValue: effectiveAfter,
@@ -6010,7 +7753,8 @@ app.post('/api/fix-engine/items/:id/apply', requireApiActor('editor'), requireMo
     });
   }
   const site = store.recalculateSiteMetricsFromFixEngine(item.siteId);
-  return res.json({ ok: true, item: updated, site });
+  store.flushSupabaseNow();
+  return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, site, moderation });
 });
 
 app.post('/api/fix-engine/items/:id/rollback', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
@@ -6031,6 +7775,7 @@ app.post('/api/fix-engine/items/:id/rollback', requireApiActor('editor'), requir
     store.rollbackSeoDiffGuard(guard.id);
   }
   const site = store.recalculateSiteMetricsFromFixEngine(item.siteId);
+  store.flushSupabaseNow();
   return res.json({ ok: true, item: updated, site });
 });
 
@@ -6068,6 +7813,7 @@ app.post('/api/fix-engine/batch-apply', requireApiActor('editor'), requireModule
     applied.push(id);
   }
   const site = applied.length > 0 ? store.recalculateSiteMetricsFromFixEngine(siteId) : siteObj;
+  if (applied.length > 0) store.flushSupabaseNow();
   return res.json({ ok: true, appliedCount: applied.length, appliedIds: applied, site });
 });
 
@@ -6146,9 +7892,20 @@ app.patch('/api/fix-engine/experiments/:id', requireApiActor('editor'), requireM
 app.post('/api/fix-engine/expert-missions', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     siteId: z.string().min(1),
-    scope: z.enum(['technical_urgency', 'editorial_refonte', 'ecommerce_pack', 'full_audit_remediation']),
-    issueIds: z.array(z.string()).max(50).default([]),
-    note: z.string().max(1200).optional(),
+    scope: z.enum(['technical_urgency', 'editorial_refonte', 'ecommerce_pack', 'full_audit_remediation']).default('technical_urgency'),
+    issueIds: z.array(z.string()).max(60).default([]),
+    fixIds: z.array(z.string()).max(60).default([]),
+    note: z.string().max(1500).optional(),
+    accessVault: z
+      .object({
+        channels: z.array(z.string().max(40)).max(6).default([]),
+        loginUrl: z.string().max(300).optional(),
+        username: z.string().max(160).optional(),
+        secret: z.string().max(600).optional(),
+        extraNotes: z.string().max(1000).optional(),
+        tempAccountConfirmed: z.boolean().optional(),
+      })
+      .optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_mission_request' });
@@ -6158,42 +7915,130 @@ app.post('/api/fix-engine/expert-missions', requireApiActor('editor'), requireMo
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
   const latestAudit = store.getAudits(site.id)[0];
   const auditIssues = latestAudit?.issues || [];
-  const selectedIssues = parsed.data.issueIds.length > 0
-    ? auditIssues.filter((i) => parsed.data.issueIds.includes(i.id))
-    : auditIssues;
-  const criticalCount = selectedIssues.filter((i) => i.severity === 'critical').length;
-  const quote = calculateExpertQuote(parsed.data.scope, criticalCount, selectedIssues.length);
+  const siteFixes = store.getFixItems(site.id);
+
+  const selectedFixes = parsed.data.fixIds.length > 0
+    ? siteFixes.filter((f) => parsed.data.fixIds.includes(f.id))
+    : [];
+  const combinedIssueIds = Array.from(
+    new Set([
+      ...parsed.data.issueIds,
+      ...selectedFixes.map((f) => f.issueId).filter((x): x is string => Boolean(x)),
+    ])
+  );
+  const selectedIssues = combinedIssueIds.length > 0
+    ? auditIssues.filter((i) => combinedIssueIds.includes(i.id))
+    : selectedFixes.length > 0
+      ? []
+      : auditIssues;
+
+  const isCustomBatch = parsed.data.fixIds.length > 0 || parsed.data.issueIds.length > 0;
+  let quotedPriceUsd = 0;
+  let scopeLabel = '';
+  let estimatedDeliveryDays = 2;
+  let criticalCount = 0;
+  let issuesCount = 0;
+
+  if (isCustomBatch) {
+    const itemized = calculateItemizedExpertQuote(parsed.data.scope, selectedFixes, selectedIssues, {
+      matrix: store.getPricingMatrix(),
+      isAgency: req.actor?.role === 'agency',
+    });
+    quotedPriceUsd = itemized.quotedPriceUsd;
+    scopeLabel = itemized.scopeLabel;
+    estimatedDeliveryDays = itemized.estimatedDeliveryDays;
+    criticalCount = itemized.criticalCount;
+    issuesCount = itemized.issuesCount;
+  } else {
+    criticalCount = selectedIssues.filter((i) => i.severity === 'critical').length;
+    issuesCount = selectedIssues.length;
+    const baseQuote = calculateExpertQuote(parsed.data.scope, criticalCount, issuesCount);
+    const adminSvc = store.getPaidServiceById(`expert_${parsed.data.scope}`);
+    const dynamicBaseUsd = adminSvc
+      ? adminSvc.billingMode === 'included'
+        ? 0
+        : adminSvc.priceUsd
+      : EXPERT_SCOPE_CATALOG.find((s) => s.scope === parsed.data.scope)?.baseUsd ?? baseQuote.quotedPriceUsd;
+    const originalBaseUsd = EXPERT_SCOPE_CATALOG.find((s) => s.scope === parsed.data.scope)?.baseUsd ?? 0;
+    quotedPriceUsd = Math.max(0, Math.round(dynamicBaseUsd + Math.max(0, baseQuote.quotedPriceUsd - originalBaseUsd)));
+    scopeLabel = adminSvc ? adminSvc.labelFr.replace(/^Mission Expert\s*:\s*/i, '') || baseQuote.scopeLabel : baseQuote.scopeLabel;
+    estimatedDeliveryDays = baseQuote.estimatedDeliveryDays;
+  }
+
   const now = new Date().toISOString();
-  const followUp = new Date(Date.now() + (quote.estimatedDeliveryDays + 30) * 86_400_000).toISOString();
+  const followUp = new Date(Date.now() + (estimatedDeliveryDays + 30) * 86_400_000).toISOString();
   const missionId = `msn_${crypto.randomBytes(4).toString('hex')}`;
 
-  // Link every Expert mission to a pending payment record so billing stays auditable and synchronized
+  // Encrypt submitted temporary site credentials before persistence; never expose ciphertext to client responses.
+  let accessVaultEncrypted: string | undefined;
+  let accessVaultSummary: ExpertMissionRecord['accessVaultSummary'];
+  const v = parsed.data.accessVault;
+  if (v && (v.channels.length > 0 || v.loginUrl?.trim() || v.username?.trim() || v.secret?.trim() || v.extraNotes?.trim())) {
+    const cleanUrl = (v.loginUrl || '').trim();
+    let loginUrlHost = '';
+    if (cleanUrl) {
+      try {
+        loginUrlHost = new URL(/^https?:\/\//i.test(cleanUrl) ? cleanUrl : `https://${cleanUrl}`).host;
+      } catch {
+        loginUrlHost = cleanUrl.slice(0, 48);
+      }
+    }
+    const cleanUser = (v.username || '').trim();
+    const maskedUsername = cleanUser
+      ? cleanUser.length <= 3
+        ? '***'
+        : `${cleanUser.slice(0, 2)}***${cleanUser.slice(-2)}`
+      : undefined;
+    accessVaultEncrypted = encryptVaultPayload({
+      channels: v.channels,
+      loginUrl: cleanUrl,
+      username: cleanUser,
+      secret: (v.secret || '').trim(),
+      extraNotes: (v.extraNotes || '').trim(),
+      tempAccountConfirmed: Boolean(v.tempAccountConfirmed),
+      submittedBy: req.actor?.email || 'client',
+      submittedAt: now,
+    });
+    accessVaultSummary = {
+      channels: v.channels,
+      loginUrlHost: loginUrlHost || undefined,
+      maskedUsername,
+      hasSecret: Boolean(v.secret?.trim()),
+      submittedAt: now,
+      status: 'locked_encrypted',
+    };
+  }
+
   const payRes = store.createPaymentTransaction({
-    provider: 'bank_transfer',
+    provider: 'feexpay',
     kind: 'expert_mission',
-    amountUsd: quote.quotedPriceUsd,
+    amountUsd: quotedPriceUsd,
     currency: 'USD',
-    bankProofNote: `Devis Expert ${missionId} · ${site.siteName} · ${quote.scopeLabel}`,
+    bankProofNote: `Devis Expert ${missionId} · ${site.siteName} · ${scopeLabel}`,
     idempotencyKey: `mission_${missionId}`,
     actor: req.actor?.email || 'client',
   });
 
+  const targetFixIds = selectedFixes.map((f) => f.id);
   const mission = store.createExpertMission({
     id: missionId,
     siteId: site.id,
     siteName: site.siteName,
-    scope: quote.scope,
-    scopeLabel: quote.scopeLabel,
+    scope: parsed.data.scope,
+    scopeLabel,
     status: 'requested',
     issueIds: selectedIssues.map((i) => i.id),
-    issuesCount: selectedIssues.length,
+    fixIds: targetFixIds,
+    issuesCount,
     criticalCount,
-    quotedPriceUsd: quote.quotedPriceUsd,
-    estimatedDeliveryDays: quote.estimatedDeliveryDays,
+    quotedPriceUsd,
+    estimatedDeliveryDays,
     paymentTransactionId: payRes.transaction.id,
     paymentStatus: payRes.transaction.status,
     followUpAuditDueAt: followUp,
     j30ScoreBefore: latestAudit?.seoScore,
+    accessVaultEncrypted,
+    accessVaultSummary,
     milestones: buildInitialMilestones(),
     notes: parsed.data.note?.trim()
       ? [
@@ -6211,12 +8056,61 @@ app.post('/api/fix-engine/expert-missions', requireApiActor('editor'), requireMo
     updatedAt: now,
   });
 
-  for (const item of store.getFixItems(site.id)) {
-    if (item.issueId && mission.issueIds.includes(item.issueId) && item.status === 'proposed') {
+  for (const item of siteFixes) {
+    const matchByFixId = targetFixIds.includes(item.id);
+    const matchByIssueId = Boolean(item.issueId && combinedIssueIds.includes(item.issueId));
+    if ((matchByFixId || matchByIssueId) && item.status !== 'applied') {
       store.updateFixItem(item.id, { status: 'escalated', tier: 'human_expert' });
     }
   }
-  return res.status(201).json({ ok: true, mission, paymentTransaction: payRes.transaction });
+  store.flushSupabaseNow();
+  return res.status(201).json({
+    ok: true,
+    mission: sanitizeExpertMissionForClient(mission),
+    paymentTransaction: payRes.transaction,
+  });
+});
+
+app.post('/api/fix-engine/expert-missions/:id/reveal-vault', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const existing = store.getExpertMissionById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'mission_not_found' });
+  if (!existing.accessVaultEncrypted || existing.accessVaultSummary?.status === 'purged') {
+    return res.status(404).json({ ok: false, error: 'vault_empty_or_purged' });
+  }
+  const decrypted = decryptVaultPayload<{
+    channels?: string[];
+    loginUrl?: string;
+    username?: string;
+    secret?: string;
+    extraNotes?: string;
+  }>(existing.accessVaultEncrypted);
+  if (!decrypted) return res.status(500).json({ ok: false, error: 'vault_decrypt_failed' });
+
+  store.updateExpertMission(existing.id, (cur) => ({
+    ...cur,
+    accessVaultSummary: cur.accessVaultSummary
+      ? { ...cur.accessVaultSummary, status: 'viewed_by_expert' }
+      : undefined,
+  }));
+  store.logAdminAction('expert_mission.vault_revealed', 'mission', `Accès coffre consulté pour mission #${existing.id}`, req.actor?.email || 'admin');
+  return res.json({ ok: true, vault: decrypted });
+});
+
+app.post('/api/fix-engine/expert-missions/:id/purge-vault', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const existing = store.getExpertMissionById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'mission_not_found' });
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin && !canActorAccessSite(req.actor, existing.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const updated = store.updateExpertMission(existing.id, (cur) => ({
+    ...cur,
+    accessVaultEncrypted: undefined,
+    accessVaultSummary: cur.accessVaultSummary
+      ? { ...cur.accessVaultSummary, hasSecret: false, status: 'purged' }
+      : undefined,
+  }));
+  return res.json({ ok: true, mission: updated ? sanitizeExpertMissionForClient(updated) : undefined });
 });
 
 app.patch('/api/fix-engine/expert-missions/:id', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
@@ -6246,6 +8140,13 @@ app.patch('/api/fix-engine/expert-missions/:id', requireApiActor('editor'), (req
         next.milestones = next.milestones.map((m, idx) =>
           idx <= targetIdx ? { ...m, completedAt: m.completedAt || new Date().toISOString() } : m
         );
+        // Auto-purge encrypted credentials once delivered
+        if (req.body.status === 'delivered') {
+          next.accessVaultEncrypted = undefined;
+          if (next.accessVaultSummary) {
+            next.accessVaultSummary = { ...next.accessVaultSummary, hasSecret: false, status: 'purged' };
+          }
+        }
       }
       if (typeof req.body?.assignedExpertName === 'string') {
         next.assignedExpertName = req.body.assignedExpertName.trim().slice(0, 120);
@@ -6265,7 +8166,9 @@ app.patch('/api/fix-engine/expert-missions/:id', requireApiActor('editor'), (req
     return next;
   });
 
-  return res.json({ ok: true, mission: updated });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
+  return res.json({ ok: true, mission: updated ? sanitizeExpertMissionForClient(updated) : undefined });
 });
 
 app.get('/api/fix-engine/deploy-pack', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
@@ -6558,6 +8461,8 @@ app.delete('/api/search-control/sitemaps/:id', requireApiActor('editor'), (req: 
     return res.status(403).json({ ok: false, error: 'site_access_denied' });
   }
   const removed = store.deleteSearchSitemap(req.params.id, siteId);
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
   return res.json({ ok: removed, sitemaps: store.getSearchSitemaps(siteId) });
 });
 
@@ -6597,9 +8502,21 @@ setInterval(async () => {
 // ==============================================================================
 // Vite Dev Middleware / Production Static Hosting
 // ==============================================================================
-async function ensureDatabaseMigrations() {
-  const dbUrl = process.env.DATABASE_URL;
-  if (!dbUrl || dbUrl.includes('YOUR_PROJECT')) return;
+async function ensureDatabaseMigrations(): Promise<{
+  ok: boolean;
+  dbConfigured: boolean;
+  newlyApplied: number;
+  error?: string;
+}> {
+  const dbUrl = (process.env.DATABASE_URL || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!dbUrl || dbUrl.includes('YOUR_PROJECT')) {
+    return {
+      ok: false,
+      dbConfigured: false,
+      newlyApplied: 0,
+      error: 'DATABASE_URL manquante côté serveur.',
+    };
+  }
   try {
     const { Client } = await import('pg');
     const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } });
@@ -6614,14 +8531,18 @@ async function ensureDatabaseMigrations() {
       const appliedRes = await client.query<{ filename: string }>(
         `SELECT filename FROM public.schema_migrations`
       );
-      const applied = new Set(appliedRes.rows.map((r) => r.filename));
+      const snapshotExistsRes = await client.query<{ reg: string | null }>(
+        `SELECT to_regclass('public.genius_seo_state_snapshot')::text AS reg`
+      );
+      const snapshotMissing = !snapshotExistsRes.rows[0]?.reg;
+      const applied = snapshotMissing ? new Set<string>() : new Set(appliedRes.rows.map((r) => r.filename));
       const migrationsDir = path.resolve(process.cwd(), 'supabase/migrations');
+      let newlyApplied = 0;
       if (fs.existsSync(migrationsDir)) {
         const files = fs
           .readdirSync(migrationsDir)
           .filter((f) => f.endsWith('.sql'))
           .sort();
-        let newlyApplied = 0;
         for (const file of files) {
           if (applied.has(file)) continue;
           const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
@@ -6632,15 +8553,32 @@ async function ensureDatabaseMigrations() {
           );
           newlyApplied += 1;
         }
+        await client
+          .query(
+            `GRANT USAGE ON SCHEMA public TO service_role, authenticated;
+             GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+             GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;`
+          )
+          .catch(() => {});
+        await client.query(`NOTIFY pgrst, 'reload schema';`).catch(() => {});
         if (newlyApplied > 0) {
           console.log(`[GENIUS SEO V1.0] Applied ${newlyApplied} Supabase SQL migration(s) cleanly.`);
         }
       }
+      store.setMigrationError(null);
+      return { ok: true, dbConfigured: true, newlyApplied };
     } finally {
       await client.end();
     }
   } catch (err) {
-    console.warn('[Supabase Auto-Migration Warning]', err instanceof Error ? err.message : err);
+    const rawMessage = err instanceof Error ? err.message : String(err);
+    const message = /password authentication failed/i.test(rawMessage)
+      ? 'Mot de passe DATABASE_URL refusé par Postgres (vérifiez Supabase → Settings → Database et encodez @ en %40 / # en %23).'
+      : rawMessage;
+    store.setMigrationError(message);
+    console.warn('[Supabase Auto-Migration Warning]', message);
+    return { ok: false, dbConfigured: true, newlyApplied: 0, error: message };
   }
 }
 
@@ -6755,6 +8693,7 @@ async function autoRecoverBrandingFromB2() {
 }
 
 async function startServer() {
+  store.setMigrationRunner(ensureDatabaseMigrations);
   await ensureDatabaseMigrations();
   await store.initSupabaseSync();
   await autoRecoverBrandingFromB2().catch((err) => {

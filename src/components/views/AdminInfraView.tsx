@@ -1,13 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { CreditCard, Database, Download, FileText, KeyRound, Link2Off, ShieldCheck, Trash2, Users } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { CreditCard, Database, Download, FileText, KeyRound, Link2Off, ShieldCheck, Smartphone, Trash2, Users } from 'lucide-react';
 import type {
   AdminAuditEntry,
+  CreditPackConfig,
   CreditTransaction,
   InfrastructureMetrics,
   Lang,
   MembershipRecord,
   Organization,
   OwnershipVerification,
+  PaidServiceBillingMode,
+  PaidServiceConfig,
   PaymentProvider,
   PaymentStatus,
   PaymentTransactionRecord,
@@ -17,7 +20,11 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { useLocale } from '../../lib/locale';
+import { DEFAULT_CREDIT_PACKS, getEffectivePlanPricing, type BillingCycle } from '../../../shared/pricing';
 import { formatMoneyConverted } from '../../../shared/worldData';
+import { FeexPayModal } from '../FeexPayModal';
+import { AdminPricingMatrixPanel } from '../admin/AdminPricingMatrixPanel';
+import type { DynamicPricingMatrixConfig } from '../../../shared/types';
 
 interface AdminInfraViewProps {
   lang: Lang;
@@ -25,6 +32,9 @@ interface AdminInfraViewProps {
   organization: Organization;
   infra: InfrastructureMetrics;
   plans: PlanConfig[];
+  creditPacks?: CreditPackConfig[];
+  paidServices?: PaidServiceConfig[];
+  pricingMatrix?: DynamicPricingMatrixConfig;
   featureFlags: Record<string, boolean>;
   creditTransactions: CreditTransaction[];
   paymentTransactions: PaymentTransactionRecord[];
@@ -45,6 +55,9 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   organization,
   infra,
   plans,
+  creditPacks,
+  paidServices,
+  pricingMatrix,
   featureFlags,
   creditTransactions,
   paymentTransactions,
@@ -63,7 +76,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
   // Admin Plan / Credits / RBAC / Disassociation state
   const [editingPlan, setEditingPlan] = useState<PlanCode>('starter');
+  const [planNameDraft, setPlanNameDraft] = useState('');
+  const [planAudienceDraft, setPlanAudienceDraft] = useState('');
   const [planPriceDraft, setPlanPriceDraft] = useState('');
+  const [planAnnualPriceDraft, setPlanAnnualPriceDraft] = useState('');
+  const [planAnnualDiscountDraft, setPlanAnnualDiscountDraft] = useState('20');
+  const [planAnnualEnabledDraft, setPlanAnnualEnabledDraft] = useState(true);
+  const [planHighlightedDraft, setPlanHighlightedDraft] = useState(false);
+  const [planFeaturesDraft, setPlanFeaturesDraft] = useState('');
   const [planSitesDraft, setPlanSitesDraft] = useState('');
   const [planCreditsDraft, setPlanCreditsDraft] = useState('');
   const [planCompetitorsLimitDraft, setPlanCompetitorsLimitDraft] = useState('5');
@@ -85,18 +105,138 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [payWalletNetwork, setPayWalletNetwork] = useState('USDT-TRC20 / ERC20 (MetaMask / Trust Wallet)');
   const [payMsg, setPayMsg] = useState('');
   const [payLoading, setPayLoading] = useState(false);
+  const [feexPayOpen, setFeexPayOpen] = useState(false);
+  const [feexPayDefaults, setFeexPayDefaults] = useState<{
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    planCode?: PlanCode;
+    billingCycle?: BillingCycle;
+    creditsAmount?: number;
+    serviceId?: string;
+    mission?: { id: string; title: string; priceUsd: number };
+  }>({ kind: 'credits_pack', creditsAmount: 1500 });
+  const [packsDraft, setPacksDraft] = useState<CreditPackConfig[]>(() =>
+    creditPacks && creditPacks.length > 0 ? creditPacks : DEFAULT_CREDIT_PACKS
+  );
+  const [servicesDraft, setServicesDraft] = useState<PaidServiceConfig[]>(() => paidServices || []);
+  const [flagsDraft, setFlagsDraft] = useState<Record<string, boolean>>(() => featureFlags || {});
+  const [togglingFlag, setTogglingFlag] = useState<string | null>(null);
+  const [flagMsg, setFlagMsg] = useState('');
+  const [catalogMsg, setCatalogMsg] = useState('');
+  const [savingPacks, setSavingPacks] = useState(false);
+  const [savingServiceId, setSavingServiceId] = useState<string | null>(null);
+
+  const lastSyncedPacksRef = useRef<string>(
+    creditPacks && creditPacks.length > 0 ? JSON.stringify(creditPacks) : JSON.stringify(DEFAULT_CREDIT_PACKS)
+  );
+  const lastSyncedServicesRef = useRef<string>(paidServices ? JSON.stringify(paidServices) : '[]');
+  const lastSyncedPlanRef = useRef<{ code: PlanCode; snapshot: string } | null>(null);
+
+  const serializePlanToDraftSnapshot = (found: PlanConfig) =>
+    JSON.stringify({
+      name: found.name,
+      audience: found.audience,
+      priceMonthlyLabel: found.priceMonthlyLabel,
+      priceAnnualLabel: found.priceAnnualLabel || '',
+      annualDiscountPercent: String(found.annualDiscountPercent ?? 20),
+      annualBillingEnabled: found.annualBillingEnabled !== false,
+      highlighted: Boolean(found.highlighted ?? found.code === 'professional'),
+      features: (found.features || []).join('\n'),
+      sitesLimit: String(found.sitesLimit),
+      creditsIncluded: String(found.creditsIncluded),
+      competitorsLimit: String(found.competitorsLimit ?? 5),
+      autoInjectionMonthlyLimit: String(found.autoInjectionMonthlyLimit ?? 0),
+      competitiveWatchEnabled: found.competitiveWatchEnabled ?? true,
+      manualSemanticInjectionEnabled: found.manualSemanticInjectionEnabled ?? true,
+      autoSemanticInjectionEnabled: found.autoSemanticInjectionEnabled ?? false,
+    });
+
+  const applyPlanToDraft = (found: PlanConfig) => {
+    setPlanNameDraft(found.name);
+    setPlanAudienceDraft(found.audience);
+    setPlanPriceDraft(found.priceMonthlyLabel);
+    setPlanAnnualPriceDraft(found.priceAnnualLabel || '');
+    setPlanAnnualDiscountDraft(String(found.annualDiscountPercent ?? 20));
+    setPlanAnnualEnabledDraft(found.annualBillingEnabled !== false);
+    setPlanHighlightedDraft(Boolean(found.highlighted ?? found.code === 'professional'));
+    setPlanFeaturesDraft((found.features || []).join('\n'));
+    setPlanSitesDraft(String(found.sitesLimit));
+    setPlanCreditsDraft(String(found.creditsIncluded));
+    setPlanCompetitorsLimitDraft(String(found.competitorsLimit ?? 5));
+    setPlanAutoInjectLimitDraft(String(found.autoInjectionMonthlyLimit ?? 0));
+    setPlanWatchEnabledDraft(found.competitiveWatchEnabled ?? true);
+    setPlanManualInjectDraft(found.manualSemanticInjectionEnabled ?? true);
+    setPlanAutoInjectDraft(found.autoSemanticInjectionEnabled ?? false);
+  };
+
+  const currentPlanDraftSnapshot = JSON.stringify({
+    name: planNameDraft,
+    audience: planAudienceDraft,
+    priceMonthlyLabel: planPriceDraft,
+    priceAnnualLabel: planAnnualPriceDraft,
+    annualDiscountPercent: planAnnualDiscountDraft,
+    annualBillingEnabled: planAnnualEnabledDraft,
+    highlighted: planHighlightedDraft,
+    features: planFeaturesDraft,
+    sitesLimit: planSitesDraft,
+    creditsIncluded: planCreditsDraft,
+    competitorsLimit: planCompetitorsLimitDraft,
+    autoInjectionMonthlyLimit: planAutoInjectLimitDraft,
+    competitiveWatchEnabled: planWatchEnabledDraft,
+    manualSemanticInjectionEnabled: planManualInjectDraft,
+    autoSemanticInjectionEnabled: planAutoInjectDraft,
+  });
+  const latestPlanDraftSnapshotRef = useRef<string>(currentPlanDraftSnapshot);
+  latestPlanDraftSnapshotRef.current = currentPlanDraftSnapshot;
+
+  useEffect(() => {
+    setFlagsDraft(featureFlags || {});
+  }, [featureFlags]);
+
+  useEffect(() => {
+    if (!creditPacks || creditPacks.length === 0) return;
+    const serialized = JSON.stringify(creditPacks);
+    setPacksDraft((prev) => {
+      const isDirty = lastSyncedPacksRef.current !== '' && JSON.stringify(prev) !== lastSyncedPacksRef.current;
+      if (isDirty) return prev;
+      if (serialized !== lastSyncedPacksRef.current) {
+        lastSyncedPacksRef.current = serialized;
+        return creditPacks;
+      }
+      return prev;
+    });
+  }, [creditPacks]);
+
+  useEffect(() => {
+    if (!paidServices) return;
+    const serialized = JSON.stringify(paidServices);
+    setServicesDraft((prev) => {
+      if (prev.length === 0 && paidServices.length > 0) {
+        lastSyncedServicesRef.current = serialized;
+        return paidServices;
+      }
+      const isDirty = lastSyncedServicesRef.current !== '' && JSON.stringify(prev) !== lastSyncedServicesRef.current;
+      if (isDirty) return prev;
+      if (serialized !== lastSyncedServicesRef.current) {
+        lastSyncedServicesRef.current = serialized;
+        return paidServices;
+      }
+      return prev;
+    });
+  }, [paidServices]);
 
   useEffect(() => {
     const found = plans.find((p) => p.code === editingPlan);
-    if (found) {
-      setPlanPriceDraft(found.priceMonthlyLabel);
-      setPlanSitesDraft(String(found.sitesLimit));
-      setPlanCreditsDraft(String(found.creditsIncluded));
-      setPlanCompetitorsLimitDraft(String(found.competitorsLimit ?? 5));
-      setPlanAutoInjectLimitDraft(String(found.autoInjectionMonthlyLimit ?? 0));
-      setPlanWatchEnabledDraft(found.competitiveWatchEnabled ?? true);
-      setPlanManualInjectDraft(found.manualSemanticInjectionEnabled ?? true);
-      setPlanAutoInjectDraft(found.autoSemanticInjectionEnabled ?? false);
+    if (!found) return;
+    const nextSnapshot = serializePlanToDraftSnapshot(found);
+    const switchedPlan = !lastSyncedPlanRef.current || lastSyncedPlanRef.current.code !== found.code;
+    const isDirty =
+      !switchedPlan &&
+      lastSyncedPlanRef.current !== null &&
+      latestPlanDraftSnapshotRef.current !== lastSyncedPlanRef.current.snapshot;
+    if (isDirty) return;
+    if (switchedPlan || nextSnapshot !== lastSyncedPlanRef.current?.snapshot) {
+      lastSyncedPlanRef.current = { code: found.code, snapshot: nextSnapshot };
+      applyPlanToDraft(found);
     }
   }, [editingPlan, plans]);
 
@@ -117,15 +257,66 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       setPruneMsg(
         `Purge exécutée : ${res.removedEvents} événement(s) expiré(s) et ${res.removedExpiredTokens} jeton(s) SSO retirés.`
       );
-      onRefresh();
+      await Promise.resolve(onRefresh());
     } finally {
       setPruning(false);
     }
   };
 
+  const [migrating, setMigrating] = useState(false);
+  const handleRunMigrations = async () => {
+    if (migrating) return;
+    setMigrating(true);
+    setPruneMsg('');
+    try {
+      const res = await api.runSupabaseMigrations();
+      if (res.ok) {
+        setPruneMsg(
+          `Migrations SQL OK (${res.migration.newlyApplied} appliquée(s)) et synchronisation Supabase active !`
+        );
+      } else {
+        setPruneMsg(
+          res.sync?.error ||
+            res.migration?.error ||
+            res.error ||
+            'Migration impossible — vérifiez DATABASE_URL ou utilisez le Pack complet SQL.'
+        );
+      }
+      await Promise.resolve(onRefresh());
+    } catch (err) {
+      setPruneMsg(
+        err instanceof Error
+          ? err.message
+          : 'DATABASE_URL manquant : téléchargez « Pack complet SQL (001→006) » et exécutez-le dans Supabase SQL Editor.'
+      );
+    } finally {
+      setMigrating(false);
+    }
+  };
+
   const toggleFlag = async (key: string) => {
-    await api.toggleFeatureFlag(key);
-    onRefresh();
+    if (togglingFlag) return;
+    const prevValue = Boolean(flagsDraft[key]);
+    setTogglingFlag(key);
+    setFlagMsg('');
+    setFlagsDraft((prev) => ({ ...prev, [key]: !prevValue }));
+    try {
+      const res = await api.toggleFeatureFlag(key);
+      if (res.featureFlags) {
+        setFlagsDraft(res.featureFlags);
+      }
+      setFlagMsg(
+        res.syncWarning
+          ? `Flag « ${key} » enregistré localement, mais sync Supabase : ${res.syncWarning}`
+          : `Flag « ${key} » mis à jour et synchronisé.`
+      );
+      await Promise.resolve(onRefresh());
+    } catch (err) {
+      setFlagsDraft((prev) => ({ ...prev, [key]: prevValue }));
+      setFlagMsg(err instanceof Error ? err.message : `Erreur lors du changement de ${key}`);
+    } finally {
+      setTogglingFlag(null);
+    }
   };
 
   const handleCreateChallenge = async () => {
@@ -161,8 +352,18 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
     e.preventDefault();
     setBillingMsg('');
     try {
-      await api.updatePlanConfig(editingPlan, {
+      const res = await api.updatePlanConfig(editingPlan, {
+        name: planNameDraft.trim() || undefined,
+        audience: planAudienceDraft.trim() || undefined,
         priceMonthlyLabel: planPriceDraft.trim() || undefined,
+        priceAnnualLabel: planAnnualPriceDraft.trim(),
+        annualDiscountPercent: Math.max(0, Math.min(80, Number(planAnnualDiscountDraft) || 0)),
+        annualBillingEnabled: planAnnualEnabledDraft,
+        highlighted: planHighlightedDraft,
+        features: planFeaturesDraft
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean),
         sitesLimit: Number(planSitesDraft) || undefined,
         creditsIncluded: Number(planCreditsDraft) || undefined,
         competitiveWatchEnabled: planWatchEnabledDraft,
@@ -171,8 +372,16 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
         autoSemanticInjectionEnabled: planAutoInjectDraft,
         autoInjectionMonthlyLimit: Math.max(0, Number(planAutoInjectLimitDraft) || 0),
       });
-      setBillingMsg(`Plan ${editingPlan} mis à jour et journalisé (versionné).`);
-      onRefresh();
+      if (res.plan) {
+        lastSyncedPlanRef.current = { code: res.plan.code, snapshot: serializePlanToDraftSnapshot(res.plan) };
+        applyPlanToDraft(res.plan);
+      }
+      setBillingMsg(
+        res.syncWarning
+          ? `Plan ${editingPlan} enregistré localement, mais synchronisation Supabase : ${res.syncWarning}`
+          : `Plan ${editingPlan} mis à jour, journalisé et synchronisé avec Supabase.`
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       setBillingMsg(err instanceof Error ? err.message : 'Erreur mise à jour plan');
     }
@@ -181,9 +390,13 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const handleSwitchOrgPlan = async (planCode: PlanCode) => {
     setBillingMsg('');
     try {
-      await api.setOrganizationPlan(planCode);
-      setBillingMsg(`Organisation basculée vers le plan ${planCode}.`);
-      onRefresh();
+      const res = await api.setOrganizationPlan(planCode);
+      setBillingMsg(
+        res.syncWarning
+          ? `Organisation basculée vers ${planCode} localement, mais sync Supabase : ${res.syncWarning}`
+          : `Organisation basculée vers le plan ${planCode}.`
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       setBillingMsg(err instanceof Error ? err.message : 'Erreur changement de plan');
     }
@@ -196,15 +409,99 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
     setBillingMsg('');
     try {
       const res = await api.adjustCredits(delta, creditReason.trim() || 'Ajustement admin');
-      setBillingMsg(`Solde Genuis Credits mis à jour : ${res.organization.creditsBalance}.`);
-      onRefresh();
+      setBillingMsg(
+        res.syncWarning
+          ? `Solde mis à jour (${res.organization.creditsBalance}), mais sync Supabase : ${res.syncWarning}`
+          : `Solde Genuis Credits mis à jour : ${res.organization.creditsBalance}.`
+      );
+      await Promise.resolve(onRefresh());
     } catch (err) {
       setBillingMsg(err instanceof Error ? err.message : 'Erreur ajustement crédits');
     }
   };
 
+  const handleSavePacks = async () => {
+    setSavingPacks(true);
+    setCatalogMsg('');
+    try {
+      const sanitized = packsDraft.map((p) => ({
+        ...p,
+        credits: Math.max(10, Math.round(Number(p.credits) || 100)),
+        priceUsd: Math.max(1, Number(Number(p.priceUsd || 1).toFixed(2))),
+      }));
+      const res = await api.updateCreditPacks(sanitized);
+      lastSyncedPacksRef.current = JSON.stringify(res.creditPacks);
+      setPacksDraft(res.creditPacks);
+      setCatalogMsg(
+        res.syncWarning
+          ? `Packs enregistrés localement, mais sync Supabase : ${res.syncWarning}`
+          : 'Packs de crédits enregistrés et synchronisés avec Supabase.'
+      );
+      await Promise.resolve(onRefresh());
+    } catch (err) {
+      setCatalogMsg(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde des packs');
+    } finally {
+      setSavingPacks(false);
+    }
+  };
+
+  const handleSaveService = async (service: PaidServiceConfig) => {
+    setSavingServiceId(service.id);
+    setCatalogMsg('');
+    try {
+      const res = await api.updatePaidService(service.id, {
+        billingMode: service.billingMode,
+        priceUsd: Math.max(0, Number(Number(service.priceUsd || 0).toFixed(2))),
+        creditsCost: Math.max(0, Math.round(Number(service.creditsCost) || 0)),
+        enabled: service.enabled,
+      });
+      try {
+        const prevSynced: PaidServiceConfig[] = lastSyncedServicesRef.current ? JSON.parse(lastSyncedServicesRef.current) : [];
+        const nextSynced = prevSynced.some((s) => s.id === res.service.id)
+          ? prevSynced.map((s) => (s.id === res.service.id ? res.service : s))
+          : res.paidServices;
+        lastSyncedServicesRef.current = JSON.stringify(nextSynced);
+      } catch {
+        lastSyncedServicesRef.current = JSON.stringify(res.paidServices);
+      }
+      setServicesDraft((prev) =>
+        prev.length > 0 ? prev.map((s) => (s.id === res.service.id ? res.service : s)) : res.paidServices
+      );
+      setCatalogMsg(
+        res.syncWarning
+          ? `Service « ${service.labelFr} » enregistré localement, mais sync Supabase : ${res.syncWarning}`
+          : `Service « ${service.labelFr} » mis à jour, appliqué et synchronisé Supabase.`
+      );
+      await Promise.resolve(onRefresh());
+    } catch (err) {
+      setCatalogMsg(err instanceof Error ? err.message : 'Erreur lors de la mise à jour du service');
+    } finally {
+      setSavingServiceId(null);
+    }
+  };
+
+  const openFeexPayWith = (opts: {
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    planCode?: PlanCode;
+    billingCycle?: BillingCycle;
+    creditsAmount?: number;
+    serviceId?: string;
+    mission?: { id: string; title: string; priceUsd: number };
+  }) => {
+    setFeexPayDefaults(opts);
+    setFeexPayOpen(true);
+  };
+
   const handleCreateCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (payProvider === 'feexpay') {
+      openFeexPayWith({
+        kind: payKind,
+        planCode: payKind === 'subscription' ? payPlan : undefined,
+        creditsAmount: Math.max(100, Number(payCredits) || 1500),
+      });
+      return;
+    }
     setPayLoading(true);
     setPayMsg('');
     try {
@@ -325,16 +622,28 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                 />
               </div>
               <p className="text-xs text-slate-500">
-                DB : {infra.supabase.configured ? 'Live' : 'Sandbox local'} · Cache hit {rc.cacheHitRatioPct}% · Egress économisé {infra.supabase.egressSavedPct ?? 0}%
+                DB :{' '}
+                {infra.supabase.configured
+                  ? infra.supabase.synced === false
+                    ? 'Configuré (Sync en erreur)'
+                    : 'Live & Synchronisé'
+                  : 'Sandbox local'}{' '}
+                · Cache hit {rc.cacheHitRatioPct}% · Egress économisé {infra.supabase.egressSavedPct ?? 0}%
               </p>
+              {infra.supabase.lastSyncAt && (
+                <p className="text-[11px] text-slate-500">
+                  Dernière sync : {new Date(infra.supabase.lastSyncAt).toLocaleString('fr-FR')}
+                </p>
+              )}
               <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
                 0 média &amp; 0 base64 en DB · {infra.supabase.base64BlockedCount ?? 0} tentative(s) base64 bloquée(s)
               </p>
-              {!infra.supabase.configured && infra.supabase.diagnosticHint && (
-                <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
-                  {infra.supabase.diagnosticHint}
-                </p>
-              )}
+              {(!infra.supabase.configured || infra.supabase.synced === false || Boolean(infra.supabase.lastSyncError)) &&
+                infra.supabase.diagnosticHint && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
+                    {infra.supabase.diagnosticHint}
+                  </p>
+                )}
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
@@ -419,6 +728,31 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/006_dynamic_billing_catalog.sql', '006_dynamic_billing_catalog.sql')}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-amber-500/40 text-xs font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-500/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Migration 006 (Billing)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_006.sql', 'all_migrations_001_006.sql')}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-emerald-600/50 bg-emerald-500/10 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Pack complet SQL (001→006)</span>
+            </button>
+            <button
+              type="button"
+              disabled={migrating}
+              onClick={handleRunMigrations}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
+            >
+              <Database className="w-3.5 h-3.5" />
+              <span>{migrating ? 'Migration…' : 'Migrer & Sync Supabase'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => api.downloadProtectedFile('/api/compliance/export', 'genius-seo-rgpd-export.json')}
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >
@@ -474,20 +808,29 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Feature Flags</h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">Feature Flags</h2>
+                {flagMsg && (
+                  <span className="text-[11px] font-medium text-teal-600 dark:text-teal-400">
+                    {flagMsg}
+                  </span>
+                )}
+              </div>
               <div className="space-y-2">
-                {Object.entries(featureFlags).map(([flag, enabled]) => (
+                {Object.entries(flagsDraft).map(([flag, enabled]) => (
                   <div key={flag} className="flex items-center justify-between py-1 text-xs">
                     <span className="font-mono text-slate-700 dark:text-slate-300">{flag}</span>
                     <button
+                      type="button"
+                      disabled={togglingFlag === flag}
                       onClick={() => toggleFlag(flag)}
-                      className={`min-h-[34px] px-3 rounded-lg font-medium ${
+                      className={`min-h-[34px] px-3 rounded-lg font-medium disabled:opacity-60 ${
                         enabled
                           ? 'bg-teal-600/15 text-teal-700 dark:text-teal-300'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
                       }`}
                     >
-                      {enabled ? 'Actif' : 'Désactivé'}
+                      {togglingFlag === flag ? '…' : enabled ? 'Actif' : 'Désactivé'}
                     </button>
                   </div>
                 ))}
@@ -676,6 +1019,13 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   </div>
                   <h3 className="text-lg font-semibold text-slate-900 dark:text-white mt-1">{p.name}</h3>
                   <p className="font-mono text-xl font-semibold text-teal-600 dark:text-teal-400 mt-2">{formatPlanPriceLabel(p.priceMonthlyLabel)}</p>
+                  {p.code !== 'free' && (
+                    <p className="font-mono text-xs text-slate-500 mt-0.5">
+                      {p.annualBillingEnabled === false
+                        ? 'Facturation annuelle désactivée'
+                        : `Annuel : ${p.priceAnnualLabel ? formatPlanPriceLabel(p.priceAnnualLabel) : `-${p.annualDiscountPercent ?? 20}%`}`}
+                    </p>
+                  )}
                   <ul className="mt-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-400 font-mono tabular-nums">
                     <li>{p.sitesLimit} sites</li>
                     <li>{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} URL crawl/mois</li>
@@ -722,10 +1072,40 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   ))}
                 </select>
                 <input
+                  value={planNameDraft}
+                  onChange={(e) => setPlanNameDraft(e.target.value)}
+                  placeholder="Nom affiché (ex: Professional)"
+                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
+                />
+                <input
+                  value={planAudienceDraft}
+                  onChange={(e) => setPlanAudienceDraft(e.target.value)}
+                  placeholder="Sous-titre / cible"
+                  className="col-span-2 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
+                />
+                <input
                   value={planPriceDraft}
                   onChange={(e) => setPlanPriceDraft(e.target.value)}
-                  placeholder="Tarif affiché (ex: 29 $/mois)"
+                  placeholder="Prix mensuel (ex: 49 € / mois)"
+                  title="Prix mensuel affiché et facturé"
                   className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
+                />
+                <input
+                  value={planAnnualPriceDraft}
+                  onChange={(e) => setPlanAnnualPriceDraft(e.target.value)}
+                  placeholder="Prix annuel (ex: 470 € / an)"
+                  title="Laisser vide pour calcul automatique avec la remise"
+                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={80}
+                  value={planAnnualDiscountDraft}
+                  onChange={(e) => setPlanAnnualDiscountDraft(e.target.value)}
+                  placeholder="Remise annuelle (%)"
+                  title="Remise annuelle automatique en %"
+                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
                 />
                 <input
                   type="number"
@@ -733,6 +1113,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   value={planSitesDraft}
                   onChange={(e) => setPlanSitesDraft(e.target.value)}
                   placeholder="Sites max"
+                  title="Nombre maximum de sites connectés"
                   className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
                 />
                 <input
@@ -741,6 +1122,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   value={planCreditsDraft}
                   onChange={(e) => setPlanCreditsDraft(e.target.value)}
                   placeholder="Crédits inclus"
+                  title="Crédits Genuis inclus par mois"
                   className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
                 />
                 <input
@@ -759,10 +1141,40 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   onChange={(e) => setPlanAutoInjectLimitDraft(e.target.value)}
                   placeholder="Auto-inj. / mois"
                   title="Quota mensuel d'auto-injection sécurisée"
-                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                  className="col-span-2 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-slate-500">
+                  Avantages affichés (1 ligne = 1 avantage · laisser vide pour liste auto selon quotas)
+                </label>
+                <textarea
+                  rows={4}
+                  value={planFeaturesDraft}
+                  onChange={(e) => setPlanFeaturesDraft(e.target.value)}
+                  placeholder={'Ex:\n5 sites connectés\n250 crédits IA / mois\nSupport prioritaire WhatsApp'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-2.5 text-xs"
                 />
               </div>
               <div className="space-y-1.5 pt-1 text-[11px] text-slate-700 dark:text-slate-300">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planAnnualEnabledDraft}
+                    onChange={(e) => setPlanAnnualEnabledDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Activer l’option de facturation annuelle pour ce plan</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planHighlightedDraft}
+                    onChange={(e) => setPlanHighlightedDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                  />
+                  <span>Mettre en avant ce plan (« Recommandé »)</span>
+                </label>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -828,6 +1240,232 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </form>
           </div>
 
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Catalogue dynamique : Packs de crédits &amp; Services payants (synchronisé Supabase)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Toute modification tarifaire ou bascule vers paiement direct s’applique immédiatement aux services, à la page Prix et au modal FeexPay.
+                </p>
+              </div>
+              {catalogMsg && (
+                <span className="text-xs font-medium text-teal-600 dark:text-teal-400">
+                  {catalogMsg}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Packs de crédits
+                </h3>
+                <button
+                  type="button"
+                  disabled={savingPacks}
+                  onClick={handleSavePacks}
+                  className="min-h-[34px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingPacks ? 'Synchronisation…' : 'Enregistrer les packs (Supabase)'}
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+                {packsDraft.map((pack, idx) => (
+                  <div
+                    key={pack.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] text-slate-500">{pack.id}</span>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={pack.enabled}
+                          onChange={(e) =>
+                            setPacksDraft((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, enabled: e.target.checked } : item))
+                            )
+                          }
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        <span>Actif</span>
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-slate-500">Crédits</span>
+                        <input
+                          type="number"
+                          min={10}
+                          value={pack.credits}
+                          onChange={(e) =>
+                            setPacksDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, credits: Number(e.target.value) } : item
+                              )
+                            )
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 font-mono"
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className="text-[10px] text-slate-500">Prix USD</span>
+                        <input
+                          type="number"
+                          min={1}
+                          step="0.01"
+                          value={pack.priceUsd}
+                          onChange={(e) =>
+                            setPacksDraft((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, priceUsd: Number(e.target.value) } : item
+                              )
+                            )
+                          }
+                          className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 font-mono"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-1">
+                      <span className="text-[10px] text-slate-500">Remise / Bonus (ex: -31%)</span>
+                      <input
+                        value={pack.bonusLabel || ''}
+                        onChange={(e) =>
+                          setPacksDraft((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, bonusLabel: e.target.value } : item
+                            )
+                          )
+                        }
+                        className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2"
+                      />
+                    </label>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-slate-100 dark:border-slate-800 pt-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Services &amp; fonctionnalités payantes
+              </h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
+                    <tr>
+                      <th className="py-2 pr-3 font-medium">Service</th>
+                      <th className="py-2 px-2 font-medium">Mode de facturation</th>
+                      <th className="py-2 px-2 font-medium">Prix USD</th>
+                      <th className="py-2 px-2 font-medium">Coût crédits</th>
+                      <th className="py-2 px-2 font-medium">Actif</th>
+                      <th className="py-2 pl-2 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                    {servicesDraft.map((service) => (
+                      <tr key={service.id}>
+                        <td className="py-2.5 pr-3">
+                          <p className="font-medium text-slate-900 dark:text-white">{service.labelFr}</p>
+                          <p className="text-[11px] text-slate-500 font-mono">{service.id}</p>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <select
+                            value={service.billingMode}
+                            onChange={(e) =>
+                              setServicesDraft((prev) =>
+                                prev.map((s) =>
+                                  s.id === service.id
+                                    ? { ...s, billingMode: e.target.value as PaidServiceBillingMode }
+                                    : s
+                                )
+                              )
+                            }
+                            className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2"
+                          >
+                            <option value="included">Inclus gratuit</option>
+                            <option value="credits">Crédits Genuis</option>
+                            <option value="direct_payment">Paiement direct FeexPay</option>
+                          </select>
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            value={service.priceUsd}
+                            onChange={(e) =>
+                              setServicesDraft((prev) =>
+                                prev.map((s) =>
+                                  s.id === service.id ? { ...s, priceUsd: Number(e.target.value) } : s
+                                )
+                              )
+                            }
+                            className="w-24 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="number"
+                            min={0}
+                            value={service.creditsCost}
+                            onChange={(e) =>
+                              setServicesDraft((prev) =>
+                                prev.map((s) =>
+                                  s.id === service.id ? { ...s, creditsCost: Number(e.target.value) } : s
+                                )
+                              )
+                            }
+                            className="w-20 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
+                          />
+                        </td>
+                        <td className="py-2.5 px-2">
+                          <input
+                            type="checkbox"
+                            checked={service.enabled}
+                            onChange={(e) =>
+                              setServicesDraft((prev) =>
+                                prev.map((s) =>
+                                  s.id === service.id ? { ...s, enabled: e.target.checked } : s
+                                )
+                              )
+                            }
+                            className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                          />
+                        </td>
+                        <td className="py-2.5 pl-2 text-right">
+                          <button
+                            type="button"
+                            disabled={savingServiceId === service.id}
+                            onClick={() => handleSaveService(service)}
+                            className="min-h-[32px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-medium text-[11px] hover:opacity-90 disabled:opacity-50"
+                          >
+                            {savingServiceId === service.id ? '…' : 'Enregistrer'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {servicesDraft.length === 0 && (
+                      <tr>
+                        <td colSpan={6} className="py-4 text-center text-slate-500">
+                          Aucun service configurable chargé.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <AdminPricingMatrixPanel
+            lang={lang}
+            initialMatrix={pricingMatrix}
+            localeCurrency={localeCurrency}
+            onSaved={() => onRefresh()}
+          />
+
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -839,9 +1477,19 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   Webhooks et transitions idempotentes (confirmed · pending · failed · expired · duplicate · refunded).
                 </p>
               </div>
-              <span className="font-mono text-xs tabular-nums text-slate-500">
-                {paymentTransactions.length} transaction(s)
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => openFeexPayWith({ kind: 'credits_pack', creditsAmount: 1500 })}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>{lang === 'fr' ? 'Payer avec FeexPay' : 'Pay with FeexPay'}</span>
+                </button>
+                <span className="font-mono text-xs tabular-nums text-slate-500">
+                  {paymentTransactions.length} transaction(s)
+                </span>
+              </div>
             </div>
 
             <form onSubmit={handleCreateCheckout} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5 text-xs">
@@ -863,8 +1511,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   if (nextKind === 'subscription') {
                     const matched = plans.find((p) => p.code === payPlan);
                     if (matched) {
-                      const numMatch = matched.priceMonthlyLabel.match(/(\d+(?:[.,]\d+)?)/);
-                      if (numMatch) setPayAmountUsd(String(Math.max(1, Math.round(Number(numMatch[1].replace(',', '.'))))));
+                      const usd = getEffectivePlanPricing(matched, 'monthly').monthlyUsd;
+                      if (usd > 0) setPayAmountUsd(String(Math.max(1, Math.round(usd))));
                       setPayCredits(String(matched.creditsIncluded));
                     }
                   }
@@ -882,8 +1530,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   setPayPlan(nextPlan);
                   const matched = plans.find((p) => p.code === nextPlan);
                   if (matched) {
-                    const numMatch = matched.priceMonthlyLabel.match(/(\d+(?:[.,]\d+)?)/);
-                    if (numMatch) setPayAmountUsd(String(Math.max(1, Math.round(Number(numMatch[1].replace(',', '.'))))));
+                    const usd = getEffectivePlanPricing(matched, 'monthly').monthlyUsd;
+                    if (usd > 0) setPayAmountUsd(String(Math.max(1, Math.round(usd))));
                     setPayCredits(String(matched.creditsIncluded));
                   }
                 }}
@@ -952,8 +1600,28 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                     paymentTransactions.map((tx) => (
                       <tr key={tx.id}>
                         <td className="py-2.5 pr-3">
-                          <p className="font-medium text-slate-900 dark:text-white">{tx.provider}</p>
-                          <p className="text-[11px] text-slate-500 font-mono">{tx.referenceCode}</p>
+                          <p className="font-medium text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <span>{tx.provider}</span>
+                            {tx.operatorId && (
+                              <span className="text-[10px] font-mono text-teal-600 dark:text-teal-400">
+                                {tx.operatorId}
+                              </span>
+                            )}
+                            {tx.feexpayMode && (
+                              <span className="text-[10px] font-mono text-slate-400">
+                                ({tx.feexpayMode})
+                              </span>
+                            )}
+                          </p>
+                          <p className="text-[11px] text-slate-500 font-mono">
+                            {tx.referenceCode}
+                            {tx.phoneMasked ? ` · ${tx.phoneMasked}` : ''}
+                          </p>
+                          {tx.externalReference && (
+                            <p className="text-[10px] text-slate-400 font-mono truncate max-w-[200px]">
+                              Ref: {tx.externalReference}
+                            </p>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 dark:text-slate-300">
                           {tx.planCode || 'Crédits'} · {formatMoneyConverted(tx.amountUsd, 'USD', localeCurrency, lang)} ({tx.creditsAmount || 0} cr.)
@@ -976,6 +1644,35 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                         </td>
                         <td className="py-2.5 pl-3 text-right">
                           <div className="inline-flex flex-wrap justify-end gap-1">
+                            {(tx.status === 'pending' || tx.status === 'failed' || tx.status === 'expired') &&
+                              (tx.kind !== 'expert_mission' || tx.idempotencyKey.startsWith('mission_')) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const derivedMissionId =
+                                    tx.kind === 'expert_mission' && tx.idempotencyKey.startsWith('mission_')
+                                      ? tx.idempotencyKey.slice('mission_'.length)
+                                      : undefined;
+                                  openFeexPayWith({
+                                    kind: tx.kind,
+                                    planCode: tx.planCode,
+                                    billingCycle: tx.billingCycle,
+                                    creditsAmount: tx.creditsAmount,
+                                    serviceId: tx.serviceId,
+                                    mission: derivedMissionId
+                                      ? {
+                                          id: derivedMissionId,
+                                          title: `Mission ${tx.referenceCode}`,
+                                          priceUsd: tx.amountUsd,
+                                        }
+                                      : undefined,
+                                  });
+                                }}
+                                className="px-2 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-semibold"
+                              >
+                                Payer
+                              </button>
+                            )}
                             {(['confirmed', 'pending', 'failed', 'expired', 'duplicate', 'refunded'] as const).map((st) => (
                               <button
                                 key={st}
@@ -1050,6 +1747,28 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
           </section>
         </article>
       )}
+      <FeexPayModal
+        open={feexPayOpen}
+        onClose={() => setFeexPayOpen(false)}
+        lang={lang}
+        plans={plans}
+        creditPacks={packsDraft}
+        paidServices={servicesDraft}
+        defaultKind={feexPayDefaults.kind}
+        defaultPlanCode={feexPayDefaults.planCode}
+        defaultBillingCycle={feexPayDefaults.billingCycle}
+        defaultCreditsAmount={feexPayDefaults.creditsAmount}
+        defaultServiceId={feexPayDefaults.serviceId}
+        mission={feexPayDefaults.mission}
+        onSuccess={(tx) => {
+          setPayMsg(
+            lang === 'fr'
+              ? `Paiement FeexPay confirmé (${tx.referenceCode}).`
+              : `FeexPay payment confirmed (${tx.referenceCode}).`
+          );
+          onRefresh();
+        }}
+      />
     </div>
   );
 };

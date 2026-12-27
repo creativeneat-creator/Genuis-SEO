@@ -1,21 +1,24 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   Download,
-  FileArchive,
+  Eye,
+  FileText,
   Film,
   Globe,
-  HardDrive,
   Image as ImageIcon,
   Lightbulb,
+  Loader2,
   Lock,
+  Music,
   PenLine,
-  RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
+  X,
+  Zap,
 } from 'lucide-react';
 import type {
   B2MediaAsset,
@@ -40,7 +43,158 @@ interface MediaContentViewProps {
   onRefresh: () => void;
 }
 
-type VaultHealthResult = Awaited<ReturnType<typeof api.checkB2Health>>;
+function resolveAssetIsPublic(asset: B2MediaAsset): boolean {
+  if (typeof asset.isPublic === 'boolean') return asset.isPublic;
+  return (
+    asset.classification === 'logo' ||
+    (asset.classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip')
+  );
+}
+
+function formatOptimizationLabel(method: string | undefined, lang: Lang): string {
+  if (!method) return '';
+  const m = method.toLowerCase();
+  if (m === 'original_protected') {
+    return lang === 'fr' ? 'Qualité originale' : 'Original quality';
+  }
+  if (m.includes('logo')) {
+    return lang === 'fr' ? 'Logo optimisé' : 'Optimized logo';
+  }
+  if (m.includes('favicon')) {
+    return lang === 'fr' ? 'Icône optimisée' : 'Optimized icon';
+  }
+  if (m.includes('already_optimal') || m === 'original_passthrough') {
+    return lang === 'fr' ? 'Déjà optimal' : 'Already optimal';
+  }
+  if (m.includes('webp') || m.includes('imagemagick')) {
+    return lang === 'fr' ? 'Format web rapide' : 'Fast web format';
+  }
+  if (m.includes('ghostscript')) {
+    return lang === 'fr' ? 'Document allégé' : 'Lightweight PDF';
+  }
+  if (m.includes('h264')) {
+    return lang === 'fr' ? 'Vidéo fluide web' : 'Web-ready video';
+  }
+  if (m.includes('mp3')) {
+    return lang === 'fr' ? 'Audio optimisé' : 'Optimized audio';
+  }
+  return lang === 'fr' ? 'Optimisé' : 'Optimized';
+}
+
+function formatClassificationLabel(classification: B2MediaAsset['classification'], lang: Lang): string {
+  if (classification === 'product') return lang === 'fr' ? 'Produit' : 'Product';
+  if (classification === 'logo') return 'Logo';
+  if (classification === 'document') return lang === 'fr' ? 'Document / PDF' : 'Document / PDF';
+  if (classification === 'decorative') return lang === 'fr' ? 'Décorative' : 'Decorative';
+  if (classification === 'media') return lang === 'fr' ? 'Vidéo / Audio' : 'Video / Audio';
+  return lang === 'fr' ? 'Image' : 'Image';
+}
+
+function extractMediaSummary(rawSchema: string | undefined, fallbackText: string): string {
+  const raw = (rawSchema || '').trim();
+  if (!raw) return fallbackText;
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { description?: string; name?: string };
+      return String(parsed.description || parsed.name || fallbackText || '').trim();
+    } catch {
+      return fallbackText;
+    }
+  }
+  return raw;
+}
+
+function buildMediaSchemaPayload(asset: B2MediaAsset, summaryText: string): string {
+  const clean = summaryText.trim();
+  if (!clean) return '';
+  return JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': asset.mediaKind === 'audio' ? 'AudioObject' : 'VideoObject',
+    name: clean,
+    description: clean,
+  });
+}
+
+interface MediaThumbnailProps {
+  asset: B2MediaAsset;
+  isPublicAsset: boolean;
+  lang: Lang;
+  onOpenPreview: (asset: B2MediaAsset) => void;
+}
+
+const MediaThumbnail: React.FC<MediaThumbnailProps> = ({ asset, isPublicAsset, lang, onOpenPreview }) => {
+  const directPublicUrl =
+    asset.publicUrl || (isPublicAsset ? `/api/storage/b2/public/${encodeURIComponent(asset.id)}` : '');
+  const [resolvedUrl, setResolvedUrl] = useState<string>(directPublicUrl);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let revokeUrl: string | null = null;
+    setBroken(false);
+
+    if (asset.mediaKind !== 'image') {
+      setResolvedUrl('');
+      return;
+    }
+
+    if (directPublicUrl) {
+      setResolvedUrl(directPublicUrl);
+      return;
+    }
+
+    // Fetch authenticated thumbnail cleanly when the asset is private
+    api
+      .fetchAssetPreviewUrl({ id: asset.id, publicUrl: asset.publicUrl, isPublic: isPublicAsset })
+      .then((result) => {
+        if (!active) {
+          if (result.revoke) URL.revokeObjectURL(result.url);
+          return;
+        }
+        if (result.revoke) revokeUrl = result.url;
+        setResolvedUrl(result.url);
+      })
+      .catch(() => {
+        if (active) setBroken(true);
+      });
+
+    return () => {
+      active = false;
+      if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+    };
+  }, [asset.id, asset.mediaKind, asset.publicUrl, directPublicUrl, isPublicAsset]);
+
+  const isDoc = asset.mediaKind === 'pdf' || asset.mediaKind === 'zip' || asset.classification === 'document';
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenPreview(asset)}
+      title={lang === 'fr' ? 'Agrandir l’aperçu' : 'Open preview'}
+      className="group relative w-20 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900 shrink-0 flex items-center justify-center focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+    >
+      {asset.mediaKind === 'image' && resolvedUrl && !broken ? (
+        <img
+          src={resolvedUrl}
+          alt={asset.altText || asset.filename}
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+        />
+      ) : isDoc ? (
+        <div className="flex flex-col items-center justify-center text-teal-600 dark:text-teal-400 gap-0.5">
+          <FileText className="w-5 h-5" />
+          <span className="text-[9px] font-bold uppercase tracking-wider">PDF</span>
+        </div>
+      ) : (
+        <ImageIcon className="w-5 h-5 text-slate-400" />
+      )}
+      <span className="absolute inset-0 bg-slate-950/0 group-hover:bg-slate-950/35 transition-colors flex items-center justify-center">
+        <Eye className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
+      </span>
+    </button>
+  );
+};
 
 export const MediaContentView: React.FC<MediaContentViewProps> = ({
   lang,
@@ -66,17 +220,19 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
   const [uploadPublic, setUploadPublic] = useState(true);
   const [protectWoo, setProtectWoo] = useState(false);
   const [mediaMetaDrafts, setMediaMetaDrafts] = useState<
-    Record<string, { transcriptStatus: 'none' | 'authorized' | 'completed'; schemaJsonLd: string }>
+    Record<string, { transcriptStatus: 'none' | 'authorized' | 'completed'; summaryText: string }>
   >({});
 
-  // Vault health diagnostic (tucked inside admin details)
-  const [vaultChecking, setVaultChecking] = useState(false);
-  const [vaultHealth, setVaultHealth] = useState<VaultHealthResult | null>(null);
-  const [copiedPolicy, setCopiedPolicy] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [busyAssetId, setBusyAssetId] = useState<string | null>(null);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
-  const [brokenPreviewIds, setBrokenPreviewIds] = useState<Record<string, boolean>>({});
+
+  // Lightbox / real preview modal state
+  const [previewAsset, setPreviewAsset] = useState<B2MediaAsset | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
+  const [savingAltInModal, setSavingAltInModal] = useState(false);
 
   // Idea Intelligence
   const [ideaKind, setIdeaKind] = useState<IdeaAnalysis['inputKind']>('topic');
@@ -91,6 +247,61 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
   const [studioMsg, setStudioMsg] = useState('');
   const [approvingId, setApprovingId] = useState<string | null>(null);
 
+  // Load real preview source inside modal and revoke blob URL on close/unmount
+  useEffect(() => {
+    if (!previewAsset) {
+      setPreviewUrl('');
+      setPreviewError('');
+      setPreviewLoading(false);
+      return;
+    }
+
+    let active = true;
+    let revokeUrl: string | null = null;
+    setPreviewLoading(true);
+    setPreviewError('');
+    setPreviewUrl('');
+
+    const isPublic = resolveAssetIsPublic(previewAsset);
+    api
+      .fetchAssetPreviewUrl({ id: previewAsset.id, publicUrl: previewAsset.publicUrl, isPublic })
+      .then((res) => {
+        if (!active) {
+          if (res.revoke) URL.revokeObjectURL(res.url);
+          return;
+        }
+        if (res.revoke) revokeUrl = res.url;
+        setPreviewUrl(res.url);
+      })
+      .catch(() => {
+        if (active) {
+          setPreviewError(
+            lang === 'fr'
+              ? 'Aperçu indisponible pour ce fichier pour le moment.'
+              : 'Preview is unavailable for this file right now.'
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setPreviewLoading(false);
+      });
+
+    return () => {
+      active = false;
+      if (revokeUrl) URL.revokeObjectURL(revokeUrl);
+    };
+  }, [previewAsset, lang]);
+
+  // Close preview modal with Escape key
+  useEffect(() => {
+    if (!previewAsset) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewAsset(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewAsset]);
+
   const processFiles = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList || []);
     if (!files.length) return;
@@ -100,19 +311,17 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
 
     let totalOriginal = 0;
     let totalCompressed = 0;
-    let b2Count = 0;
-    let sandboxCount = 0;
+    let addedCount = 0;
     let deduplicatedCount = 0;
     const errors: string[] = [];
-    const b2Warnings: string[] = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
         const rawFile = files[i];
         setUploadProgress(
           lang === 'fr'
-            ? `Compression automatique (${i + 1}/${files.length}) : ${rawFile.name}…`
-            : `Auto-compressing (${i + 1}/${files.length}): ${rawFile.name}…`
+            ? `Optimisation automatique (${i + 1}/${files.length}) : ${rawFile.name}…`
+            : `Optimizing (${i + 1}/${files.length}): ${rawFile.name}…`
         );
 
         try {
@@ -151,51 +360,45 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
           totalCompressed += res.compression.compressedBytes;
           if (res.deduplicated) {
             deduplicatedCount += 1;
-          } else if (res.storedIn === 'backblaze_b2') {
-            b2Count += 1;
           } else {
-            sandboxCount += 1;
-            if (res.b2Error) b2Warnings.push(res.b2Error);
+            addedCount += 1;
           }
         } catch (err) {
-          errors.push(`${rawFile.name}: ${err instanceof Error ? err.message : 'Erreur compression/envoi'}`);
+          errors.push(
+            `${rawFile.name}: ${
+              err instanceof Error
+                ? err.message
+                : lang === 'fr'
+                ? 'Erreur lors de l’envoi'
+                : 'Upload error'
+            }`
+          );
         }
       }
 
-      if (b2Count > 0 || sandboxCount > 0 || deduplicatedCount > 0) {
+      if (addedCount > 0 || deduplicatedCount > 0) {
         const savedBytes = Math.max(0, totalOriginal - totalCompressed);
         const savedPct = totalOriginal > 0 ? Number(((savedBytes / totalOriginal) * 100).toFixed(1)) : 0;
         const msgParts: string[] = [];
-        if (b2Count > 0) {
+        if (addedCount > 0) {
           msgParts.push(
             lang === 'fr'
-              ? `${b2Count} fichier(s) compressé(s) (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%) et envoyé(s) sur Backblaze B2`
-              : `${b2Count} file(s) compressed (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%) and stored in Backblaze B2`
-          );
-        }
-        if (sandboxCount > 0) {
-          msgParts.push(
-            lang === 'fr'
-              ? `${sandboxCount} fichier(s) enregistré(s) en secours local (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%)`
-              : `${sandboxCount} file(s) stored in local fallback vault (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%)`
+              ? savedPct > 0
+                ? `${addedCount} fichier(s) allégé(s) (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%) et ajouté(s) à votre galerie`
+                : `${addedCount} fichier(s) ajouté(s) à votre galerie (${formatBytes(totalCompressed)})`
+              : savedPct > 0
+              ? `${addedCount} file(s) optimized (${formatBytes(totalOriginal)} → ${formatBytes(totalCompressed)}, -${savedPct}%) and added to your library`
+              : `${addedCount} file(s) added to your library (${formatBytes(totalCompressed)})`
           );
         }
         if (deduplicatedCount > 0) {
           msgParts.push(
             lang === 'fr'
-              ? `${deduplicatedCount} doublon(s) évité(s) par empreinte SHA-256`
-              : `${deduplicatedCount} duplicate(s) skipped via SHA-256`
+              ? `${deduplicatedCount} fichier(s) déjà présent(s) dans votre galerie`
+              : `${deduplicatedCount} file(s) already in your library`
           );
         }
-        msgParts.push(lang === 'fr' ? '0 octet média & 0 base64 dans Supabase' : '0 media bytes & 0 base64 in Supabase');
         setUploadNote(msgParts.join(' · '));
-      }
-      if (b2Warnings.length > 0) {
-        errors.unshift(
-          lang === 'fr'
-            ? `Non transféré dans votre bucket Backblaze B2 (${b2Warnings[0]}). Ouvrez « Diagnostic stockage Backblaze B2 » ci-dessous.`
-            : `Not uploaded to your Backblaze B2 bucket (${b2Warnings[0]}). Check storage diagnostics below.`
-        );
       }
       if (errors.length > 0) {
         setUploadError(errors.join(' | '));
@@ -214,55 +417,26 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
     }
   };
 
-  const handleCheckVault = async () => {
-    setVaultChecking(true);
-    setUploadError('');
-    try {
-      const res = await api.checkB2Health();
-      setVaultHealth(res);
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Erreur vérification du coffre');
-    } finally {
-      setVaultChecking(false);
-    }
-  };
-
-  const handleCopyPolicy = () => {
-    if (!vaultHealth?.corsTemplate) return;
-    navigator.clipboard?.writeText(JSON.stringify(vaultHealth.corsTemplate, null, 2)).catch(() => {});
-    setCopiedPolicy(true);
-    setTimeout(() => setCopiedPolicy(false), 1800);
-  };
-
   const handleDownloadAsset = async (asset: B2MediaAsset) => {
     setBusyAssetId(asset.id);
     setUploadError('');
     setUploadNote('');
     try {
-      const res = await api.getB2DownloadUrl(asset.id);
-      const targetUrl = res.downloadUrl || asset.publicUrl;
-      if (targetUrl) {
-        const link = document.createElement('a');
-        link.href = targetUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setUploadNote(
-          lang === 'fr'
-            ? 'Média ouvert depuis votre Coffre Backblaze B2 (0 egress consommé côté Supabase).'
-            : 'Media opened from your Backblaze B2 Vault (0 Supabase egress used).'
-        );
-      } else {
-        setUploadNote(
-          lang === 'fr'
-            ? 'Le fichier n’a pas encore d’objet binaire distant associé.'
-            : 'This asset has no remote binary object yet.'
-        );
-      }
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Erreur téléchargement');
+      await api.downloadAssetFile({
+        id: asset.id,
+        filename: asset.filename,
+        publicUrl: asset.publicUrl,
+        isPublic: resolveAssetIsPublic(asset),
+      });
+      setUploadNote(
+        lang === 'fr' ? `${asset.filename} téléchargé.` : `${asset.filename} downloaded.`
+      );
+    } catch {
+      setUploadError(
+        lang === 'fr'
+          ? 'Ce fichier n’a pas encore d’élément téléchargeable disponible.'
+          : 'This file does not have a downloadable file available yet.'
+      );
     } finally {
       setBusyAssetId(null);
     }
@@ -273,17 +447,10 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
     setUploadError('');
     setUploadNote('');
     try {
-      const res = await api.deleteB2Asset(assetId);
+      await api.deleteB2Asset(assetId);
       setConfirmDeleteId(null);
-      setUploadNote(
-        res.deletedRemote
-          ? lang === 'fr'
-            ? 'Média supprimé définitivement de Backblaze B2.'
-            : 'Media permanently removed from Backblaze B2.'
-          : lang === 'fr'
-          ? 'Média retiré de votre bibliothèque.'
-          : 'Media removed from your library.'
-      );
+      if (previewAsset?.id === assetId) setPreviewAsset(null);
+      setUploadNote(lang === 'fr' ? 'Fichier retiré de votre galerie.' : 'File removed from your library.');
       onRefresh();
     } catch (err) {
       setUploadError(err instanceof Error ? err.message : 'Erreur suppression');
@@ -292,32 +459,43 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
     }
   };
 
-  const saveAlt = async (assetId: string) => {
-    const text = altDrafts[assetId];
+  const saveAlt = async (assetId: string, fromModal = false) => {
+    const currentAsset = assets.find((a) => a.id === assetId);
+    const text = altDrafts[assetId] ?? currentAsset?.altText;
     if (text === undefined) return;
-    await api.updateB2Alt(assetId, text);
-    setUploadNote(lang === 'fr' ? 'Description d’accessibilité enregistrée.' : 'Accessibility ALT description saved.');
-    onRefresh();
+    if (fromModal) setSavingAltInModal(true);
+    try {
+      await api.updateB2Alt(assetId, text);
+      if (previewAsset?.id === assetId) {
+        setPreviewAsset((prev) => (prev ? { ...prev, altText: text, seoStatus: text.trim() ? 'optimized' : 'missing_alt' } : prev));
+      }
+      setUploadNote(
+        lang === 'fr' ? 'Description pour Google enregistrée.' : 'Search & accessibility description saved.'
+      );
+      onRefresh();
+    } finally {
+      if (fromModal) setSavingAltInModal(false);
+    }
   };
 
   const handleToggleVisibility = async (asset: B2MediaAsset) => {
-    const currentlyPublic =
-      typeof asset.isPublic === 'boolean'
-        ? asset.isPublic
-        : asset.classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip';
+    const currentlyPublic = resolveAssetIsPublic(asset);
     const nextPublic = !currentlyPublic;
     setBusyAssetId(asset.id);
     setUploadError('');
     try {
       await api.updateB2Visibility(asset.id, nextPublic);
+      if (previewAsset?.id === asset.id) {
+        setPreviewAsset((prev) => (prev ? { ...prev, isPublic: nextPublic } : prev));
+      }
       setUploadNote(
         nextPublic
           ? lang === 'fr'
-            ? `${asset.filename} est désormais accessible publiquement (même avec le bucket B2 en mode privé).`
-            : `${asset.filename} is now publicly accessible (even with a private B2 bucket).`
+            ? `${asset.filename} est maintenant public et visible sur votre site.`
+            : `${asset.filename} is now public.`
           : lang === 'fr'
-            ? `${asset.filename} est désormais privé (authentification requise).`
-            : `${asset.filename} is now private (authentication required).`
+          ? `${asset.filename} est maintenant privé.`
+          : `${asset.filename} is now private.`
       );
       onRefresh();
     } catch (err) {
@@ -338,18 +516,18 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
   const saveVideoAudioMeta = async (asset: B2MediaAsset) => {
     const draft = mediaMetaDrafts[asset.id] || {
       transcriptStatus: asset.transcriptStatus || 'none',
-      schemaJsonLd: asset.schemaJsonLd || '',
+      summaryText: extractMediaSummary(asset.schemaJsonLd, asset.altText || ''),
     };
     setBusyAssetId(asset.id);
     try {
       await api.updateB2MediaMeta(asset.id, {
         transcriptStatus: draft.transcriptStatus,
-        schemaJsonLd: draft.schemaJsonLd,
+        schemaJsonLd: buildMediaSchemaPayload(asset, draft.summaryText),
       });
       setUploadNote(
         lang === 'fr'
-          ? `Informations vidéo/audio mises à jour pour ${asset.filename}.`
-          : `Video/audio metadata updated for ${asset.filename}.`
+          ? `Informations mises à jour pour ${asset.filename}.`
+          : `Details updated for ${asset.filename}.`
       );
       onRefresh();
     } catch (err) {
@@ -427,12 +605,12 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
-            {lang === 'fr' ? 'Studio & Médias (Compression Auto → Backblaze B2)' : 'Studio & Media (Auto-Compressed → Backblaze B2)'}
+            {lang === 'fr' ? 'Studio & Médias' : 'Studio & Media'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             {lang === 'fr'
-              ? 'Compression automatique avant envoi Backblaze B2 (Images WebP, Vidéos H.264, Audio MP3, PDF allégés) · 0 octet média & 0 base64 dans Supabase.'
-              : 'Automatic compression before Backblaze B2 upload (WebP images, H.264 videos, MP3 audio, compressed PDFs) · 0 media bytes & 0 base64 in Supabase.'}
+              ? 'Allégez vos images, vidéos et documents automatiquement pour accélérer votre site et améliorer votre visibilité sur Google.'
+              : 'Automatically optimize your images, videos, and documents to speed up your site and improve search visibility.'}
           </p>
         </div>
 
@@ -494,8 +672,8 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
-                  <HardDrive className="w-4 h-4 text-teal-500" />
-                  <span>{lang === 'fr' ? 'Backblaze B2 compressé' : 'Compressed Backblaze B2'}</span>
+                  <Zap className="w-4 h-4 text-teal-500" />
+                  <span>{lang === 'fr' ? 'Poids total de vos médias' : 'Total media size'}</span>
                 </span>
                 <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                   -{infra.backblazeB2.savedPct ?? 0}%
@@ -506,8 +684,8 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               </p>
               <p className="text-[11px] text-slate-500 mt-1">
                 {lang === 'fr'
-                  ? `${infra.supabase.compressionSavingsMb ?? 0} Mo économisés avant envoi · 0 base64 & 0 média dans Supabase`
-                  : `${infra.supabase.compressionSavingsMb ?? 0} MB saved before upload · 0 base64 & 0 media in Supabase`}
+                  ? `${infra.supabase.compressionSavingsMb ?? 0} Mo économisés automatiquement sur vos fichiers`
+                  : `${infra.supabase.compressionSavingsMb ?? 0} MB saved automatically across your files`}
               </p>
             </div>
 
@@ -515,10 +693,16 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                  <span>{lang === 'fr' ? 'Économie Supabase 500 Mo' : 'Supabase 500 MB Guard'}</span>
+                  <span>{lang === 'fr' ? 'Images prêtes pour Google' : 'Search-ready images'}</span>
                 </span>
                 <span className="font-mono text-[11px] text-teal-600 dark:text-teal-400">
-                  {infra.supabase.estimatedDiskMb}/{infra.supabase.diskBudgetMb} Mo
+                  {missingAltCount === 0
+                    ? lang === 'fr'
+                      ? '100% prêtes'
+                      : '100% ready'
+                    : lang === 'fr'
+                    ? `${missingAltCount} à décrire`
+                    : `${missingAltCount} to describe`}
                 </span>
               </div>
               <p className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -527,11 +711,11 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               <p className="text-[11px] text-slate-500 mt-1">
                 {missingAltCount > 0
                   ? lang === 'fr'
-                    ? `${missingAltCount} image(s) sans texte ALT · Egress HTTP -${infra.supabase.egressSavedPct ?? 0}%`
-                    : `${missingAltCount} image(s) missing ALT · HTTP Egress -${infra.supabase.egressSavedPct ?? 0}%`
+                    ? `${missingAltCount} image(s) sans description pour Google`
+                    : `${missingAltCount} image(s) missing description`
                   : lang === 'fr'
-                  ? `Toutes décrites · Egress HTTP réduit de ${infra.supabase.egressSavedPct ?? 0}%`
-                  : `All described · HTTP Egress saved ${infra.supabase.egressSavedPct ?? 0}%`}
+                  ? 'Toutes vos images ont une description claire'
+                  : 'All images have a clear description'}
               </p>
             </div>
 
@@ -558,7 +742,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                   onChange={(e) => setUploadClass(e.target.value as B2MediaAsset['classification'])}
                   className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-slate-800 dark:text-slate-200"
                 >
-                  <option value="informative">Image informative</option>
+                  <option value="informative">Image du site</option>
                   <option value="product">Photo produit</option>
                   <option value="logo">Logo</option>
                   <option value="decorative">Décorative</option>
@@ -570,8 +754,8 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                   onChange={(e) => setCompressionPreset(e.target.value as MediaCompressionPreset)}
                   className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 text-slate-800 dark:text-slate-200"
                 >
-                  <option value="max_economy">Économie maximale</option>
-                  <option value="balanced">Compression équilibrée</option>
+                  <option value="max_economy">Gain de place max</option>
+                  <option value="balanced">Allègement équilibré</option>
                   <option value="high_quality">Haute qualité</option>
                 </select>
               </div>
@@ -583,7 +767,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                     onChange={(e) => setAutoCompress(e.target.checked)}
                     className="w-3.5 h-3.5 accent-teal-600"
                   />
-                  <span>{lang === 'fr' ? 'Compression auto' : 'Auto compress'}</span>
+                  <span>{lang === 'fr' ? 'Alléger auto' : 'Auto optimize'}</span>
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -592,7 +776,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                     onChange={(e) => setUploadPublic(e.target.checked)}
                     className="w-3.5 h-3.5 accent-teal-600"
                   />
-                  <span>{lang === 'fr' ? 'Public (tous)' : 'Public (everyone)'}</span>
+                  <span>{lang === 'fr' ? 'Visible par tous' : 'Public access'}</span>
                 </label>
                 <label className="inline-flex items-center gap-1.5 cursor-pointer">
                   <input
@@ -601,7 +785,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                     onChange={(e) => setProtectWoo(e.target.checked)}
                     className="w-3.5 h-3.5 accent-teal-600"
                   />
-                  <span>{lang === 'fr' ? 'Protéger originaux' : 'Protect originals'}</span>
+                  <span>{lang === 'fr' ? 'Garder l’original' : 'Keep original'}</span>
                 </label>
               </div>
               <button
@@ -613,8 +797,12 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                 <Upload className="w-3.5 h-3.5" />
                 <span>
                   {uploading
-                    ? lang === 'fr' ? 'Compression & envoi…' : 'Compressing & uploading…'
-                    : lang === 'fr' ? 'Glisser ou choisir (Images, Vidéo, Audio, PDF)' : 'Drop or choose (Images, Video, Audio, PDF)'}
+                    ? lang === 'fr'
+                      ? 'Optimisation & ajout…'
+                      : 'Optimizing & uploading…'
+                    : lang === 'fr'
+                    ? 'Ajouter des images, vidéos ou PDF'
+                    : 'Add images, videos or PDFs'}
                 </span>
               </button>
             </div>
@@ -625,7 +813,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-teal-500" />
-                <span>{lang === 'fr' ? 'Bibliothèque compressée (Images, Logos & PDF sur Backblaze B2)' : 'Compressed Library (Images, Logos & PDF on Backblaze B2)'}</span>
+                <span>{lang === 'fr' ? 'Bibliothèque d’images et documents' : 'Images & Documents Library'}</span>
               </h2>
               <span className="text-xs font-mono tabular-nums text-slate-500">
                 {imageAndDocAssets.length} {lang === 'fr' ? 'fichiers' : 'files'}
@@ -634,47 +822,41 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
             {imageAndDocAssets.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 {lang === 'fr'
-                  ? 'Ajoutez vos premières images, logos ou PDF : le moteur les compresse automatiquement avant stockage sur Backblaze B2.'
-                  : 'Upload your first images, logos or PDFs: the engine compresses them before Backblaze B2 storage.'}
+                  ? 'Ajoutez vos premières images, logos ou PDF : ils sont allégés automatiquement pour accélérer vos pages.'
+                  : 'Upload your first images, logos or PDFs: they are automatically optimized for fast loading.'}
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/70 gseo-scroll max-h-[380px] pr-1">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/70 gseo-scroll max-h-[440px] pr-1">
                 {imageAndDocAssets.map((asset) => {
                   const hasCompression = Boolean(asset.originalSizeBytes && asset.originalSizeBytes > asset.sizeBytes);
-                  const savedPct = asset.compressionSavedPct ?? (
-                    hasCompression && asset.originalSizeBytes
+                  const savedPct =
+                    asset.compressionSavedPct ??
+                    (hasCompression && asset.originalSizeBytes
                       ? Number((((asset.originalSizeBytes - asset.sizeBytes) / asset.originalSizeBytes) * 100).toFixed(1))
-                      : 0
-                  );
-                  const isPublicAsset =
-                    typeof asset.isPublic === 'boolean'
-                      ? asset.isPublic
-                      : asset.classification === 'logo' ||
-                        (asset.classification !== 'document' && asset.mediaKind !== 'pdf' && asset.mediaKind !== 'zip');
-                  const thumbUrl = asset.publicUrl || (isPublicAsset ? `/api/storage/b2/public/${encodeURIComponent(asset.id)}` : '');
+                      : 0);
+                  const isPublicAsset = resolveAssetIsPublic(asset);
+                  const optLabel = formatOptimizationLabel(asset.compressionMethod, lang);
                   return (
-                    <div key={asset.id} className="p-4 sm:px-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        {asset.mediaKind === 'image' && thumbUrl && !brokenPreviewIds[asset.id] ? (
-                          <img
-                            src={thumbUrl}
-                            alt={asset.altText || asset.filename}
-                            loading="lazy"
-                            onError={() => setBrokenPreviewIds((prev) => ({ ...prev, [asset.id]: true }))}
-                            className="w-11 h-11 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0 bg-slate-100 dark:bg-slate-900"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center justify-center shrink-0 text-slate-500">
-                            {asset.mediaKind === 'pdf' || asset.mediaKind === 'zip' || asset.classification === 'document' ? (
-                              <FileArchive className="w-5 h-5" />
-                            ) : (
-                              <ImageIcon className="w-5 h-5" />
-                            )}
-                          </div>
-                        )}
+                    <div
+                      key={asset.id}
+                      className="p-4 sm:px-5 flex flex-col xl:flex-row xl:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <MediaThumbnail
+                          asset={asset}
+                          isPublicAsset={isPublicAsset}
+                          lang={lang}
+                          onOpenPreview={setPreviewAsset}
+                        />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-sm font-medium text-slate-900 dark:text-white truncate">{asset.filename}</p>
+                            <button
+                              type="button"
+                              onClick={() => setPreviewAsset(asset)}
+                              className="text-sm font-medium text-slate-900 dark:text-white hover:text-teal-600 dark:hover:text-teal-400 truncate text-left transition-colors"
+                            >
+                              {asset.filename}
+                            </button>
                             <span
                               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border ${
                                 isPublicAsset
@@ -683,7 +865,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                               }`}
                             >
                               {isPublicAsset ? <Globe className="w-2.5 h-2.5" /> : <Lock className="w-2.5 h-2.5" />}
-                              <span>{isPublicAsset ? 'Public (tous)' : 'Privé'}</span>
+                              <span>{isPublicAsset ? 'Public' : 'Privé'}</span>
                             </span>
                             {savedPct > 0 && (
                               <span className="inline-flex items-center rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
@@ -693,20 +875,11 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                             )}
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5 truncate">
-                            {asset.classification === 'product'
-                              ? 'Produit'
-                              : asset.classification === 'logo'
-                              ? 'Logo'
-                              : asset.classification === 'document'
-                              ? 'Document / PDF'
-                              : asset.classification === 'decorative'
-                              ? 'Décorative'
-                              : 'Informative'}
+                            {formatClassificationLabel(asset.classification, lang)}
                             {' · '}
                             {formatBytes(asset.sizeBytes)}
-                            {asset.compressionMethod ? ` · ${asset.compressionMethod}` : ''}
+                            {optLabel ? ` · ${optLabel}` : ''}
                             {asset.dimensions ? ` · ${asset.dimensions}` : ''}
-                            {asset.protectedWooCommerce ? ' · Original protégé' : ''}
                             {' · '}
                             <span
                               className={
@@ -716,10 +889,16 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                               }
                             >
                               {asset.seoStatus === 'optimized'
-                                ? 'Optimisé'
+                                ? lang === 'fr'
+                                  ? 'Prête pour Google'
+                                  : 'Search-ready'
                                 : asset.seoStatus === 'missing_alt'
-                                ? 'Description manquante'
-                                : 'À vérifier'}
+                                ? lang === 'fr'
+                                  ? 'Description manquante'
+                                  : 'Missing description'
+                                : lang === 'fr'
+                                ? 'À vérifier'
+                                : 'To review'}
                             </span>
                           </p>
                         </div>
@@ -728,7 +907,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                         <input
                           value={altDrafts[asset.id] ?? asset.altText}
                           onChange={(e) => setAltDrafts((p) => ({ ...p, [asset.id]: e.target.value }))}
-                          placeholder={lang === 'fr' ? 'Décrivez le média pour Google et l’accessibilité' : 'Describe media for search & accessibility'}
+                          placeholder={lang === 'fr' ? 'Décrivez cette image pour Google' : 'Describe image for Google'}
                           className="flex-1 min-w-[160px] xl:w-52 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
                         />
                         <button
@@ -743,7 +922,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                           onClick={() => void handleToggleVisibility(asset)}
                           disabled={busyAssetId === asset.id}
                           className="min-h-[38px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 disabled:opacity-50"
-                          title={isPublicAsset ? 'Passer en accès privé' : 'Rendre accessible à tous'}
+                          title={isPublicAsset ? 'Passer en accès privé' : 'Rendre visible par tous'}
                         >
                           {isPublicAsset ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5 text-teal-500" />}
                           <span>{isPublicAsset ? 'Privé' : 'Public'}</span>
@@ -753,7 +932,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                             type="button"
                             onClick={() => handleCopyPublicLink(asset)}
                             className="min-h-[38px] px-2.5 rounded-lg border border-teal-500/30 bg-teal-500/10 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 inline-flex items-center gap-1"
-                            title="Copier le lien public permanent"
+                            title="Copier le lien de partage"
                           >
                             {copiedLinkId === asset.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                             <span>{copiedLinkId === asset.id ? 'Copié' : 'Lien public'}</span>
@@ -761,13 +940,13 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => void handleDownloadAsset(asset)}
+                          onClick={() => setPreviewAsset(asset)}
                           disabled={busyAssetId === asset.id}
                           className="min-h-[38px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 disabled:opacity-50"
-                          title="Ouvrir"
+                          title={lang === 'fr' ? 'Voir l’aperçu' : 'Preview'}
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>{lang === 'fr' ? 'Voir' : 'Open'}</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{lang === 'fr' ? 'Voir' : 'Preview'}</span>
                         </button>
                         {confirmDeleteId === asset.id ? (
                           <div className="inline-flex items-center gap-1">
@@ -804,69 +983,6 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               </div>
             )}
           </div>
-
-          {/* Discreet collapsed admin diagnostic */}
-          <details className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 text-xs">
-            <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">
-              {lang === 'fr' ? 'Diagnostic stockage Backblaze B2 & protection Supabase 500 Mo' : 'Backblaze B2 & Supabase 500 MB Guard diagnostics'}
-            </summary>
-            <div className="mt-3 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-slate-500">
-                  {infra.backblazeB2.configured
-                    ? lang === 'fr'
-                      ? 'Backblaze B2 S3 est actif : compression multi-format (WebP, H.264, MP3, Ghostscript PDF) avant envoi.'
-                      : 'Backblaze B2 S3 active: multi-format compression (WebP, H.264, MP3, Ghostscript PDF) before upload.'
-                    : lang === 'fr'
-                    ? 'Mode coffre local actif (0 octet dans Supabase). Ajoutez les variables B2_* pour synchroniser directement vers votre bucket Backblaze.'
-                    : 'Local sandbox vault active (0 bytes in Supabase). Configure B2_* env vars to push directly to your Backblaze bucket.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={handleCheckVault}
-                  disabled={vaultChecking}
-                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-60"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${vaultChecking ? 'animate-spin' : ''}`} />
-                  <span>{vaultChecking ? 'Vérification…' : 'Vérifier la connexion'}</span>
-                </button>
-              </div>
-              {vaultHealth && (
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3 space-y-2">
-                  <p className="font-medium text-slate-900 dark:text-white">
-                    Statut :{' '}
-                    <span className={vaultHealth.configured && vaultHealth.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                      {vaultHealth.configured && vaultHealth.ok ? 'Backblaze B2 connecté' : 'Échec connexion bucket Backblaze B2 (secours local actif)'}
-                    </span>
-                  </p>
-                  <p className="text-slate-500">
-                    Bucket cible : <span className="font-mono text-slate-700 dark:text-slate-300">{vaultHealth.bucket}</span>
-                    {vaultHealth.region ? ` · Région : ${vaultHealth.region}` : ''}
-                    {vaultHealth.endpoint ? ` · Endpoint : ${vaultHealth.endpoint}` : ''}
-                  </p>
-                  {vaultHealth.availableBuckets && vaultHealth.availableBuckets.length > 0 && (
-                    <p className="text-teal-700 dark:text-teal-300">
-                      Buckets détectés sur ce compte B2 : <span className="font-mono font-semibold">{vaultHealth.availableBuckets.join(', ')}</span>
-                    </p>
-                  )}
-                  {vaultHealth.error && <p className="text-rose-600 dark:text-rose-400">{vaultHealth.error}</p>}
-                  {vaultHealth.corsTemplate && (
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-slate-500">Règles CORS prêtes pour votre bucket B2</span>
-                      <button
-                        type="button"
-                        onClick={handleCopyPolicy}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px]"
-                      >
-                        {copiedPolicy ? <Check className="w-3 h-3 text-teal-500" /> : <Copy className="w-3 h-3" />}
-                        <span>{copiedPolicy ? 'Copié' : 'Copier'}</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </details>
         </div>
       )}
 
@@ -878,12 +994,12 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                   <Film className="w-4 h-4 text-teal-500" />
-                  <span>{lang === 'fr' ? 'Atelier Vidéos & Audio (Transcodage auto → Backblaze B2)' : 'Video & Audio Workshop (Auto Transcode → Backblaze B2)'}</span>
+                  <span>{lang === 'fr' ? 'Atelier Vidéos & Audio' : 'Video & Audio Workshop'}</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
                   {lang === 'fr'
-                    ? 'Vos vidéos (H.264/AAC FastStart) et audios (MP3 optimisé) sont compressés automatiquement avant Backblaze B2 sans jamais toucher à Supabase.'
-                    : 'Videos (H.264/AAC FastStart) and audio (optimized MP3) are automatically compressed before Backblaze B2 without touching Supabase.'}
+                    ? 'Vos vidéos et fichiers audio sont allégés automatiquement pour une lecture rapide et fluide sur ordinateur comme sur mobile.'
+                    : 'Your video and audio files are automatically optimized for smooth, fast playback across desktop and mobile.'}
                 </p>
               </div>
               <button
@@ -893,32 +1009,57 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                 className="inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>{uploading ? 'Compression en cours…' : lang === 'fr' ? 'Compresser & envoyer vidéo/audio' : 'Compress & upload video/audio'}</span>
+                <span>
+                  {uploading
+                    ? lang === 'fr'
+                      ? 'Ajout en cours…'
+                      : 'Uploading…'
+                    : lang === 'fr'
+                    ? 'Ajouter une vidéo ou un audio'
+                    : 'Add video or audio'}
+                </span>
               </button>
             </div>
 
             {videoAudioAssets.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-xs text-slate-500">
                 {lang === 'fr'
-                  ? 'Aucun fichier vidéo ou audio rattaché à ce site pour le moment. Vous pouvez aussi analyser vos chaînes YouTube dans Métiers & Agence → SEO Vidéo.'
-                  : 'No video or audio files attached yet. You can also inspect your YouTube channels under Specialties & Agency → Video SEO.'}
+                  ? 'Aucun fichier vidéo ou audio rattaché à ce site pour le moment. Vous pouvez aussi analyser vos chaînes YouTube dans Solutions par Activité → SEO Vidéo.'
+                  : 'No video or audio files attached yet. You can also inspect your YouTube channels under Business Toolkits → Video SEO.'}
               </div>
             ) : (
               <div className="space-y-3">
                 {videoAudioAssets.map((va) => {
+                  const defaultSummary = extractMediaSummary(va.schemaJsonLd, va.altText || '');
                   const draft = mediaMetaDrafts[va.id] || {
                     transcriptStatus: va.transcriptStatus || 'none',
-                    schemaJsonLd: va.schemaJsonLd || '',
+                    summaryText: defaultSummary,
                   };
                   const savedPct = va.compressionSavedPct ?? 0;
+                  const optLabel = formatOptimizationLabel(va.compressionMethod, lang);
+                  const isPublicAsset = resolveAssetIsPublic(va);
                   return (
                     <div
                       key={va.id}
-                      className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 text-xs space-y-2.5"
+                      className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 text-xs space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="font-medium text-slate-900 dark:text-white">{va.filename}</p>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAsset(va)}
+                            className="w-10 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center text-teal-600 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/30 transition-colors"
+                            title={lang === 'fr' ? 'Lire / Aperçu' : 'Play / Preview'}
+                          >
+                            {va.mediaKind === 'audio' ? <Music className="w-4 h-4" /> : <Film className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewAsset(va)}
+                            className="font-medium text-slate-900 dark:text-white hover:text-teal-600 dark:hover:text-teal-400"
+                          >
+                            {va.filename}
+                          </button>
                           {savedPct > 0 && (
                             <span className="inline-flex items-center rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 dark:text-emerald-300">
                               {va.originalSizeBytes ? `${formatBytes(va.originalSizeBytes)} → ` : ''}
@@ -927,22 +1068,25 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                           )}
                         </div>
                         <span className="font-mono text-slate-500">
-                          {formatBytes(va.sizeBytes)} {va.compressionMethod ? `· ${va.compressionMethod}` : ''} · Backblaze B2
+                          {formatBytes(va.sizeBytes)} {optLabel ? `· ${optLabel}` : ''}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        <label className="text-slate-500">Transcription :</label>
+                        <label className="text-slate-500">Sous-titres / texte :</label>
                         <select
                           value={draft.transcriptStatus}
                           onChange={(e) =>
                             setMediaMetaDrafts((prev) => ({
                               ...prev,
-                              [va.id]: { ...draft, transcriptStatus: e.target.value as 'none' | 'authorized' | 'completed' },
+                              [va.id]: {
+                                ...draft,
+                                transcriptStatus: e.target.value as 'none' | 'authorized' | 'completed',
+                              },
                             }))
                           }
                           className="min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs"
                         >
-                          <option value="none">Aucune (non transcrite)</option>
+                          <option value="none">Aucune transcription</option>
                           <option value="authorized">Autorisée (en attente)</option>
                           <option value="completed">Terminée</option>
                         </select>
@@ -952,7 +1096,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                           onClick={() => saveVideoAudioMeta(va)}
                           className="min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-50"
                         >
-                          {lang === 'fr' ? 'Enregistrer les informations' : 'Save details'}
+                          {lang === 'fr' ? 'Enregistrer' : 'Save details'}
                         </button>
                         <button
                           type="button"
@@ -960,10 +1104,10 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                           onClick={() => void handleToggleVisibility(va)}
                           className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
                         >
-                          {va.isPublic !== false ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5 text-teal-500" />}
-                          <span>{va.isPublic !== false ? 'Passer privé' : 'Rendre public'}</span>
+                          {isPublicAsset ? <Lock className="w-3.5 h-3.5" /> : <Globe className="w-3.5 h-3.5 text-teal-500" />}
+                          <span>{isPublicAsset ? 'Passer privé' : 'Rendre public'}</span>
                         </button>
-                        {va.isPublic !== false && (
+                        {isPublicAsset && (
                           <button
                             type="button"
                             onClick={() => handleCopyPublicLink(va)}
@@ -976,25 +1120,33 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                         <button
                           type="button"
                           disabled={busyAssetId === va.id}
-                          onClick={() => void handleDownloadAsset(va)}
+                          onClick={() => setPreviewAsset(va)}
                           className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>Ouvrir</span>
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{lang === 'fr' ? 'Voir' : 'Preview'}</span>
                         </button>
                       </div>
-                      <textarea
-                        rows={3}
-                        value={draft.schemaJsonLd}
-                        onChange={(e) =>
-                          setMediaMetaDrafts((prev) => ({
-                            ...prev,
-                            [va.id]: { ...draft, schemaJsonLd: e.target.value },
-                          }))
-                        }
-                        placeholder='{"@context":"https://schema.org","@type":"VideoObject","name":"..."}'
-                        className="w-full p-2.5 rounded-lg bg-slate-950 text-teal-300 font-mono text-[11px] border border-slate-800"
-                      />
+                      <div className="space-y-1">
+                        <label className="block text-[11px] font-medium text-slate-500">
+                          {lang === 'fr' ? 'Titre et résumé pour Google' : 'Title & summary for search engines'}
+                        </label>
+                        <input
+                          value={draft.summaryText}
+                          onChange={(e) =>
+                            setMediaMetaDrafts((prev) => ({
+                              ...prev,
+                              [va.id]: { ...draft, summaryText: e.target.value },
+                            }))
+                          }
+                          placeholder={
+                            lang === 'fr'
+                              ? 'Ex : Présentation de la collection Atelier Kora à Cotonou'
+                              : 'e.g. Atelier Kora seasonal collection showcase'
+                          }
+                          className="w-full min-h-[36px] px-3 rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs border border-slate-300 dark:border-slate-700"
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -1089,7 +1241,7 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               <input
                 value={kw}
                 onChange={(e) => setKw(e.target.value)}
-                placeholder="Mot-clé cible (ex: robe wax moderne cotonou)"
+                placeholder="Mot-clé cible principal"
                 className="md:col-span-6 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
               />
               <select
@@ -1152,6 +1304,163 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
                 <p className="text-sm text-slate-700 dark:text-slate-300 pt-1 whitespace-pre-line leading-relaxed">{d.body}</p>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* REAL MEDIA LIGHTBOX / PREVIEW MODAL */}
+      {previewAsset && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewAsset.filename}
+          onClick={() => setPreviewAsset(null)}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+          >
+            {/* Modal Header */}
+            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white truncate">
+                    {previewAsset.filename}
+                  </h3>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium border ${
+                      resolveAssetIsPublic(previewAsset)
+                        ? 'bg-teal-500/10 border-teal-500/25 text-teal-700 dark:text-teal-300'
+                        : 'bg-slate-500/10 border-slate-500/25 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {resolveAssetIsPublic(previewAsset) ? <Globe className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                    <span>{resolveAssetIsPublic(previewAsset) ? 'Public' : 'Privé'}</span>
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {formatClassificationLabel(previewAsset.classification, lang)}
+                  {' · '}
+                  {previewAsset.originalSizeBytes && previewAsset.originalSizeBytes > previewAsset.sizeBytes
+                    ? `${formatBytes(previewAsset.originalSizeBytes)} → ${formatBytes(previewAsset.sizeBytes)} (-${previewAsset.compressionSavedPct ?? 0}%)`
+                    : formatBytes(previewAsset.sizeBytes)}
+                  {previewAsset.dimensions ? ` · ${previewAsset.dimensions}` : ''}
+                  {formatOptimizationLabel(previewAsset.compressionMethod, lang)
+                    ? ` · ${formatOptimizationLabel(previewAsset.compressionMethod, lang)}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAsset(null)}
+                aria-label={lang === 'fr' ? 'Fermer l’aperçu' : 'Close preview'}
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Modal Media Stage */}
+            <div className="p-4 sm:p-6 bg-slate-100 dark:bg-slate-950/70 flex items-center justify-center min-h-[280px] overflow-auto">
+              {previewLoading ? (
+                <div className="flex flex-col items-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="w-6 h-6 animate-spin text-teal-600" />
+                  <span>{lang === 'fr' ? 'Chargement de l’aperçu…' : 'Loading preview…'}</span>
+                </div>
+              ) : previewError ? (
+                <div className="text-center space-y-2 max-w-sm">
+                  <div className="w-12 h-12 mx-auto rounded-full bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-slate-500">
+                    {previewAsset.mediaKind === 'video' ? <Film className="w-6 h-6" /> : <ImageIcon className="w-6 h-6" />}
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">{previewError}</p>
+                </div>
+              ) : previewAsset.mediaKind === 'image' && previewUrl ? (
+                <img
+                  src={previewUrl}
+                  alt={previewAsset.altText || previewAsset.filename}
+                  className="max-h-[60vh] w-auto max-w-full rounded-xl object-contain shadow-md"
+                />
+              ) : previewAsset.mediaKind === 'pdf' && previewUrl ? (
+                <iframe
+                  title={previewAsset.filename}
+                  src={previewUrl}
+                  className="w-full h-[60vh] rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                />
+              ) : previewAsset.mediaKind === 'video' && previewUrl ? (
+                <video
+                  controls
+                  src={previewUrl}
+                  className="max-h-[60vh] w-full rounded-xl bg-black"
+                />
+              ) : previewAsset.mediaKind === 'audio' && previewUrl ? (
+                <div className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 p-5 border border-slate-200 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200">
+                    <Music className="w-4 h-4 text-teal-500" />
+                    <span className="truncate">{previewAsset.filename}</span>
+                  </div>
+                  <audio controls src={previewUrl} className="w-full" />
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {lang === 'fr' ? 'Aperçu disponible après envoi complet du fichier.' : 'Preview available once uploaded.'}
+                </p>
+              )}
+            </div>
+
+            {/* Modal Footer: ALT editor + Actions */}
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {previewAsset.mediaKind === 'image' ? (
+                <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <input
+                    value={altDrafts[previewAsset.id] ?? previewAsset.altText}
+                    onChange={(e) => setAltDrafts((p) => ({ ...p, [previewAsset.id]: e.target.value }))}
+                    placeholder={lang === 'fr' ? 'Description de l’image pour Google' : 'Image description for Google'}
+                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingAltInModal}
+                    onClick={() => void saveAlt(previewAsset.id, true)}
+                    className="min-h-[38px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium whitespace-nowrap disabled:opacity-60"
+                  >
+                    {savingAltInModal
+                      ? lang === 'fr'
+                        ? 'Enregistrement…'
+                        : 'Saving…'
+                      : lang === 'fr'
+                      ? 'Enregistrer'
+                      : 'Save'}
+                  </button>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 truncate">
+                  {previewAsset.altText || previewAsset.filename}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 shrink-0">
+                {resolveAssetIsPublic(previewAsset) && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPublicLink(previewAsset)}
+                    className="min-h-[38px] px-3 rounded-lg border border-teal-500/30 bg-teal-500/10 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 inline-flex items-center gap-1.5"
+                  >
+                    {copiedLinkId === previewAsset.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedLinkId === previewAsset.id ? 'Copié' : 'Copier le lien'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={busyAssetId === previewAsset.id || Boolean(previewError)}
+                  onClick={() => void handleDownloadAsset(previewAsset)}
+                  className="min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{lang === 'fr' ? 'Télécharger' : 'Download'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

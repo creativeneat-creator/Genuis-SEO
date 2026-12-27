@@ -60,6 +60,7 @@ interface SpecialtyAgencyViewProps {
   agencyAudits?: AuditReport[];
   agencyPortalTokens?: Record<string, string>;
   organization?: Organization;
+  isAgency?: boolean;
 }
 
 const ROLE_MATRIX = [
@@ -91,9 +92,11 @@ export function SpecialtyAgencyView({
   agencyAudits,
   agencyPortalTokens = {},
   organization,
+  isAgency = false,
 }: SpecialtyAgencyViewProps) {
+  const canAccessAgencyTab = Boolean((isAdmin || isAgency) && agencyProfile);
   const [tab, setTab] = useState<'local' | 'ecommerce' | 'video' | 'agency' | 'spotify'>(
-    agencyProfile ? 'agency' : 'local'
+    canAccessAgencyTab && isAgency ? 'agency' : 'local'
   );
   const [panelToast, setPanelToast] = useState<{ msg: string; isError?: boolean } | null>(null);
   const notifyPanel = (msg: string, isError?: boolean) => {
@@ -227,16 +230,16 @@ export function SpecialtyAgencyView({
 
   return (
     <div className="space-y-6">
-      {/* Header + 5 Tabs */}
+      {/* Header + role-filtered Tabs */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
-            {lang === 'fr' ? 'Métiers & Agence' : 'Specialties & Agency'}
+            {lang === 'fr' ? 'Solutions par Activité' : 'Business Toolkits'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             {lang === 'fr'
-              ? 'Outils spécialisés pour commerces locaux, boutiques en ligne, créateurs vidéo, podcasts et agences multi-clients.'
-              : 'Dedicated toolkits for local businesses, online stores, video creators, podcasts, and multi-client agencies.'}
+              ? 'Boîtes à outils dédiées pour commerces locaux, boutiques en ligne, créateurs vidéo et podcasts.'
+              : 'Dedicated toolkits for local businesses, online stores, video creators, and podcasts.'}
           </p>
         </div>
 
@@ -245,7 +248,7 @@ export function SpecialtyAgencyView({
             ['local', 'SEO Local', MapPin],
             ['ecommerce', 'E-commerce', ShoppingBag],
             ['video', 'SEO Vidéo', Film],
-            ['agency', 'Espace Agence', Building2],
+            ...(canAccessAgencyTab ? ([['agency', 'Espace Agence', Building2]] as const) : []),
             ['spotify', 'Visibilité Audio', Music2],
           ] as const).map(([id, label, Icon]) => (
             <button
@@ -532,8 +535,8 @@ export function SpecialtyAgencyView({
         </div>
       )}
 
-      {/* TAB 4: ESPACE AGENCE PRO MARQUE BLANCHE */}
-      {tab === 'agency' && agencyProfile && (
+      {/* TAB 4: ESPACE AGENCE PRO MARQUE BLANCHE (Visible strictly to Agency/Admin) */}
+      {tab === 'agency' && canAccessAgencyTab && agencyProfile && (
         <AgencyStudioPanel
           profile={agencyProfile}
           clients={agencyClients}
@@ -550,16 +553,6 @@ export function SpecialtyAgencyView({
           portalTokens={agencyPortalTokens}
           lang={lang}
         />
-      )}
-      {tab === 'agency' && !agencyProfile && (
-        <div className="rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-8 text-center space-y-2">
-          <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200">
-            Espace Agence Pro réservé aux comptes Agence & Admin
-          </h2>
-          <p className="text-xs text-amber-800/80 dark:text-amber-300/80 max-w-lg mx-auto">
-            Connectez-vous avec le compte test <strong>Agence</strong> (non-admin) ou <strong>Admin</strong> pour gérer les clients, devis, factures, marque blanche, marges et équipe.
-          </p>
-        </div>
       )}
 
       {/* TAB 5: VISIBILITÉ AUDIO / SPOTIFY (§24) */}

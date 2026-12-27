@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import type { Lang, ManagedUserRecord } from '../shared/types.js';
+import type { Lang, ManagedUserRecord, SignupRoleChoice } from '../shared/types.js';
+import { getCountryByCode, WORLD_CURRENCIES } from '../shared/worldData.js';
 import { normalizeCanonicalEmail, validateEmailSecurity, validatePasswordStrength } from './emailSecurityService.js';
 import { getEmailProviderStatus, isOtpSandboxAllowed, sendOtpEmail } from './mailerService.js';
 import { getOrCreateRuntimeSecret } from './security.js';
@@ -36,6 +37,13 @@ export interface OtpChallengeRecord {
     fullName?: string;
     countryCode?: string;
     passwordScryptHash?: string;
+    requestedRole?: SignupRoleChoice;
+    businessActivity?: string;
+    firstSiteUrl?: string;
+    agencyName?: string;
+    agencyClientRange?: string;
+    agencyWebsite?: string;
+    preferredCurrency?: string;
   };
   ipHash: string;
   userAgentHash: string;
@@ -226,6 +234,13 @@ export async function requestSignupOtp(params: {
   password: string;
   fullName: string;
   countryCode?: string;
+  requestedRole?: SignupRoleChoice;
+  businessActivity?: string;
+  firstSiteUrl?: string;
+  agencyName?: string;
+  agencyClientRange?: string;
+  agencyWebsite?: string;
+  preferredCurrency?: string;
   lang?: Lang;
   ip: string;
   userAgent: string;
@@ -324,11 +339,25 @@ export async function requestSignupOtp(params: {
     purpose: 'signup',
     saltHex,
     otpHmacHex,
-    pendingPayload: {
-      fullName: params.fullName.trim().slice(0, 120),
-      countryCode: (params.countryCode || 'FR').slice(0, 2).toUpperCase(),
-      passwordScryptHash: hashPasswordWithSalt(params.password),
-    },
+    pendingPayload: (() => {
+      const countryMeta = getCountryByCode(params.countryCode) || getCountryByCode('FR');
+      const resolvedCountryCode = countryMeta?.code || (params.countryCode || 'FR').slice(0, 2).toUpperCase();
+      const rawCur = (params.preferredCurrency || '').trim().toUpperCase().slice(0, 6);
+      const validCur = WORLD_CURRENCIES.find((c) => c.code === rawCur)?.code;
+      const resolvedCurrency = validCur || countryMeta?.currency || 'EUR';
+      return {
+        fullName: params.fullName.trim().slice(0, 120),
+        countryCode: resolvedCountryCode,
+        passwordScryptHash: hashPasswordWithSalt(params.password),
+        requestedRole: params.requestedRole === 'agency' ? 'agency' : 'user',
+        businessActivity: params.businessActivity ? params.businessActivity.trim().slice(0, 80) : undefined,
+        firstSiteUrl: params.firstSiteUrl ? params.firstSiteUrl.trim().slice(0, 200) : undefined,
+        agencyName: params.agencyName ? params.agencyName.trim().slice(0, 120) : undefined,
+        agencyClientRange: params.agencyClientRange ? params.agencyClientRange.trim().slice(0, 40) : undefined,
+        agencyWebsite: params.agencyWebsite ? params.agencyWebsite.trim().slice(0, 200) : undefined,
+        preferredCurrency: resolvedCurrency,
+      };
+    })(),
     ipHash: sha256Hex(params.ip),
     userAgentHash: sha256Hex(params.userAgent),
     attempts: 0,
@@ -386,7 +415,17 @@ export async function verifySignupOtp(params: {
   code: string;
   lang?: Lang;
 }): Promise<
-  | { ok: true; token: string; actor: VerifiedActor }
+  | {
+      ok: true;
+      token: string;
+      actor: VerifiedActor;
+      actorLocale: {
+        countryCode: string;
+        continent?: string;
+        preferredCurrency: string;
+        preferredLanguage: string;
+      };
+    }
   | { ok: false; status: number; error: string; message: string; remainingAttempts?: number }
 > {
   const challenge = await loadOtpChallenge(params.challengeId);
@@ -519,36 +558,94 @@ export async function verifySignupOtp(params: {
     }
   }
 
+  const requestedRole: SignupRoleChoice =
+    challenge.pendingPayload?.requestedRole === 'agency' ? 'agency' : 'user';
+  const assignedRole: ActorRole =
+    finalRole === 'owner' || finalRole === 'admin'
+      ? finalRole
+      : requestedRole === 'agency'
+        ? 'agency'
+        : (store.getGeneralSettings().defaultNewUserRole === 'analyst' || store.getGeneralSettings().defaultNewUserRole === 'viewer'
+            ? store.getGeneralSettings().defaultNewUserRole!
+            : 'editor');
+
+  const agencyAutoApprove = store.getGeneralSettings().agencyAutoApprove !== false;
+  const userStatus = requestedRole === 'agency' && !agencyAutoApprove ? 'invited' : 'active';
+  const defaultRolePerms = store.getGeneralSettings().defaultRolePermissions?.[assignedRole];
+
+  const countryMeta = getCountryByCode(challenge.pendingPayload?.countryCode) || getCountryByCode('FR');
+  const resolvedCountryCode = countryMeta?.code || (challenge.pendingPayload?.countryCode || 'FR').slice(0, 2).toUpperCase();
+  const rawCur = (challenge.pendingPayload?.preferredCurrency || '').trim().toUpperCase().slice(0, 6);
+  const resolvedCurrency =
+    WORLD_CURRENCIES.find((c) => c.code === rawCur)?.code || countryMeta?.currency || 'EUR';
+
   const createdAt = new Date().toISOString();
   const managedUser: ManagedUserRecord = {
     id: finalUserId,
     email: challenge.emailRaw,
     fullName: challenge.pendingPayload?.fullName || challenge.emailRaw.split('@')[0],
-    role: finalRole === 'owner' ? 'admin' : 'editor',
-    status: 'active',
-    planCode: 'free',
-    countryCode: challenge.pendingPayload?.countryCode || 'FR',
+    role: assignedRole,
+    status: userStatus,
+    planCode: requestedRole === 'agency' ? 'agency' : 'free',
+    continent: countryMeta?.continent,
+    countryCode: resolvedCountryCode,
     preferredLanguage: params.lang || 'fr',
+    preferredCurrency: resolvedCurrency,
+    company: requestedRole === 'agency' ? (challenge.pendingPayload?.agencyName || challenge.pendingPayload?.fullName) : undefined,
+    signupOriginRole: requestedRole,
+    businessActivity: challenge.pendingPayload?.businessActivity,
+    firstSiteUrl: challenge.pendingPayload?.firstSiteUrl,
+    agencyName: challenge.pendingPayload?.agencyName,
+    agencyClientRange: challenge.pendingPayload?.agencyClientRange,
+    agencyWebsite: challenge.pendingPayload?.agencyWebsite,
+    permissions: defaultRolePerms ? { ...defaultRolePerms } : undefined,
     sitesCount: 0,
     emailVerified: true,
     createdAt,
     lastLoginAt: createdAt,
     twoFactorEnabled: false,
-    notes: `Vérifié OTP 6 chiffres (${new Date().toISOString()})`,
+    notes: `Vérifié OTP 6 chiffres · Profil ${requestedRole === 'agency' ? 'Agence' : 'Utilisateur'} (${new Date().toISOString()})`,
   };
   store.upsertRegisteredManagedUser(managedUser, challenge.pendingPayload?.passwordScryptHash, 'email');
-  store.logAdminAction('auth.signup_verified', 'user', `Inscription vérifiée par OTP : ${challenge.emailRaw}`, challenge.emailRaw);
+
+  if (requestedRole === 'agency') {
+    store.updateAgencyProfile(
+      {
+        agencyName: challenge.pendingPayload?.agencyName || `${managedUser.fullName} Studio`,
+        contactEmail: challenge.emailRaw,
+        defaultCurrency: resolvedCurrency,
+      },
+      challenge.emailRaw
+    );
+  }
+
+  store.logAdminAction(
+    'auth.signup_verified',
+    'user',
+    `Inscription vérifiée par OTP (${requestedRole}) : ${challenge.emailRaw}`,
+    challenge.emailRaw
+  );
 
   const actor: VerifiedActor = {
     authenticated: true,
     userId: finalUserId,
     email: challenge.emailRaw,
-    role: finalRole,
+    role: assignedRole,
     organizationId: DEFAULT_ORG_UUID,
     source: 'supabase_auth',
   };
   const token = createSignedUserSessionToken(actor);
-  return { ok: true, token, actor };
+  return {
+    ok: true,
+    token,
+    actor,
+    actorLocale: {
+      countryCode: resolvedCountryCode,
+      continent: countryMeta?.continent,
+      preferredCurrency: resolvedCurrency,
+      preferredLanguage: params.lang || 'fr',
+    },
+  };
 }
 
 export async function requestPasswordResetOtp(params: {

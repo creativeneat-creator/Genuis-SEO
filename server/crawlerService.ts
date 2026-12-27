@@ -9,6 +9,7 @@ import {
   detectSiteLanguage,
   extractVisualPreview,
 } from './auditVisualAndIntel.js';
+import { extractAuditedImages, getCachedVisualXray } from './visualXrayService.js';
 
 const MAX_HTML_BYTES = 1_500_000;
 const FETCH_TIMEOUT_MS = 8_000;
@@ -905,6 +906,21 @@ export async function runRealSeoAudit(
 
   const entityKind = detectEntityKind(finalUrl, html);
   const visualPreview = extractVisualPreview(finalUrl, html, entityKind);
+  visualPreview.auditedImages = extractAuditedImages(finalUrl, html);
+  const cachedXray = getCachedVisualXray(finalUrl);
+  if (cachedXray) {
+    visualPreview.xrayAnnotations = cachedXray.annotations;
+    visualPreview.xraySource = cachedXray.source;
+    visualPreview.desktopScreenshotUrl = cachedXray.desktopScreenshotUrl;
+    visualPreview.mobileScreenshotUrl = cachedXray.mobileScreenshotUrl;
+    visualPreview.desktopViewport = cachedXray.desktopViewport;
+    visualPreview.mobileViewport = cachedXray.mobileViewport;
+    if (cachedXray.source === 'cloud_browser') {
+      visualPreview.screenshotSource = 'cloud_browser_b2';
+    } else if (cachedXray.source === 'extension_dom') {
+      visualPreview.screenshotSource = 'extension_capture';
+    }
+  }
   const languageProfile = detectSiteLanguage(finalUrl, html, undefined);
   const { checklist: quickChecklist, prominence: keywordProminence } = buildQuickChecklistAndProminence(
     finalUrl,

@@ -94,8 +94,8 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
       return !Number.isNaN(ts) && ts >= thirtyMinAgo;
     });
 
-    // Active pages consulted simultaneously right now (5-min window, fallback to recent buffer so panel stays informative)
-    const activeSource = liveEvents5m.length > 0 ? liveEvents5m : eventsBuffer.slice(0, 12);
+    // Active pages consulted simultaneously right now (strict 5-min live window)
+    const activeSource = liveEvents5m;
     const livePagesMap = new Map<string, { path: string; viewers: number; lastSeen: string }>();
     for (const ev of activeSource) {
       const p = ev.path || '/';
@@ -118,7 +118,7 @@ export const LiveActivityPanel: React.FC<LiveActivityPanelProps> = ({
       .slice(0, 5);
     const totalRefHits = topReferrers.reduce((sum, r) => sum + r.count, 0) || 1;
 
-    // Online visitors count (distinct sessions/events in last 5 min, fallback to live estimate from today's rollup if none in strict 5-min window)
+    // Online visitors count (strict 5-min window — returns 0 when no live traffic)
     const todayRollup = rollups[rollups.length - 1];
     const onlineCount = liveEvents5m.length > 0
       ? Math.max(1, new Set(liveEvents5m.map((e) => `${e.deviceType}:${e.countryCode}:${e.path}`)).size)

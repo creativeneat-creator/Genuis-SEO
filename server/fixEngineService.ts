@@ -7,7 +7,9 @@ import { promisify } from 'util';
 import type {
   AuditIssue,
   AuditReport,
+  DynamicPricingMatrixConfig,
   ExpertMissionMilestone,
+  ExpertMissionRecord,
   ExpertMissionScope,
   FixCategory,
   FixDeployPlatform,
@@ -17,6 +19,12 @@ import type {
   SiteSeoBaseline,
   UniversalDeployPack,
 } from '../shared/types.js';
+import { applyQuoteDiscounts } from '../shared/pricing.js';
+import {
+  classifyFixCategoryFromIssue,
+  computePerIssuePricing,
+  enrichFixItemMetadata,
+} from '../shared/fixModeration.js';
 import { GOOGLE_GUIDELINES, resolveGuidelineForIssue } from './googleGuidelines.js';
 
 export const EXPERT_SCOPE_CATALOG: Array<{
@@ -75,6 +83,74 @@ export function calculateExpertQuote(scope: ExpertMissionScope, criticalCount: n
     quotedPriceUsd,
     estimatedDeliveryDays: def.deliveryDays,
   };
+}
+
+export function calculateItemizedExpertQuote(
+  scope: ExpertMissionScope,
+  selectedFixes: FixItemRecord[],
+  selectedIssues: AuditIssue[],
+  options: { matrix?: DynamicPricingMatrixConfig | null; isAgency?: boolean } = {}
+) {
+  const def = EXPERT_SCOPE_CATALOG.find((s) => s.scope === scope) || EXPERT_SCOPE_CATALOG[0];
+  if (selectedFixes.length > 0 || selectedIssues.length > 0) {
+    let totalUsd = 0;
+    let criticalCount = 0;
+    const seenIssueIds = new Set<string>();
+    for (const fix of selectedFixes) {
+      if (fix.issueId) seenIssueIds.add(fix.issueId);
+      if (fix.severity === 'critical') criticalCount += 1;
+      const unitUsd = computePerIssuePricing({
+        category: fix.category,
+        severity: fix.severity,
+        title: fix.title,
+        matrix: options.matrix,
+        isAgency: false,
+        feasibilityMode: fix.feasibilityMode,
+      }).expertUsd;
+      totalUsd += unitUsd;
+    }
+    for (const iss of selectedIssues) {
+      if (seenIssueIds.has(iss.id)) continue;
+      if (iss.severity === 'critical') criticalCount += 1;
+      const cat = classifyFixCategoryFromIssue(iss);
+      totalUsd += computePerIssuePricing({
+        category: cat,
+        severity: iss.severity,
+        title: iss.title,
+        matrix: options.matrix,
+        isAgency: false,
+      }).expertUsd;
+    }
+    const count = selectedFixes.length + selectedIssues.filter((i) => !seenIssueIds.has(i.id)).length;
+    const discounted = applyQuoteDiscounts({
+      subtotalUsd: totalUsd,
+      itemsCount: count,
+      matrix: options.matrix,
+      isAgency: options.isAgency,
+    });
+    return {
+      scope: def.scope,
+      scopeLabel:
+        count > 0
+          ? `Sélection ciblée (${count} correction${count > 1 ? 's' : ''}${discounted.totalDiscountPct > 0 ? ` · -${discounted.totalDiscountPct}%` : ''}) · ${def.label}`
+          : def.label,
+      quotedPriceUsd: Math.max(19, Math.round(discounted.finalUsd)),
+      subtotalUsd: discounted.subtotalUsd,
+      discountPct: discounted.totalDiscountPct,
+      estimatedDeliveryDays: count <= 3 ? 2 : def.deliveryDays,
+      issuesCount: count,
+      criticalCount,
+    };
+  }
+  const fallback = calculateExpertQuote(scope, 0, 0);
+  return { ...fallback, subtotalUsd: fallback.quotedPriceUsd, discountPct: 0, issuesCount: 0, criticalCount: 0 };
+}
+
+export function sanitizeExpertMissionForClient(mission: ExpertMissionRecord): ExpertMissionRecord {
+  if (!mission.accessVaultEncrypted) return mission;
+  const clone = { ...mission };
+  delete clone.accessVaultEncrypted;
+  return clone;
 }
 
 export function buildInitialMilestones(): ExpertMissionMilestone[] {
@@ -158,12 +234,14 @@ export function generateStandardFixesFromAudit(site: SiteRecord, audit: AuditRep
   const pushUnique = (dedupeKey: string, item: Omit<FixItemRecord, 'id' | 'createdAt' | 'updatedAt'>) => {
     if (usedKeys.has(dedupeKey)) return;
     usedKeys.add(dedupeKey);
-    items.push({
-      ...item,
-      id: `fix_${crypto.randomBytes(5).toString('hex')}`,
-      createdAt: now,
-      updatedAt: now,
-    });
+    items.push(
+      enrichFixItemMetadata({
+        ...item,
+        id: `fix_${crypto.randomBytes(5).toString('hex')}`,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
   };
 
   // 1. Canonical tag
@@ -372,6 +450,77 @@ export function generateStandardFixesFromAudit(site: SiteRecord, audit: AuditRep
   }
 
   return items;
+}
+
+export function buildFixItemForSingleIssue(site: SiteRecord, audit: AuditReport | undefined, issue: AuditIssue): FixItemRecord {
+  const now = new Date().toISOString();
+  const origin = safeOrigin(site.siteUrl);
+  const category = classifyIssueCategory(issue);
+  const guideline = resolveGuidelineForIssue(`${issue.title} ${issue.recommendation}`, category);
+  const targetUrl = issue.targetUrl || `${origin}/`;
+
+  let title = issue.title;
+  let fieldLabel: string = issue.category || 'Technique';
+  let beforeValue = issue.snapshotBefore || issue.evidence || 'Anomalie détectée lors du dernier audit.';
+  let afterValue = issue.proposedPatch || issue.recommendation;
+
+  if (category === 'title_meta' && /title|titre/i.test(issue.title)) {
+    const candidate = truncateClean(
+      `${site.siteName}${site.localProfile?.city ? ` — ${site.localProfile.city}` : ' — Officiel'}`,
+      58
+    );
+    fieldLabel = 'Balise <title>';
+    beforeValue = audit?.summary.title || beforeValue;
+    afterValue = `<title>${candidate}</title>`;
+    title = `Normaliser le titre principal (≤ 60 car.)`;
+  } else if (category === 'title_meta' && /desc/i.test(issue.title)) {
+    const desc = truncateClean(
+      `Consultez ${site.siteName}${site.localProfile?.city ? ` à ${site.localProfile.city}` : ''} : informations vérifiées, prestations détaillées et contact direct.`,
+      150
+    );
+    fieldLabel = 'Meta Description';
+    beforeValue = audit?.summary.metaDescription || beforeValue;
+    afterValue = `<meta name="description" content="${desc}" />`;
+    title = 'Compléter la méta-description (120–155 car.)';
+  } else if (category === 'canonical_index' && /canon/i.test(issue.title)) {
+    fieldLabel = 'Canonical URL';
+    afterValue = `<link rel="canonical" href="${origin}/" />`;
+  } else if (category === 'structured_data' && /json|schema/i.test(issue.title)) {
+    fieldLabel = 'JSON-LD';
+    afterValue = buildStandardSchemaJsonLd(site);
+  } else if (category === 'images_media') {
+    fieldLabel = 'Attributs image & LCP';
+    afterValue = `<!-- Format WebP/AVIF + dimensions explicites contre le CLS -->\n<img src="/chemin/image.webp" alt="${site.siteName} — illustration principale" width="1200" height="675" loading="eager" fetchpriority="high" decoding="async" />`;
+  } else if (category === 'security_headers') {
+    fieldLabel = 'En-têtes HTTP';
+    afterValue = `Strict-Transport-Security: max-age=31536000; includeSubDomains\nX-Content-Type-Options: nosniff\nReferrer-Policy: strict-origin-when-cross-origin\nX-Frame-Options: SAMEORIGIN`;
+  } else if (category === 'crawl_redirects') {
+    fieldLabel = 'Règle 301 / Crawl';
+    afterValue = `# Remplacer /ancienne-page par l’URL cible exacte en 301 directe\nRedirect 301 /ancienne-page ${origin}/nouvelle-page`;
+  }
+
+  return enrichFixItemMetadata({
+    id: `fix_${crypto.randomBytes(5).toString('hex')}`,
+    siteId: site.id,
+    auditId: audit?.id || issue.auditId,
+    issueId: issue.id,
+    tier: 'standard_auto',
+    category,
+    severity: issue.severity,
+    title,
+    targetUrl,
+    fieldLabel,
+    beforeValue,
+    afterValue,
+    rollbackValue: beforeValue,
+    estimatedScoreGainPts: issue.severity === 'critical' ? 6 : issue.severity === 'warning' ? 3 : 1,
+    creditCost: 0,
+    status: issue.fixStatus === 'applied' ? 'applied' : issue.fixStatus === 'rolled_back' ? 'rolled_back' : 'proposed',
+    guideline,
+    sourceLabel: 'Règle standard Google-conforme',
+    createdAt: now,
+    updatedAt: now,
+  });
 }
 
 export function buildBaselineFromAudit(site: SiteRecord, audit: AuditReport, lockedBy: string): SiteSeoBaseline {

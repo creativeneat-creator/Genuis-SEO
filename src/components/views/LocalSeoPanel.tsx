@@ -336,7 +336,7 @@ export const LocalSeoPanel: React.FC<LocalSeoPanelProps> = ({ activeSite, onNoti
         <div className="space-y-4">
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 grid md:grid-cols-4 gap-2 text-xs">
             <input value={pgCity} onChange={(e) => setPgCity(e.target.value)} placeholder="Ville cible" className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2" />
-            <input value={pgDistrict} onChange={(e) => setPgDistrict(e.target.value)} placeholder="Quartier (ex: Haie Vive)" className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2" />
+            <input value={pgDistrict} onChange={(e) => setPgDistrict(e.target.value)} placeholder="Quartier ou secteur" className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2" />
             <input value={pgKeyword} onChange={(e) => setPgKeyword(e.target.value)} placeholder="Mot-clé local cible" className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2" />
             <button
               type="button"

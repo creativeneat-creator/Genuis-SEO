@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Building2,
   CreditCard,
+  Database,
   FileText,
   Globe,
   Layers,
@@ -37,7 +38,8 @@ type AdminSectionView =
   | 'adminIdentity'
   | 'adminPages'
   | 'adminExtensions'
-  | 'adminSettings';
+  | 'adminSettings'
+  | 'adminSupabase';
 
 interface AdminHomeViewProps {
   lang: Lang;
@@ -495,6 +497,12 @@ export function AdminHomeView({
                   label: lang === 'fr' ? 'Plugins & Extensions' : 'Plugins & Extensions',
                   sub: lang === 'fr' ? 'WordPress & Navigateur' : 'WordPress & Browser',
                   icon: Plug,
+                },
+                {
+                  id: 'adminSupabase' as const,
+                  label: lang === 'fr' ? 'Gestion Supabase' : 'Supabase Manager',
+                  sub: lang === 'fr' ? 'Scripts SQL & sync hors médias' : 'SQL scripts & zero-media sync',
+                  icon: Database,
                 },
                 {
                   id: 'adminSettings' as const,

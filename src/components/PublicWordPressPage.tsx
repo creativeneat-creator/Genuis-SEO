@@ -67,7 +67,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
 
   const features: Record<
     FeatureKey,
-    { label: string; title: string; summary: string; points: string[]; mockMetric: string; mockBadge: string }
+    { label: string; title: string; summary: string; points: string[]; highlightMetric: string; highlightBadge: string }
   > = {
     copilot: {
       label: 'Copilote éditeur',
@@ -79,8 +79,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Alerte immédiate si un contenu est trop court face aux meilleures pages du marché.',
         'Continue de fonctionner même si votre site perd la connexion avec le service cloud.',
       ],
-      mockMetric: 'Temps réel',
-      mockBadge: 'Analyse sémantique intégrée',
+      highlightMetric: 'Temps réel',
+      highlightBadge: 'Analyse sémantique intégrée',
     },
     shield: {
       label: 'Bouclier Bots & 404',
@@ -92,8 +92,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Journal clair des pages introuvables (404) les plus visitées.',
         'Suggestion de redirections vers les bonnes pages pour préserver votre visibilité.',
       ],
-      mockMetric: '0 perte',
-      mockBadge: 'Redirections 301 prêtes',
+      highlightMetric: '0 perte',
+      highlightBadge: 'Redirections 301 prêtes',
     },
     timemachine: {
       label: 'Time Machine',
@@ -105,8 +105,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Retour instantané à la version précédente en cas de besoin.',
         'Aucune perte de mise en page Gutenberg, Elementor ou WooCommerce.',
       ],
-      mockMetric: '1 clic',
-      mockBadge: 'Restauration instantanée',
+      highlightMetric: '1 clic',
+      highlightBadge: 'Restauration instantanée',
     },
     migration: {
       label: 'Migration sans risque',
@@ -118,8 +118,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Export de sauvegarde avant toute copie de données.',
         'Aucun double balisage : votre extension actuelle reste respectée.',
       ],
-      mockMetric: '100% sûr',
-      mockBadge: 'Aucune désactivation forcée',
+      highlightMetric: '100% sûr',
+      highlightBadge: 'Aucune désactivation forcée',
     },
     watch: {
       label: 'Veille intégrée',
@@ -131,8 +131,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
         'Validation humaine avant toute publication sur vos pages stratégiques.',
         'Compatible avec vos pages produits, articles de blog et pages de service.',
       ],
-      mockMetric: 'Validé',
-      mockBadge: 'Enrichissement sous votre contrôle',
+      highlightMetric: 'Validé',
+      highlightBadge: 'Enrichissement sous votre contrôle',
     },
   };
 
@@ -310,8 +310,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             <div className="lg:col-span-5">
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-6 text-center space-y-2">
                 <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{currentFeature.label}</p>
-                <p className="font-mono text-4xl font-bold text-teal-600 dark:text-teal-400">{currentFeature.mockMetric}</p>
-                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{currentFeature.mockBadge}</p>
+                <p className="font-mono text-4xl font-bold text-teal-600 dark:text-teal-400">{currentFeature.highlightMetric}</p>
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">{currentFeature.highlightBadge}</p>
               </div>
             </div>
           </div>

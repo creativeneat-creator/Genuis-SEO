@@ -143,6 +143,162 @@
   animation: gseo-float-slow 9s ease-in-out infinite;
 }
 
+/* Living Hero HTML Previews (GPU-composited only) */
+@keyframes gseo-live-draw {
+  from {
+    stroke-dashoffset: 480;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes gseo-live-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gseo-live-bar-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes gseo-live-sweep-y {
+  0% {
+    transform: translate3d(0, -10%, 0);
+    opacity: 0;
+  }
+  12%, 88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(0, 230px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes gseo-live-flow-x {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+    opacity: 0;
+  }
+  15%, 80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(380%, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes gseo-live-radar-ring {
+  0% {
+    transform: scale(0.25);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes gseo-live-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes gseo-live-node-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.45;
+  }
+}
+
+@keyframes gseo-live-shield-drop {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  18%, 78% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(118px, 0, 0);
+    opacity: 0;
+  }
+}
+
+.gseo-live-draw {
+  stroke-dasharray: 480;
+  stroke-dashoffset: 480;
+  animation: gseo-live-draw 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.gseo-live-draw-delay {
+  stroke-dasharray: 480;
+  stroke-dashoffset: 480;
+  animation: gseo-live-draw 1.5s 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.gseo-live-fade-in {
+  animation: gseo-live-fade-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gseo-live-bar-x {
+  transform-origin: left center;
+  animation: gseo-live-bar-x 950ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.gseo-live-sweep-y {
+  animation: gseo-live-sweep-y 3.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.gseo-live-flow-x {
+  animation: gseo-live-flow-x 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.gseo-live-radar-ring {
+  transform-origin: center;
+  animation: gseo-live-radar-ring 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.gseo-live-radar-spin {
+  transform-origin: center;
+  animation: gseo-live-radar-spin 6.5s linear infinite;
+}
+
+.gseo-live-node-pulse {
+  transform-origin: center;
+  animation: gseo-live-node-pulse 2.2s ease-in-out infinite;
+}
+
+.gseo-live-shield-drop {
+  animation: gseo-live-shield-drop 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.gseo-paused,
+.gseo-paused * {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

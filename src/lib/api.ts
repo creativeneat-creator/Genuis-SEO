@@ -20,8 +20,10 @@ import type {
   DailyRollup,
   DataNetworkBenchmarkSummary,
   DlqItem,
+  DynamicPricingMatrixConfig,
   GeoMentionRecord,
   IdeaAnalysis,
+  SignupRoleChoice,
   ImageAuditReport,
   InfrastructureMetrics,
   InjectionPlacement,
@@ -46,6 +48,8 @@ import type {
   PaymentStatus,
   PaymentTransactionRecord,
   PlanCode,
+  CreditPackConfig,
+  PaidServiceConfig,
   PlanConfig,
   ProjectRecord,
   ProofOfIndexRow,
@@ -136,6 +140,9 @@ export interface BootstrapPayload {
   wordpressPackage: WordPressPackageInfo | null;
   featureFlags: Record<string, boolean>;
   plans: PlanConfig[];
+  creditPacks?: CreditPackConfig[];
+  paidServices?: PaidServiceConfig[];
+  pricingMatrix?: DynamicPricingMatrixConfig;
   siteIdentity?: SiteIdentityConfig;
   generalSettings?: GeneralSettingsConfig;
   publicPages?: PublicPageRecord[];
@@ -166,6 +173,12 @@ export interface BootstrapPayload {
     source?: string;
     testAccountType?: 'user' | 'agency' | 'admin';
   };
+  actorLocale?: {
+    countryCode?: string;
+    continent?: string;
+    preferredCurrency?: string;
+    preferredLanguage?: string;
+  } | null;
   actorPermissions?: Partial<UserModulePermissions> | null;
   testAccounts?: {
     enabled: boolean;
@@ -178,13 +191,14 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getInMemoryAccessToken();
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(url, {
+    cache: init?.cache ?? 'no-store',
+    ...init,
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'fetch',
       ...authHeaders,
       ...(init?.headers || {}),
     },
-    ...init,
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -194,7 +208,13 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getPublicPlans: () => apiJson<{ ok: boolean; plans: PlanConfig[] }>('/api/public/plans'),
+  getPublicPlans: () =>
+    apiJson<{
+      ok: boolean;
+      plans: PlanConfig[];
+      creditPacks?: CreditPackConfig[];
+      paidServices?: PaidServiceConfig[];
+    }>('/api/public/plans'),
 
   getPublicSiteConfig: () => apiJson<{ ok: boolean } & PublicSiteConfigPayload>('/api/public/site-config'),
 
@@ -254,6 +274,13 @@ export const api = {
     password: string;
     fullName: string;
     countryCode?: string;
+    requestedRole?: SignupRoleChoice;
+    businessActivity?: string;
+    firstSiteUrl?: string;
+    agencyName?: string;
+    agencyClientRange?: string;
+    agencyWebsite?: string;
+    preferredCurrency?: string;
     lang: Lang;
   }) =>
     fetch('/api/auth/signup/request-otp', {
@@ -284,6 +311,12 @@ export const api = {
       ok: boolean;
       token?: string;
       actor?: { userId: string; email: string; role: string };
+      actorLocale?: {
+        countryCode?: string;
+        continent?: string;
+        preferredCurrency?: string;
+        preferredLanguage?: string;
+      } | null;
       error?: string;
       message?: string;
       remainingAttempts?: number;
@@ -315,6 +348,12 @@ export const api = {
       ok: boolean;
       token?: string;
       actor?: { userId: string; email: string; role: string };
+      actorLocale?: {
+        countryCode?: string;
+        continent?: string;
+        preferredCurrency?: string;
+        preferredLanguage?: string;
+      } | null;
       error?: string;
       message?: string;
     }>,
@@ -348,24 +387,91 @@ export const api = {
       message?: string;
     }>,
 
-  syncOAuthSession: (token: string, provider: 'google' | 'twitter' | 'facebook', fullName?: string) =>
+  syncOAuthSession: (
+    token: string,
+    provider: 'google' | 'twitter' | 'facebook',
+    fullName?: string,
+    options?: {
+      requestedRole?: SignupRoleChoice;
+      agencyName?: string;
+      countryCode?: string;
+      preferredCurrency?: string;
+    }
+  ) =>
     fetch('/api/auth/oauth/sync', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ provider, fullName }),
+      body: JSON.stringify({ provider, fullName, ...(options || {}) }),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
       ok: boolean;
+      isNewAccount?: boolean;
+      needsAgencySetup?: boolean;
       actor?: { userId: string; email: string; role: string };
+      actorLocale?: {
+        countryCode?: string;
+        continent?: string;
+        preferredCurrency?: string;
+        preferredLanguage?: string;
+      } | null;
       error?: string;
       message?: string;
     }>,
 
+  completeOAuthAgencySetup: (payload: {
+    agencyName: string;
+    defaultCurrency?: string;
+    agencyClientRange?: string;
+    agencyWebsite?: string;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      actorLocale?: {
+        countryCode?: string;
+        continent?: string;
+        preferredCurrency?: string;
+        preferredLanguage?: string;
+      } | null;
+    }>('/api/auth/oauth/complete-agency', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateMyLocale: (payload: {
+    countryCode?: string;
+    preferredCurrency?: string;
+    preferredLanguage?: string;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      actorLocale?: {
+        countryCode?: string;
+        continent?: string;
+        preferredCurrency?: string;
+        preferredLanguage?: string;
+      } | null;
+    }>('/api/me/locale', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  getPricingMatrix: () =>
+    apiJson<{ ok: boolean; pricingMatrix: DynamicPricingMatrixConfig }>('/api/admin/pricing-matrix'),
+
+  updatePricingMatrix: (patch: Partial<DynamicPricingMatrixConfig>) =>
+    apiJson<{ ok: boolean; pricingMatrix: DynamicPricingMatrixConfig; syncWarning?: string }>(
+      '/api/admin/pricing-matrix',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
   updateSiteIdentity: (patch: Partial<SiteIdentityConfig>) =>
-    apiJson<{ ok: boolean; identity: SiteIdentityConfig }>('/api/admin/identity', {
+    apiJson<{ ok: boolean; identity: SiteIdentityConfig; syncWarning?: string }>('/api/admin/identity', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
@@ -395,7 +501,7 @@ export const api = {
     mimeType?: string;
     sizeBytes?: number;
   }) =>
-    apiJson<{ ok: boolean; identity: SiteIdentityConfig; publicUrl: string }>(
+    apiJson<{ ok: boolean; identity: SiteIdentityConfig; publicUrl: string; syncWarning?: string }>(
       '/api/admin/storage/b2/reattach-branding',
       {
         method: 'POST',
@@ -404,19 +510,19 @@ export const api = {
     ),
 
   updateGeneralSettings: (patch: Partial<GeneralSettingsConfig>) =>
-    apiJson<{ ok: boolean; settings: GeneralSettingsConfig }>('/api/admin/settings', {
+    apiJson<{ ok: boolean; settings: GeneralSettingsConfig; syncWarning?: string }>('/api/admin/settings', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
 
   updatePublicPage: (slug: PublicPageSlug, patch: Partial<PublicPageRecord>) =>
-    apiJson<{ ok: boolean; page: PublicPageRecord }>(`/api/admin/pages/${encodeURIComponent(slug)}`, {
+    apiJson<{ ok: boolean; page: PublicPageRecord; syncWarning?: string }>(`/api/admin/pages/${encodeURIComponent(slug)}`, {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
 
   resetPublicPage: (slug?: PublicPageSlug) =>
-    apiJson<{ ok: boolean; pages: PublicPageRecord[] }>('/api/admin/pages/reset', {
+    apiJson<{ ok: boolean; pages: PublicPageRecord[]; syncWarning?: string }>('/api/admin/pages/reset', {
       method: 'POST',
       body: JSON.stringify(slug ? { slug } : {}),
     }),
@@ -432,13 +538,13 @@ export const api = {
       planCode?: PlanCode;
     }
   ) =>
-    apiJson<{ ok: boolean; user: ManagedUserRecord }>('/api/admin/users', {
+    apiJson<{ ok: boolean; user: ManagedUserRecord; syncWarning?: string }>('/api/admin/users', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   updateManagedUser: (id: string, patch: Partial<ManagedUserRecord>) =>
-    apiJson<{ ok: boolean; user: ManagedUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    apiJson<{ ok: boolean; user: ManagedUserRecord; syncWarning?: string }>(`/api/admin/users/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
@@ -447,18 +553,18 @@ export const api = {
     ids: string[],
     patch: { status?: ManagedUserStatus; planCode?: PlanCode; role?: ManagedUserRole }
   ) =>
-    apiJson<{ ok: boolean; updatedCount: number; users: ManagedUserRecord[] }>('/api/admin/users/bulk', {
+    apiJson<{ ok: boolean; updatedCount: number; users: ManagedUserRecord[]; syncWarning?: string }>('/api/admin/users/bulk', {
       method: 'POST',
       body: JSON.stringify({ ids, ...patch }),
     }),
 
   duplicateManagedUser: (id: string) =>
-    apiJson<{ ok: boolean; user: ManagedUserRecord }>(`/api/admin/users/${encodeURIComponent(id)}/duplicate`, {
+    apiJson<{ ok: boolean; user: ManagedUserRecord; syncWarning?: string }>(`/api/admin/users/${encodeURIComponent(id)}/duplicate`, {
       method: 'POST',
     }),
 
   deleteManagedUser: (id: string) =>
-    apiJson<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, {
+    apiJson<{ ok: boolean; syncWarning?: string }>(`/api/admin/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 
@@ -716,6 +822,67 @@ export const api = {
     apiJson<{ ok: boolean; configured: boolean; downloadUrl: string | null; viaCdn: boolean }>(
       `/api/storage/b2/download/${encodeURIComponent(assetId)}`
     ),
+
+  fetchAssetPreviewUrl: async (asset: { id: string; publicUrl?: string; isPublic?: boolean }) => {
+    const proxyUrl = `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+    const isDirectRemote = Boolean(asset.publicUrl && /^https?:\/\//i.test(asset.publicUrl));
+    if (isDirectRemote && asset.publicUrl) {
+      return { url: asset.publicUrl, revoke: false };
+    }
+    if (asset.isPublic === true) {
+      return { url: asset.publicUrl || proxyUrl, revoke: false };
+    }
+    try {
+      const info = await api.getB2DownloadUrl(asset.id);
+      if (info.downloadUrl && /^https?:\/\//i.test(info.downloadUrl)) {
+        return { url: info.downloadUrl, revoke: false };
+      }
+    } catch {
+      // Fallback to authenticated proxy fetch below
+    }
+    const token = getInMemoryAccessToken();
+    const res = await fetch(proxyUrl, {
+      cache: 'no-store',
+      headers: {
+        'X-Requested-With': 'fetch',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    return { url: URL.createObjectURL(blob), revoke: true };
+  },
+
+  downloadAssetFile: async (asset: { id: string; filename?: string; publicUrl?: string; isPublic?: boolean }) => {
+    const proxyDownloadUrl = `/api/storage/b2/public/${encodeURIComponent(asset.id)}?download=1`;
+    const token = getInMemoryAccessToken();
+    const info = await api.getB2DownloadUrl(asset.id).catch(() => null);
+    const targetUrl = info?.downloadUrl && /^https?:\/\//i.test(info.downloadUrl) ? info.downloadUrl : proxyDownloadUrl;
+    const isSameOrigin = targetUrl.startsWith('/');
+    const res = await fetch(targetUrl, {
+      cache: 'no-store',
+      headers: isSameOrigin
+        ? {
+            'X-Requested-With': 'fetch',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          }
+        : undefined,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = asset.filename || 'media';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+  },
 
   deleteB2Asset: (assetId: string) =>
     apiJson<{ ok: boolean; deletedId: string; deletedRemote: boolean; reason?: string }>(
@@ -1044,23 +1211,118 @@ export const api = {
     apiJson<{ ok: boolean } & DataNetworkBenchmarkSummary>('/api/data-network/benchmarks'),
 
   toggleFeatureFlag: (flag: string) =>
-    apiJson<{ ok: boolean; featureFlags: Record<string, boolean> }>(
+    apiJson<{ ok: boolean; featureFlags: Record<string, boolean>; syncWarning?: string }>(
       `/api/admin/feature-flags/${encodeURIComponent(flag)}`,
       { method: 'PATCH' }
     ),
 
   pruneStorage: () =>
-    apiJson<{ ok: boolean; removedEvents: number; removedExpiredTokens: number; infrastructure: InfrastructureMetrics }>(
+    apiJson<{ ok: boolean; removedEvents: number; removedExpiredTokens: number; infrastructure: InfrastructureMetrics; syncWarning?: string }>(
       '/api/admin/prune',
       { method: 'POST' }
     ),
+
+  runSupabaseMigrations: () =>
+    apiJson<{
+      ok: boolean;
+      migration: { ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string };
+      sync?: { synced: boolean; error?: string };
+      error?: string;
+    }>('/api/admin/supabase-migrations/run', { method: 'POST' }),
+
+  getSupabaseManagementStatus: () =>
+    apiJson<{
+      ok: boolean;
+      status: {
+        configured: boolean;
+        synced: boolean;
+        projectRef: string;
+        databaseUrlConfigured: boolean;
+        mismatchDiagnostic: string | null;
+        lastSyncAt: string | null;
+        lastSyncError: string | null;
+        lastMigrationError: string | null;
+        tables: Array<{ table: string; exists: boolean; rowsCount?: number; error?: string }>;
+        missingTablesCount: number;
+        localInventory: {
+          sites: number;
+          users: number;
+          plans: number;
+          creditPacks: number;
+          paidServices: number;
+          publicPages: number;
+          keywords: number;
+          audits: number;
+          agencyClients: number;
+          localBranches: number;
+          paymentTransactions: number;
+          b2MediaAssetsExcluded: number;
+          base64BlockedCount: number;
+          approxPayloadBytes: number;
+        };
+      };
+      sqlScript: string;
+    }>('/api/admin/supabase/status'),
+
+  syncAllToSupabase: (opts?: { excludeMedia?: boolean; runMigrations?: boolean }) =>
+    apiJson<{
+      ok: boolean;
+      migration?: { ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string };
+      sync: {
+        ok: boolean;
+        synced: boolean;
+        payloadBytes: number;
+        base64BlockedTotal?: number;
+        base64BlockedThisRun?: number;
+        excludedMediaCount: number;
+        error?: string;
+      };
+      status: {
+        configured: boolean;
+        synced: boolean;
+        projectRef: string;
+        databaseUrlConfigured: boolean;
+        mismatchDiagnostic: string | null;
+        lastSyncAt: string | null;
+        lastSyncError: string | null;
+        lastMigrationError: string | null;
+        tables: Array<{ table: string; exists: boolean; rowsCount?: number; error?: string }>;
+        missingTablesCount: number;
+        localInventory: {
+          sites: number;
+          users: number;
+          plans: number;
+          creditPacks: number;
+          paidServices: number;
+          publicPages: number;
+          keywords: number;
+          audits: number;
+          agencyClients: number;
+          localBranches: number;
+          paymentTransactions: number;
+          b2MediaAssetsExcluded: number;
+          base64BlockedCount: number;
+          approxPayloadBytes: number;
+        };
+      };
+    }>('/api/admin/supabase/sync-all', {
+      method: 'POST',
+      body: JSON.stringify(opts || { excludeMedia: true, runMigrations: true }),
+    }),
 
   updatePlanConfig: (
     code: PlanCode,
     patch: Partial<
       Pick<
         PlanConfig,
+        | 'name'
+        | 'audience'
         | 'priceMonthlyLabel'
+        | 'priceAnnualLabel'
+        | 'annualDiscountPercent'
+        | 'annualBillingEnabled'
+        | 'highlighted'
+        | 'features'
         | 'sitesLimit'
         | 'crawlUrlsPerMonth'
         | 'eventsPerMonth'
@@ -1075,19 +1337,42 @@ export const api = {
       >
     >
   ) =>
-    apiJson<{ ok: boolean; plan: PlanConfig; plans: PlanConfig[] }>(`/api/admin/plans/${encodeURIComponent(code)}`, {
+    apiJson<{ ok: boolean; plan: PlanConfig; plans: PlanConfig[]; syncWarning?: string }>(`/api/admin/plans/${encodeURIComponent(code)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
 
+  updateCreditPacks: (packs: CreditPackConfig[]) =>
+    apiJson<{ ok: boolean; creditPacks: CreditPackConfig[]; syncWarning?: string }>('/api/admin/billing/packs', {
+      method: 'PATCH',
+      body: JSON.stringify({ packs }),
+    }),
+
+  updatePaidService: (
+    id: string,
+    patch: Partial<
+      Pick<
+        PaidServiceConfig,
+        'labelFr' | 'labelEn' | 'descriptionFr' | 'descriptionEn' | 'billingMode' | 'priceUsd' | 'creditsCost' | 'enabled'
+      >
+    >
+  ) =>
+    apiJson<{ ok: boolean; service: PaidServiceConfig; paidServices: PaidServiceConfig[]; syncWarning?: string }>(
+      `/api/admin/billing/services/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      }
+    ),
+
   setOrganizationPlan: (planCode: PlanCode) =>
-    apiJson<{ ok: boolean; organization: Organization }>('/api/admin/organization/plan', {
+    apiJson<{ ok: boolean; organization: Organization; syncWarning?: string }>('/api/admin/organization/plan', {
       method: 'PATCH',
       body: JSON.stringify({ planCode }),
     }),
 
   adjustCredits: (delta: number, reason: string) =>
-    apiJson<{ ok: boolean; organization: Organization; tx: CreditTransaction }>('/api/admin/credits/adjust', {
+    apiJson<{ ok: boolean; organization: Organization; tx: CreditTransaction; syncWarning?: string }>('/api/admin/credits/adjust', {
       method: 'POST',
       body: JSON.stringify({ delta, reason }),
     }),
@@ -1102,7 +1387,7 @@ export const api = {
     }),
 
   disassociateSiteLinks: (siteId: string) =>
-    apiJson<{ ok: boolean; site: SiteRecord }>('/api/admin/account-links/disassociate', {
+    apiJson<{ ok: boolean; site: SiteRecord; syncWarning?: string }>('/api/admin/account-links/disassociate', {
       method: 'POST',
       body: JSON.stringify({ siteId }),
     }),
@@ -1128,10 +1413,92 @@ export const api = {
       method: 'POST',
     }),
 
+  getFeexPayConfig: () =>
+    apiJson<{
+      ok: boolean;
+      configured: boolean;
+      mode: 'sandbox' | 'live';
+      apiKeyConfigured: boolean;
+      shopIdConfigured: boolean;
+      webhookSecretConfigured: boolean;
+      fxRateXof?: number;
+      fxRateXaf?: number;
+      requiredEnvVars: string[];
+      countries: Array<{
+        code: 'BJ' | 'TG' | 'CI' | 'SN' | 'BF' | 'CG' | 'INTL';
+        flag: string;
+        labelFr: string;
+        labelEn: string;
+        dialPrefix: string;
+        currency: 'XOF' | 'XAF';
+      }>;
+      operators: Array<{
+        id: string;
+        country: 'BJ' | 'TG' | 'CI' | 'SN' | 'BF' | 'CG' | 'INTL';
+        name: string;
+        shortName: string;
+        endpointSlug: string;
+        currency: 'XOF' | 'XAF';
+        flow: 'push_ussd' | 'redirect_url';
+        dialPrefix: string;
+        phoneHint: string;
+        minAmount: number;
+        maxAmount: number;
+        accentHex: string;
+        instructionFr: string;
+        instructionEn: string;
+      }>;
+    }>('/api/payments/feexpay/config'),
+
+  initiateFeexPayPayment: (payload: {
+    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
+    planCode?: PlanCode;
+    billingCycle?: 'monthly' | 'annual';
+    creditsAmount?: number;
+    missionId?: string;
+    serviceId?: string;
+    operatorId: string;
+    phoneNumber?: string;
+    idempotencyKey?: string;
+    firstName?: string;
+    lastName?: string;
+    customerName?: string;
+    customerEmail?: string;
+    otp?: string;
+    company?: string;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      duplicate?: boolean;
+      configured: boolean;
+      mode: 'sandbox' | 'live';
+      reference?: string;
+      paymentUrl?: string;
+      remoteStatus?: 'PENDING' | 'SUCCESSFUL' | 'FAILED' | 'CANCELLED';
+      amountXof?: number;
+      amountUsd?: number;
+      transaction?: PaymentTransactionRecord;
+      message?: string;
+      error?: string;
+    }>('/api/payments/feexpay/initiate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  checkFeexPayPaymentStatus: (txId: string) =>
+    apiJson<{
+      ok: boolean;
+      remoteStatus: 'PENDING' | 'SUCCESSFUL' | 'FAILED' | 'CANCELLED' | 'UNKNOWN';
+      reason?: string;
+      transaction: PaymentTransactionRecord;
+    }>(`/api/payments/feexpay/status/${encodeURIComponent(txId)}`),
+
   createPaymentCheckout: (payload: {
     provider: PaymentProvider;
-    kind?: 'subscription' | 'credits_pack';
+    kind?: 'subscription' | 'credits_pack' | 'service_purchase';
     planCode?: PlanCode;
+    billingCycle?: 'monthly' | 'annual';
+    serviceId?: string;
     creditsAmount?: number;
     amountUsd: number;
     currency?: PaymentTransactionRecord['currency'];
@@ -1420,6 +1787,12 @@ export const api = {
     return apiJson<{ ok: boolean } & FixEngineStatePayload>(`/api/fix-engine/state${qs ? `?${qs}` : ''}`);
   },
 
+  ensureIssueFix: (siteId: string, issueId: string) =>
+    apiJson<{ ok: boolean; item: FixItemRecord }>('/api/fix-engine/ensure-issue-fix', {
+      method: 'POST',
+      body: JSON.stringify({ siteId, issueId }),
+    }),
+
   generateStandardFixes: (siteId: string) =>
     apiJson<{ ok: boolean; generatedCount: number; items: FixItemRecord[] }>('/api/fix-engine/generate-standard', {
       method: 'POST',
@@ -1432,16 +1805,38 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
+  batchGenerateAiFixes: (payload: { siteId: string; itemIds: string[]; includeVisual?: boolean; lang?: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      processedCount: number;
+      items: FixItemRecord[];
+      creditsCharged: number;
+      creditsBalance: number;
+    }>('/api/fix-engine/batch-ai', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyFixLive: (itemId: string, lang: Lang = 'fr') =>
+    apiJson<{
+      ok: boolean;
+      item: FixItemRecord;
+      verification: NonNullable<FixItemRecord['liveVerification']>;
+    }>('/api/fix-engine/verify-live', {
+      method: 'POST',
+      body: JSON.stringify({ itemId, lang }),
+    }),
+
   selectFixVariant: (itemId: string, variantId: string) =>
     apiJson<{ ok: boolean; item: FixItemRecord }>(`/api/fix-engine/items/${encodeURIComponent(itemId)}/select-variant`, {
       method: 'POST',
       body: JSON.stringify({ variantId }),
     }),
 
-  applyFixItem: (itemId: string, customAfterValue?: string) =>
+  applyFixItem: (itemId: string, customAfterValue?: string, lang: Lang = 'fr') =>
     apiJson<{ ok: boolean; item: FixItemRecord }>(`/api/fix-engine/items/${encodeURIComponent(itemId)}/apply`, {
       method: 'POST',
-      body: JSON.stringify(customAfterValue ? { customAfterValue } : {}),
+      body: JSON.stringify(customAfterValue ? { customAfterValue, lang } : { lang }),
     }),
 
   rollbackFixItem: (itemId: string) =>
@@ -1486,11 +1881,39 @@ export const api = {
     siteId: string;
     scope: ExpertMissionScope;
     issueIds?: string[];
+    fixIds?: string[];
     note?: string;
+    accessVault?: {
+      channels: string[];
+      loginUrl?: string;
+      username?: string;
+      secret?: string;
+      extraNotes?: string;
+      tempAccountConfirmed?: boolean;
+    };
   }) =>
     apiJson<{ ok: boolean; mission: ExpertMissionRecord }>('/api/fix-engine/expert-missions', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  revealMissionVault: (missionId: string) =>
+    apiJson<{
+      ok: boolean;
+      vault: {
+        channels?: string[];
+        loginUrl?: string;
+        username?: string;
+        secret?: string;
+        extraNotes?: string;
+      };
+    }>(`/api/fix-engine/expert-missions/${encodeURIComponent(missionId)}/reveal-vault`, {
+      method: 'POST',
+    }),
+
+  purgeMissionVault: (missionId: string) =>
+    apiJson<{ ok: boolean; mission: ExpertMissionRecord }>(`/api/fix-engine/expert-missions/${encodeURIComponent(missionId)}/purge-vault`, {
+      method: 'POST',
     }),
 
   updateExpertMission: (
@@ -1600,16 +2023,57 @@ export const api = {
       { method: 'DELETE' }
     ),
 
-  fetchAuditScreenshots: (url: string) =>
+  getWordPressLiveStatus: (opts?: { siteId?: string; days?: number }) => {
+    const qs = new URLSearchParams();
+    if (opts?.siteId) qs.set('siteId', opts.siteId);
+    if (opts?.days) qs.set('days', String(opts.days));
+    const q = qs.toString();
+    return apiJson<{ ok: boolean } & import('../../shared/types').WordPressLiveStatusPayload>(
+      `/api/integrations/wordpress/live${q ? `?${q}` : ''}`
+    );
+  },
+
+  pingWordPressLive: (siteId: string) =>
     apiJson<{
       ok: boolean;
-      source: 'pagespeed_live' | 'unavailable';
+      siteId: string;
+      httpStatus: number | null;
+      snippetDetected: boolean;
+      wpJsonDetected: boolean;
+      probeNote: string;
+      event: import('../../shared/types').LifecycleEventRecord;
+    }>('/api/integrations/wordpress/live-ping', {
+      method: 'POST',
+      body: JSON.stringify({ siteId }),
+    }),
+
+  fetchAuditScreenshots: (url: string, options?: { forceRefresh?: boolean; siteId?: string }) =>
+    apiJson<{
+      ok: boolean;
+      source: 'cloud_browser' | 'extension_dom' | 'pagespeed_live' | 'unavailable';
+      provider?: 'browserless' | 'cloudflare' | 'custom_endpoint' | 'pagespeed_fallback';
+      desktopScreenshotUrl?: string;
+      mobileScreenshotUrl?: string;
       desktopScreenshotDataUrl?: string;
       mobileScreenshotDataUrl?: string;
+      desktopViewport?: { width: number; height: number };
+      mobileViewport?: { width: number; height: number };
+      annotations?: import('../../shared/types').VisualXrayAnnotation[];
+      engineStatus?: import('../../shared/types').VisualXrayEngineStatus;
     }>('/api/audit/screenshot', {
       method: 'POST',
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, forceRefresh: options?.forceRefresh, siteId: options?.siteId }),
     }),
+
+  getVisualXrayStatus: () =>
+    apiJson<{ ok: boolean; status: import('../../shared/types').VisualXrayEngineStatus }>(
+      '/api/audit/visual-xray/status'
+    ),
+
+  getAudienceSurveys: (siteId: string) =>
+    apiJson<{ ok: boolean; responses: import('../../shared/types').AudienceSurveyResponse[] }>(
+      `/api/analytics/surveys?siteId=${encodeURIComponent(siteId)}`
+    ),
 
   auditYouTube: (url: string) =>
     apiJson<{ ok: boolean; youtubeReport: YouTubeAuditResult }>('/api/audit/youtube', {

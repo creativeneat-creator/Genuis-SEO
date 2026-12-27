@@ -12,6 +12,7 @@ import type {
   AgencyTeamMember,
   AgentPermission,
   AiTaskLog,
+  AudienceSurveyResponse,
   AuditIssue,
   AuditReport,
   AutopilotMode,
@@ -21,6 +22,7 @@ import type {
   CompetitorRecord,
   ContentDraft,
   CrawlJob,
+  CreditPackConfig,
   CreditTransaction,
   DailyRollup,
   DataNetworkBenchmarkSummary,
@@ -48,6 +50,7 @@ import type {
   LocalReviewRecord,
   Organization,
   OwnershipVerification,
+  PaidServiceConfig,
   PaymentProvider,
   PaymentStatus,
   PaymentTransactionRecord,
@@ -69,6 +72,7 @@ import type {
   SocialCommentInsight,
   SocialCommentIntent,
   SocialPlatform,
+  DynamicPricingMatrixConfig,
   GeneralSettingsConfig,
   ManagedUserRecord,
   ManagedUserRole,
@@ -81,6 +85,7 @@ import type {
   ZeroPartyIntentSignal,
 } from '../shared/types.js';
 import { getCountryByCode } from '../shared/worldData.js';
+import { DEFAULT_CREDIT_PACKS, DEFAULT_PAID_SERVICES, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../shared/pricing.js';
 import { getB2Config } from './b2Service.js';
 import { normalizeCanonicalEmail } from './emailSecurityService.js';
 import { generateSiteKey, getGeniisBridgeSecret, getOrCreateRuntimeSecret, hashSha256, isProductionSeedBlocked } from './security.js';
@@ -185,6 +190,7 @@ interface StoreState {
     source: string;
     observedAt: string;
   }>;
+  audienceSurveys?: AudienceSurveyResponse[];
   creditTransactions: CreditTransaction[];
   geoMentions: GeoMentionRecord[];
   seoDiffGuards: SeoDiffGuardRecord[];
@@ -193,6 +199,9 @@ interface StoreState {
   socialComments: SocialCommentInsight[];
   paymentTransactions: PaymentTransactionRecord[];
   plans: PlanConfig[];
+  creditPacks?: CreditPackConfig[];
+  paidServices?: PaidServiceConfig[];
+  pricingMatrix?: DynamicPricingMatrixConfig;
   featureFlags: Record<string, boolean>;
   managedUsers?: ManagedUserRecord[];
   siteIdentity?: SiteIdentityConfig;
@@ -262,6 +271,10 @@ export const PLAN_CATALOG: PlanConfig[] = [
     name: 'Free',
     audience: 'Pour démarrer et tester Analytics, Search Control & Keyword',
     priceMonthlyLabel: '0 € / mois',
+    priceAnnualLabel: '0 € / an',
+    annualDiscountPercent: 0,
+    annualBillingEnabled: true,
+    highlighted: false,
     sitesLimit: 2,
     crawlUrlsPerMonth: 250,
     eventsPerMonth: 25_000,
@@ -280,6 +293,10 @@ export const PLAN_CATALOG: PlanConfig[] = [
     name: 'Starter',
     audience: 'Pour créateurs et commerces locaux',
     priceMonthlyLabel: '19 € / mois',
+    priceAnnualLabel: '182 € / an',
+    annualDiscountPercent: 20,
+    annualBillingEnabled: true,
+    highlighted: false,
     sitesLimit: 5,
     crawlUrlsPerMonth: 2_500,
     eventsPerMonth: 150_000,
@@ -298,6 +315,10 @@ export const PLAN_CATALOG: PlanConfig[] = [
     name: 'Professional',
     audience: 'Pour PME et équipes SEO',
     priceMonthlyLabel: '49 € / mois',
+    priceAnnualLabel: '470 € / an',
+    annualDiscountPercent: 20,
+    annualBillingEnabled: true,
+    highlighted: true,
     sitesLimit: 20,
     crawlUrlsPerMonth: 15_000,
     eventsPerMonth: 1_000_000,
@@ -316,6 +337,10 @@ export const PLAN_CATALOG: PlanConfig[] = [
     name: 'Agency',
     audience: 'Pour agences multi-clients marque blanche',
     priceMonthlyLabel: '149 € / mois',
+    priceAnnualLabel: '1430 € / an',
+    annualDiscountPercent: 20,
+    annualBillingEnabled: true,
+    highlighted: false,
     sitesLimit: 100,
     crawlUrlsPerMonth: 100_000,
     eventsPerMonth: 5_000_000,
@@ -330,1090 +355,6 @@ export const PLAN_CATALOG: PlanConfig[] = [
   },
 ];
 
-function createSeedRollups(siteId: string, baseVisitors: number): DailyRollup[] {
-  const rows: DailyRollup[] = [];
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 86_400_000);
-    const day = d.toISOString().slice(0, 10);
-    const wave = Math.sin(i * 0.45) * 0.18 + (29 - i) * 0.015;
-    const uniqueVisitors = Math.max(12, Math.round(baseVisitors * (0.85 + wave)));
-    const sessions = Math.round(uniqueVisitors * 1.18);
-    const pageviews = Math.round(sessions * 2.35);
-    const conversions = Math.max(0, Math.round(uniqueVisitors * 0.042));
-    rows.push({
-      siteId,
-      day,
-      pageviews,
-      uniqueVisitors,
-      sessions,
-      avgDurationSec: 128 + ((i * 11) % 72),
-      bounceRatePct: Number((41 + ((i * 7) % 14) - (29 - i) * 0.12).toFixed(1)),
-      conversions,
-      revenueEstimatedUsd: Number((conversions * 18.5).toFixed(2)),
-      channels: {
-        organic: Math.round(sessions * 0.56),
-        direct: Math.round(sessions * 0.19),
-        social: Math.round(sessions * 0.13),
-        referral: Math.round(sessions * 0.08),
-        email: Math.round(sessions * 0.04),
-      },
-      devices: {
-        mobile: Math.round(sessions * 0.68),
-        desktop: Math.round(sessions * 0.27),
-        tablet: Math.round(sessions * 0.05),
-      },
-    });
-  }
-  return rows;
-}
-
-function buildDemoSeedState(): StoreState {
-  const now = new Date().toISOString();
-  const orgId = 'org_genius_box_main';
-  const site1Id = 'site_cotonou_chic';
-  const site2Id = 'site_geniis_hub';
-  const site3Id = 'site_atelier_horizon';
-
-  const sites: SiteRecord[] = [
-    {
-      id: site1Id,
-      organizationId: orgId,
-      projectId: 'prj_bj_local',
-      genuisSiteKey: 'gs_whatsads_cotonou01',
-      siteName: 'Boutique Cotonou Chic',
-      normalizedDomain: 'whatsads.onrender.com',
-      siteUrl: 'https://whatsads.onrender.com/l/cotonou-chic',
-      assetKind: 'local_store',
-      provider: 'WhatsAds Storefront',
-      language: 'fr',
-      countryCode: 'BJ',
-      sourceProduct: 'whatsads',
-      externalOrgId: 'wa_org_bj_01',
-      externalSiteId: 'biz_abc123',
-      ownershipVerified: true,
-      verificationMethod: 'oauth',
-      trackingStatus: 'tracking_active',
-      status: 'active',
-      seoScore: 88,
-      criticalIssuesCount: 0,
-      estimatedTrafficUpsidePercent: 24,
-      loadSpeedMs: 320,
-      indexedPages: 12,
-      monthlyVisitors: 4280,
-      rankedKeywords: 47,
-      localProfile: {
-        city: 'Cotonou',
-        serviceArea: 'Cotonou, Abomey-Calavi, Porto-Novo',
-        schemaType: 'LocalBusiness',
-        openGraphReady: true,
-        napVerified: true,
-        phone: '+229 01 90 00 00 00',
-        openingHours: 'Mo-Sa 09:00-20:00',
-        targetLocalKeywords: ['mode cotonou', 'boutique robe bénin', 'wax moderne cotonou'],
-      },
-      lastAuditAt: now,
-      updatedAt: now,
-      createdAt: new Date(Date.now() - 18 * 86_400_000).toISOString(),
-    },
-    {
-      id: site2Id,
-      organizationId: orgId,
-      projectId: 'prj_geniis_b2b',
-      genuisSiteKey: 'gs_geniis_demo02',
-      siteName: 'Cabinet Horizon Digital',
-      normalizedDomain: 'horizon-digital.example.com',
-      siteUrl: 'https://horizon-digital.example.com',
-      assetKind: 'website',
-      provider: 'WordPress',
-      language: 'fr',
-      countryCode: 'FR',
-      sourceProduct: 'geniis',
-      externalOrgId: 'geniis_org_789',
-      externalSiteId: 'geniis_site_404',
-      ownershipVerified: true,
-      verificationMethod: 'wordpress',
-      trackingStatus: 'tracking_active',
-      status: 'active',
-      seoScore: 74,
-      criticalIssuesCount: 2,
-      estimatedTrafficUpsidePercent: 38,
-      loadSpeedMs: 690,
-      indexedPages: 64,
-      monthlyVisitors: 9120,
-      rankedKeywords: 132,
-      lastAuditAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
-      updatedAt: now,
-      createdAt: new Date(Date.now() - 12 * 86_400_000).toISOString(),
-    },
-    {
-      id: site3Id,
-      organizationId: orgId,
-      projectId: 'prj_ecommerce',
-      genuisSiteKey: 'gs_direct_studio03',
-      siteName: 'Atelier Kora E-commerce',
-      normalizedDomain: 'atelier-kora.example.com',
-      siteUrl: 'https://atelier-kora.example.com',
-      assetKind: 'website',
-      provider: 'WooCommerce',
-      language: 'fr',
-      countryCode: 'SN',
-      sourceProduct: 'genius_seo',
-      ownershipVerified: true,
-      verificationMethod: 'dns',
-      trackingStatus: 'tracking_active',
-      status: 'active',
-      seoScore: 81,
-      criticalIssuesCount: 1,
-      estimatedTrafficUpsidePercent: 29,
-      loadSpeedMs: 510,
-      indexedPages: 184,
-      monthlyVisitors: 14650,
-      rankedKeywords: 268,
-      lastAuditAt: new Date(Date.now() - 86_400_000).toISOString(),
-      updatedAt: now,
-      createdAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
-    },
-  ];
-
-  const audit1Id = 'aud_seed_01';
-  const audits: AuditReport[] = [
-    {
-      id: audit1Id,
-      siteId: site1Id,
-      auditType: 'bridge',
-      seoScore: 88,
-      loadSpeedMs: 320,
-      indexedPagesCount: 12,
-      criticalCount: 0,
-      warningCount: 2,
-      passedCount: 9,
-      source: 'diagnostic_heuristic',
-      summary: {
-        title: 'Boutique Cotonou Chic — Prêt-à-porter & Mode locale au Bénin',
-        metaDescription: 'Découvrez la collection mode Cotonou Chic. Livraison rapide à Cotonou et partout au Bénin.',
-        hasCanonical: true,
-        hasRobotsTxt: true,
-        hasSitemapXml: true,
-        hasSchemaJsonLd: true,
-        hasViewport: true,
-        hasOpenGraph: true,
-        h1Count: 1,
-        imgCount: 18,
-        imgMissingAlt: 2,
-        internalLinks: 24,
-        externalLinks: 3,
-        htmlBytes: 42_180,
-        httpsEnabled: true,
-        hreflangCount: 2,
-        fetchNote: 'Synchronisation WhatsAds active · Audit initial de démonstration',
-      },
-      reportB2Key: `orgs/${orgId}/sites/${site1Id}/reports/${audit1Id}.json`,
-      createdAt: now,
-      issues: [
-        {
-          id: 'iss_seed_01',
-          auditId: audit1Id,
-          siteId: site1Id,
-          category: 'media',
-          severity: 'warning',
-          title: '2 images produits sans attribut ALT descriptif',
-          targetUrl: 'https://whatsads.onrender.com/l/cotonou-chic',
-          evidence: '2/18 balises <img> dépourvues de texte alternatif',
-          consequence: 'Opportunités manquées sur Google Images pour les requêtes robes Cotonou.',
-          recommendation: 'Ajouter des ALT descriptifs via Image Lab et convertir les originaux en WebP sur Backblaze B2.',
-          verificationMethod: 'Re-scan Image Lab',
-          fixStatus: 'previewed',
-          requiresHumanApproval: false,
-          snapshotBefore: '<img src="robe-wax.jpg" alt="">',
-          proposedPatch: '<img src="robe-wax.webp" alt="Robe wax moderne confectionnée à Cotonou">',
-          createdAt: now,
-        },
-        {
-          id: 'iss_seed_02',
-          auditId: audit1Id,
-          siteId: site1Id,
-          category: 'local',
-          severity: 'warning',
-          title: 'Données structurées LocalBusiness à enrichir (horaires)',
-          targetUrl: 'https://whatsads.onrender.com/l/cotonou-chic',
-          evidence: 'Champ openingHoursSpecification manquant dans le JSON-LD',
-          consequence: 'Affichage incomplet des horaires sur les résultats locaux.',
-          recommendation: 'Compléter le JSON-LD LocalBusiness avec les horaires et le téléphone vérifié.',
-          verificationMethod: 'Validation Schema.org',
-          fixStatus: 'pending_approval',
-          requiresHumanApproval: true,
-          snapshotBefore: '{"@type":"LocalBusiness","name":"Boutique Cotonou Chic"}',
-          proposedPatch: '{"@type":"LocalBusiness","name":"Boutique Cotonou Chic","address":{"addressLocality":"Cotonou","addressCountry":"BJ"},"openingHours":"Mo-Sa 09:00-20:00"}',
-          createdAt: now,
-        },
-      ],
-    },
-  ];
-
-  const keywords: KeywordRecord[] = [
-    { id: 'kw_1', siteId: site1Id, term: 'mode cotonou', intent: 'local', cluster: 'Mode locale BJ', targetUrl: '/l/cotonou-chic', volumeEst: 2400, difficulty: 24, cpcUsd: 0.42, positionObserved: 4, positionDelta: 3, dataStatus: 'observed', source: 'serp_tracker', observedAt: now },
-    { id: 'kw_2', siteId: site1Id, term: 'boutique robe bénin', intent: 'transactional', cluster: 'Robes & Collections', targetUrl: '/l/cotonou-chic', volumeEst: 1900, difficulty: 29, cpcUsd: 0.55, positionObserved: 6, positionDelta: 2, dataStatus: 'observed', source: 'serp_tracker', observedAt: now },
-    { id: 'kw_3', siteId: site1Id, term: 'prêt à porter wax cotonou', intent: 'commercial', cluster: 'Wax Moderne', targetUrl: '/l/cotonou-chic/wax', volumeEst: 880, difficulty: 18, cpcUsd: 0.31, positionObserved: 2, positionDelta: 5, dataStatus: 'observed', source: 'search_control', observedAt: now },
-    { id: 'kw_4', siteId: site1Id, term: 'livraison vêtement cotonou rapide', intent: 'transactional', cluster: 'Conversion locale', targetUrl: '/l/cotonou-chic', volumeEst: 640, difficulty: 15, cpcUsd: 0.28, positionObserved: 11, positionDelta: -1, dataStatus: 'estimated', source: 'keyword_engine', observedAt: now },
-    { id: 'kw_5', siteId: site2Id, term: 'agence seo francophone', intent: 'commercial', cluster: 'Acquisition B2B', targetUrl: '/services/seo', volumeEst: 3600, difficulty: 58, cpcUsd: 3.4, positionObserved: 9, positionDelta: 4, dataStatus: 'observed', source: 'serp_tracker', observedAt: now },
-    { id: 'kw_6', siteId: site2Id, term: 'audit technique core web vitals', intent: 'informational', cluster: 'Technique SEO', targetUrl: '/blog/cwv', volumeEst: 2100, difficulty: 42, cpcUsd: 1.9, positionObserved: 7, positionDelta: 1, dataStatus: 'estimated', source: 'keyword_engine', observedAt: now },
-    { id: 'kw_7', siteId: site3Id, term: 'artisanat cuir dakar en ligne', intent: 'transactional', cluster: 'Catalogue Produits', targetUrl: '/collections/cuir', volumeEst: 1200, difficulty: 22, cpcUsd: 0.65, positionObserved: 3, positionDelta: 2, dataStatus: 'observed', source: 'search_control', observedAt: now },
-  ];
-
-  const b2Assets: B2MediaAsset[] = [
-    {
-      id: 'b2_1',
-      organizationId: orgId,
-      siteId: site1Id,
-      b2Bucket: 'genius-seo-media',
-      b2ObjectKey: `orgs/${orgId}/sites/${site1Id}/2026-12-21/lookbook-cotonou-chic.webp`,
-      filename: 'lookbook-cotonou-chic.webp',
-      mimeType: 'image/webp',
-      mediaKind: 'image',
-      classification: 'product',
-      sizeBytes: 184_200,
-      originalSizeBytes: 1_120_000,
-      compressedSizeBytes: 184_200,
-      compressionSavedPct: 83.6,
-      compressionMethod: 'imagemagick_webp_q80',
-      sha256Hash: hashSha256('lookbook-cotonou-chic.webp'),
-      altText: 'Lookbook collection mode Cotonou Chic hiver 2026',
-      dimensions: '1200x800',
-      protectedWooCommerce: false,
-      webpAvailable: true,
-      seoStatus: 'optimized',
-      createdAt: now,
-    },
-    {
-      id: 'b2_2',
-      organizationId: orgId,
-      siteId: site1Id,
-      b2Bucket: 'genius-seo-media',
-      b2ObjectKey: `orgs/${orgId}/sites/${site1Id}/2026-12-20/robe-wax-soiree.jpg`,
-      filename: 'robe-wax-soiree.jpg',
-      mimeType: 'image/jpeg',
-      mediaKind: 'image',
-      classification: 'product',
-      sizeBytes: 942_000,
-      originalSizeBytes: 2_380_000,
-      compressedSizeBytes: 942_000,
-      compressionSavedPct: 60.4,
-      compressionMethod: 'original_protected',
-      sha256Hash: hashSha256('robe-wax-soiree.jpg'),
-      altText: '',
-      dimensions: '2400x1600',
-      protectedWooCommerce: true,
-      webpAvailable: false,
-      seoStatus: 'missing_alt',
-      createdAt: now,
-    },
-    {
-      id: 'b2_3',
-      organizationId: orgId,
-      siteId: site1Id,
-      b2Bucket: 'genius-seo-media',
-      b2ObjectKey: `orgs/${orgId}/sites/${site1Id}/reports/audit-cotonou-dec-2026.pdf`,
-      filename: 'audit-cotonou-dec-2026.pdf',
-      mimeType: 'application/pdf',
-      mediaKind: 'pdf',
-      classification: 'document',
-      sizeBytes: 412_400,
-      originalSizeBytes: 1_890_000,
-      compressedSizeBytes: 412_400,
-      compressionSavedPct: 78.2,
-      compressionMethod: 'ghostscript_ebook',
-      sha256Hash: hashSha256('audit-cotonou-dec-2026.pdf'),
-      altText: 'Rapport exporté audit SEO Cotonou Chic',
-      seoStatus: 'optimized',
-      createdAt: now,
-    },
-    {
-      id: 'b2_4',
-      organizationId: orgId,
-      siteId: site3Id,
-      b2Bucket: 'genius-seo-media',
-      b2ObjectKey: `orgs/${orgId}/sites/${site3Id}/2026-12-19/presentation-atelier-kora.mp4`,
-      filename: 'presentation-atelier-kora.mp4',
-      mimeType: 'video/mp4',
-      mediaKind: 'video',
-      classification: 'media',
-      sizeBytes: 4_280_000,
-      originalSizeBytes: 18_450_000,
-      compressedSizeBytes: 4_280_000,
-      compressionSavedPct: 76.8,
-      compressionMethod: 'ffmpeg_h264_crf25',
-      sha256Hash: hashSha256('presentation-atelier-kora.mp4'),
-      altText: 'Vidéo présentation Atelier Kora',
-      transcriptStatus: 'authorized',
-      schemaJsonLd: '{"@context":"https://schema.org","@type":"VideoObject","name":"Atelier Kora — Savoir-faire cuir"}',
-      seoStatus: 'pending_review',
-      createdAt: now,
-    },
-  ];
-
-  const projects: ProjectRecord[] = [
-    { id: 'prj_bj_local', organizationId: orgId, name: 'Croissance Locale Bénin', objective: 'Top 5 sur requêtes locales Cotonou', autopilotMode: 'safe_auto', siteIds: [site1Id], createdAt: now },
-    { id: 'prj_geniis_b2b', organizationId: orgId, name: 'Acquisition B2B Geniis', objective: 'Audits & briefs pilotés avec validation humaine', autopilotMode: 'assisted', siteIds: [site2Id], createdAt: now },
-    { id: 'prj_ecommerce', organizationId: orgId, name: 'Catalogue WooCommerce', objective: 'Rich snippets Product & Core Web Vitals mobile', autopilotMode: 'assisted', siteIds: [site3Id], createdAt: now },
-  ];
-
-  return {
-    organization: {
-      id: orgId,
-      name: 'Groupe Genuis Box',
-      planCode: 'professional',
-      creditsBalance: 840,
-      dataNetworkOptIn: false,
-      dataNetworkScopes: [],
-      dataNetworkVersion: 1,
-      createdAt: new Date(Date.now() - 45 * 86_400_000).toISOString(),
-    },
-    projects,
-    sites,
-    ownershipChallenges: [],
-    rollups: [
-      ...createSeedRollups(site1Id, 145),
-      ...createSeedRollups(site2Id, 305),
-      ...createSeedRollups(site3Id, 490),
-    ],
-    eventsBuffer: [
-      {
-        eventId: 'evt_init_1',
-        siteId: site1Id,
-        eventName: 'page_view',
-        eventVersion: '1.0',
-        path: '/l/cotonou-chic',
-        referrerHost: 'google.bj',
-        deviceType: 'mobile',
-        countryCode: 'BJ',
-        deduplicationKey: 'dedup_init_1',
-        consentState: 'minimal_rgpd',
-        sourceProduct: 'whatsads',
-        occurredAt: new Date(Date.now() - 12 * 60_000).toISOString(),
-      },
-      {
-        eventId: 'evt_init_2',
-        siteId: site3Id,
-        eventName: 'view_item',
-        eventVersion: '1.0',
-        path: '/collections/cuir',
-        referrerHost: 'google.sn',
-        deviceType: 'mobile',
-        countryCode: 'SN',
-        deduplicationKey: 'dedup_init_2',
-        consentState: 'minimal_rgpd',
-        sourceProduct: 'genius_seo',
-        occurredAt: new Date(Date.now() - 28 * 60_000).toISOString(),
-      },
-    ],
-    audits,
-    crawlJobs: [],
-    keywords,
-    serpObservations: [
-      { id: 'srp_1', siteId: site1Id, term: 'mode cotonou', engine: 'google', countryCode: 'BJ', language: 'fr', device: 'mobile', position: 4, urlRanked: '/l/cotonou-chic', provider: 'internal_adapter', observedAt: now },
-      { id: 'srp_2', siteId: site1Id, term: 'boutique robe bénin', engine: 'google', countryCode: 'BJ', language: 'fr', device: 'mobile', position: 6, urlRanked: '/l/cotonou-chic', provider: 'internal_adapter', observedAt: now },
-      { id: 'srp_3', siteId: site2Id, term: 'agence seo francophone', engine: 'google', countryCode: 'FR', language: 'fr', device: 'desktop', position: 9, urlRanked: '/services/seo', provider: 'internal_adapter', observedAt: now },
-    ],
-    b2Assets,
-    ideaAnalyses: [
-      {
-        id: 'idea_1',
-        siteId: site1Id,
-        inputKind: 'topic',
-        inputPreview: 'Robes wax modernes pour cérémonies à Cotonou',
-        audience: 'Femmes actives 25-45 ans à Cotonou et Abomey-Calavi',
-        searchIntent: 'Commerciale & Locale',
-        differentiation: 'Guide tailles + livraison express 24h + photos compressées B2',
-        potentialLabel: 'Élevé (saisonnalité mariage)',
-        cannibalizationRisk: 'low',
-        briefSummary: 'Créer une page pilier dédiée avec FAQ structurée et galerie WebP.',
-        createdAt: now,
-      },
-    ],
-    contentDrafts: [
-      {
-        id: 'drf_1',
-        siteId: site1Id,
-        title: 'Guide complet : Comment choisir sa robe wax moderne à Cotonou',
-        kind: 'article',
-        targetKeyword: 'boutique robe bénin',
-        version: 1,
-        status: 'pending_validation',
-        duplicationScorePct: 4,
-        wordCount: 410,
-        metaDescription: 'Coupes, tissus, entretien et adresses locales pour trouver votre robe wax moderne à Cotonou.',
-        body: 'Choisir une robe wax adaptée au climat et aux occasions à Cotonou demande une attention particulière à la qualité du coton, à la tenue des couleurs et à la coupe.\n\n1. Privilégiez les finitions locales respirantes.\n2. Vérifiez le tableau des tailles et les délais de livraison urbaine.\n3. Associez des visuels haute résolution compressés en WebP pour un chargement rapide sur mobile.',
-        createdAt: now,
-      },
-    ],
-    competitors: [
-      {
-        id: 'cmp_1',
-        siteId: site1Id,
-        domain: 'mode-afrique-express.com',
-        displayName: 'Mode Afrique Express',
-        country: 'Bénin',
-        countryCode: 'BJ',
-        category: 'E-commerce & Mode Wax',
-        gdaScore: 68,
-        visibilityScore: 62,
-        sharedKeywordsCount: 42,
-        keywordGapCount: 18,
-        contentGapCount: 7,
-        avgPosition: 6.4,
-        strengths: ['Autorité sur les requêtes wax locales', 'Forte interaction sur WhatsApp', 'Catalogue produits riche'],
-        weaknesses: ['Vitesse mobile ralentie (LCP 3.6s)', 'Balisage Schema Product incomplet', 'Absence de blog thématique'],
-        evolution: [
-          { month: 'Juil', visibility: 48, keywordsCount: 180, top3Count: 8 },
-          { month: 'Août', visibility: 52, keywordsCount: 210, top3Count: 11 },
-          { month: 'Sept', visibility: 55, keywordsCount: 235, top3Count: 14 },
-          { month: 'Oct', visibility: 59, keywordsCount: 250, top3Count: 16 },
-          { month: 'Nov', visibility: 61, keywordsCount: 265, top3Count: 18 },
-          { month: 'Déc', visibility: 62, keywordsCount: 280, top3Count: 19 },
-        ],
-        recentKeywordsWon: ['robe wax moderne cotonou', 'tenue pagne traditionnelle', 'couture wax sur mesure'],
-        recentKeywordsLost: ['accessoires mode wax promo'],
-        addedBy: 'auto_detection',
-        changeSummary: 'Ajout d’une page livraison rapide Abomey-Calavi et 14 nouveaux produits',
-        dataStatus: 'observed',
-        lastCheckedAt: now,
-      },
-      {
-        id: 'cmp_2',
-        siteId: site1Id,
-        domain: 'couture-ivoire-prestige.ci',
-        displayName: 'Couture Ivoire Prestige',
-        country: 'Côte d’Ivoire',
-        countryCode: 'CI',
-        category: 'E-commerce & Mode Wax',
-        gdaScore: 74,
-        visibilityScore: 71,
-        sharedKeywordsCount: 58,
-        keywordGapCount: 26,
-        contentGapCount: 11,
-        avgPosition: 4.8,
-        strengths: ['Top 3 sur les recherches Abidjan', 'Maillage interne performant', 'Données structurées Breadcrumb valides'],
-        weaknesses: ['Nombreuses pages 404 sur les anciennes collections', 'Balises meta description dupliquées'],
-        evolution: [
-          { month: 'Juil', visibility: 60, keywordsCount: 310, top3Count: 22 },
-          { month: 'Août', visibility: 63, keywordsCount: 330, top3Count: 25 },
-          { month: 'Sept', visibility: 66, keywordsCount: 355, top3Count: 28 },
-          { month: 'Oct', visibility: 68, keywordsCount: 370, top3Count: 31 },
-          { month: 'Nov', visibility: 70, keywordsCount: 390, top3Count: 33 },
-          { month: 'Déc', visibility: 71, keywordsCount: 405, top3Count: 34 },
-        ],
-        recentKeywordsWon: ['tissu wax haut de gamme abidjan', 'créateur mode ivoirienne'],
-        recentKeywordsLost: ['commande tissu livraison plateau'],
-        addedBy: 'auto_detection',
-        changeSummary: 'Publication de 6 guides de style wax pour les fêtes de fin d’année',
-        dataStatus: 'observed',
-        lastCheckedAt: now,
-      },
-      {
-        id: 'cmp_3',
-        siteId: site2Id,
-        domain: 'seo-master-europe.fr',
-        displayName: 'SEO Master Europe',
-        country: 'France',
-        countryCode: 'FR',
-        category: 'Agence SEO & SaaS',
-        gdaScore: 82,
-        visibilityScore: 78,
-        sharedKeywordsCount: 84,
-        keywordGapCount: 34,
-        contentGapCount: 14,
-        avgPosition: 3.9,
-        strengths: ['Autorité de domaine élevée (82/100)', 'Contenus piliers très détaillés (>2500 mots)', 'Backlinks de presse'],
-        weaknesses: ['Absence de télémétrie cookieless', 'Pas de support des moteurs IA (zéro llms.txt)'],
-        evolution: [
-          { month: 'Juil', visibility: 72, keywordsCount: 620, top3Count: 48 },
-          { month: 'Août', visibility: 74, keywordsCount: 650, top3Count: 52 },
-          { month: 'Sept', visibility: 75, keywordsCount: 670, top3Count: 55 },
-          { month: 'Oct', visibility: 76, keywordsCount: 690, top3Count: 57 },
-          { month: 'Nov', visibility: 77, keywordsCount: 710, top3Count: 60 },
-          { month: 'Déc', visibility: 78, keywordsCount: 730, top3Count: 62 },
-        ],
-        recentKeywordsWon: ['audit seo technique automatisé', 'outil core web vitals francophone'],
-        recentKeywordsLost: ['optimisation sémantique wordpress'],
-        addedBy: 'auto_detection',
-        changeSummary: 'Refonte des balises title sur 8 landing pages stratégiques',
-        dataStatus: 'observed',
-        lastCheckedAt: now,
-      },
-      {
-        id: 'cmp_4',
-        siteId: site2Id,
-        domain: 'dakar-digital-growth.sn',
-        displayName: 'Dakar Digital Growth',
-        country: 'Sénégal',
-        countryCode: 'SN',
-        category: 'Agence SEO & SaaS',
-        gdaScore: 65,
-        visibilityScore: 59,
-        sharedKeywordsCount: 36,
-        keywordGapCount: 22,
-        contentGapCount: 8,
-        avgPosition: 5.7,
-        strengths: ['Excellente vitesse de chargement (LCP 1.2s)', 'Forte présence sur LinkedIn & réseaux pros'],
-        weaknesses: ['Balises H2 peu optimisées', 'Aucun sitemap spécifique aux articles'],
-        evolution: [
-          { month: 'Juil', visibility: 42, keywordsCount: 140, top3Count: 6 },
-          { month: 'Août', visibility: 46, keywordsCount: 165, top3Count: 9 },
-          { month: 'Sept', visibility: 50, keywordsCount: 185, top3Count: 12 },
-          { month: 'Oct', visibility: 53, keywordsCount: 200, top3Count: 14 },
-          { month: 'Nov', visibility: 57, keywordsCount: 220, top3Count: 16 },
-          { month: 'Déc', visibility: 59, keywordsCount: 235, top3Count: 18 },
-        ],
-        recentKeywordsWon: ['agence seo dakar almadies', 'croissance organique pme sénégal'],
-        recentKeywordsLost: ['consultant référencement google ouest afrique'],
-        addedBy: 'user',
-        changeSummary: 'Ajout d’un calculateur de devis en ligne et vidéo de présentation',
-        dataStatus: 'observed',
-        lastCheckedAt: now,
-      },
-    ],
-    recoveryIncidents: [
-      {
-        id: 'rec_1',
-        siteId: site2Id,
-        title: 'Baisse observée sur « audit technique core web vitals » (-14%)',
-        dropPct: -14.2,
-        probableCause: 'Allongement du temps LCP mobile après ajout d’images non compressées',
-        causalityStatus: 'hypothesis',
-        status: 'investigating',
-        detectedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
-      },
-    ],
-    agencyClients: [
-      {
-        id: 'cli_1',
-        clientName: 'Boutique Cotonou Chic',
-        contactEmail: 'direction@cotonou-chic.example.com',
-        contactPhone: '+229 97 00 11 22',
-        companyLegalName: 'Boutique Cotonou Chic SARL',
-        city: 'Cotonou',
-        countryCode: 'BJ',
-        sitesCount: 1,
-        sitesQuota: 3,
-        creditsQuota: 200,
-        creditsUsed: 42,
-        whiteLabelEnabled: true,
-        pricingMode: 'markup_pct',
-        baseWholesaleEur: 120,
-        markupPct: 40,
-        customMonthlyPriceEur: 168,
-        currency: 'XOF',
-        billingCycle: 'monthly',
-        assignedSiteIds: [site1Id],
-        notes: 'Client historique e-commerce & mode locale. Priorité sur la vitesse mobile et le référencement local.',
-        status: 'active',
-      },
-      {
-        id: 'cli_2',
-        clientName: 'Atelier Kora Dakar',
-        contactEmail: 'atelier@kora.example.com',
-        contactPhone: '+221 77 123 45 67',
-        companyLegalName: 'Atelier Kora Maroquinerie',
-        city: 'Dakar',
-        countryCode: 'SN',
-        sitesCount: 1,
-        sitesQuota: 5,
-        creditsQuota: 350,
-        creditsUsed: 118,
-        whiteLabelEnabled: true,
-        pricingMode: 'custom_price',
-        baseWholesaleEur: 180,
-        markupPct: 50,
-        customMonthlyPriceEur: 320,
-        currency: 'XOF',
-        billingCycle: 'monthly',
-        assignedSiteIds: [site3Id],
-        notes: 'Marque blanche totale activée. Rapports mensuels envoyés au responsable digital.',
-        status: 'active',
-      },
-    ],
-    agentPermissions: [
-      {
-        id: 'ag_1',
-        agentName: 'Agent Responsable SEO',
-        role: 'Pilotage & Audits',
-        siteId: site2Id,
-        scopes: ['seo:site:read', 'seo:audit:run', 'seo:analytics:read', 'seo:recommendations:read', 'seo:report:export'],
-        humanApprovalRequired: ['seo:technical:apply', 'seo:content:publish'],
-        status: 'active',
-        lastRunAt: now,
-      },
-      {
-        id: 'ag_2',
-        agentName: 'Agent Rédacteur SEO',
-        role: 'Briefs & Brouillons',
-        siteId: site1Id,
-        scopes: ['seo:site:read', 'seo:keyword:read', 'seo:content:draft'],
-        humanApprovalRequired: ['seo:content:publish', 'modification_url', 'suppression_media'],
-        status: 'active',
-        lastRunAt: new Date(Date.now() - 4 * 3_600_000).toISOString(),
-      },
-      {
-        id: 'ag_3',
-        agentName: 'Agent Technicien SEO',
-        role: 'Corrections techniques',
-        siteId: site3Id,
-        scopes: ['seo:site:read', 'seo:audit:run', 'seo:technical:propose'],
-        humanApprovalRequired: ['seo:technical:apply', 'robots_noindex', 'canonical', 'redirections'],
-        status: 'active',
-      },
-      {
-        id: 'ag_4',
-        agentName: 'Agent Analyste SEO',
-        role: 'Analytics & Tendances',
-        siteId: site1Id,
-        scopes: ['seo:site:read', 'seo:analytics:read', 'seo:recommendations:read', 'seo:report:export'],
-        humanApprovalRequired: ['export_massif'],
-        status: 'active',
-      },
-      {
-        id: 'ag_5',
-        agentName: 'Agent E-commerce SEO',
-        role: 'Produits & Schema Product',
-        siteId: site3Id,
-        scopes: ['seo:site:read', 'seo:keyword:read', 'seo:content:draft', 'seo:technical:propose'],
-        humanApprovalRequired: ['seo:content:publish', 'seo:technical:apply', 'schema_critique'],
-        status: 'active',
-      },
-    ],
-    aiTasks: [
-      { id: 'ait_1', siteId: site1Id, taskType: 'content_brief', provider: 'gemini', model: 'gemini-helium', tokensEst: 1420, creditsCharged: 6, refunded: false, confidence: 'high', createdAt: now },
-    ],
-    autopilotRuns: [
-      { id: 'apr_1', siteId: site1Id, issueId: 'iss_seed_01', mode: 'safe_auto', step: 'prévisualisation', actor: 'Agent Technicien SEO', note: 'Snapshot HTML prêt avant remplacement ALT WebP', createdAt: now },
-    ],
-    outbox: [
-      {
-        id: 'obx_1',
-        targetProduct: 'whatsads',
-        eventType: 'seo.audit.completed',
-        canonicalAssetId: 'biz_abc123',
-        idempotencyKey: 'audit_biz_abc123_20261222',
-        payload: {
-          overall_score: 88,
-          load_speed_ms: 320,
-          indexed_pages: 12,
-          critical_issues_count: 0,
-          top_keywords: ['mode cotonou', 'boutique robe bénin'],
-        },
-        status: 'pending',
-        attempts: 0,
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    dlq: [],
-    auditLogs: [
-      {
-        id: 'log_1',
-        sourceProduct: 'whatsads',
-        endpoint: 'POST /api/v1/integrations/whatsads/webhook',
-        outcome: 'success',
-        statusCode: 200,
-        note: 'Actif biz_abc123 provisionné (profil local Cotonou)',
-        createdAt: now,
-      },
-      {
-        id: 'log_2',
-        sourceProduct: 'geniis',
-        endpoint: 'POST /api/integrations/geniis/sync-site',
-        outcome: 'success',
-        statusCode: 200,
-        note: 'Site geniis_site_404 synchronisé (signature vérifiée)',
-        createdAt: now,
-      },
-    ],
-    adminAuditLogs: [
-      { id: 'adm_1', actor: 'owner@genius-seo.local', action: 'system.bootstrap', targetType: 'organization', diffSummary: 'Initialisation espace V1.0', createdAt: now },
-    ],
-    ssoTokens: [],
-    botHits: [],
-    creditTransactions: [
-      { id: 'ctx_1', action: 'Initialisation solde mensuel Professional', estimatedCredits: 0, actualCredits: 0, status: 'completed', createdAt: now },
-      { id: 'ctx_2', action: 'Génération brief éditorial Content Studio', estimatedCredits: 8, actualCredits: 6, status: 'completed', model: 'gemini-helium', createdAt: now },
-    ],
-    geoMentions: [
-      {
-        id: 'geo_1',
-        siteId: site2Id,
-        engine: 'Perplexity',
-        query: 'meilleure plateforme seo bénin analyse technique',
-        brandMentioned: true,
-        citedUrl: 'https://geniis.onrender.com/',
-        citationPosition: 2,
-        sentiment: 'positive',
-        aiReferrerVisits: 18,
-        source: 'observed_tracker',
-        observedAt: now,
-      },
-      {
-        id: 'geo_2',
-        siteId: site2Id,
-        engine: 'ChatGPT',
-        query: 'outil audit seo afrique de l ouest',
-        brandMentioned: false,
-        citedUrl: '',
-        citationPosition: null,
-        sentiment: 'absent',
-        aiReferrerVisits: 7,
-        source: 'serp_probe',
-        observedAt: now,
-      },
-    ],
-    seoDiffGuards: [
-      {
-        id: 'dfg_1',
-        siteId: site2Id,
-        changeType: 'title',
-        targetUrl: 'https://geniis.onrender.com/',
-        summary: 'Ajout du mot-clé principal & localisation Bénin dans <title>',
-        beforeSnapshot: 'Genuis Hub — Accueil',
-        afterSnapshot: 'Genuis Hub | Agence Web & SEO Technique au Bénin',
-        preWindowVisitors: 112,
-        postWindowVisitors: 138,
-        networkSeasonalDeltaPct: 4.5,
-        causalVerdict: 'positive',
-        status: 'verified',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    paymentTransactions: [
-      {
-        id: 'pay_demo_1',
-        organizationId: orgId,
-        provider: 'feexpay',
-        kind: 'subscription',
-        planCode: 'professional',
-        amountUsd: 49,
-        amountXof: 30000,
-        currency: 'XOF',
-        referenceCode: 'FXP-DEMO-2026-001',
-        status: 'confirmed',
-        idempotencyKey: 'demo_fxp_001',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    semanticOpportunities: [
-      {
-        id: 'opp_seed_1',
-        siteId: site1Id,
-        country: 'Bénin',
-        countryCode: 'BJ',
-        source: 'Google Trends',
-        query: 'quel est le meilleur service de livraison express à Cotonou',
-        intent: 'commercial',
-        volumeMonthly: 1420,
-        growthPct: 164,
-        difficulty: 24,
-        targetUrl: '/services/referencement-local',
-        targetH2: 'Livraison express à Cotonou : délais, tarifs et zones couvertes',
-        proposedParagraph: 'À Cotonou (Haie Vive, Ganhi, Cadjèhoun, Akpakpa), les clients privilégient la livraison en moins de 3 heures avec suivi WhatsApp en temps réel et paiement Mobile Money à la réception.',
-        proposedFaqSchema: {
-          question: 'Quel est le délai moyen de livraison express à Cotonou ?',
-          answer: 'Les livraisons locales dans Cotonou sont effectuées sous 2 à 4 heures pour toute commande validée avant 16h.',
-        },
-        injectionMode: 'manual',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_2',
-        siteId: 'site_cotonou_chic',
-        country: 'Côte d’Ivoire',
-        countryCode: 'CI',
-        source: 'Rival Gap',
-        query: 'comment intégrer API paiement mobile money WooCommerce Abidjan',
-        intent: 'transactional',
-        volumeMonthly: 2180,
-        growthPct: 212,
-        difficulty: 31,
-        targetUrl: '/plugin-wordpress',
-        targetH2: 'Connecter Mobile Money (MTN, Orange, Wave) à WordPress & WooCommerce',
-        proposedParagraph: 'Notre connecteur WordPress assure une synchronisation native avec les passerelles de paiement régionales sans alourdir le TTFB ni créer de conflit avec Yoast SEO ou Rank Math.',
-        proposedFaqSchema: {
-          question: 'Le plugin Genuis SEO est-il compatible avec WooCommerce et Mobile Money ?',
-          answer: 'Oui, il protège les images produits WooCommerce et préserve les balises Schema Product ainsi que le tunnel de paiement.',
-        },
-        injectionMode: 'auto_safe',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_3',
-        siteId: 'site_whatsads_main',
-        country: 'France',
-        countryCode: 'FR',
-        source: 'Perplexity / IA',
-        query: 'alternative française à Google Analytics 4 sans cookie RGPD',
-        intent: 'commercial',
-        volumeMonthly: 4860,
-        growthPct: 189,
-        difficulty: 42,
-        targetUrl: '/solutions/analytics-rgpd-cookieless',
-        targetH2: 'Pourquoi choisir une analytics souveraine sans cookie tiers en 2026 ?',
-        proposedParagraph: 'Genuis Analytics récupère jusqu’à 28 % du trafic perdu par les bloqueurs de publicité grâce au traceur /t.js de moins de 2 Ko, tout en garantissant zéro PII stockée.',
-        proposedFaqSchema: {
-          question: 'Faut-il un bandeau cookies pour utiliser Genuis Analytics ?',
-          answer: 'Non, la collecte cookieless et anonymisée respecte les recommandations de la CNIL sans profilage publicitaire tiers.',
-        },
-        injectionMode: 'auto_safe',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_4',
-        siteId: 'site_whatsads_main',
-        country: 'Sénégal',
-        countryCode: 'SN',
-        source: 'Genuis Data Network',
-        query: 'optimiser visibilité Google AI Overviews pour PME Dakar',
-        intent: 'informational',
-        volumeMonthly: 960,
-        growthPct: 245,
-        difficulty: 19,
-        targetUrl: '/solutions/agence-seo-dakar',
-        targetH2: 'Apparaître dans les réponses IA (ChatGPT, Perplexity, AI Overviews)',
-        proposedParagraph: 'Pour maximiser les citations IA sur le marché sénégalais, structurez vos réponses en blocs FAQ JSON-LD concis, publiez un fichier /llms.txt vérifié et citez des données chiffrées locales.',
-        proposedFaqSchema: {
-          question: 'Comment mesurer les visites venant de ChatGPT et Perplexity ?',
-          answer: 'Genuis SEO sépare automatiquement le trafic des moteurs IA (GEO) des moteurs classiques Google et Bing dans son tableau de bord.',
-        },
-        injectionMode: 'manual',
-        recommendedPlacement: 'faq_schema',
-        discoverySpeedLabel: 'Rapide (1–3 jours)',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_5',
-        siteId: 'site_whatsads_main',
-        country: 'Bénin',
-        countryCode: 'BJ',
-        source: 'YouTube',
-        query: 'tutoriel installer plugin seo wordpress sans ralentir le site',
-        intent: 'informational',
-        volumeMonthly: 1840,
-        growthPct: 176,
-        difficulty: 21,
-        targetUrl: '/plugin-wordpress',
-        targetH2: 'Guide vidéo : installer Genuis SEO WordPress en 2 minutes',
-        proposedParagraph: 'Intégrez le plugin Genuis SEO sans impacter votre TTFB ni entrer en conflit avec Yoast SEO ou Rank Math grâce au chargement asynchrone du traceur /t.js (< 4 Ko).',
-        proposedFaqSchema: {
-          question: 'Le plugin Genuis SEO ralentit-il un site WordPress ou Elementor ?',
-          answer: 'Non, le script /t.js est asynchrone et pèse moins de 4 Ko gzippé, ce qui préserve vos scores LCP et INP.',
-        },
-        injectionMode: 'manual',
-        recommendedPlacement: 'h2_section',
-        discoverySpeedLabel: 'Très rapide (< 48h)',
-        originCommentSnippet: '« Est-ce que ça ne ralentit pas Elementor et est-ce compatible avec Rank Math ? » — YouTube',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_6',
-        siteId: 'site_whatsads_main',
-        country: 'Côte d’Ivoire',
-        countryCode: 'CI',
-        source: 'Facebook',
-        query: 'tarif audit seo complet PME Abidjan paiement Wave',
-        intent: 'transactional',
-        volumeMonthly: 1290,
-        growthPct: 158,
-        difficulty: 18,
-        targetUrl: '/tarifs',
-        targetH2: 'Tarifs audit SEO & veille concurrentielle avec Mobile Money',
-        proposedParagraph: 'Accédez à un audit technique et dynamique complet pour votre site d’entreprise à Abidjan avec paiement transparent par Wave, MTN MoMo, Orange Money ou carte bancaire.',
-        proposedFaqSchema: {
-          question: 'Peut-on régler son abonnement SEO par Wave ou Mobile Money ?',
-          answer: 'Oui, la passerelle FeexPay intégrée prend en charge Wave, MTN MoMo et Orange Money avec facturation automatique.',
-        },
-        injectionMode: 'manual',
-        recommendedPlacement: 'above_the_fold',
-        discoverySpeedLabel: 'Très rapide (< 48h)',
-        originCommentSnippet: '« Vous acceptez Wave et combien coûte l’audit complet ? » — Page Facebook',
-        status: 'detected',
-      },
-      {
-        id: 'opp_seed_7',
-        siteId: 'site_whatsads_main',
-        country: 'France',
-        countryCode: 'FR',
-        source: 'Yandex',
-        query: 'indexnow wordpress yandex bing indexation rapide',
-        intent: 'commercial',
-        volumeMonthly: 940,
-        growthPct: 134,
-        difficulty: 25,
-        targetUrl: '/solutions/indexation-rapide',
-        targetH2: 'Accélérer l’indexation Google, Bing et Yandex avec IndexNow',
-        proposedParagraph: 'En notifiant automatiquement IndexNow et en mettant à jour la balise lastmod du sitemap dès chaque injection sémantique, vos nouvelles sections sont explorées beaucoup plus vite par Bingbot et YandexBot.',
-        proposedFaqSchema: {
-          question: 'IndexNow aide-t-il aussi sur Yandex et Bing ?',
-          answer: 'Oui, le protocole IndexNow est supporté nativement par Bing, Yandex et plusieurs moteurs internationaux.',
-        },
-        injectionMode: 'auto_safe',
-        recommendedPlacement: 'sitemap_indexnow',
-        discoverySpeedLabel: 'Instantané (ping IndexNow)',
-        status: 'detected',
-      },
-    ],
-    socialChannels: [
-      {
-        id: 'soc_yt_own',
-        siteId: 'site_whatsads_main',
-        platform: 'youtube',
-        ownerKind: 'own',
-        name: 'Genuis SEO Officiel',
-        url: 'https://www.youtube.com/@genuisseo',
-        handle: '@genuisseo',
-        subscribers: 14200,
-        monthlyViews: 84500,
-        siteReferralVisits: 2140,
-        engagementRatePct: 5.8,
-        topFormat: 'Tutoriels WordPress & Shorts 60s',
-        postingCadence: '2 vidéos / sem.',
-        topKeywords: ['seo wordpress', 'analytics rgpd', 'audit technique'],
-        dataStatus: 'observed',
-        lastSyncedAt: now,
-      },
-      {
-        id: 'soc_fb_own',
-        siteId: 'site_whatsads_main',
-        platform: 'facebook',
-        ownerKind: 'own',
-        name: 'Genuis Box & SEO',
-        url: 'https://www.facebook.com/genuisseo',
-        handle: '@genuisseo',
-        subscribers: 28400,
-        monthlyViews: 142000,
-        siteReferralVisits: 3480,
-        engagementRatePct: 4.3,
-        topFormat: 'Carrousels études de cas & Lives',
-        postingCadence: '4 posts / sem.',
-        topKeywords: ['visibilité locale', 'whatsapp leads', 'e-commerce afrique'],
-        dataStatus: 'observed',
-        lastSyncedAt: now,
-      },
-      {
-        id: 'soc_yt_comp',
-        siteId: 'site_whatsads_main',
-        platform: 'youtube',
-        ownerKind: 'competitor',
-        name: 'SEO Growth Lab FR',
-        url: 'https://www.youtube.com/@seogrowthlab',
-        handle: '@seogrowthlab',
-        subscribers: 39600,
-        monthlyViews: 196000,
-        siteReferralVisits: 0,
-        engagementRatePct: 4.1,
-        topFormat: 'Audits en direct & comparatifs outils',
-        postingCadence: '3 vidéos / sem.',
-        topKeywords: ['semrush alternative', 'core web vitals', 'maillage interne'],
-        dataStatus: 'estimated',
-        lastSyncedAt: now,
-      },
-      {
-        id: 'soc_fb_comp',
-        siteId: 'site_whatsads_main',
-        platform: 'facebook',
-        ownerKind: 'competitor',
-        name: 'Digital Pro Afrique',
-        url: 'https://www.facebook.com/digitalproafrique',
-        handle: '@digitalproafrique',
-        subscribers: 46200,
-        monthlyViews: 215000,
-        siteReferralVisits: 0,
-        engagementRatePct: 3.6,
-        topFormat: 'Reels conseils rapides & offres promos',
-        postingCadence: '5 posts / sem.',
-        topKeywords: ['site web cotonou', 'seo local abidjan', 'pub facebook'],
-        dataStatus: 'estimated',
-        lastSyncedAt: now,
-      },
-    ],
-    socialComments: [
-      {
-        id: 'cmt_seed_1',
-        siteId: 'site_whatsads_main',
-        channelId: 'soc_yt_own',
-        platform: 'youtube',
-        channelName: 'Genuis SEO Officiel',
-        sourceTitle: 'Installer le plugin WordPress SEO sans ralentir Elementor',
-        authorLabel: 'Marc K.',
-        commentText: 'Est-ce que ça ne ralentit pas Elementor et est-ce compatible avec Rank Math sans casser mes balises ?',
-        intent: 'question',
-        confidencePct: 92,
-        extractedTopic: 'Compatibilité Elementor & Rank Math',
-        suggestedKeyword: 'plugin seo wordpress compatible rank math elementor',
-        observedAt: now,
-      },
-      {
-        id: 'cmt_seed_2',
-        siteId: 'site_whatsads_main',
-        channelId: 'soc_fb_own',
-        platform: 'facebook',
-        channelName: 'Genuis Box & SEO',
-        sourceTitle: 'Étude de cas : +140% de trafic organique en 90 jours',
-        authorLabel: 'Amina D.',
-        commentText: 'Combien coûte le forfait pour 5 sites ? Vous acceptez Wave et MTN MoMo en paiement ?',
-        intent: 'purchase',
-        confidencePct: 96,
-        extractedTopic: 'Tarif 5 sites & paiement Mobile Money',
-        suggestedKeyword: 'tarif outil seo paiement wave mtn momo',
-        observedAt: now,
-      },
-      {
-        id: 'cmt_seed_3',
-        siteId: 'site_whatsads_main',
-        channelId: 'soc_yt_comp',
-        platform: 'youtube',
-        channelName: 'SEO Growth Lab FR',
-        sourceTitle: 'Comparatif des outils d’audit SEO en 2026',
-        authorLabel: 'Julien R.',
-        commentText: 'C’est beaucoup trop cher comparé à une alternative tout-en-un qui inclut l’analytics sans cookie.',
-        intent: 'comparison',
-        confidencePct: 89,
-        extractedTopic: 'Alternative abordable tout-en-un + analytics',
-        suggestedKeyword: 'alternative semrush analytics sans cookie moins cher',
-        observedAt: now,
-      },
-      {
-        id: 'cmt_seed_4',
-        siteId: 'site_whatsads_main',
-        channelId: 'soc_fb_comp',
-        platform: 'facebook',
-        channelName: 'Digital Pro Afrique',
-        sourceTitle: 'Optimiser la fiche produit WooCommerce',
-        authorLabel: 'Sébastien T.',
-        commentText: 'J’ai peur que l’auto-injection casse la mise en page de mes fiches produits, comment revenir en arrière ?',
-        intent: 'objection',
-        confidencePct: 91,
-        extractedTopic: 'Sécurité des modifications & rollback',
-        suggestedKeyword: 'optimisation seo automatique rollback woocommerce',
-        observedAt: now,
-      },
-    ],
-    plans: PLAN_CATALOG.map((p) => ({ ...p })),
-    featureFlags: {
-      autopilotSafeMode: true,
-      b2DirectUpload: true,
-      whatsadsAutoPull6h: true,
-      geniisAgentToolGateway: true,
-      supabaseStrictRollupMode: true,
-      agencyWhiteLabelBeta: true,
-      spotifyVisibilityBeta: false,
-      competitiveWatchAuto: true,
-      semanticInjectionManual: true,
-      semanticInjectionAuto: true,
-    },
-    cumulativeEgressBytes: 420_000,
-    cacheHits: 14,
-    cacheMisses: 6,
-    lastPruneAt: now,
-  };
-}
 
 export function buildEmptyProductionState(): StoreState {
   const now = new Date().toISOString();
@@ -1452,6 +393,7 @@ export function buildEmptyProductionState(): StoreState {
     adminAuditLogs: [],
     ssoTokens: [],
     botHits: [],
+    audienceSurveys: [],
     creditTransactions: [],
     geoMentions: [],
     seoDiffGuards: [],
@@ -1503,20 +445,76 @@ class GeniusSeoStore {
   private liveDbBytes: number | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
   private supabaseSynced = false;
+  private supabaseStartupReadFailed = false;
+  private lastSupabaseSyncAt: string | null = null;
+  private lastSupabaseSyncError: string | null = null;
+  private lastMigrationError: string | null = null;
   private lastSupabaseSnapshotHash = '';
   private responseCache = new Map<string, { value: unknown; expiresAt: number }>();
+  private migrationRunner: (() => Promise<{ ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string }>) | null = null;
+
+  public setMigrationRunner(
+    runner: () => Promise<{ ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string }>
+  ) {
+    this.migrationRunner = runner;
+  }
+
+  public setMigrationError(err: string | null) {
+    this.lastMigrationError = err;
+  }
+
+  private getSupabaseProjectMismatchDiagnostic(): string | null {
+    const rawUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+    const rawKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const rawDb = (process.env.DATABASE_URL || '').trim();
+    let urlRef = '';
+    try {
+      if (rawUrl) {
+        const host = new URL(rawUrl).hostname.toLowerCase();
+        if (host.endsWith('.supabase.co')) {
+          urlRef = host.split('.')[0] || '';
+        }
+      }
+    } catch {
+      return rawUrl ? 'Format de SUPABASE_URL invalide (attendu : https://<project-ref>.supabase.co).' : null;
+    }
+    let keyRef = '';
+    try {
+      const parts = rawKey.split('.');
+      if (parts.length === 3 && parts[1]) {
+        const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as { ref?: string };
+        if (typeof payload.ref === 'string') keyRef = payload.ref.trim().toLowerCase();
+      }
+    } catch {
+      // non-JWT or sb_secret_* key format
+    }
+    const dbMatch = rawDb.match(/postgres\.([a-z0-9]+)/i);
+    const dbRef = dbMatch?.[1]?.trim().toLowerCase() || '';
+    if (urlRef && keyRef && urlRef !== keyRef) {
+      return `Incohérence de projet Supabase : SUPABASE_URL pointe vers « ${urlRef} » alors que SUPABASE_SERVICE_ROLE_KEY appartient au projet « ${keyRef} ». Remplacez SUPABASE_URL par https://${keyRef}.supabase.co`;
+    }
+    if (urlRef && dbRef && urlRef !== dbRef) {
+      return `Incohérence de projet Supabase : SUPABASE_URL pointe vers « ${urlRef} » alors que DATABASE_URL appartient au projet « ${dbRef} ».`;
+    }
+    return null;
+  }
 
   constructor() {
     this.state = this.loadLocal();
     const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
     const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
     if (url && key && !url.includes('YOUR_PROJECT')) {
+      const mismatch = this.getSupabaseProjectMismatchDiagnostic();
+      if (mismatch) {
+        this.lastSupabaseSyncError = mismatch;
+        console.warn('[Supabase Config Warning]', mismatch);
+      }
       this.supabase = createClient(url, key, { auth: { persistSession: false } });
     }
   }
 
   private hydrateDefaults(raw: Partial<StoreState>): StoreState {
-    const base = isProductionSeedBlocked() ? buildEmptyProductionState() : buildDemoSeedState();
+    const base = buildEmptyProductionState();
     const defaultIdentity = buildDefaultSiteIdentity();
     const rawIdentity = raw.siteIdentity;
     const sanitizedIdentity: SiteIdentityConfig = rawIdentity
@@ -1553,26 +551,20 @@ class GeniusSeoStore {
       serpObservations: raw.serpObservations ?? base.serpObservations,
       ideaAnalyses: raw.ideaAnalyses ?? base.ideaAnalyses,
       competitors: raw.competitors ?? base.competitors,
-      agencyClients: raw.agencyClients?.length
-        ? raw.agencyClients.map((rc) => {
-            const seedMatch = base.agencyClients.find((bc) => bc.id === rc.id);
-            return {
-              ...(seedMatch || {}),
-              ...rc,
-              assignedSiteIds: Array.isArray(rc.assignedSiteIds) && rc.assignedSiteIds.length > 0
-                ? rc.assignedSiteIds
-                : (seedMatch?.assignedSiteIds || [base.sites[0]?.id].filter(Boolean)),
-              pricingMode: rc.pricingMode || seedMatch?.pricingMode || 'markup_pct',
-              baseWholesaleEur: rc.baseWholesaleEur ?? seedMatch?.baseWholesaleEur ?? 120,
-              markupPct: rc.markupPct ?? seedMatch?.markupPct ?? 35,
-              customMonthlyPriceEur: rc.customMonthlyPriceEur ?? seedMatch?.customMonthlyPriceEur ?? 199,
-              currency: rc.currency || seedMatch?.currency || 'EUR',
-              billingCycle: rc.billingCycle || seedMatch?.billingCycle || 'monthly',
-              notes: rc.notes || seedMatch?.notes || '',
-              status: rc.status || seedMatch?.status || 'active',
-            };
-          })
-        : base.agencyClients,
+      agencyClients: Array.isArray(raw.agencyClients)
+        ? raw.agencyClients.map((rc) => ({
+            ...rc,
+            assignedSiteIds: Array.isArray(rc.assignedSiteIds) ? rc.assignedSiteIds : [],
+            pricingMode: rc.pricingMode || 'markup_pct',
+            baseWholesaleEur: rc.baseWholesaleEur ?? 120,
+            markupPct: rc.markupPct ?? 35,
+            customMonthlyPriceEur: rc.customMonthlyPriceEur ?? 199,
+            currency: rc.currency || 'EUR',
+            billingCycle: rc.billingCycle || 'monthly',
+            notes: rc.notes || '',
+            status: rc.status || 'active',
+          }))
+        : [],
       aiTasks: raw.aiTasks ?? base.aiTasks,
       autopilotRuns: raw.autopilotRuns ?? base.autopilotRuns,
       dlq: raw.dlq ?? base.dlq,
@@ -1585,14 +577,43 @@ class GeniusSeoStore {
             if (!merged.priceMonthlyLabel || merged.priceMonthlyLabel === 'Configurable Admin') {
               merged.priceMonthlyLabel = def.priceMonthlyLabel;
             }
+            if (!merged.priceAnnualLabel) {
+              merged.priceAnnualLabel = def.priceAnnualLabel;
+            }
+            if (typeof merged.annualDiscountPercent !== 'number') {
+              merged.annualDiscountPercent = def.annualDiscountPercent ?? 20;
+            }
+            if (typeof merged.annualBillingEnabled !== 'boolean') {
+              merged.annualBillingEnabled = def.annualBillingEnabled ?? true;
+            }
+            if (typeof merged.highlighted !== 'boolean') {
+              merged.highlighted = def.highlighted ?? false;
+            }
             return merged;
           })
         : base.plans,
+      creditPacks:
+        Array.isArray(raw.creditPacks) && raw.creditPacks.length > 0
+          ? raw.creditPacks
+          : DEFAULT_CREDIT_PACKS.map((p) => ({ ...p })),
+      paidServices: (() => {
+        const incoming = Array.isArray(raw.paidServices) ? raw.paidServices : [];
+        const byId = new Map(incoming.map((s) => [s.id, s]));
+        const defaultIds = new Set(DEFAULT_PAID_SERVICES.map((d) => d.id));
+        const mergedDefaults = DEFAULT_PAID_SERVICES.map((def) => {
+          const override = byId.get(def.id);
+          return override ? { ...def, ...override } : { ...def };
+        });
+        const customServices = incoming.filter((s) => s && s.id && !defaultIds.has(s.id));
+        return [...mergedDefaults, ...customServices];
+      })(),
+      pricingMatrix: mergePricingMatrix(raw.pricingMatrix),
       featureFlags: {
         ...base.featureFlags,
         ...(raw.featureFlags || {}),
       },
       botHits: raw.botHits ?? [],
+      audienceSurveys: Array.isArray(raw.audienceSurveys) ? raw.audienceSurveys : [],
       geoMentions: raw.geoMentions ?? base.geoMentions,
       seoDiffGuards: raw.seoDiffGuards ?? base.seoDiffGuards,
       semanticOpportunities: raw.semanticOpportunities ?? base.semanticOpportunities,
@@ -1626,13 +647,13 @@ class GeniusSeoStore {
         ? { ...this.buildDefaultAgencyProfile(), ...raw.agencyProfile }
         : this.buildDefaultAgencyProfile(),
       agencyProfilesByOwner: raw.agencyProfilesByOwner ?? {},
-      agencyQuotes: raw.agencyQuotes ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyQuotes()),
-      agencyInvoices: raw.agencyInvoices ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyInvoices()),
-      agencyTeam: raw.agencyTeam ?? (isProductionSeedBlocked() ? [] : this.buildDefaultAgencyTeam()),
-      localBranches: raw.localBranches ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalBranches(base.sites)),
-      localPages: raw.localPages ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalPages(base.sites)),
-      localReviews: raw.localReviews ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalReviews(base.sites)),
-      localCitations: raw.localCitations ?? (isProductionSeedBlocked() ? [] : this.buildDefaultLocalCitations(base.sites)),
+      agencyQuotes: Array.isArray(raw.agencyQuotes) ? raw.agencyQuotes : [],
+      agencyInvoices: Array.isArray(raw.agencyInvoices) ? raw.agencyInvoices : [],
+      agencyTeam: Array.isArray(raw.agencyTeam) ? raw.agencyTeam : [],
+      localBranches: Array.isArray(raw.localBranches) ? raw.localBranches : [],
+      localPages: Array.isArray(raw.localPages) ? raw.localPages : [],
+      localReviews: Array.isArray(raw.localReviews) ? raw.localReviews : [],
+      localCitations: Array.isArray(raw.localCitations) ? raw.localCitations : [],
       localGridRanks: raw.localGridRanks ?? {},
       analyticsFunnels: raw.analyticsFunnels ?? {},
       fixItems: raw.fixItems ?? [],
@@ -1681,7 +702,106 @@ class GeniusSeoStore {
     if (!candidate) return false;
     if (candidate.organization?.id === 'org_genius_box_demo') return true;
     const seedSiteIds = new Set(['site_cotonou_chic', 'site_geniis_hub', 'site_atelier_horizon']);
-    return Boolean(candidate.sites?.some((s) => seedSiteIds.has(s.id)));
+    if (candidate.sites?.some((s) => seedSiteIds.has(s.id))) return true;
+    if (candidate.paymentTransactions?.some((p) => p.id === 'pay_demo_1')) return true;
+    if (candidate.b2Assets?.some((a) => ['b2_1', 'b2_2', 'b2_3', 'b2_4'].includes(a.id))) return true;
+    if (candidate.agencyClients?.some((c) => ['cli_1', 'cli_2'].includes(c.id))) return true;
+    if (candidate.agencyProfile?.customDomain === 'app.votre-agence.com' || candidate.agencyProfile?.registrationNumber === 'RCCM RB/COT/26 B 00123') return true;
+    if (candidate.siteIdentity?.phone === '+229 01 90 00 00 00' || candidate.siteIdentity?.registrationNumber === 'RCCM RB/COT/25 B 40218') return true;
+    if (candidate.adminAuditLogs?.some((l) => l.id === 'adm_1' || l.actor === 'owner@genius-seo.local')) return true;
+    return false;
+  }
+
+  private scrubSeedSnapshotKeepingRealConfig(candidate: Partial<StoreState>): StoreState {
+    const empty = buildEmptyProductionState();
+    const seedSiteIds = new Set(['site_cotonou_chic', 'site_geniis_hub', 'site_atelier_horizon']);
+    const seedProjectIds = new Set(['prj_bj_local', 'prj_geniis_b2b', 'prj_ecommerce']);
+    const seedAssetIds = new Set(['b2_1', 'b2_2', 'b2_3', 'b2_4']);
+    const realBrandingAssets = (candidate.b2Assets || []).filter(
+      (a) =>
+        !seedAssetIds.has(a.id) &&
+        a.b2Bucket !== 'genius-seo-media' &&
+        (a.classification === 'logo' ||
+          String(a.b2ObjectKey || '').includes('platform-branding') ||
+          /^Branding\b/i.test(a.altText || '') ||
+          !seedSiteIds.has(a.siteId || ''))
+    );
+    const realSites = (candidate.sites || []).filter((s) => !seedSiteIds.has(s.id));
+    const realSiteIds = new Set(realSites.map((s) => s.id));
+    const realProjects = (candidate.projects || []).filter((p) => !seedProjectIds.has(p.id));
+    const realPayments = (candidate.paymentTransactions || []).filter(
+      (p) => p.id !== 'pay_demo_1' && p.idempotencyKey !== 'demo_fxp_001'
+    );
+    const scrubbedIdentity = candidate.siteIdentity ? {
+      ...candidate.siteIdentity,
+      phone: candidate.siteIdentity.phone === '+229 01 90 00 00 00' ? '' : candidate.siteIdentity.phone,
+      whatsapp: candidate.siteIdentity.whatsapp === '+229 01 90 00 00 00' ? '' : candidate.siteIdentity.whatsapp,
+      address: candidate.siteIdentity.address === 'Boulevard de la Marina, Immeuble Horizon' ? '' : candidate.siteIdentity.address,
+      registrationNumber: candidate.siteIdentity.registrationNumber === 'RCCM RB/COT/25 B 40218' ? '' : candidate.siteIdentity.registrationNumber,
+      socials: candidate.siteIdentity.socials ? {
+        facebook: candidate.siteIdentity.socials.facebook === 'https://facebook.com' ? '' : candidate.siteIdentity.socials.facebook,
+        instagram: candidate.siteIdentity.socials.instagram === 'https://instagram.com' ? '' : candidate.siteIdentity.socials.instagram,
+        linkedin: candidate.siteIdentity.socials.linkedin === 'https://linkedin.com' ? '' : candidate.siteIdentity.socials.linkedin,
+        twitter: candidate.siteIdentity.socials.twitter === 'https://x.com' ? '' : candidate.siteIdentity.socials.twitter,
+        youtube: candidate.siteIdentity.socials.youtube === 'https://youtube.com' ? '' : candidate.siteIdentity.socials.youtube,
+      } : { facebook: '', instagram: '', linkedin: '', twitter: '', youtube: '' },
+    } : empty.siteIdentity;
+    const scrubbedAgencyProfile =
+      candidate.agencyProfile &&
+      (candidate.agencyProfile.customDomain === 'app.votre-agence.com' ||
+        candidate.agencyProfile.registrationNumber === 'RCCM RB/COT/26 B 00123')
+        ? this.buildDefaultAgencyProfile()
+        : candidate.agencyProfile;
+    return this.hydrateDefaults({
+      ...empty,
+      siteIdentity: scrubbedIdentity,
+      generalSettings: candidate.generalSettings || empty.generalSettings,
+      publicPages: candidate.publicPages?.length ? candidate.publicPages : empty.publicPages,
+      plans: candidate.plans?.length ? candidate.plans : empty.plans,
+      creditPacks: candidate.creditPacks?.length ? candidate.creditPacks : empty.creditPacks,
+      paidServices: candidate.paidServices?.length ? candidate.paidServices : empty.paidServices,
+      pricingMatrix: candidate.pricingMatrix || empty.pricingMatrix,
+      featureFlags: candidate.featureFlags ? { ...empty.featureFlags, ...candidate.featureFlags } : empty.featureFlags,
+      managedUsers: candidate.managedUsers?.length ? candidate.managedUsers : empty.managedUsers,
+      agencyProfile: scrubbedAgencyProfile,
+      agencyProfilesByOwner: candidate.agencyProfilesByOwner || {},
+      blockedEmailDomains: candidate.blockedEmailDomains || [],
+      adminAuditLogs: (candidate.adminAuditLogs || [])
+        .filter((l) => l.id !== 'adm_1' && l.actor !== 'owner@genius-seo.local')
+        .slice(0, 100),
+      userCredentials: candidate.userCredentials || {},
+      googleOAuthTokens: candidate.googleOAuthTokens || {},
+      wpBridgeSecrets: candidate.wpBridgeSecrets || {},
+      sites: realSites,
+      projects: realProjects,
+      b2Assets: realBrandingAssets,
+      paymentTransactions: realPayments,
+      keywords: (candidate.keywords || []).filter((k) => realSiteIds.has(k.siteId)),
+      audits: (candidate.audits || []).filter((a) => realSiteIds.has(a.siteId) && a.id !== 'aud_seed_01'),
+      serpObservations: (candidate.serpObservations || []).filter((o) => realSiteIds.has(o.siteId)),
+      competitors: (candidate.competitors || []).filter((c) => realSiteIds.has(c.siteId)),
+      semanticOpportunities: (candidate.semanticOpportunities || []).filter(
+        (o) => realSiteIds.has(o.siteId) && !o.id.startsWith('opp_seed_')
+      ),
+      socialChannels: (candidate.socialChannels || []).filter((c) => realSiteIds.has(c.siteId)),
+      socialComments: (candidate.socialComments || []).filter(
+        (c) => realSiteIds.has(c.siteId) && !c.id.startsWith('cmt_seed_')
+      ),
+      agencyClients: (candidate.agencyClients || []).filter((c) => !['cli_1', 'cli_2'].includes(c.id)),
+      agencyQuotes: (candidate.agencyQuotes || []).filter((q) => !q.id.startsWith('quo_seed_')),
+      agencyInvoices: (candidate.agencyInvoices || []).filter((i) => !i.id.startsWith('inv_seed_')),
+      agencyTeam: (candidate.agencyTeam || []).filter((m) => !m.id.startsWith('tm_seed_')),
+      localBranches: (candidate.localBranches || []).filter((b) => !b.id.startsWith('loc_br_seed_') && realSiteIds.has(b.siteId)),
+      localPages: (candidate.localPages || []).filter((p) => !p.id.startsWith('loc_pg_seed_') && realSiteIds.has(p.siteId)),
+      localReviews: (candidate.localReviews || []).filter((r) => !r.id.startsWith('loc_rev_seed_') && realSiteIds.has(r.siteId)),
+      localCitations: (candidate.localCitations || []).filter((c) => !c.id.startsWith('cit_seed_') && realSiteIds.has(c.siteId)),
+      fixItems: (candidate.fixItems || []).filter((f) => realSiteIds.has(f.siteId)),
+      fixBaselines: (candidate.fixBaselines || []).filter((b) => realSiteIds.has(b.siteId)),
+      titleExperiments: (candidate.titleExperiments || []).filter((e) => realSiteIds.has(e.siteId)),
+      expertMissions: (candidate.expertMissions || []).filter((m) => realSiteIds.has(m.siteId)),
+      searchSitemaps: (candidate.searchSitemaps || []).filter((s) => realSiteIds.has(s.siteId)),
+      scheduledAudits: (candidate.scheduledAudits || []).filter((s) => realSiteIds.has(s.siteId)),
+    });
   }
 
   private loadLocal(): StoreState {
@@ -1689,20 +809,21 @@ class GeniusSeoStore {
       if (fs.existsSync(STORE_PATH)) {
         const rawText = fs.readFileSync(STORE_PATH, 'utf8');
         const parsed = JSON.parse(rawText) as Partial<StoreState>;
-        if (isProductionSeedBlocked() && this.isSeedSnapshot(parsed)) {
-          return buildEmptyProductionState();
+        if (this.isSeedSnapshot(parsed)) {
+          const cleaned = this.scrubSeedSnapshotKeepingRealConfig(parsed);
+          this.state = cleaned;
+          this.writeLocalOnly();
+          return cleaned;
         }
         return this.hydrateDefaults(parsed);
       }
     } catch {
-      // Fallback to fresh initial state
+      // Fallback to clean empty state (no demo seed)
     }
-    if (isProductionSeedBlocked()) {
-      return buildEmptyProductionState();
-    }
-    const seed = buildDemoSeedState();
-    this.saveLocal(seed);
-    return seed;
+    const clean = this.hydrateDefaults(buildEmptyProductionState());
+    this.state = clean;
+    this.writeLocalOnly();
+    return clean;
   }
 
   private writeLocalOnly() {
@@ -1711,8 +832,8 @@ class GeniusSeoStore {
       const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify(this.state), 'utf8');
       fs.renameSync(tmpPath, STORE_PATH);
-    } catch {
-      // Non-fatal in read-only runtimes
+    } catch (err) {
+      console.warn('[Store writeLocal warning]', err instanceof Error ? err.message : String(err));
     }
   }
 
@@ -1736,11 +857,135 @@ class GeniusSeoStore {
     }, 3000);
   }
 
-  private buildCompactSupabaseSnapshot(): StoreState {
+  public flushSupabaseNow() {
+    if (!this.supabase) return;
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    this.pushStateToSupabase().catch((err) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastSupabaseSyncError = msg;
+      console.error('[Supabase immediate sync warning]', msg);
+    });
+  }
+
+  private formatSupabaseSyncError(rawMsg: string): string {
+    const mismatch = this.getSupabaseProjectMismatchDiagnostic();
+    if (mismatch && /invalid api key/i.test(rawMsg)) {
+      return mismatch;
+    }
+    if (/schema cache|could not find the table/i.test(rawMsg)) {
+      const dbMissing = !(process.env.DATABASE_URL || '').trim();
+      if (this.lastMigrationError) {
+        return `Tables Supabase absentes (${rawMsg}). Échec migration auto : ${this.lastMigrationError}. Téléchargez le script SQL 001→006 dans Admin → Infra & SQL et exécutez-le dans Supabase SQL Editor.`;
+      }
+      if (dbMissing) {
+        return `Table Supabase absente (${rawMsg}). Ajoutez DATABASE_URL pour les migrations auto, ou exécutez « Pack complet SQL (001→006) » (Admin → Infra & SQL) dans Supabase SQL Editor.`;
+      }
+      return `Table absente du cache Supabase (${rawMsg}). Cliquez sur « Migrer & Synchroniser Supabase » dans Admin → Infra & SQL.`;
+    }
+    return rawMsg;
+  }
+
+  public async persistNow(): Promise<{ synced: boolean; error?: string }> {
+    if (!this.supabase) {
+      return { synced: false, error: 'supabase_not_configured' };
+    }
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    let attemptedAutoMigrate = false;
+    const tryAutoMigrateOnMissingTable = async (errMsg: string): Promise<boolean> => {
+      if (attemptedAutoMigrate || !this.migrationRunner || !/schema cache|could not find the table/i.test(errMsg)) {
+        return false;
+      }
+      attemptedAutoMigrate = true;
+      const mig = await this.migrationRunner().catch((e) => ({
+        ok: false,
+        dbConfigured: Boolean(process.env.DATABASE_URL),
+        newlyApplied: 0,
+        error: e instanceof Error ? e.message : String(e),
+      }));
+      if (mig.ok) {
+        this.lastMigrationError = null;
+        await new Promise((r) => setTimeout(r, 800));
+        return true;
+      }
+      if (mig.error) {
+        this.lastMigrationError = mig.error;
+      }
+      return false;
+    };
+
+    if (!this.supabaseSynced && this.supabaseStartupReadFailed) {
+      try {
+        const { data: snap, error: snapErr } = await this.supabase
+          .from('genius_seo_state_snapshot')
+          .select('organization_id')
+          .eq('organization_id', DEFAULT_ORG_UUID)
+          .maybeSingle();
+        if (snapErr) {
+          const recovered = await tryAutoMigrateOnMissingTable(snapErr.message);
+          if (!recovered) {
+            const errMsg = this.formatSupabaseSyncError(snapErr.message);
+            this.lastSupabaseSyncError = errMsg;
+            return { synced: false, error: errMsg };
+          }
+          this.supabaseStartupReadFailed = false;
+        } else {
+          this.supabaseStartupReadFailed = false;
+          if (!snap) {
+            this.supabaseSynced = true;
+          }
+        }
+      } catch (err) {
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const recovered = await tryAutoMigrateOnMissingTable(rawMsg);
+        if (!recovered) {
+          const msg = this.formatSupabaseSyncError(rawMsg);
+          this.lastSupabaseSyncError = msg;
+          return { synced: false, error: msg };
+        }
+        this.supabaseStartupReadFailed = false;
+      }
+    }
+    try {
+      await this.pushStateToSupabase({ force: !this.supabaseSynced });
+      this.supabaseSynced = true;
+      return { synced: true };
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const recovered = await tryAutoMigrateOnMissingTable(rawMsg);
+      if (recovered) {
+        try {
+          await this.pushStateToSupabase({ force: true });
+          this.supabaseSynced = true;
+          this.supabaseStartupReadFailed = false;
+          return { synced: true };
+        } catch (retryErr) {
+          const retryMsg = this.formatSupabaseSyncError(
+            retryErr instanceof Error ? retryErr.message : String(retryErr)
+          );
+          this.lastSupabaseSyncError = retryMsg;
+          console.error('[Supabase persistNow retry error]', retryMsg);
+          return { synced: false, error: retryMsg };
+        }
+      }
+      const msg = this.formatSupabaseSyncError(rawMsg);
+      this.lastSupabaseSyncError = msg;
+      console.error('[Supabase persistNow error]', msg);
+      return { synced: false, error: msg };
+    }
+  }
+
+  private buildCompactSupabaseSnapshot(opts?: { excludeB2AssetsInSnapshot?: boolean }): StoreState {
     const retentionDays = Number(process.env.RAW_EVENT_RETENTION_DAYS || 7);
     const cutoffMs = Date.now() - retentionDays * 86_400_000;
     const compact: StoreState = {
       ...this.state,
+      ...(opts?.excludeB2AssetsInSnapshot ? { b2Assets: [] } : {}),
       // Strict security guard: NEVER store plaintext password hashes, OAuth tokens, or HMAC secrets in JSON; seal inside AES-256-GCM vault
       userCredentials: {},
       googleOAuthTokens: {},
@@ -1758,9 +1003,9 @@ class GeniusSeoStore {
         .slice(0, 100),
       botHits: this.state.botHits.slice(0, 80),
       rollups: this.state.rollups.slice(-180),
-      audits: this.state.audits.slice(0, 30).map((a) => ({
+      audits: this.state.audits.slice(0, 60).map((a) => ({
         ...a,
-        issues: a.issues.slice(0, 15),
+        issues: a.issues.slice(0, 150),
       })),
       crawlJobs: this.state.crawlJobs.slice(0, 20),
       aiTasks: this.state.aiTasks.slice(0, 60),
@@ -1783,41 +1028,40 @@ class GeniusSeoStore {
   public async initSupabaseSync(): Promise<void> {
     if (!this.supabase) return;
     try {
-      const { data: snap, error: snapErr } = await this.supabase
-        .from('genius_seo_state_snapshot')
-        .select('payload')
-        .eq('organization_id', DEFAULT_ORG_UUID)
-        .maybeSingle();
+      let snap: { payload?: unknown } | null = null;
+      let snapErr: { message: string } | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await this.supabase
+          .from('genius_seo_state_snapshot')
+          .select('payload')
+          .eq('organization_id', DEFAULT_ORG_UUID)
+          .maybeSingle();
+        snap = res.data;
+        snapErr = res.error;
+        if (!snapErr) break;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        }
+      }
 
       // CRITICAL GUARD: Never overwrite Supabase with local demo seed on a transient read error
       if (snapErr) {
+        this.supabaseStartupReadFailed = true;
+        this.lastSupabaseSyncError = snapErr.message;
         console.error(
           '[Supabase init warning] Snapshot read failed; refusing to overwrite cloud state:',
           snapErr.message
         );
         return;
       }
+      this.supabaseStartupReadFailed = false;
 
       if (snap?.payload && typeof snap.payload === 'object') {
         const snapPayload = snap.payload as Partial<StoreState>;
-        if (isProductionSeedBlocked() && this.isSeedSnapshot(snapPayload)) {
-          const emptyProd = buildEmptyProductionState();
-          // Preserve custom platform branding & logo metadata even when scrubbing demo seed sites
-          const customBrandingAssets = (snapPayload.b2Assets || []).filter(
-            (a) =>
-              a.classification === 'logo' ||
-              String(a.b2ObjectKey || '').includes('platform-branding') ||
-              /^Branding\b/i.test(a.altText || '')
-          );
-          this.state = this.hydrateDefaults({
-            ...emptyProd,
-            siteIdentity: snapPayload.siteIdentity || emptyProd.siteIdentity,
-            generalSettings: snapPayload.generalSettings || emptyProd.generalSettings,
-            publicPages: snapPayload.publicPages?.length ? snapPayload.publicPages : emptyProd.publicPages,
-            b2Assets: customBrandingAssets,
-          });
+        if (this.isSeedSnapshot(snapPayload)) {
+          this.state = this.scrubSeedSnapshotKeepingRealConfig(snapPayload);
           this.writeLocalOnly();
-          await this.pushStateToSupabase();
+          await this.pushStateToSupabase({ force: true });
         } else {
           // Restore encrypted vault credentials/tokens safely and merge with local secrets
           const preservedCreds = this.state.userCredentials || {};
@@ -1869,41 +1113,41 @@ class GeniusSeoStore {
             .digest('hex');
         }
       } else {
-        await this.pushStateToSupabase();
+        await this.pushStateToSupabase({ force: true });
       }
       this.supabaseSynced = true;
-      await this.refreshSupabaseDbMetrics();
+      this.lastSupabaseSyncError = null;
+      this.lastMigrationError = null;
+      this.lastSupabaseSyncAt = new Date().toISOString();
+      await this.refreshSupabaseDbMetrics().catch((err) => {
+        console.warn('[Supabase metrics warning]', err instanceof Error ? err.message : String(err));
+      });
       console.log('[Genuis SEO V1.0] Supabase PostgreSQL sync active (compact snapshot + 0 media/base64 guard).');
     } catch (err) {
-      console.error('[Supabase init warning]', err instanceof Error ? err.message : err);
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastSupabaseSyncError = msg;
+      console.error('[Supabase init warning]', msg);
     }
   }
 
-  public async pushStateToSupabase(): Promise<void> {
+  public async pushStateToSupabase(opts?: {
+    force?: boolean;
+    skipB2MediaTable?: boolean;
+    excludeB2AssetsInSnapshot?: boolean;
+  }): Promise<void> {
     if (!this.supabase) return;
-    const compactPayload = this.buildCompactSupabaseSnapshot();
+    const compactPayload = this.buildCompactSupabaseSnapshot({
+      excludeB2AssetsInSnapshot: opts?.excludeB2AssetsInSnapshot,
+    });
     const serialized = JSON.stringify(compactPayload);
     const payloadHash = crypto.createHash('sha256').update(serialized).digest('hex');
 
     // Delta guard: skip Supabase push entirely if compacted payload did not change (0 egress, 0 disk churn)
-    if (payloadHash === this.lastSupabaseSnapshotHash) {
+    if (!opts?.force && payloadHash === this.lastSupabaseSnapshotHash) {
       return;
     }
 
-    const org = compactPayload.organization;
-    const { error: orgErr } = await this.supabase.from('seo_organizations').upsert(
-      {
-        id: DEFAULT_ORG_UUID,
-        name: org.name,
-        plan_code: org.planCode,
-        credits_balance: Math.max(0, org.creditsBalance),
-        data_network_opt_in: org.dataNetworkOptIn,
-        data_network_scopes: org.dataNetworkScopes,
-      },
-      { onConflict: 'id' }
-    );
-    if (orgErr) throw new Error(`seo_organizations upsert: ${orgErr.message}`);
-
+    // 1. Authoritative compact JSONB snapshot FIRST (zero FK dependency, holds all admin configs, settings, branding, pages, catalog)
     const payloadBytes = Buffer.byteLength(serialized, 'utf8');
     const { error: snapErr } = await this.supabase.from('genius_seo_state_snapshot').upsert(
       {
@@ -1915,92 +1159,182 @@ class GeniusSeoStore {
       },
       { onConflict: 'organization_id' }
     );
-    if (snapErr) throw new Error(`genius_seo_state_snapshot upsert: ${snapErr.message}`);
+    if (snapErr) {
+      this.lastSupabaseSyncError = `genius_seo_state_snapshot upsert: ${snapErr.message}`;
+      throw new Error(this.lastSupabaseSyncError);
+    }
 
-    // Batch upsert normalized core rows (sites, feature flags, plans, B2 metadata only — zero binary/base64)
-    if (compactPayload.sites.length > 0) {
-      const siteRows = compactPayload.sites.map((s) => ({
-        organization_id: DEFAULT_ORG_UUID,
-        genuis_site_key: s.genuisSiteKey,
-        site_name: s.siteName,
-        normalized_domain: s.normalizedDomain,
-        site_url: s.siteUrl,
-        asset_kind: s.assetKind,
-        provider: s.provider,
-        language: s.language,
-        country_code: s.countryCode,
-        source_product: s.sourceProduct,
-        external_org_id: s.externalOrgId || null,
-        external_site_id: s.externalSiteId || null,
-        ownership_verified: s.ownershipVerified,
-        verification_method: s.verificationMethod || null,
-        tracking_status: s.trackingStatus,
-        status: s.status,
-        seo_score: Math.max(0, Math.min(100, s.seoScore)),
-        critical_issues_count: s.criticalIssuesCount,
-        estimated_traffic_upside_pct: s.estimatedTrafficUpsidePercent,
-        last_audit_at: s.lastAuditAt || null,
+    // Snapshot succeeded — mark hash and sync timestamp immediately so secondary table quirks never cause silent amnesia
+    this.lastSupabaseSnapshotHash = payloadHash;
+    this.lastSupabaseSyncAt = new Date().toISOString();
+    this.lastSupabaseSyncError = null;
+
+    // 2. Normalized relational core mirrors (best-effort; warnings logged without discarding snapshot persistence)
+    try {
+      const org = compactPayload.organization;
+      const { error: orgErr } = await this.supabase.from('seo_organizations').upsert(
+        {
+          id: DEFAULT_ORG_UUID,
+          name: org.name,
+          plan_code: org.planCode,
+          credits_balance: Math.max(0, org.creditsBalance),
+          data_network_opt_in: org.dataNetworkOptIn,
+          data_network_scopes: org.dataNetworkScopes,
+        },
+        { onConflict: 'id' }
+      );
+      if (orgErr) {
+        console.warn(`[Supabase mirror warning] seo_organizations: ${orgErr.message}`);
+      } else if (compactPayload.sites.length > 0) {
+        const seenDomains = new Set<string>();
+        const siteRows = compactPayload.sites
+          .filter((s) => {
+            const dom = String(s.normalizedDomain || '').toLowerCase();
+            if (!dom || seenDomains.has(dom)) return false;
+            seenDomains.add(dom);
+            return true;
+          })
+          .map((s) => ({
+            organization_id: DEFAULT_ORG_UUID,
+            genuis_site_key: s.genuisSiteKey,
+            site_name: s.siteName,
+            normalized_domain: s.normalizedDomain,
+            site_url: s.siteUrl,
+            asset_kind: s.assetKind,
+            provider: s.provider,
+            language: s.language,
+            country_code: s.countryCode,
+            source_product: s.sourceProduct,
+            external_org_id: s.externalOrgId || null,
+            external_site_id: s.externalSiteId || null,
+            ownership_verified: s.ownershipVerified,
+            verification_method: s.verificationMethod || null,
+            tracking_status: s.trackingStatus,
+            status: s.status,
+            seo_score: Math.max(0, Math.min(100, s.seoScore)),
+            critical_issues_count: s.criticalIssuesCount,
+            estimated_traffic_upside_pct: s.estimatedTrafficUpsidePercent,
+            last_audit_at: s.lastAuditAt || null,
+            updated_at: new Date().toISOString(),
+          }));
+        if (siteRows.length > 0) {
+          const { error: siteErr } = await this.supabase.from('seo_sites').upsert(siteRows, { onConflict: 'genuis_site_key' });
+          if (siteErr) console.warn(`[Supabase mirror warning] seo_sites: ${siteErr.message}`);
+        }
+      }
+
+      const flagRows = Object.entries(compactPayload.featureFlags).map(([flag_key, enabled]) => ({
+        flag_key,
+        enabled,
         updated_at: new Date().toISOString(),
       }));
-      const { error: siteErr } = await this.supabase.from('seo_sites').upsert(siteRows, { onConflict: 'genuis_site_key' });
-      if (siteErr) throw new Error(`seo_sites batch upsert: ${siteErr.message}`);
+      if (flagRows.length > 0) {
+        await this.safeUpsertOptionalTable('feature_flags', flagRows, 'flag_key');
+      }
+
+      const planRows = compactPayload.plans.map((p) => ({
+        code: p.code,
+        version: p.version,
+        name: p.name,
+        audience: p.audience,
+        price_monthly_cents: 0,
+        quotas: {
+          priceMonthlyLabel: p.priceMonthlyLabel,
+          priceAnnualLabel: p.priceAnnualLabel,
+          annualDiscountPercent: p.annualDiscountPercent,
+          annualBillingEnabled: p.annualBillingEnabled,
+          highlighted: p.highlighted,
+          features: p.features,
+          sitesLimit: p.sitesLimit,
+          crawlUrlsPerMonth: p.crawlUrlsPerMonth,
+          keywordsLimit: p.keywordsLimit,
+          creditsIncluded: p.creditsIncluded,
+          eventsPerMonth: p.eventsPerMonth,
+          storageB2Gb: p.storageB2Gb,
+        },
+        active: true,
+      }));
+      await this.safeUpsertOptionalTable('plan_definitions', planRows, 'code,version');
+
+      if (!opts?.skipB2MediaTable && compactPayload.b2Assets.length > 0) {
+        const mediaMetaRows = compactPayload.b2Assets.map((a) => ({
+          organization_id: DEFAULT_ORG_UUID,
+          b2_bucket: a.b2Bucket,
+          b2_object_key: a.b2ObjectKey,
+          filename: a.filename.slice(0, 180),
+          mime_type: a.mimeType.slice(0, 80),
+          media_kind: a.mediaKind,
+          size_bytes: Math.max(1, a.sizeBytes),
+          sha256_hash: /^[a-f0-9]{64}$/i.test(a.sha256Hash) ? a.sha256Hash.toLowerCase() : '0'.repeat(64),
+          alt_text: (a.altText || '').slice(0, 255),
+          seo_status: a.seoStatus,
+        }));
+        await this.safeUpsertOptionalTable('b2_media_assets', mediaMetaRows, 'b2_object_key');
+      }
+
+      // Sync relational tables from migration 005 with explicit error checking & encrypted secrets
+      await this.syncExtendedRelationalTablesToSupabase(
+        compactPayload,
+        this.state.userCredentials || {},
+        this.state.googleOAuthTokens || {}
+      );
+    } catch (mirrorErr) {
+      console.warn('[Supabase relational mirror warning]', mirrorErr instanceof Error ? mirrorErr.message : mirrorErr);
     }
 
-    const flagRows = Object.entries(compactPayload.featureFlags).map(([flag_key, enabled]) => ({
-      flag_key,
-      enabled,
+    // Sync normalized dynamic billing tables from migration 006 (best-effort if table not yet migrated)
+    const packs = (compactPayload.creditPacks || DEFAULT_CREDIT_PACKS).map((p) => ({
+      id: p.id,
+      credits: Math.max(1, Math.round(p.credits)),
+      price_usd: Math.max(0, Number(p.priceUsd.toFixed(2))),
+      bonus_label: p.bonusLabel || null,
+      enabled: Boolean(p.enabled),
+      highlighted: Boolean(p.highlighted),
       updated_at: new Date().toISOString(),
     }));
-    if (flagRows.length > 0) {
-      const { error: flagErr } = await this.supabase.from('feature_flags').upsert(flagRows, { onConflict: 'flag_key' });
-      if (flagErr) throw new Error(`feature_flags upsert: ${flagErr.message}`);
-    }
+    await this.safeUpsertOptionalTable('billing_credit_packs', packs, 'id');
 
-    const planRows = compactPayload.plans.map((p) => ({
-      code: p.code,
-      version: p.version,
-      name: p.name,
-      audience: p.audience,
-      price_monthly_cents: 0,
-      quotas: {
-        priceMonthlyLabel: p.priceMonthlyLabel,
-        sitesLimit: p.sitesLimit,
-        crawlUrlsPerMonth: p.crawlUrlsPerMonth,
-        keywordsLimit: p.keywordsLimit,
-        creditsIncluded: p.creditsIncluded,
-        eventsPerMonth: p.eventsPerMonth,
-        storageB2Gb: p.storageB2Gb,
-      },
-      active: true,
+    const services = (compactPayload.paidServices || DEFAULT_PAID_SERVICES).map((s) => ({
+      id: s.id,
+      label_fr: s.labelFr,
+      label_en: s.labelEn,
+      description_fr: s.descriptionFr || null,
+      description_en: s.descriptionEn || null,
+      category: s.category,
+      billing_mode: s.billingMode,
+      price_usd: Math.max(0, Number(s.priceUsd.toFixed(2))),
+      credits_cost: Math.max(0, Math.round(s.creditsCost)),
+      enabled: Boolean(s.enabled),
+      updated_at: new Date().toISOString(),
     }));
-    const { error: planErr } = await this.supabase.from('plan_definitions').upsert(planRows, { onConflict: 'code,version' });
-    if (planErr) throw new Error(`plan_definitions upsert: ${planErr.message}`);
+    await this.safeUpsertOptionalTable('billing_paid_services', services, 'id');
 
-    // Batch sync lightweight B2 media metadata ONLY (0 binary bytes & 0 base64 in Supabase!)
-    if (compactPayload.b2Assets.length > 0) {
-      const mediaMetaRows = compactPayload.b2Assets.map((a) => ({
-        organization_id: DEFAULT_ORG_UUID,
-        b2_bucket: a.b2Bucket,
-        b2_object_key: a.b2ObjectKey,
-        filename: a.filename.slice(0, 180),
-        mime_type: a.mimeType.slice(0, 80),
-        media_kind: a.mediaKind,
-        size_bytes: Math.max(1, a.sizeBytes),
-        sha256_hash: /^[a-f0-9]{64}$/i.test(a.sha256Hash) ? a.sha256Hash.toLowerCase() : '0'.repeat(64),
-        alt_text: (a.altText || '').slice(0, 255),
-        seo_status: a.seoStatus,
+    if (compactPayload.paymentTransactions.length > 0) {
+      const payRows = compactPayload.paymentTransactions.slice(0, 200).map((t) => ({
+        id: t.id,
+        organization_id: t.organizationId,
+        provider: t.provider,
+        kind: t.kind,
+        plan_code: t.planCode || null,
+        billing_cycle: t.billingCycle || null,
+        service_id: t.serviceId || null,
+        credits_amount: t.creditsAmount ?? null,
+        amount_usd: Number(t.amountUsd.toFixed(2)),
+        amount_xof: Math.round(t.amountXof),
+        currency: t.currency,
+        reference_code: t.referenceCode,
+        external_reference: t.externalReference || null,
+        operator_id: t.operatorId || null,
+        phone_masked: t.phoneMasked || null,
+        feexpay_mode: t.feexpayMode || null,
+        status: t.status,
+        idempotency_key: t.idempotencyKey,
+        failure_reason: t.failureReason || null,
+        created_at: t.createdAt,
+        updated_at: t.updatedAt,
       }));
-      await this.supabase.from('b2_media_assets').upsert(mediaMetaRows, { onConflict: 'b2_object_key' });
+      await this.safeUpsertOptionalTable('payment_transactions', payRows, 'id');
     }
-
-    // Sync relational tables from migration 005 with explicit error checking & encrypted secrets
-    await this.syncExtendedRelationalTablesToSupabase(
-      compactPayload,
-      this.state.userCredentials || {},
-      this.state.googleOAuthTokens || {}
-    );
-
-    this.lastSupabaseSnapshotHash = payloadHash;
   }
 
   private async safeUpsertOptionalTable(table: string, rows: Record<string, unknown>[], onConflict: string) {
@@ -2012,6 +1346,147 @@ class GeniusSeoStore {
       if (code !== '42P01' && code !== 'PGRST205') {
         console.warn(`[Supabase upsert warning] ${table}: ${error.message}`);
       }
+    }
+  }
+
+  public async getSupabaseManagementStatus() {
+    const rawUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+    const rawDb = (process.env.DATABASE_URL || '').trim();
+    let projectRef = '';
+    try {
+      if (rawUrl) {
+        projectRef = new URL(rawUrl).hostname.split('.')[0] || '';
+      }
+    } catch {
+      projectRef = '';
+    }
+    const tablesToCheck = [
+      'genius_seo_state_snapshot',
+      'seo_organizations',
+      'seo_sites',
+      'managed_users',
+      'plan_definitions',
+      'billing_credit_packs',
+      'billing_paid_services',
+      'payment_transactions',
+      'feature_flags',
+      'agency_profiles',
+      'local_branches',
+      'seo_audits',
+      'seo_keywords',
+      'b2_media_assets',
+    ];
+    const tableChecks = await Promise.all(
+      tablesToCheck.map(async (table) => {
+        if (!this.supabase) {
+          return { table, exists: false, error: 'supabase_not_configured' };
+        }
+        try {
+          const { count, error } = await this.supabase.from(table).select('*', { count: 'exact', head: true });
+          if (error) {
+            return { table, exists: false, error: error.message };
+          }
+          return { table, exists: true, rowsCount: count ?? 0 };
+        } catch (err) {
+          return { table, exists: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      })
+    );
+
+    const compactNoMedia = this.buildCompactSupabaseSnapshot({ excludeB2AssetsInSnapshot: true });
+    const approxPayloadBytes = Buffer.byteLength(JSON.stringify(compactNoMedia), 'utf8');
+
+    const missingTablesCount = tableChecks.filter((t) => !t.exists).length;
+    if (missingTablesCount === 0 && this.supabaseSynced) {
+      this.lastMigrationError = null;
+    }
+
+    return {
+      configured: this.isSupabaseConfigured(),
+      synced: this.supabaseSynced,
+      projectRef,
+      databaseUrlConfigured: Boolean(rawDb && !rawDb.includes('YOUR_PROJECT')),
+      mismatchDiagnostic: this.getSupabaseProjectMismatchDiagnostic(),
+      lastSyncAt: this.lastSupabaseSyncAt,
+      lastSyncError: this.lastSupabaseSyncError,
+      lastMigrationError: missingTablesCount === 0 ? null : this.lastMigrationError,
+      tables: tableChecks,
+      missingTablesCount,
+      localInventory: {
+        sites: (this.state.sites || []).length,
+        users: (this.state.managedUsers || []).length,
+        plans: (this.state.plans || []).length,
+        creditPacks: (this.state.creditPacks || DEFAULT_CREDIT_PACKS).length,
+        paidServices: (this.state.paidServices || DEFAULT_PAID_SERVICES).length,
+        publicPages: (this.state.publicPages || []).length,
+        keywords: (this.state.keywords || []).length,
+        audits: (this.state.audits || []).length,
+        agencyClients: (this.state.agencyClients || []).length,
+        localBranches: (this.state.localBranches || []).length,
+        paymentTransactions: (this.state.paymentTransactions || []).length,
+        b2MediaAssetsExcluded: (this.state.b2Assets || []).length,
+        base64BlockedCount: this.state.base64BlockedCount || 0,
+        approxPayloadBytes,
+      },
+    };
+  }
+
+  public async syncAllDataWithoutMediaToSupabase(opts?: { excludeMedia?: boolean }) {
+    const excludeMedia = opts?.excludeMedia !== false;
+    if (!this.supabase) {
+      return {
+        ok: false,
+        synced: false,
+        payloadBytes: 0,
+        base64BlockedCount: this.state.base64BlockedCount || 0,
+        excludedMediaCount: excludeMedia ? this.state.b2Assets.length : 0,
+        error: 'Client Supabase non configuré (vérifiez SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY).',
+      };
+    }
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
+    const beforeBlocked = this.state.base64BlockedCount || 0;
+    const compact = this.buildCompactSupabaseSnapshot();
+    const payloadBytes = Buffer.byteLength(JSON.stringify(compact), 'utf8');
+    const afterBlocked = this.state.base64BlockedCount || 0;
+
+    try {
+      await this.pushStateToSupabase({
+        force: true,
+        skipB2MediaTable: excludeMedia,
+      });
+      this.supabaseSynced = true;
+      this.supabaseStartupReadFailed = false;
+      this.lastSupabaseSyncError = null;
+      this.logAdminAction(
+        'supabase.sync_all',
+        'database',
+        `bytes=${payloadBytes},excludeMedia=${excludeMedia},base64Blocked=${afterBlocked}`
+      );
+      this.writeLocalOnly();
+      return {
+        ok: true,
+        synced: true,
+        payloadBytes,
+        base64BlockedTotal: afterBlocked,
+        base64BlockedThisRun: Math.max(0, afterBlocked - beforeBlocked),
+        excludedMediaCount: excludeMedia ? this.state.b2Assets.length : 0,
+      };
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const formatted = this.formatSupabaseSyncError(rawMsg);
+      this.lastSupabaseSyncError = formatted;
+      return {
+        ok: false,
+        synced: false,
+        payloadBytes,
+        base64BlockedTotal: afterBlocked,
+        base64BlockedThisRun: Math.max(0, afterBlocked - beforeBlocked),
+        excludedMediaCount: excludeMedia ? this.state.b2Assets.length : 0,
+        error: formatted,
+      };
     }
   }
 
@@ -2336,7 +1811,14 @@ class GeniusSeoStore {
     patch: Partial<
       Pick<
         PlanConfig,
+        | 'name'
+        | 'audience'
         | 'priceMonthlyLabel'
+        | 'priceAnnualLabel'
+        | 'annualDiscountPercent'
+        | 'annualBillingEnabled'
+        | 'highlighted'
+        | 'features'
         | 'sitesLimit'
         | 'crawlUrlsPerMonth'
         | 'eventsPerMonth'
@@ -2350,12 +1832,37 @@ class GeniusSeoStore {
         | 'autoInjectionMonthlyLimit'
       >
     >,
-    actor = 'owner@genius-seo.local'
+    actor = 'system@genuis-seo.com'
   ): PlanConfig | null {
     const plan = this.state.plans.find((p) => p.code === code);
     if (!plan) return null;
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      plan.name = patch.name.trim().slice(0, 40);
+    }
+    if (typeof patch.audience === 'string' && patch.audience.trim()) {
+      plan.audience = patch.audience.trim().slice(0, 140);
+    }
     if (typeof patch.priceMonthlyLabel === 'string' && patch.priceMonthlyLabel.trim()) {
       plan.priceMonthlyLabel = patch.priceMonthlyLabel.trim().slice(0, 60);
+    }
+    if (typeof patch.priceAnnualLabel === 'string') {
+      const cleaned = patch.priceAnnualLabel.trim().slice(0, 60);
+      plan.priceAnnualLabel = cleaned || undefined;
+    }
+    if (typeof patch.annualDiscountPercent === 'number' && Number.isFinite(patch.annualDiscountPercent)) {
+      plan.annualDiscountPercent = Math.max(0, Math.min(80, Math.round(patch.annualDiscountPercent)));
+    }
+    if (typeof patch.annualBillingEnabled === 'boolean') {
+      plan.annualBillingEnabled = patch.annualBillingEnabled;
+    }
+    if (typeof patch.highlighted === 'boolean') {
+      plan.highlighted = patch.highlighted;
+    }
+    if (Array.isArray(patch.features)) {
+      plan.features = patch.features
+        .map((f) => String(f || '').trim().slice(0, 120))
+        .filter(Boolean)
+        .slice(0, 12);
     }
     if (typeof patch.sitesLimit === 'number' && Number.isFinite(patch.sitesLimit)) {
       plan.sitesLimit = Math.max(1, Math.min(10_000, Math.round(patch.sitesLimit)));
@@ -2398,26 +1905,133 @@ class GeniusSeoStore {
       actor
     );
     this.saveLocal();
+    this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return plan;
   }
 
-  public setOrganizationPlan(code: PlanCode, actor = 'owner@genius-seo.local'): Organization | null {
+  public getCreditPacks(): CreditPackConfig[] {
+    if (!Array.isArray(this.state.creditPacks) || this.state.creditPacks.length === 0) {
+      this.state.creditPacks = DEFAULT_CREDIT_PACKS.map((p) => ({ ...p }));
+    }
+    return this.state.creditPacks;
+  }
+
+  public updateCreditPacks(packs: CreditPackConfig[], actor = 'system@genuis-seo.com'): CreditPackConfig[] {
+    const sanitized: CreditPackConfig[] = packs
+      .filter((p) => p && Number.isFinite(p.credits) && p.credits > 0 && Number.isFinite(p.priceUsd) && p.priceUsd >= 0)
+      .slice(0, 12)
+      .map((p, idx) => ({
+        id: (p.id || `pack_${Math.round(p.credits)}_${idx}`).trim().slice(0, 48),
+        credits: Math.max(10, Math.min(1_000_000, Math.round(p.credits))),
+        priceUsd: Math.max(1, Math.min(50_000, Number(p.priceUsd.toFixed(2)))),
+        bonusLabel: p.bonusLabel ? String(p.bonusLabel).trim().slice(0, 24) : undefined,
+        enabled: p.enabled !== false,
+        highlighted: Boolean(p.highlighted),
+      }));
+    if (sanitized.length === 0) return this.getCreditPacks();
+    this.state.creditPacks = sanitized;
+    this.logAdminAction('billing.packs_updated', 'billing', `${sanitized.length} pack(s) mis à jour`, actor);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return this.state.creditPacks;
+  }
+
+  public getPaidServices(): PaidServiceConfig[] {
+    if (!Array.isArray(this.state.paidServices) || this.state.paidServices.length === 0) {
+      this.state.paidServices = DEFAULT_PAID_SERVICES.map((s) => ({ ...s }));
+    }
+    return this.state.paidServices;
+  }
+
+  public getPaidServiceById(id: string): PaidServiceConfig | undefined {
+    return this.getPaidServices().find((s) => s.id === id);
+  }
+
+  public updatePaidService(
+    id: string,
+    patch: Partial<
+      Pick<
+        PaidServiceConfig,
+        'labelFr' | 'labelEn' | 'descriptionFr' | 'descriptionEn' | 'billingMode' | 'priceUsd' | 'creditsCost' | 'enabled'
+      >
+    >,
+    actor = 'system@genuis-seo.com'
+  ): PaidServiceConfig | null {
+    const services = this.getPaidServices();
+    const target = services.find((s) => s.id === id);
+    if (!target) return null;
+    if (typeof patch.labelFr === 'string' && patch.labelFr.trim()) target.labelFr = patch.labelFr.trim().slice(0, 100);
+    if (typeof patch.labelEn === 'string' && patch.labelEn.trim()) target.labelEn = patch.labelEn.trim().slice(0, 100);
+    if (typeof patch.descriptionFr === 'string') target.descriptionFr = patch.descriptionFr.trim().slice(0, 220);
+    if (typeof patch.descriptionEn === 'string') target.descriptionEn = patch.descriptionEn.trim().slice(0, 220);
+    if (patch.billingMode === 'included' || patch.billingMode === 'credits' || patch.billingMode === 'direct_payment') {
+      target.billingMode = patch.billingMode;
+    }
+    if (typeof patch.priceUsd === 'number' && Number.isFinite(patch.priceUsd)) {
+      target.priceUsd = Math.max(0, Math.min(50_000, Number(patch.priceUsd.toFixed(2))));
+    }
+    if (typeof patch.creditsCost === 'number' && Number.isFinite(patch.creditsCost)) {
+      target.creditsCost = Math.max(0, Math.min(100_000, Math.round(patch.creditsCost)));
+    }
+    if (typeof patch.enabled === 'boolean') target.enabled = patch.enabled;
+    this.logAdminAction(
+      'billing.service_updated',
+      'billing',
+      `${target.id} (mode=${target.billingMode}, $${target.priceUsd}, ${target.creditsCost}cr, enabled=${target.enabled})`,
+      actor
+    );
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return target;
+  }
+
+  public getPricingMatrix(): DynamicPricingMatrixConfig {
+    this.state.pricingMatrix = mergePricingMatrix(this.state.pricingMatrix);
+    return this.state.pricingMatrix;
+  }
+
+  public updatePricingMatrix(
+    patch: Partial<DynamicPricingMatrixConfig>,
+    actor = 'admin@genuis-seo.com'
+  ): DynamicPricingMatrixConfig {
+    const merged = mergePricingMatrix({
+      ...this.getPricingMatrix(),
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    });
+    this.state.pricingMatrix = merged;
+    this.logAdminAction(
+      'billing.pricing_matrix_updated',
+      'billing',
+      `Matrice tarifaire mise à jour (lot -${merged.batchDiscountPercent}% dès ${merged.batchDiscountThreshold}, agence -${merged.agencyWholesaleDiscountPercent}%, promo -${merged.globalPromoPercent}%)`,
+      actor
+    );
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return merged;
+  }
+
+  public setOrganizationPlan(code: PlanCode, actor = 'system@genuis-seo.com'): Organization | null {
     const plan = this.state.plans.find((p) => p.code === code);
     if (!plan) return null;
     const prev = this.state.organization.planCode;
     this.state.organization.planCode = code;
     this.logAdminAction('organization.plan_changed', 'organization', `${prev} -> ${code}`, actor);
     this.saveLocal();
+    this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return this.state.organization;
   }
 
-  public adjustCredits(delta: number, reason: string, actor = 'owner@genius-seo.local'): { organization: Organization; tx: CreditTransaction } {
+  public adjustCredits(delta: number, reason: string, actor = 'system@genuis-seo.com'): { organization: Organization; tx: CreditTransaction } {
     const safeDelta = Math.max(-100_000, Math.min(100_000, Math.round(delta)));
     const normalized = actor?.trim().toLowerCase();
     const user =
-      normalized && normalized !== 'owner@genius-seo.local'
+      normalized && normalized !== 'system@genuis-seo.com'
         ? (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === normalized)
         : undefined;
     if (user && typeof user.creditsBalance === 'number') {
@@ -2437,11 +2051,12 @@ class GeniusSeoStore {
     this.state.creditTransactions.unshift(tx);
     this.logAdminAction('credits.adjusted', 'organization', `${safeDelta >= 0 ? `+${safeDelta}` : safeDelta} (${reason})`, actor);
     this.saveLocal();
+    this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return { organization: this.state.organization, tx };
   }
 
-  public disassociateSiteExternalLinks(siteId: string, actor = 'owner@genius-seo.local'): SiteRecord | null {
+  public disassociateSiteExternalLinks(siteId: string, actor = 'system@genuis-seo.com'): SiteRecord | null {
     const site = this.getSiteById(siteId);
     if (!site) return null;
     const prevSource = site.sourceProduct;
@@ -2507,7 +2122,7 @@ class GeniusSeoStore {
     };
   }
 
-  public updateDataNetworkConsent(optIn: boolean, scopes: string[], actor = 'owner@genius-seo.local') {
+  public updateDataNetworkConsent(optIn: boolean, scopes: string[], actor = 'system@genuis-seo.com') {
     const wasOptIn = this.state.organization.dataNetworkOptIn;
     this.state.organization.dataNetworkOptIn = optIn;
     this.state.organization.dataNetworkScopes = optIn ? scopes : [];
@@ -2783,7 +2398,7 @@ class GeniusSeoStore {
   public markSiteOwnershipVerified(
     siteId: string,
     method: OwnershipVerification['method'],
-    actor = 'owner@genius-seo.local'
+    actor = 'system@genuis-seo.com'
   ): SiteRecord | null {
     const site = this.getSiteById(siteId);
     if (!site) return null;
@@ -2799,7 +2414,7 @@ class GeniusSeoStore {
   public markSiteTrackingVerified(
     siteId: string,
     method: 'html_script' | 'event_hit' | 'bridge_auto',
-    actor = 'owner@genius-seo.local'
+    actor = 'system@genuis-seo.com'
   ): SiteRecord | null {
     const site = this.getSiteById(siteId);
     if (!site) return null;
@@ -2924,7 +2539,7 @@ class GeniusSeoStore {
   public updateIssueFixStatus(
     issueId: string,
     nextStatus: AuditIssue['fixStatus'],
-    actor = 'owner@genius-seo.local'
+    actor = 'system@genuis-seo.com'
   ): AuditIssue | null {
     for (const audit of this.state.audits) {
       const issue = audit.issues.find((i) => i.id === issueId);
@@ -2992,6 +2607,16 @@ class GeniusSeoStore {
     deduplicationKey?: string;
     sourceProduct?: EventEnvelope['source_product'];
     cwv?: { lcp?: number; inp?: number; cls?: number; ttfb?: number };
+    browser?: string;
+    os?: string;
+    deviceModel?: string;
+    screenSize?: string;
+    browserLang?: string;
+    timezone?: string;
+    connectionType?: string;
+    fingerprintHash?: string;
+    trafficKind?: TrackingEventBuffer['trafficKind'];
+    botName?: string;
   }): { ok: boolean; duplicate?: boolean; becameActive?: boolean; envelope?: EventEnvelope; site?: SiteRecord } {
     const site = this.getSiteByKey(evt.siteKey);
     if (!site) return { ok: false };
@@ -3005,11 +2630,12 @@ class GeniusSeoStore {
     const now = new Date().toISOString();
     const day = now.slice(0, 10);
     const device = evt.deviceType === 'desktop' || evt.deviceType === 'tablet' ? evt.deviceType : 'mobile';
+    const isBotTraffic = Boolean(evt.trafficKind && evt.trafficKind !== 'human');
 
     const envelope: EventEnvelope = {
       event_id: `evt_${crypto.randomBytes(5).toString('hex')}`,
       event_name: evt.eventName.slice(0, 40),
-      event_version: '1.0',
+      event_version: '1.1',
       occurred_at: now,
       received_at: now,
       source_product: evt.sourceProduct || site.sourceProduct,
@@ -3031,7 +2657,9 @@ class GeniusSeoStore {
     const safeSessionHint =
       typeof rawSessionHint === 'string' && rawSessionHint.trim()
         ? rawSessionHint.trim().slice(0, 32)
-        : hashSha256(`${site.id}:${device}:${(evt.countryCode || site.countryCode).slice(0, 4)}:${day}`).slice(0, 16);
+        : evt.fingerprintHash
+          ? evt.fingerprintHash.slice(0, 16)
+          : hashSha256(`${site.id}:${device}:${(evt.countryCode || site.countryCode).slice(0, 4)}:${day}`).slice(0, 16);
 
     this.state.eventsBuffer.unshift({
       eventId: envelope.event_id,
@@ -3054,6 +2682,16 @@ class GeniusSeoStore {
       consentState: envelope.consent_state,
       sourceProduct: envelope.source_product,
       sessionHint: safeSessionHint,
+      browser: evt.browser ? evt.browser.slice(0, 40) : undefined,
+      os: evt.os ? evt.os.slice(0, 32) : undefined,
+      deviceModel: evt.deviceModel ? evt.deviceModel.slice(0, 40) : undefined,
+      screenSize: evt.screenSize ? evt.screenSize.slice(0, 24) : undefined,
+      browserLang: evt.browserLang ? evt.browserLang.slice(0, 20) : undefined,
+      timezone: evt.timezone ? evt.timezone.slice(0, 60) : undefined,
+      connectionType: evt.connectionType ? evt.connectionType.slice(0, 20) : undefined,
+      fingerprintHash: evt.fingerprintHash ? evt.fingerprintHash.slice(0, 24) : undefined,
+      trafficKind: evt.trafficKind || 'human',
+      botName: evt.botName ? evt.botName.slice(0, 48) : undefined,
       occurredAt: now,
     });
 
@@ -3061,43 +2699,45 @@ class GeniusSeoStore {
       this.state.eventsBuffer = this.state.eventsBuffer.slice(0, 500);
     }
 
-    let rollup = this.state.rollups.find((r) => r.siteId === site.id && r.day === day);
-    if (!rollup) {
-      rollup = {
-        siteId: site.id,
-        day,
-        pageviews: 0,
-        uniqueVisitors: 0,
-        sessions: 0,
-        avgDurationSec: 95,
-        bounceRatePct: 38,
-        conversions: 0,
-        revenueEstimatedUsd: 0,
-        channels: { organic: 0, direct: 0, social: 0, referral: 0, email: 0 },
-        devices: { mobile: 0, desktop: 0, tablet: 0 },
-      };
-      this.state.rollups.push(rollup);
+    if (!isBotTraffic) {
+      let rollup = this.state.rollups.find((r) => r.siteId === site.id && r.day === day);
+      if (!rollup) {
+        rollup = {
+          siteId: site.id,
+          day,
+          pageviews: 0,
+          uniqueVisitors: 0,
+          sessions: 0,
+          avgDurationSec: 95,
+          bounceRatePct: 38,
+          conversions: 0,
+          revenueEstimatedUsd: 0,
+          channels: { organic: 0, direct: 0, social: 0, referral: 0, email: 0 },
+          devices: { mobile: 0, desktop: 0, tablet: 0 },
+        };
+        this.state.rollups.push(rollup);
+      }
+      rollup.pageviews += 1;
+      rollup.sessions += 1;
+      rollup.uniqueVisitors += 1;
+      if (evt.eventName === 'conversion' || evt.eventName === 'purchase' || evt.eventName === 'form_submit') {
+        rollup.conversions += 1;
+        const revDelta = typeof evt.revenueUsd === 'number' && evt.revenueUsd > 0 ? evt.revenueUsd : 18.5;
+        rollup.revenueEstimatedUsd = Number(((rollup.revenueEstimatedUsd || 0) + revDelta).toFixed(2));
+      }
+      const ref = (evt.referrerHost || '').toLowerCase();
+      const utmMed = (evt.utmMedium || '').toLowerCase();
+      const channel = ref.includes('google') || ref.includes('bing') || ref.includes('yandex') ? 'organic'
+        : utmMed.includes('email') ? 'email'
+        : ref.includes('whatsapp') || ref.includes('facebook') || ref.includes('instagram') || utmMed.includes('social') ? 'social'
+        : ref && ref !== 'direct' ? 'referral'
+        : 'direct';
+      rollup.channels[channel] = (rollup.channels[channel] || 0) + 1;
+      rollup.devices[device] = (rollup.devices[device] || 0) + 1;
+      site.monthlyVisitors += 1;
     }
-    rollup.pageviews += 1;
-    rollup.sessions += 1;
-    rollup.uniqueVisitors += 1;
-    if (evt.eventName === 'conversion' || evt.eventName === 'purchase' || evt.eventName === 'form_submit') {
-      rollup.conversions += 1;
-      const revDelta = typeof evt.revenueUsd === 'number' && evt.revenueUsd > 0 ? evt.revenueUsd : 18.5;
-      rollup.revenueEstimatedUsd = Number(((rollup.revenueEstimatedUsd || 0) + revDelta).toFixed(2));
-    }
-    const ref = (evt.referrerHost || '').toLowerCase();
-    const utmMed = (evt.utmMedium || '').toLowerCase();
-    const channel = ref.includes('google') || ref.includes('bing') || ref.includes('yandex') ? 'organic'
-      : utmMed.includes('email') ? 'email'
-      : ref.includes('whatsapp') || ref.includes('facebook') || ref.includes('instagram') || utmMed.includes('social') ? 'social'
-      : ref && ref !== 'direct' ? 'referral'
-      : 'direct';
-    rollup.channels[channel] = (rollup.channels[channel] || 0) + 1;
-    rollup.devices[device] = (rollup.devices[device] || 0) + 1;
 
     site.trackingStatus = 'tracking_active';
-    site.monthlyVisitors += 1;
     if (evt.cwv?.lcp && Number.isFinite(evt.cwv.lcp)) {
       site.loadSpeedMs = Math.max(80, Math.min(20_000, Math.round(evt.cwv.lcp)));
     }
@@ -3105,6 +2745,40 @@ class GeniusSeoStore {
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return { ok: true, becameActive: !wasActive, envelope, site };
+  }
+
+  public recordAudienceSurvey(input: {
+    siteKey: string;
+    ageRange?: AudienceSurveyResponse['ageRange'];
+    roleType?: AudienceSurveyResponse['roleType'];
+    goalTag?: string;
+    countryCode?: string;
+    deviceType?: string;
+  }): AudienceSurveyResponse | null {
+    const site = this.getSiteByKey(input.siteKey);
+    if (!site) return null;
+    if (!this.state.audienceSurveys) this.state.audienceSurveys = [];
+    const entry: AudienceSurveyResponse = {
+      id: `srv_${crypto.randomBytes(5).toString('hex')}`,
+      siteId: site.id,
+      ageRange: input.ageRange,
+      roleType: input.roleType,
+      goalTag: input.goalTag ? input.goalTag.slice(0, 60) : undefined,
+      countryCode: (input.countryCode || site.countryCode || 'XX').slice(0, 4),
+      deviceType: input.deviceType === 'desktop' || input.deviceType === 'tablet' ? input.deviceType : 'mobile',
+      occurredAt: new Date().toISOString(),
+    };
+    this.state.audienceSurveys.unshift(entry);
+    if (this.state.audienceSurveys.length > 1000) {
+      this.state.audienceSurveys = this.state.audienceSurveys.slice(0, 1000);
+    }
+    this.saveLocal();
+    return entry;
+  }
+
+  public getAudienceSurveys(siteId?: string): AudienceSurveyResponse[] {
+    const list = this.state.audienceSurveys || [];
+    return siteId ? list.filter((s) => s.siteId === siteId) : list;
   }
 
   public recordBotHit(input: {
@@ -4171,7 +3845,7 @@ class GeniusSeoStore {
     return this.state.auditLogs.slice(0, 40);
   }
 
-  public logAdminAction(action: string, targetType: string, diffSummary: string, actor = 'owner@genius-seo.local') {
+  public logAdminAction(action: string, targetType: string, diffSummary: string, actor = 'system@genuis-seo.com') {
     this.state.adminAuditLogs.unshift({
       id: `adm_${crypto.randomBytes(4).toString('hex')}`,
       actor,
@@ -4337,6 +4011,18 @@ class GeniusSeoStore {
       : 0;
     const cacheTotal = Math.max(1, this.state.cacheHits + this.state.cacheMisses);
 
+    const totalSitesCount = this.state.sites.length;
+    const totalTokens30d = this.state.aiTasks.reduce((s, t) => s + t.tokensEst, 0);
+    const storageB2Usd = Number(((b2TotalBytes / (1024 ** 3)) * 0.006).toFixed(4));
+    const providerTotalUsd = Number((storageB2Usd + totalTokens30d * 0.0000005).toFixed(4));
+    const revenue30dCutoff = Date.now() - 30 * 86_400_000;
+    const confirmedRevenue30dUsd = (this.state.paymentTransactions || [])
+      .filter((t) => t.status === 'confirmed' && Date.parse(t.createdAt) >= revenue30dCutoff)
+      .reduce((sum, t) => sum + (Number.isFinite(t.amountUsd) ? t.amountUsd : 0), 0);
+    const estimatedMarginPct =
+      confirmedRevenue30dUsd > 0
+        ? Math.max(0, Math.min(100, Math.round(((confirmedRevenue30dUsd - providerTotalUsd) / confirmedRevenue30dUsd) * 100)))
+        : 0;
     const resourceCosts: ResourceCostMetrics = {
       costPer1kEventsUsd: 0.002,
       costPer1kCrawlsUsd: 0.045,
@@ -4344,34 +4030,43 @@ class GeniusSeoStore {
       costPerKeywordTrackedUsd: 0.0008,
       costPerAiTaskUsd: 0.004,
       costPerReportUsd: 0.001,
-      costPerSiteUsd: 0.14,
-      costPerTenantUsd: 0.42,
+      costPerSiteUsd: totalSitesCount > 0 ? Number((providerTotalUsd / totalSitesCount).toFixed(4)) : 0,
+      costPerTenantUsd: totalSitesCount > 0 ? providerTotalUsd : 0,
       computeUsd: 0,
-      storageB2Usd: Number(((b2TotalBytes / (1024 ** 3)) * 0.006).toFixed(4)),
+      storageB2Usd,
       bandwidthUsd: 0,
-      tokensUsed30d: this.state.aiTasks.reduce((s, t) => s + t.tokensEst, 0),
-      cacheHitRatioPct: Math.round((this.state.cacheHits / cacheTotal) * 100),
-      providerTotalUsd: 0.42,
-      estimatedMarginPct: 86,
+      tokensUsed30d: totalTokens30d,
+      cacheHitRatioPct: this.state.cacheHits + this.state.cacheMisses > 0 ? Math.round((this.state.cacheHits / cacheTotal) * 100) : 0,
+      providerTotalUsd,
+      estimatedMarginPct,
       budgetAlertPct: 75,
     };
 
     return {
-      storageMode: this.isSupabaseConfigured() ? 'supabase_live' : 'local_sandbox_ready',
-      environmentLabel: isProductionSeedBlocked() ? 'production' : 'demo_sandbox',
+      storageMode: this.isSupabaseConfigured() && this.supabaseSynced ? 'supabase_live' : 'local_store',
+      environmentLabel: isProductionSeedBlocked() ? 'production' : 'staging',
       supabase: {
         configured: this.isSupabaseConfigured(),
+        synced: this.supabaseSynced,
+        lastSyncAt: this.lastSupabaseSyncAt || undefined,
+        lastSyncError: this.lastSupabaseSyncError || undefined,
         authConfigured: Boolean(
           (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL) &&
             (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)
         ),
-        diagnosticHint: this.isSupabaseConfigured()
-          ? 'Connecté à Supabase.'
-          : !(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)
+        diagnosticHint: !this.isSupabaseConfigured()
+          ? !(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)
             ? 'Variable SUPABASE_URL manquante — vérifiez vos variables d’environnement et redémarrez le serveur.'
             : !process.env.SUPABASE_SERVICE_ROLE_KEY
               ? 'URL Supabase détectée, mais SUPABASE_SERVICE_ROLE_KEY manque côté serveur.'
-              : 'Configuration Supabase à vérifier (valeur placeholder).',
+              : 'Configuration Supabase à vérifier (valeur placeholder).'
+          : this.getSupabaseProjectMismatchDiagnostic()
+            ? this.getSupabaseProjectMismatchDiagnostic()!
+            : this.lastSupabaseSyncError
+              ? `Échec synchronisation Supabase : ${this.lastSupabaseSyncError} (exécutez les migrations SQL 001 à 006 si une table manque).`
+              : !this.supabaseSynced
+                ? 'Client Supabase configuré, mais la synchronisation initiale n’est pas encore active.'
+                : 'Connecté et synchronisé en temps réel avec Supabase.',
         estimatedDiskBytes: totalBytes,
         estimatedDiskMb,
         diskBudgetMb,
@@ -4681,7 +4376,7 @@ class GeniusSeoStore {
     return rec;
   }
 
-  public rollbackSeoDiffGuard(guardId: string, actor = 'owner@genius-seo.local'): SeoDiffGuardRecord | null {
+  public rollbackSeoDiffGuard(guardId: string, actor = 'system@genuis-seo.com'): SeoDiffGuardRecord | null {
     const rec = this.state.seoDiffGuards.find((g) => g.id === guardId);
     if (!rec) return null;
     rec.status = 'rolled_back';
@@ -4701,14 +4396,21 @@ class GeniusSeoStore {
 
   public createPaymentTransaction(input: {
     provider: PaymentProvider;
-    kind: 'subscription' | 'credits_pack' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
     planCode?: PlanCode;
+    billingCycle?: 'monthly' | 'annual';
+    serviceId?: string;
     creditsAmount?: number;
     amountUsd: number;
     currency: PaymentTransactionRecord['currency'];
     walletAddress?: string;
     txHash?: string;
     bankProofNote?: string;
+    externalReference?: string;
+    paymentUrl?: string;
+    operatorId?: string;
+    phoneMasked?: string;
+    feexpayMode?: 'sandbox' | 'live';
     idempotencyKey?: string;
     actor?: string;
   }): { duplicate: boolean; transaction: PaymentTransactionRecord } {
@@ -4732,6 +4434,8 @@ class GeniusSeoStore {
       provider: input.provider,
       kind: input.kind,
       planCode: input.planCode,
+      billingCycle: input.billingCycle,
+      serviceId: input.serviceId,
       creditsAmount: input.creditsAmount,
       amountUsd: Number(input.amountUsd.toFixed(2)),
       amountXof: Math.round(input.amountUsd * 610),
@@ -4740,6 +4444,11 @@ class GeniusSeoStore {
       txHash: input.txHash?.trim().slice(0, 120),
       walletAddress: input.walletAddress?.trim().slice(0, 120),
       bankProofNote: input.bankProofNote?.trim().slice(0, 240),
+      externalReference: input.externalReference?.trim().slice(0, 120),
+      paymentUrl: input.paymentUrl?.trim().slice(0, 400),
+      operatorId: input.operatorId?.trim().slice(0, 40),
+      phoneMasked: input.phoneMasked?.trim().slice(0, 40),
+      feexpayMode: input.feexpayMode,
       status: 'pending',
       idempotencyKey: idem,
       createdAt: now,
@@ -4749,18 +4458,48 @@ class GeniusSeoStore {
     this.logAdminAction(
       'payment.created',
       'payment',
-      `${rec.referenceCode} (${rec.provider}, $${rec.amountUsd})`,
-      input.actor || 'owner@genius-seo.local'
+      `${rec.referenceCode} (${rec.provider}, ${rec.kind}, $${rec.amountUsd})`,
+      input.actor || 'system@genuis-seo.com'
     );
     this.saveLocal();
+    this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return { duplicate: false, transaction: rec };
+  }
+
+  public getPaymentByIdOrRef(idOrRef: string): PaymentTransactionRecord | undefined {
+    const clean = String(idOrRef || '').trim();
+    if (!clean) return undefined;
+    return this.state.paymentTransactions.find(
+      (p) => p.id === clean || p.referenceCode === clean || p.externalReference === clean
+    );
+  }
+
+  public attachPaymentMeta(
+    paymentId: string,
+    patch: {
+      externalReference?: string;
+      paymentUrl?: string;
+      failureReason?: string;
+      feexpayMode?: 'sandbox' | 'live';
+    }
+  ): PaymentTransactionRecord | null {
+    const rec = this.state.paymentTransactions.find((p) => p.id === paymentId);
+    if (!rec) return null;
+    if (patch.externalReference !== undefined) rec.externalReference = patch.externalReference.slice(0, 120);
+    if (patch.paymentUrl !== undefined) rec.paymentUrl = patch.paymentUrl.slice(0, 400);
+    if (patch.failureReason !== undefined) rec.failureReason = patch.failureReason.slice(0, 220);
+    if (patch.feexpayMode !== undefined) rec.feexpayMode = patch.feexpayMode;
+    rec.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return rec;
   }
 
   public updatePaymentStatus(
     paymentId: string,
     nextStatus: PaymentStatus,
-    actor = 'owner@genius-seo.local'
+    actor = 'system@genuis-seo.com'
   ): PaymentTransactionRecord | null {
     const rec = this.state.paymentTransactions.find((p) => p.id === paymentId);
     if (!rec) return null;
@@ -4790,6 +4529,7 @@ class GeniusSeoStore {
 
     this.logAdminAction('payment.status_changed', 'payment', `${rec.referenceCode}: ${prevStatus} -> ${nextStatus}`, actor);
     this.saveLocal();
+    this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return rec;
   }
@@ -4884,6 +4624,9 @@ class GeniusSeoStore {
       announcementText: patch.announcementText !== undefined ? patch.announcementText.trim().slice(0, 240) : current.announcementText,
       autoTrackingDefault: typeof patch.autoTrackingDefault === 'boolean' ? patch.autoTrackingDefault : current.autoTrackingDefault,
       cookieConsentBanner: typeof patch.cookieConsentBanner === 'boolean' ? patch.cookieConsentBanner : current.cookieConsentBanner,
+      agencyAutoApprove: typeof patch.agencyAutoApprove === 'boolean' ? patch.agencyAutoApprove : (current.agencyAutoApprove !== false),
+      defaultNewUserRole: patch.defaultNewUserRole ?? current.defaultNewUserRole ?? 'editor',
+      defaultRolePermissions: patch.defaultRolePermissions !== undefined ? patch.defaultRolePermissions : current.defaultRolePermissions,
       updatedAt: new Date().toISOString(),
     };
     this.state.generalSettings = next;
@@ -5244,10 +4987,19 @@ class GeniusSeoStore {
     return copy;
   }
 
+  public countActiveAdmins(): number {
+    return this.getManagedUsers().filter(
+      (u) => (u.role === 'admin' || u.role === 'owner') && u.status === 'active'
+    ).length;
+  }
+
   public deleteManagedUser(id: string, actor = 'admin@genuis-seo.com'): boolean {
     const users = this.getManagedUsers();
     const target = users.find((u) => u.id === id);
     if (!target) return false;
+    if ((target.role === 'admin' || target.role === 'owner') && target.status === 'active' && this.countActiveAdmins() <= 1) {
+      return false;
+    }
     this.state.managedUsers = users.filter((u) => u.id !== id);
     if (this.state.userCredentials && this.state.userCredentials[id]) {
       delete this.state.userCredentials[id];
@@ -5260,239 +5012,35 @@ class GeniusSeoStore {
   }
 
   // ============================================================================
-  // Defaults builders for Agency Pro & Autonomous Local SEO
+  // Neutral empty defaults builder for Agency Pro
   // ============================================================================
   private buildDefaultAgencyProfile(): AgencyProfileConfig {
     return {
-      agencyName: 'Genuis Agency Partner',
-      tagline: 'Croissance SEO, Analytics & Performance Web en Marque Blanche',
+      agencyName: '',
+      tagline: '',
       logoLightUrl: '',
       logoDarkUrl: '',
       faviconUrl: '',
       primaryColor: '#4f46e5',
-      customDomain: 'app.votre-agence.com',
-      contactEmail: 'contact@votre-agence.com',
-      phone: '+229 01 90 00 00 00',
-      whatsapp: '+229 01 90 00 00 00',
-      address: 'Quartier Haie Vive, Rue 125',
-      city: 'Cotonou',
+      customDomain: '',
+      contactEmail: '',
+      phone: '',
+      whatsapp: '',
+      address: '',
+      city: '',
       countryCode: 'BJ',
-      legalName: 'Genuis Agency SARL',
-      registrationNumber: 'RCCM RB/COT/26 B 00123',
-      taxNumber: 'IFU 3202600012345',
-      bankDetails: 'IBAN / Mobile Money / Wave disponibles sur facture',
+      legalName: '',
+      registrationNumber: '',
+      taxNumber: '',
+      bankDetails: '',
       defaultCurrency: 'XOF',
       defaultMarkupPct: 35,
       adminWholesaleDiscountPct: 25,
       defaultPaymentTermsDays: 15,
-      legalClauses:
-        'Prestation SEO soumise à une obligation de moyens. Les rapports en marque blanche restent la propriété du client après règlement intégral. Paiement exigible sous 15 jours à compter de la date de facture.',
-      reportFooterNote: 'Rapport généré par votre espace agence dédié — Données vérifiées.',
+      legalClauses: '',
+      reportFooterNote: '',
       updatedAt: new Date().toISOString(),
     };
-  }
-
-  private buildDefaultAgencyQuotes(): AgencyQuoteRecord[] {
-    const now = new Date();
-    const issue = now.toISOString().slice(0, 10);
-    const valid = new Date(now.getTime() + 30 * 86_400_000).toISOString().slice(0, 10);
-    return [
-      {
-        id: 'quo_seed_1',
-        number: 'DEV-2026-001',
-        clientId: 'cli_1',
-        clientName: 'Boutique Cotonou Chic',
-        currency: 'EUR',
-        status: 'sent',
-        issueDate: issue,
-        validUntil: valid,
-        lines: [
-          {
-            id: 'ln_1',
-            description: 'Audit SEO complet + Google PageSpeed Mobile & Desktop + Images',
-            quantity: 1,
-            unitPrice: 350,
-            wholesaleUnitCost: 140,
-            taxPct: 18,
-          },
-          {
-            id: 'ln_2',
-            description: 'Accompagnement mensuel SEO local & veille concurrentielle',
-            quantity: 1,
-            unitPrice: 290,
-            wholesaleUnitCost: 120,
-            taxPct: 18,
-          },
-        ],
-        subtotal: 640,
-        taxTotal: 115.2,
-        total: 755.2,
-        estimatedMargin: 380,
-        clauses: 'Acompte de 40% à la commande, solde à la livraison du rapport.',
-        createdAt: now.toISOString(),
-      },
-    ];
-  }
-
-  private buildDefaultAgencyInvoices(): AgencyInvoiceRecord[] {
-    const now = new Date();
-    const issue = now.toISOString().slice(0, 10);
-    const due = new Date(now.getTime() + 15 * 86_400_000).toISOString().slice(0, 10);
-    return [
-      {
-        id: 'inv_seed_1',
-        number: 'FAC-2026-001',
-        clientId: 'cli_2',
-        clientName: 'Atelier Kora Dakar',
-        currency: 'EUR',
-        status: 'paid',
-        issueDate: issue,
-        dueDate: due,
-        paidAt: now.toISOString(),
-        paymentMethod: 'Mobile Money / Virement',
-        lines: [
-          {
-            id: 'ln_inv_1',
-            description: 'Forfait SEO E-commerce + Plugin WordPress V1.0 (Marque Blanche)',
-            quantity: 1,
-            unitPrice: 490,
-            wholesaleUnitCost: 180,
-            taxPct: 18,
-          },
-        ],
-        subtotal: 490,
-        taxTotal: 88.2,
-        total: 578.2,
-        estimatedMargin: 310,
-        clauses: 'Facture acquittée. Merci pour votre confiance.',
-        createdAt: now.toISOString(),
-      },
-    ];
-  }
-
-  private buildDefaultAgencyTeam(): AgencyTeamMember[] {
-    const now = new Date().toISOString();
-    return [
-      {
-        id: 'tm_seed_1',
-        fullName: 'Responsable Agence',
-        email: 'manager@votre-agence.com',
-        role: 'manager',
-        assignedClientIds: ['cli_1', 'cli_2'],
-        status: 'active',
-        createdAt: now,
-      },
-      {
-        id: 'tm_seed_2',
-        fullName: 'Consultant SEO Senior',
-        email: 'seo@votre-agence.com',
-        role: 'seo_lead',
-        assignedClientIds: ['cli_1'],
-        status: 'active',
-        createdAt: now,
-      },
-    ];
-  }
-
-  private buildDefaultLocalBranches(sites: SiteRecord[]): LocalBranchRecord[] {
-    const primary = sites[0];
-    if (!primary) return [];
-    const now = new Date().toISOString();
-    return [
-      {
-        id: 'loc_br_seed_1',
-        siteId: primary.id,
-        name: primary.siteName,
-        category: 'Boutique & Commerce Local',
-        address: 'Boulevard de la Marina, Haie Vive',
-        district: 'Haie Vive',
-        city: primary.localProfile?.city || 'Cotonou',
-        countryCode: primary.countryCode || 'BJ',
-        phone: primary.localProfile?.phone || '+229 01 90 00 00 00',
-        whatsapp: primary.localProfile?.phone || '+229 01 90 00 00 00',
-        openingHours: primary.localProfile?.openingHours || 'Lun-Sam 09:00-20:00',
-        serviceArea: primary.localProfile?.serviceArea || 'Cotonou, Abomey-Calavi, Porto-Novo',
-        lat: 6.3654,
-        lng: 2.4183,
-        websiteUrl: primary.siteUrl,
-        napVerified: true,
-        googleBusinessLinked: false, // 100% autonome par défaut !
-        bingPlacesLinked: false,
-        schemaType: 'LocalBusiness',
-        createdAt: now,
-        updatedAt: now,
-      },
-    ];
-  }
-
-  private buildDefaultLocalPages(sites: SiteRecord[]): LocalPageRecord[] {
-    const primary = sites[0];
-    if (!primary) return [];
-    const city = primary.localProfile?.city || 'Cotonou';
-    const kw = primary.localProfile?.targetLocalKeywords?.[0] || `boutique ${city.toLowerCase()}`;
-    return [
-      {
-        id: 'loc_pg_seed_1',
-        siteId: primary.id,
-        branchId: 'loc_br_seed_1',
-        city,
-        district: 'Haie Vive',
-        targetKeyword: kw,
-        slug: `/${kw.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
-        title: `${primary.siteName} — ${kw} (Livraison rapide)`,
-        metaDescription: `Découvrez ${primary.siteName} à ${city}. Commandez facilement avec retrait sur place ou livraison express à Haie Vive, Ganhi et Abomey-Calavi.`,
-        h1: `${primary.siteName} à ${city} (Haie Vive)`,
-        bodyParagraph: `Votre adresse de référence à ${city} pour trouver des articles de qualité avec accompagnement direct sur WhatsApp et livraison rapide dans tous les quartiers.`,
-        faqQuestion: `Livrez-vous partout à ${city} et Abomey-Calavi ?`,
-        faqAnswer: `Oui, nous livrons sous 2 à 4 heures à ${city} (Haie Vive, Ganhi, Cadjèhoun, Akpakpa) et dans la journée à Abomey-Calavi.`,
-        status: 'ready',
-        createdAt: new Date().toISOString(),
-      },
-    ];
-  }
-
-  private buildDefaultLocalReviews(sites: SiteRecord[]): LocalReviewRecord[] {
-    const primary = sites[0];
-    if (!primary) return [];
-    return [
-      {
-        id: 'loc_rev_seed_1',
-        siteId: primary.id,
-        branchId: 'loc_br_seed_1',
-        authorName: 'Amina K.',
-        rating: 5,
-        source: 'direct_site',
-        comment: 'Service très rapide à Cotonou et articles conformes aux photos. Je recommande vivement !',
-        reply: 'Merci beaucoup Amina pour votre confiance ! Au plaisir de vous revoir.',
-        repliedAt: new Date().toISOString(),
-        sentiment: 'positive',
-        createdAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
-      },
-      {
-        id: 'loc_rev_seed_2',
-        siteId: primary.id,
-        branchId: 'loc_br_seed_1',
-        authorName: 'Rodrigue D.',
-        rating: 5,
-        source: 'whatsapp',
-        comment: 'Commande confirmée sur WhatsApp en 5 minutes et livrée à Akpakpa le jour même.',
-        sentiment: 'positive',
-        createdAt: new Date(Date.now() - 5 * 86_400_000).toISOString(),
-      },
-    ];
-  }
-
-  private buildDefaultLocalCitations(sites: SiteRecord[]): LocalCitationRecord[] {
-    const primary = sites[0];
-    if (!primary) return [];
-    const now = new Date().toISOString();
-    return [
-      { id: 'cit_seed_1', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Site officiel (Schema.org)', listingUrl: primary.siteUrl, napMatchStatus: 'consistent', lastCheckedAt: now },
-      { id: 'cit_seed_2', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Facebook Page', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Lien à renseigner pour unifier le NAP', lastCheckedAt: now },
-      { id: 'cit_seed_3', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Bing Places', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Inscription recommandée (indépendante de Google)', lastCheckedAt: now },
-      { id: 'cit_seed_4', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Apple Business Connect', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Optionnel pour la visibilité iOS Plans', lastCheckedAt: now },
-      { id: 'cit_seed_5', siteId: primary.id, branchId: 'loc_br_seed_1', directoryName: 'Google Business Profile (optionnel)', listingUrl: '', napMatchStatus: 'missing', mismatchNote: 'Optionnel — votre SEO local fonctionne déjà sans lui', lastCheckedAt: now },
-    ];
   }
 
   // ============================================================================

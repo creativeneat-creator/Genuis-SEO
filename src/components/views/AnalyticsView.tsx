@@ -44,9 +44,12 @@ import { api } from '../../lib/api';
 import { GeoWorldMap } from './analytics/GeoWorldMap';
 import { TrafficSourcesPanel } from './analytics/TrafficSourcesPanel';
 import { TrafficQualityShield } from './analytics/TrafficQualityShield';
+import { KpiSparklineCards } from './analytics/KpiSparklineCards';
+import { AudienceFingerprintsPanel } from './analytics/AudienceFingerprintsPanel';
 import { LiveActivityPanel } from '../LiveActivityPanel';
 import { isSiteTrackingAuthorized } from '../SiteActivationModal';
 import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
+import { useLocale } from '../../lib/locale';
 
 interface AnalyticsViewProps {
   lang: Lang;
@@ -84,6 +87,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onRefresh,
   onOpenScriptModal,
 }) => {
+  const { currency } = useLocale();
   const isAuthorized = isSiteTrackingAuthorized(site);
   const [section, setSection] = useState<AnalyticsSection>('realtime');
   const [selectedPeriod, setSelectedPeriod] = useState<SelectedPeriod>(() => getDefaultPeriod(lang));
@@ -559,23 +563,27 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         onOpenScriptModal={onOpenScriptModal}
       />
 
-      {/* Core KPI Strip (unlocked once authorized) */}
+      {/* Core KPI Strip with real inline sparklines & active currency sync */}
       {isAuthorized && (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-          {[
-            { label: `Visiteurs uniques (${period})`, val: totals.visitors.toLocaleString('fr-FR'), prov: 'Mesuré directement' },
-            { label: 'Sessions & récurrence', val: totals.sessions.toLocaleString('fr-FR'), prov: `${avgSessionsPerVisitor} sess./visiteur` },
-            { label: 'Taux de rebond & durée', val: `${avgBounce}%`, prov: `durée moy. ${avgDuration}s` },
-            { label: 'Conversions suivies', val: totals.conversions.toLocaleString('fr-FR'), prov: `taux ${convRate}% · mesuré` },
-            { label: 'Revenu attribué', val: `$${totals.revenueEst.toFixed(0)}`, prov: 'Estimation indicative' },
-          ].map((kpi) => (
-            <div key={kpi.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <p className="text-xs text-slate-500">{kpi.label}</p>
-              <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-slate-950 dark:text-white">{kpi.val}</p>
-              <p className="text-[11px] font-mono text-slate-500 mt-1">{kpi.prov}</p>
-            </div>
-          ))}
-        </div>
+        <KpiSparklineCards
+          lang={lang}
+          currency={currency}
+          period={period}
+          rollups={filteredRollups}
+          eventsBuffer={filteredEvents}
+          totals={{
+            visitors: totals.visitors,
+            sessions: totals.sessions,
+            conversions: totals.conversions,
+            revenueEst: totals.revenueEst,
+          }}
+          avgBounce={avgBounce}
+          avgDuration={avgDuration}
+          convRate={convRate}
+          avgSessionsPerVisitor={avgSessionsPerVisitor}
+          activeSection={section}
+          onSelectSection={(target) => setSection(target)}
+        />
       )}
 
       {/* SECTION 1: TEMPS RÉEL */}
@@ -596,29 +604,50 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>
-                      <th className="py-2.5 px-5 font-medium">Événement</th>
+                      <th className="py-2.5 px-5 font-medium">Événement / Type</th>
                       <th className="py-2.5 px-4 font-medium">Chemin</th>
-                      <th className="py-2.5 px-4 font-medium">Scroll / Durée</th>
+                      <th className="py-2.5 px-4 font-medium">Navigateur · Appareil</th>
                       <th className="py-2.5 px-4 font-medium">Source · Pays</th>
                       <th className="py-2.5 px-5 font-medium text-right">Heure</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                    {filteredEvents.slice(0, 12).map((ev) => (
-                      <tr key={ev.eventId} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
-                        <td className="py-2.5 px-5 font-mono text-slate-900 dark:text-white">{ev.eventName}</td>
-                        <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300 truncate max-w-[160px]">{ev.path}</td>
-                        <td className="py-2.5 px-4 font-mono tabular-nums text-slate-500">
-                          {ev.scrollDepth !== undefined ? `${ev.scrollDepth}%` : '—'} · {ev.durationSec !== undefined ? `${ev.durationSec}s` : '—'}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-500">
-                          {ev.referrerHost} · <span className="font-mono">{ev.countryCode}</span>
-                        </td>
-                        <td className="py-2.5 px-5 text-right font-mono tabular-nums text-slate-400">
-                          {new Date(ev.occurredAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredEvents.slice(0, 12).map((ev) => {
+                      const isBot = Boolean(ev.trafficKind && ev.trafficKind !== 'human');
+                      return (
+                        <tr key={ev.eventId} className="hover:bg-slate-50 dark:hover:bg-slate-800/30">
+                          <td className="py-2.5 px-5">
+                            <span className="font-mono text-slate-900 dark:text-white">{ev.eventName}</span>
+                            <span
+                              className={`ml-1.5 inline-block px-1.5 py-0.5 rounded text-[9px] font-semibold ${
+                                isBot
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
+                                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {isBot ? ev.botName || 'Bot' : 'Humain'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 font-mono text-slate-600 dark:text-slate-300 truncate max-w-[140px]">{ev.path}</td>
+                          <td className="py-2.5 px-4 text-[11px] text-slate-500">
+                            {ev.browser ? (
+                              <span>
+                                <strong className="font-medium text-slate-800 dark:text-slate-200">{ev.browser}</strong>
+                                {ev.os ? ` · ${ev.os}` : ''}
+                              </span>
+                            ) : (
+                              <span className="font-mono">{ev.deviceType}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-500">
+                            {ev.referrerHost} · <span className="font-mono">{ev.countryCode}</span>
+                          </td>
+                          <td className="py-2.5 px-5 text-right font-mono tabular-nums text-slate-400">
+                            {new Date(ev.occurredAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                          </td>
+                        </tr>
+                      );
+                    })}
                     {filteredEvents.length === 0 && (
                       <tr>
                         <td colSpan={5} className="py-8 text-center text-slate-500">
@@ -634,13 +663,13 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Collecteur /t.js V1.0</h2>
+                  <h2 className="text-base font-semibold text-slate-900 dark:text-white">Collecteur /t.js V1.1</h2>
                   <span className="text-xs font-mono text-teal-700 dark:text-teal-400">
                     {site?.trackingStatus === 'tracking_active' ? 'tracking_active' : 'pending_verification'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Script universel asynchrone (&lt; 2 Ko gzippé, 0 cookie intrusif). Capture pages SPA, profondeur de scroll, hésitation formulaire, recherche interne, paramètres UTM et Core Web Vitals.
+                  Script universel asynchrone (0 cookie intrusif). Capture navigateur, OS, écran, langue, fuseau horaire, empreinte anonyme 24h, détection bots (moteurs/IA/sociaux/suspects), scroll, hésitation formulaire, UTM et Core Web Vitals.
                 </p>
                 <pre className="p-3 rounded-xl bg-slate-950 text-teal-300 text-[11px] font-mono overflow-x-auto whitespace-pre-wrap break-all">
                   {snippet}
@@ -668,6 +697,16 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {testResult && <p className="text-xs text-teal-600 dark:text-teal-400">{testResult}</p>}
             </div>
           </div>
+
+          {/* Live summary of real humans vs bots & anonymized fingerprints */}
+          <AudienceFingerprintsPanel
+            lang={lang}
+            site={site}
+            appUrl={appUrl}
+            eventsBuffer={filteredEvents}
+            botHits={botHits}
+            compact
+          />
         </div>
       )}
 
@@ -765,6 +804,14 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </div>
             </div>
           </div>
+
+          <AudienceFingerprintsPanel
+            lang={lang}
+            site={site}
+            appUrl={appUrl}
+            eventsBuffer={filteredEvents}
+            botHits={botHits}
+          />
         </div>
       )}
 

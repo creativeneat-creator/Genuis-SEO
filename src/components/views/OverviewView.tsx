@@ -200,8 +200,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </h2>
             <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
               {lang === 'fr'
-                ? 'Aucune donnée fictive n’est chargée en production. Ajoutez votre premier site web ou synchronisez une vitrine via le pont WhatsAds / Geniis pour démarrer un Audit Express.'
-                : 'No mock data is seeded in production. Add your first website or sync an asset from WhatsAds / Geniis to run an Express Audit.'}
+                ? 'Ajoutez votre premier site web ou connectez un projet WhatsAds / Geniis pour lancer un premier audit réel.'
+                : 'Add your first website or connect a WhatsAds / Geniis project to launch your first real audit.'}
             </p>
           </div>
           <button

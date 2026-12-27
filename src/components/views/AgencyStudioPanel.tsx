@@ -745,7 +745,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                   Command Center Multi-Clients
                 </span>
                 <span className="text-[11px] text-slate-500 font-mono">
-                  {profile.customDomain || 'rapports.votre-agence.com'}
+                  {profile.customDomain || 'Domaine personnalisé non configuré'}
                 </span>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
@@ -2686,7 +2686,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                 <input
                   value={clientDraft.clientName || ''}
                   onChange={(e) => setClientDraft({ ...clientDraft, clientName: e.target.value })}
-                  placeholder="Ex : Boutique Cotonou Chic"
+                  placeholder="Nom commercial du client"
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 bg-transparent"
                 />
               </label>
@@ -2695,7 +2695,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                 <input
                   value={clientDraft.companyLegalName || ''}
                   onChange={(e) => setClientDraft({ ...clientDraft, companyLegalName: e.target.value })}
-                  placeholder="Ex : SARL Cotonou Chic"
+                  placeholder="Raison sociale légale"
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 bg-transparent"
                 />
               </label>

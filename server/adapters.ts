@@ -8,7 +8,7 @@ import { whatsAdsBridgeService } from './whatsadsBridge.js';
 import { getGeniisBridgeSecret } from './security.js';
 
 export interface IdentityProviderAdapter {
-  readonly mode: 'supabase_auth' | 'local_degraded';
+  readonly mode: 'supabase_auth' | 'local_store';
   getCurrentActor(): { userId: string; email: string; role: 'owner' | 'admin' | 'editor' | 'analyst' | 'viewer' };
 }
 
@@ -75,12 +75,12 @@ export const GENIIS_EXPOSED_TOOLS = [
 
 export const identityProviderAdapter: IdentityProviderAdapter = {
   get mode() {
-    return store.isSupabaseConfigured() ? 'supabase_auth' : 'local_degraded';
+    return store.isSupabaseConfigured() ? 'supabase_auth' : 'local_store';
   },
   getCurrentActor() {
     return {
-      userId: 'usr_owner_local',
-      email: 'owner@genius-seo.local',
+      userId: 'usr_system',
+      email: 'system@genuis-seo.com',
       role: 'owner',
     };
   },

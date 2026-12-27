@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Building2,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -17,9 +18,15 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import type { Lang, SiteIdentityConfig } from '../../shared/types';
-import { WORLD_COUNTRIES } from '../../shared/worldData';
+import type { Lang, SignupRoleChoice, SiteIdentityConfig } from '../../shared/types';
+import {
+  getCountriesGroupedByContinent,
+  getCountryByCode,
+  getCurrencyByCode,
+  WORLD_CURRENCIES,
+} from '../../shared/worldData';
 import { api } from '../lib/api';
+import { useLocale } from '../lib/locale';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
 import { LocaleSwitcher } from './LocaleSwitcher';
@@ -36,7 +43,7 @@ interface AuthPageProps {
   user: AuthSessionUser | null;
   onToggleTheme: () => void;
   onBackHome: () => void;
-  onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin') => void;
+  onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin' | 'agencyHome') => void;
   onQuickTestLogin: (accountType: 'user' | 'agency' | 'admin', password?: string) => Promise<void>;
   testAccountsEnabled?: boolean;
 }
@@ -107,6 +114,7 @@ export function AuthPage({
   testAccountsEnabled = false,
 }: AuthPageProps) {
   const isFr = lang === 'fr';
+  const locale = useLocale();
   const [mode, setMode] = useState<AuthPageMode>(initialMode);
   const [busy, setBusy] = useState(false);
   const [oauthBusy, setOauthBusy] = useState<'' | 'google' | 'twitter' | 'facebook'>('');
@@ -114,9 +122,51 @@ export function AuthPage({
   const [notice, setNotice] = useState('');
   const [shakeOtp, setShakeOtp] = useState(false);
 
-  // Fields
+  // Role & Tailored Fields
+  const [signupRole, setSignupRole] = useState<SignupRoleChoice>('user');
   const [fullName, setFullName] = useState('');
-  const [countryCode, setCountryCode] = useState('BJ');
+  const [countryCode, setCountryCode] = useState(() => locale.countryCode || 'BJ');
+  const [preferredCurrency, setPreferredCurrency] = useState<string>(
+    () => locale.currency || getCountryByCode(locale.countryCode || 'BJ')?.currency || 'EUR'
+  );
+  const [businessActivity, setBusinessActivity] = useState('site_vitrine');
+  const [firstSiteUrl, setFirstSiteUrl] = useState('');
+  const [agencyName, setAgencyName] = useState('');
+  const [agencyClientRange, setAgencyClientRange] = useState('1-5');
+  const [agencyWebsite, setAgencyWebsite] = useState('');
+
+  const groupedCountries = useMemo(
+    () => getCountriesGroupedByContinent(isFr ? 'fr' : 'en'),
+    [isFr]
+  );
+
+  // Keep signup selectors synced when changed via global LocaleSwitcher or auto-detection
+  useEffect(() => {
+    if (locale.countryCode && locale.countryCode !== countryCode) {
+      setCountryCode(locale.countryCode);
+    }
+  }, [locale.countryCode]);
+
+  useEffect(() => {
+    if (locale.currency && locale.currency !== preferredCurrency) {
+      setPreferredCurrency(locale.currency);
+    }
+  }, [locale.currency]);
+
+  const handleCountryChange = (nextCode: string) => {
+    setCountryCode(nextCode);
+    const meta = getCountryByCode(nextCode);
+    const nextCurrency = meta ? getCurrencyByCode(meta.currency).code : preferredCurrency;
+    setPreferredCurrency(nextCurrency);
+    locale.setCountry(nextCode, false);
+    locale.setCurrency(nextCurrency);
+  };
+
+  const handleCurrencyChange = (nextCur: string) => {
+    const resolved = getCurrencyByCode(nextCur).code;
+    setPreferredCurrency(resolved);
+    locale.setCurrency(resolved);
+  };
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -271,7 +321,23 @@ export function AuthPage({
             : `${provider === 'twitter' ? 'X' : provider} sign-in is not enabled yet.`
         );
       }
-      const redirectTo = `${window.location.origin}/?page=auth&oauth_provider=${provider}`;
+      // Remember chosen role & non-sensitive onboarding fields across external OAuth redirect
+      try {
+        sessionStorage.setItem(
+          'gseo_pending_oauth_signup',
+          JSON.stringify({
+            requestedRole: mode === 'signup' ? signupRole : 'user',
+            isSignupIntent: mode === 'signup',
+            agencyName: mode === 'signup' && signupRole === 'agency' ? agencyName.trim() : undefined,
+            countryCode,
+            preferredCurrency,
+          })
+        );
+      } catch {
+        // ignore storage errors
+      }
+      const roleQuery = mode === 'signup' ? `&oauth_role=${signupRole}` : '';
+      const redirectTo = `${window.location.origin}/?page=auth&oauth_provider=${provider}${roleQuery}`;
       const { error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider,
         options: { redirectTo },
@@ -295,8 +361,15 @@ export function AuthPage({
         throw new Error(res.message || res.error || (isFr ? 'E-mail ou mot de passe incorrect.' : 'Invalid email or password.'));
       }
       setInMemoryAccessToken(res.token);
+      if (res.actorLocale) {
+        locale.hydrateFromAccount({
+          countryCode: res.actorLocale.countryCode,
+          currency: res.actorLocale.preferredCurrency,
+          language: res.actorLocale.preferredLanguage,
+        });
+      }
       const role = res.actor.role;
-      const targetView = role === 'admin' || role === 'owner' ? 'admin' : role === 'agency' ? 'specialty' : 'overview';
+      const targetView = role === 'admin' || role === 'owner' ? 'admin' : role === 'agency' ? 'agencyHome' : 'overview';
       onAuthSuccess(res.actor, targetView);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de connexion');
@@ -317,6 +390,10 @@ export function AuthPage({
       );
       return;
     }
+    if (signupRole === 'agency' && !agencyName.trim()) {
+      setError(isFr ? 'Veuillez renseigner le nom de votre agence.' : 'Please enter your agency name.');
+      return;
+    }
     setBusy(true);
     try {
       const res = await api.requestSignupOtp({
@@ -324,6 +401,13 @@ export function AuthPage({
         password,
         fullName: fullName.trim(),
         countryCode,
+        requestedRole: signupRole,
+        businessActivity: signupRole === 'user' ? businessActivity : undefined,
+        firstSiteUrl: signupRole === 'user' && firstSiteUrl.trim() ? firstSiteUrl.trim() : undefined,
+        agencyName: signupRole === 'agency' ? agencyName.trim() : undefined,
+        agencyClientRange: signupRole === 'agency' ? agencyClientRange : undefined,
+        agencyWebsite: signupRole === 'agency' && agencyWebsite.trim() ? agencyWebsite.trim() : undefined,
+        preferredCurrency,
         lang,
       });
       if (!res.ok || !res.challengeId) {
@@ -381,7 +465,20 @@ export function AuthPage({
         throw new Error(res.message || res.error || (isFr ? 'Code invalide.' : 'Invalid verification code.'));
       }
       setInMemoryAccessToken(res.token);
-      onAuthSuccess(res.actor, 'overview');
+      locale.hydrateFromAccount({
+        countryCode: res.actorLocale?.countryCode || countryCode,
+        currency: res.actorLocale?.preferredCurrency || preferredCurrency,
+        language: res.actorLocale?.preferredLanguage,
+      });
+      const nextRole = res.actor.role;
+      onAuthSuccess(
+        res.actor,
+        nextRole === 'admin' || nextRole === 'owner'
+          ? 'admin'
+          : nextRole === 'agency'
+            ? 'agencyHome'
+            : 'overview'
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Échec de vérification');
     } finally {
@@ -720,9 +817,80 @@ export function AuthPage({
                 </div>
               )}
 
+              {/* Dual Role Selector (shown right at the top of Signup, BEFORE OAuth & Email) */}
+              {mode === 'signup' && (
+                <div className="space-y-2.5 gseo-auth-step-in">
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {isFr ? '1. Choisissez votre type de compte :' : '1. Choose your account type:'}
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupRole('user');
+                        setError('');
+                      }}
+                      className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                        signupRole === 'user'
+                          ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 ring-2 ring-teal-500/20'
+                          : 'border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-800 bg-white dark:bg-[#121B2E]'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'user' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <User className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          {isFr ? 'Utilisateur / Entreprise' : 'User / Business'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {isFr
+                            ? 'Analysez votre site, votre boutique ou votre commerce local.'
+                            : 'Analyze your website, store, or local business.'}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSignupRole('agency');
+                        setError('');
+                      }}
+                      className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                        signupRole === 'agency'
+                          ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 ring-2 ring-amber-500/20'
+                          : 'border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800 bg-white dark:bg-[#121B2E]'
+                      }`}
+                    >
+                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'agency' ? 'bg-amber-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                        <Building2 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white">
+                          {isFr ? 'Agence / Consultant SEO' : 'Agency / SEO Consultant'}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+                          {isFr
+                            ? 'Multi-clients, marque blanche, devis & tarifs revendeur.'
+                            : 'Multi-client portal, white-label, quotes & agency rates.'}
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Social OAuth Providers Row (Google · X · Facebook) */}
               {(mode === 'login' || mode === 'signup') && (
                 <div className="space-y-3">
+                  {mode === 'signup' && (
+                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {isFr
+                        ? `Inscription rapide en tant que ${signupRole === 'agency' ? 'Agence SEO' : 'Utilisateur'} :`
+                        : `Quick sign-up as ${signupRole === 'agency' ? 'SEO Agency' : 'User'}:`}
+                    </p>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <button
                       type="button"
@@ -855,38 +1023,144 @@ export function AuthPage({
               {mode === 'signup' && (
                 <form key="step-signup" onSubmit={handleSignupRequestOtp} className="space-y-4 gseo-auth-step-in">
 
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {signupRole === 'agency'
+                        ? isFr ? 'Nom du responsable' : 'Manager full name'
+                        : isFr ? 'Nom complet' : 'Full name'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder={isFr ? 'Ex. Nadia Kora' : 'Ex. Nadia Kora'}
+                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        {isFr ? 'Nom complet' : 'Full name'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        minLength={2}
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder={isFr ? 'Ex. Nadia Kora' : 'Ex. Nadia Kora'}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        {isFr ? 'Pays' : 'Country'}
+                        {isFr ? 'Pays (classé par continent)' : 'Country (by continent)'}
                       </label>
                       <select
                         value={countryCode}
-                        onChange={(e) => setCountryCode(e.target.value)}
+                        onChange={(e) => handleCountryChange(e.target.value)}
                         className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       >
-                        {WORLD_COUNTRIES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.code} · {isFr ? c.nameFr : c.nameEn}
+                        {groupedCountries.map(({ continent, countries }) => (
+                          <optgroup
+                            key={continent.id}
+                            label={`${isFr ? continent.nameFr : continent.nameEn} (${countries.length})`}
+                          >
+                            {countries.map((c) => (
+                              <option key={c.code} value={c.code}>
+                                {c.code} · {isFr ? c.nameFr : c.nameEn} ({c.currency})
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        {signupRole === 'agency'
+                          ? isFr ? 'Devise de facturation' : 'Billing currency'
+                          : isFr ? 'Devise préférée' : 'Preferred currency'}
+                      </label>
+                      <select
+                        value={preferredCurrency}
+                        onChange={(e) => handleCurrencyChange(e.target.value)}
+                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      >
+                        {WORLD_CURRENCIES.map((cur) => (
+                          <option key={cur.code} value={cur.code}>
+                            {cur.code} ({cur.symbol}) — {cur.name}
                           </option>
                         ))}
                       </select>
                     </div>
                   </div>
+
+                  {/* Role-specific fields */}
+                  {signupRole === 'user' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-3.5 rounded-xl border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/15">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {isFr ? 'Votre activité principale' : 'Primary activity'}
+                        </label>
+                        <select
+                          value={businessActivity}
+                          onChange={(e) => setBusinessActivity(e.target.value)}
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                        >
+                          <option value="site_vitrine">{isFr ? 'Site vitrine / Entreprise' : 'Company website'}</option>
+                          <option value="ecommerce">{isFr ? 'Boutique en ligne (E-commerce)' : 'Online store (E-commerce)'}</option>
+                          <option value="commerce_local">{isFr ? 'Commerce local / Restaurant / Cabinet' : 'Local business / Store'}</option>
+                          <option value="createur_media">{isFr ? 'Créateur YouTube / Podcast / Média' : 'YouTube / Podcast / Media'}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {isFr ? 'Adresse de votre site (optionnel)' : 'Your website URL (optional)'}
+                        </label>
+                        <input
+                          type="url"
+                          value={firstSiteUrl}
+                          onChange={(e) => setFirstSiteUrl(e.target.value)}
+                          placeholder="https://monsite.com"
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 p-3.5 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          {isFr ? 'Nom de votre agence *' : 'Agency name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          minLength={2}
+                          value={agencyName}
+                          onChange={(e) => setAgencyName(e.target.value)}
+                          placeholder="Ex. Studio Atlas Digital"
+                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isFr ? 'Nombre de clients actifs' : 'Active clients'}
+                          </label>
+                          <select
+                            value={agencyClientRange}
+                            onChange={(e) => setAgencyClientRange(e.target.value)}
+                            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          >
+                            <option value="1-5">{isFr ? '1 à 5 clients' : '1 to 5 clients'}</option>
+                            <option value="6-20">{isFr ? '6 à 20 clients' : '6 to 20 clients'}</option>
+                            <option value="20+">{isFr ? 'Plus de 20 clients' : '20+ clients'}</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                            {isFr ? 'Site de l’agence (optionnel)' : 'Agency website (optional)'}
+                          </label>
+                          <input
+                            type="url"
+                            value={agencyWebsite}
+                            onChange={(e) => setAgencyWebsite(e.target.value)}
+                            placeholder="https://mon-agence.com"
+                            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between mb-1.5">

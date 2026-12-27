@@ -12,6 +12,7 @@ import {
   Download,
   Eye,
   Gauge,
+  GitCompare,
   Globe,
   Layers,
   Link2,
@@ -22,6 +23,7 @@ import {
   MousePointerClick,
   Navigation,
   PhoneCall,
+  Plug,
   QrCode,
   RefreshCw,
   ScanSearch,
@@ -65,17 +67,34 @@ import {
 } from './AuditVisualComponents';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import { CleanProgressRow, RadialScoreGauge } from './ui/DashboardPrimitives';
-import heroCockpitImg from '../assets/images/hero_cockpit_fix_1798212163496.jpg';
-import fixEngineStudioImg from '../assets/images/fix_engine_studio_1798212164995.jpg';
-import audienceComparatorImg from '../assets/images/audience_comparator_1798212163369.jpg';
-import localSeoRadarImg from '../assets/images/local_seo_radar_1798212166066.jpg';
-import trafficShieldImg from '../assets/images/traffic_shield_1798212166049.jpg';
-import agencyWhiteLabelImg from '../assets/images/agency_white_label_1798212164980.jpg';
 import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
-import linkTrafficTrackerImg from '../assets/images/link_traffic_tracker_1798213345757.jpg';
-import searchConsolePlusImg from '../assets/images/search_console_plus_1798213343881.jpg';
-import seoAuditXrayImg from '../assets/images/seo_audit_xray_1798213343370.jpg';
-import localBusinessSpotlightImg from '../assets/images/local_business_spotlight_1798213344025.jpg';
+import {
+  AgencyWhiteLabelPreview,
+  AudienceComparatorPreview,
+  AuditXrayPreview,
+  CompetitiveWatchPreview,
+  CompetitorSitesPreview,
+  FixEngineStudioPreview,
+  GenuisKeywordPreview,
+  HeroCockpitPreview,
+  LinkTrafficTrackerPreview,
+  LocalSeoRadarPreview,
+  LocalSpotlightPreview,
+  MultiSourceComparatorPreview,
+  SearchConsolePlusPreview,
+  SeoGeoSuitePreview,
+  TrafficShieldPreview,
+  WordPressConnectorPreview,
+  type CockpitNavKey,
+  type SpotlightModuleKey,
+} from './landing/DashboardPreviews';
+
+import {
+  getEffectivePlanPricing,
+  getPlanFeatures,
+  type BillingCycle,
+} from '../../shared/pricing';
+import { formatMoneyConverted } from '../../shared/worldData';
 
 interface LandingPageProps {
   lang: Lang;
@@ -85,6 +104,7 @@ interface LandingPageProps {
   onToggleTheme: () => void;
   onToggleLang: () => void;
   onEnterWorkspace: (initialTab?: ViewId) => void;
+  onSelectPlan?: (planCode: PlanConfig['code'], billingCycle: BillingCycle) => void;
   onOpenWordPressPage: () => void;
   onOpenExtensionPage?: () => void;
   onOpenPublicPage?: (slug: PublicPageSlug) => void;
@@ -97,7 +117,238 @@ interface LandingPageProps {
 
 type LocalBusinessKey = 'bakery' | 'restaurant' | 'dentist' | 'artisan' | 'boutique';
 type XrayLensKey = 'speed' | 'structure' | 'links' | 'schema' | 'mobile';
-type TrackingCompareTab = 'analytics' | 'search';
+type TrackingCompareTab = SpotlightModuleKey;
+
+const SPOTLIGHT_MODULES: Array<{
+  id: SpotlightModuleKey;
+  labelFr: string;
+  labelEn: string;
+  icon: React.ComponentType<{ className?: string }>;
+  workspaceView: ViewId;
+  activeClass: string;
+  barClass: string;
+  iconActiveClass: string;
+}> = [
+  {
+    id: 'analytics',
+    labelFr: 'Genuis Analytics',
+    labelEn: 'Genuis Analytics',
+    icon: Link2,
+    workspaceView: 'analytics',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-teal-500/70 shadow-[0_6px_22px_-6px_rgba(13,148,136,0.45)]',
+    barClass: 'bg-teal-500',
+    iconActiveClass: 'text-teal-600 dark:text-teal-400',
+  },
+  {
+    id: 'search',
+    labelFr: 'Genuis Search Console',
+    labelEn: 'Genuis Search Console',
+    icon: Search,
+    workspaceView: 'searchControl',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-emerald-500/70 shadow-[0_6px_22px_-6px_rgba(16,185,129,0.45)]',
+    barClass: 'bg-emerald-500',
+    iconActiveClass: 'text-emerald-600 dark:text-emerald-400',
+  },
+  {
+    id: 'keywords',
+    labelFr: 'Genuis Keyword',
+    labelEn: 'Genuis Keyword',
+    icon: Crosshair,
+    workspaceView: 'keywords',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-indigo-500/70 shadow-[0_6px_22px_-6px_rgba(79,70,229,0.42)]',
+    barClass: 'bg-indigo-500',
+    iconActiveClass: 'text-indigo-600 dark:text-indigo-400',
+  },
+  {
+    id: 'competitive',
+    labelFr: 'Veille Concurrentielle',
+    labelEn: 'Competitive Watch',
+    icon: TrendingUp,
+    workspaceView: 'competitors',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-amber-500/70 shadow-[0_6px_22px_-6px_rgba(217,119,6,0.42)]',
+    barClass: 'bg-amber-500',
+    iconActiveClass: 'text-amber-600 dark:text-amber-400',
+  },
+  {
+    id: 'comparator',
+    labelFr: 'Comparateur multisources',
+    labelEn: 'Multi-Source Comparator',
+    icon: GitCompare,
+    workspaceView: 'comparator',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-cyan-500/70 shadow-[0_6px_22px_-6px_rgba(6,182,212,0.42)]',
+    barClass: 'bg-cyan-500',
+    iconActiveClass: 'text-cyan-600 dark:text-cyan-400',
+  },
+  {
+    id: 'seoGeo',
+    labelFr: 'Suite SEO & GEO',
+    labelEn: 'SEO & GEO Suite',
+    icon: Sparkles,
+    workspaceView: 'innovations',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-violet-500/70 shadow-[0_6px_22px_-6px_rgba(124,58,237,0.42)]',
+    barClass: 'bg-violet-500',
+    iconActiveClass: 'text-violet-600 dark:text-violet-400',
+  },
+  {
+    id: 'competitors',
+    labelFr: 'Sites concurrents',
+    labelEn: 'Competitor Sites',
+    icon: Layers,
+    workspaceView: 'competitors',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-rose-500/70 shadow-[0_6px_22px_-6px_rgba(225,29,72,0.42)]',
+    barClass: 'bg-rose-500',
+    iconActiveClass: 'text-rose-600 dark:text-rose-400',
+  },
+  {
+    id: 'wordpress',
+    labelFr: 'WordPress',
+    labelEn: 'WordPress',
+    icon: Plug,
+    workspaceView: 'integrations',
+    activeClass:
+      'bg-white dark:bg-[#131D30] text-slate-950 dark:text-white border-sky-500/70 shadow-[0_6px_22px_-6px_rgba(2,132,199,0.42)]',
+    barClass: 'bg-sky-500',
+    iconActiveClass: 'text-sky-600 dark:text-sky-400',
+  },
+];
+
+const COCKPIT_NAV_META: Record<
+  CockpitNavKey,
+  {
+    view: ViewId;
+    ctaFr: string;
+    ctaEn: string;
+    titleFr: string;
+    titleEn: string;
+    subFr: string;
+    subEn: string;
+  }
+> = {
+  overview: {
+    view: 'overview',
+    ctaFr: 'Ouvrir Vue globale',
+    ctaEn: 'Open Overview',
+    titleFr: 'Cockpit Tout-en-Un : Vue globale',
+    titleEn: 'All-in-One Cockpit: Overview',
+    subFr: 'Score SEO, visites réelles, appels & actions clés en direct',
+    subEn: 'SEO score, real visits, calls & live key actions',
+  },
+  analytics: {
+    view: 'analytics',
+    ctaFr: 'Ouvrir Analytique',
+    ctaEn: 'Open Analytics',
+    titleFr: 'Genuis Analytics : Trafic, Impressions & Carte Live',
+    titleEn: 'Genuis Analytics: Traffic, Impressions & Live Map',
+    subFr: 'Visites réelles · Impressions · Pays sur la carte du monde · Flux en direct',
+    subEn: 'Real visits · Impressions · World map by country · Live stream',
+  },
+  search: {
+    view: 'searchControl',
+    ctaFr: 'Ouvrir Search Console+',
+    ctaEn: 'Open Search Console+',
+    titleFr: 'Genuis Search Console+ : Google, Bing & Yandex',
+    titleEn: 'Genuis Search Console+: Google, Bing & Yandex',
+    subFr: 'Requêtes en hausse, alertes de cannibalisation & indexation',
+    subEn: 'Rising queries, cannibalization alerts & indexing',
+  },
+  comparator: {
+    view: 'comparator',
+    ctaFr: 'Ouvrir Comparateur',
+    ctaEn: 'Open Comparator',
+    titleFr: 'Comparateur Multisources : Direct vs GA4 & Moteurs',
+    titleEn: 'Multi-Source Comparator: Direct vs GA4 & Search',
+    subFr: 'Visites récupérées, Google Search Console, Bing & Yandex réunis',
+    subEn: 'Recovered traffic, Google Search Console, Bing & Yandex unified',
+  },
+  audit: {
+    view: 'audit',
+    ctaFr: 'Ouvrir Audit SEO',
+    ctaEn: 'Open SEO Audit',
+    titleFr: 'Audit SEO aux Rayons X : 7 piliers vérifiés',
+    titleEn: 'X-Ray SEO Audit: 7 verified pillars',
+    subFr: 'Vitesse LCP, balises H1/Méta, redirections & images analysées',
+    subEn: 'LCP speed, H1/meta tags, redirects & image checks',
+  },
+  keywords: {
+    view: 'keywords',
+    ctaFr: 'Ouvrir Genuis Keyword',
+    ctaEn: 'Open Genuis Keyword',
+    titleFr: 'Genuis Keyword : Pépites à fort potentiel',
+    titleEn: 'Genuis Keyword: High-potential gems',
+    subFr: 'Volume réel, score KD faible & opportunités de longue traîne',
+    subEn: 'Real volume, low KD score & long-tail opportunities',
+  },
+  seoGeo: {
+    view: 'innovations',
+    ctaFr: 'Ouvrir Suite SEO & GEO',
+    ctaEn: 'Open SEO & GEO Suite',
+    titleFr: 'Suite SEO & GEO : Citations IA, Indexation & Guard',
+    titleEn: 'SEO & GEO Suite: AI Citations, Proof-of-Index & Guard',
+    subFr: 'Visibilité Gemini, ChatGPT & Perplexity · Proof-of-Index & Diff-Guard',
+    subEn: 'Gemini, ChatGPT & Perplexity visibility · Proof-of-Index & Diff-Guard',
+  },
+  competitive: {
+    view: 'competitors',
+    ctaFr: 'Ouvrir Veille',
+    ctaEn: 'Open Competitive Watch',
+    titleFr: 'Veille Concurrentielle : Écart & Part de voix',
+    titleEn: 'Competitive Watch: Gap & Share of Voice',
+    subFr: 'Suivez les progrès de vos rivaux et captez leurs mots-clés',
+    subEn: 'Track rival moves and capture their best keywords',
+  },
+  competitors: {
+    view: 'competitors',
+    ctaFr: 'Ouvrir Sites concurrents',
+    ctaEn: 'Open Competitor Sites',
+    titleFr: 'Sites Concurrents : Domaines surveillés & Failles',
+    titleEn: 'Competitor Sites: Tracked Domains & Gaps',
+    subFr: 'Scores techniques adverses, mots-clés communs & écarts d’autorité',
+    subEn: 'Rival technical scores, shared keywords & authority gaps',
+  },
+  fix: {
+    view: 'audit',
+    ctaFr: 'Ouvrir Réparation',
+    ctaEn: 'Open Fix Engine',
+    titleFr: 'Réparation 1-Clic : Avant / Après sécurisé',
+    titleEn: '1-Click Fix Engine: Safe Before / After',
+    subFr: 'Correctifs prêts sans code avec sauvegarde & retour arrière',
+    subEn: 'No-code fixes ready with backup & 1-click rollback',
+  },
+  wordpress: {
+    view: 'integrations',
+    ctaFr: 'Ouvrir WordPress',
+    ctaEn: 'Open WordPress',
+    titleFr: 'WordPress & Connecteurs : Sync & Bridge 1-Clic',
+    titleEn: 'WordPress & Connectors: 1-Click Sync & Bridge',
+    subFr: 'Balises SEO poussées en direct, sauvegarde auto & Google Business',
+    subEn: 'Live SEO tag push, auto backup & Google Business sync',
+  },
+  local: {
+    view: 'specialty',
+    ctaFr: 'Ouvrir Local',
+    ctaEn: 'Open Local SEO',
+    titleFr: 'Commerce Local : Visibilité & Annuaires',
+    titleEn: 'Local SEO: Visibility & Directories',
+    subFr: 'Cohérence sur 34 annuaires, cartes Google/Apple & appels quartier',
+    subEn: 'Sync across 34 directories, maps & neighborhood calls',
+  },
+  agency: {
+    view: 'agencyHome',
+    ctaFr: 'Ouvrir Agence',
+    ctaEn: 'Open Agency Studio',
+    titleFr: 'Espace Agence : Clients & Marque Blanche',
+    titleEn: 'Agency Studio: Clients & White-Label',
+    subFr: 'Portefeuille multi-clients, rapports PDF & facturation intégrée',
+    subEn: 'Multi-client portfolio, PDF reports & integrated billing',
+  },
+};
 
 const LOCAL_BUSINESS_PROFILES: Record<
   LocalBusinessKey,
@@ -324,6 +575,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   settings,
   onToggleTheme,
   onEnterWorkspace,
+  onSelectPlan,
   onOpenWordPressPage,
   onOpenExtensionPage,
   onOpenPublicPage,
@@ -333,7 +585,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   isAuthenticated = false,
   testAccountsEnabled = false,
 }) => {
-  const { countryCode, formatPlanPriceLabel, t: lt } = useLocale();
+  const { countryCode, currency: localeCurrency, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
   const { showLogo, showText } = getBrandDisplayFlags(identity);
   const activeLogo = resolveBrandAssetUrl(
@@ -343,7 +595,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     identity?.updatedAt
   );
   const [plans, setPlans] = useState<PlanConfig[]>([]);
-  const [auditUrl, setAuditUrl] = useState('https://example.com');
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [auditUrl, setAuditUrl] = useState('');
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditResult, setAuditResult] = useState<{
@@ -358,9 +611,73 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Interactive creative controls
+  const [heroSpotlight, setHeroSpotlight] = useState<SpotlightModuleKey>('analytics');
+  const [heroCockpitNav, setHeroCockpitNav] = useState<CockpitNavKey | null>(null);
+  const [heroSpotlightPaused, setHeroSpotlightPaused] = useState(false);
   const [compareTab, setCompareTab] = useState<TrackingCompareTab>('analytics');
+  const [section01Nav, setSection01Nav] = useState<CockpitNavKey>('analytics');
   const [activeLens, setActiveLens] = useState<XrayLensKey>('speed');
   const [activeBusiness, setActiveBusiness] = useState<LocalBusinessKey>('bakery');
+
+  useEffect(() => {
+    if (heroSpotlightPaused) return;
+    const order: SpotlightModuleKey[] = [
+      'analytics',
+      'search',
+      'keywords',
+      'competitive',
+      'comparator',
+      'seoGeo',
+      'competitors',
+      'wordpress',
+    ];
+    const id = window.setInterval(() => {
+      setHeroSpotlight((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+    }, 5200);
+    return () => window.clearInterval(id);
+  }, [heroSpotlightPaused]);
+
+  const isSpotlightKey = (nav: CockpitNavKey): nav is SpotlightModuleKey =>
+    nav === 'analytics' ||
+    nav === 'search' ||
+    nav === 'keywords' ||
+    nav === 'competitive' ||
+    nav === 'comparator' ||
+    nav === 'seoGeo' ||
+    nav === 'competitors' ||
+    nav === 'wordpress';
+
+  const handleSelectHeroSpotlight = (id: SpotlightModuleKey) => {
+    setHeroSpotlightPaused(true);
+    setHeroSpotlight(id);
+    setHeroCockpitNav(id);
+    setCompareTab(id);
+    setSection01Nav(id);
+  };
+
+  const handleHeroCockpitNavChange = (nav: CockpitNavKey) => {
+    setHeroSpotlightPaused(true);
+    setHeroCockpitNav(nav);
+    if (isSpotlightKey(nav)) {
+      setHeroSpotlight(nav);
+      setCompareTab(nav);
+      setSection01Nav(nav);
+    }
+  };
+
+  const handleSection01SidebarSelect = (nav: CockpitNavKey) => {
+    setHeroSpotlightPaused(true);
+    setSection01Nav(nav);
+    setHeroCockpitNav(nav);
+    if (isSpotlightKey(nav)) {
+      setCompareTab(nav);
+      setHeroSpotlight(nav);
+    }
+  };
+
+  const effectiveHeroNav: CockpitNavKey = heroCockpitNav ?? heroSpotlight;
+  const heroFooterMeta = COCKPIT_NAV_META[effectiveHeroNav];
+  const section01FooterMeta = COCKPIT_NAV_META[section01Nav];
 
   useEffect(() => {
     api
@@ -617,11 +934,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 : 'Track every link and visitor action far beyond Google Analytics. Analyze Google, Bing, and Yandex far beyond Search Console. X-ray audit your pages, fix errors automatically, and grow your local business.'}
             </p>
 
-            {/* Instant Demo Accounts */}
+            {/* Instant Test Accounts */}
             {testAccountsEnabled && (
               <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
-                  {lang === 'fr' ? 'Explorer en direct :' : 'Live demo access:'}
+                  {lang === 'fr' ? 'Comptes test :' : 'Test accounts:'}
                 </span>
                 <button
                   type="button"
@@ -763,31 +1080,72 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6">
+          <div className="lg:col-span-6 space-y-3">
+            {/* Highlighted 8-Module Interactive Spotlight Bar (2 clean rows right above Hero 1) */}
+            <div
+              role="tablist"
+              aria-label={lang === 'fr' ? 'Modules en vedette' : 'Featured modules'}
+              onMouseEnter={() => setHeroSpotlightPaused(true)}
+              className="space-y-1 p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0D1422]/90 backdrop-blur-sm"
+            >
+              {[SPOTLIGHT_MODULES.slice(0, 4), SPOTLIGHT_MODULES.slice(4, 8)].map((row, rowIdx) => (
+                <div key={rowIdx} className="grid grid-cols-2 sm:flex sm:flex-wrap xl:flex-nowrap items-center justify-between gap-1">
+                  {row.map((mod) => {
+                    const Icon = mod.icon;
+                    const active = effectiveHeroNav === mod.id;
+                    return (
+                      <button
+                        key={mod.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => handleSelectHeroSpotlight(mod.id)}
+                        className={`relative overflow-hidden min-h-[34px] sm:flex-1 px-2 py-1.5 rounded-xl border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+                          active
+                            ? mod.activeClass
+                            : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60'
+                        }`}
+                      >
+                        <Icon className={`w-3 h-3 shrink-0 transition-colors ${active ? mod.iconActiveClass : ''}`} />
+                        <span>{lang === 'fr' ? mod.labelFr : mod.labelEn}</span>
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute bottom-0 inset-x-2 h-[2px] rounded-full gseo-live-bar-x ${mod.barClass}`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
-              <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
-                <img
-                  src={heroCockpitImg}
-                  alt="Cockpit de diagnostic et réparation automatique Genuis SEO"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+              <div className="min-h-[355px] sm:min-h-[370px] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                <HeroCockpitPreview
+                  lang={lang}
+                  activeModule={heroSpotlight}
+                  activeNav={heroCockpitNav}
+                  onNavChange={handleHeroCockpitNavChange}
                 />
               </div>
               <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-semibold text-slate-900 dark:text-white">
-                    Cockpit Tout-en-Un : Mesure · Audit · Réparation
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-slate-900 dark:text-white truncate">
+                    {lang === 'fr' ? heroFooterMeta.titleFr : heroFooterMeta.titleEn}
                   </p>
-                  <p className="text-slate-500 dark:text-slate-400">
-                    Un seul espace pour vos liens, vos recherches, vos pages et vos boutiques locales
+                  <p className="text-slate-500 dark:text-slate-400 truncate">
+                    {lang === 'fr' ? heroFooterMeta.subFr : heroFooterMeta.subEn}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => onEnterWorkspace('audit')}
-                  className="min-h-[38px] px-3.5 rounded-lg bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 transition-colors"
+                  onClick={() => onEnterWorkspace(heroFooterMeta.view)}
+                  className="min-h-[38px] px-3.5 rounded-lg bg-slate-950 dark:bg-white text-white dark:text-slate-950 font-semibold hover:bg-slate-800 dark:hover:bg-slate-200 whitespace-nowrap shrink-0 transition-colors inline-flex items-center gap-1.5"
                 >
-                  {lang === 'fr' ? 'Ouvrir le cockpit' : 'Open cockpit'}
+                  <span>{lang === 'fr' ? heroFooterMeta.ctaFr : heroFooterMeta.ctaEn}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -1092,30 +1450,82 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
             </div>
 
-            {/* Interactive Segmented Switcher */}
-            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start shrink-0">
-              <button
-                type="button"
-                onClick={() => setCompareTab('analytics')}
-                className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
-                  compareTab === 'analytics'
-                    ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
+            {/* Interactive Segmented Switcher + Highlighted 4-Module Spotlight Dock */}
+            <div className="flex flex-col items-start lg:items-end gap-2.5 self-start shrink-0 w-full lg:w-auto">
+              <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompareTab('analytics');
+                    setSection01Nav('analytics');
+                  }}
+                  className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                    compareTab === 'analytics'
+                      ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Analytique (vs GA4)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompareTab('search');
+                    setSection01Nav('search');
+                  }}
+                  className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                    compareTab === 'search'
+                      ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Search Console+ (vs GSC)
+                </button>
+              </div>
+
+              <div
+                role="tablist"
+                aria-label={lang === 'fr' ? 'Sélecteur rapide des 8 modules' : '8-module quick selector'}
+                className="space-y-1.5 p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B101B] w-full lg:w-auto"
               >
-                Suivi des liens (vs GA4)
-              </button>
-              <button
-                type="button"
-                onClick={() => setCompareTab('search')}
-                className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
-                  compareTab === 'search'
-                    ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Search Console+ (vs GSC)
-              </button>
+                {[SPOTLIGHT_MODULES.slice(0, 4), SPOTLIGHT_MODULES.slice(4, 8)].map((row, rowIdx) => (
+                  <div key={rowIdx} className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center justify-between gap-1.5">
+                    {row.map((mod) => {
+                      const Icon = mod.icon;
+                      const active = compareTab === mod.id;
+                      return (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => {
+                            setCompareTab(mod.id);
+                            setSection01Nav(mod.id);
+                            setHeroSpotlightPaused(true);
+                            setHeroSpotlight(mod.id);
+                            setHeroCockpitNav(mod.id);
+                          }}
+                          className={`relative overflow-hidden min-h-[36px] sm:flex-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+                            active
+                              ? mod.activeClass
+                              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <Icon className={`w-3.5 h-3.5 shrink-0 transition-colors ${active ? mod.iconActiveClass : ''}`} />
+                          <span>{lang === 'fr' ? mod.labelFr : mod.labelEn}</span>
+                          {active && (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute bottom-0 inset-x-2.5 h-[2px] rounded-full gseo-live-bar-x ${mod.barClass}`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -1124,29 +1534,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
                 <div className="lg:col-span-7 flex flex-col">
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
-                    <div className="aspect-[16/9] bg-slate-900 relative overflow-hidden">
-                      <img
-                        src={linkTrafficTrackerImg}
-                        alt="Traqueur complet de liens et parcours visiteur affichant les clics bio, campagnes, WhatsApp, appels et achats"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <LinkTrafficTrackerPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
                     </div>
                     <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
-                      <div>
-                        <p className="font-semibold text-slate-900 dark:text-white">
-                          Chaque lien, chaque source, chaque action — en temps réel
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
                         </p>
-                        <p className="text-slate-500 dark:text-slate-400">
-                          Lien bio · Campagnes pub · E-mails · QR codes · Boutons appel &amp; WhatsApp
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onEnterWorkspace('analytics')}
-                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
                       >
-                        <span>Voir mon trafic réel</span>
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1173,8 +1578,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     },
                     {
                       icon: QrCode,
-                      title: 'Questions en français sur vos chiffres',
-                      desc: 'Posez une question simple (« Quel lien m’a apporté le plus d’appels cette semaine ? ») et obtenez la réponse claire tirée de vos vraies données, sans créer de rapports complexes.',
+                      title: lang === 'fr' ? 'Questions simples sur vos chiffres' : 'Plain-language answers on your metrics',
+                      desc:
+                        lang === 'fr'
+                          ? 'Posez une question simple (« Quel lien m’a apporté le plus d’appels cette semaine ? ») et obtenez la réponse claire tirée de vos vraies données, sans créer de rapports complexes.'
+                          : 'Ask a simple question (“Which link brought the most calls this week?”) and get a clear answer from your real data, without building complex reports.',
                     },
                   ].map((item) => {
                     const Icon = item.icon;
@@ -1218,34 +1626,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
             </div>
-          ) : (
+          ) : compareTab === 'search' ? (
             <div className="space-y-8">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
                 <div className="lg:col-span-7 flex flex-col">
                   <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
-                    <div className="aspect-[16/9] bg-slate-900 relative overflow-hidden">
-                      <img
-                        src={searchConsolePlusImg}
-                        alt="Centre Search Console avancé réunissant Google, Bing, Yandex, opportunités Top 3 et alertes de cannibalisation"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <SearchConsolePlusPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
                     </div>
                     <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
-                      <div>
-                        <p className="font-semibold text-slate-900 dark:text-white">
-                          Search Console+ : Google, Bing, Yandex &amp; IA réunis
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
                         </p>
-                        <p className="text-slate-500 dark:text-slate-400">
-                          Opportunités positions 5–20 · Cannibalisation · Indexation réelle · Récupération
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onEnterWorkspace('searchControl')}
-                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
                       >
-                        <span>Explorer Search Control</span>
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1316,6 +1719,552 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
               </div>
             </div>
+          ) : compareTab === 'keywords' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <GenuisKeywordPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Crosshair,
+                      title: 'Repérez les mots-clés faciles à gagner',
+                      desc: 'Fini de viser des requêtes impossibles : Genuis isole les mots-clés rentables avec faible difficulté (KD) où vous pouvez passer Top 3 rapidement.',
+                    },
+                    {
+                      icon: TrendingUp,
+                      title: 'Intention d’achat & valeur par clic',
+                      desc: 'Distinguez instantanément les curieux des acheteurs prêts à commander, appeler ou demander un devis dans votre zone.',
+                    },
+                    {
+                      icon: Globe,
+                      title: 'Clusters de longue traîne prêts à publier',
+                      desc: 'Générez des grappes de requêtes locales et thématiques reliées entre elles pour structurer vos pages et articles sans effort.',
+                    },
+                    {
+                      icon: BarChart3,
+                      title: 'Estimation directe du trafic captable',
+                      desc: 'Chaque mot-clé affiche le nombre réaliste de visites mensuelles à récupérer et le titre H1 recommandé pour votre page.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi Genuis Keyword surclasse les générateurs classiques</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Priorisation par difficulté réelle vs votre site', 'Volume brut générique', 'Score personnalisé prêt à ranker'],
+                    ['Détection d’intention locale et transactionnelle', 'Tri manuel long', 'Qualification automatique par intention'],
+                    ['Suivi SERP quotidien lié aux mots-clés cibles', 'Outil séparé payant', 'Suivi SERP & pages intégré'],
+                  ].map(([feature, classic, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{classic}</span>
+                      <span className="md:col-span-4 font-semibold text-indigo-700 dark:text-indigo-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : compareTab === 'competitive' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <CompetitiveWatchPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Eye,
+                      title: 'Surveillance continue de vos concurrents directs',
+                      desc: 'Soyez averti dès qu’un concurrent publie une nouvelle page, gagne des liens ou modifie ses titres stratégiques.',
+                    },
+                    {
+                      icon: Crosshair,
+                      title: 'Écart de mots-clés (Keyword Gap) instantané',
+                      desc: 'Découvrez en un coup d’œil tous les mots-clés rentables qui apportent des clients à vos concurrents et manquent encore sur votre site.',
+                    },
+                    {
+                      icon: TrendingUp,
+                      title: 'Part de voix & courbe de dépassement',
+                      desc: 'Visualisez votre progression face aux leaders du secteur et mesurez votre avance sur mobile et sur les recherches locales.',
+                    },
+                    {
+                      icon: ShieldCheck,
+                      title: 'Failles adverses prêtes à exploiter',
+                      desc: 'Genuis détecte les pages lentes ou liens cassés chez vos rivaux pour vous permettre de prendre leur place dans Google.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi votre Veille Concurrentielle vous donne toujours un coup d’avance</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Veille sur publications, titres et prix rivaux', 'Vérification manuelle', 'Alertes automatiques en continu'],
+                    ['Extraction des mots-clés manquants face au Top 3', 'Exports croisés complexes', 'Liste priorisée prête en 1 clic'],
+                    ['Mesure de vitesse & score technique comparatif', 'Test unitaire page par page', 'Comparatif global multi-domaines'],
+                  ].map(([feature, manual, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{manual}</span>
+                      <span className="md:col-span-4 font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : compareTab === 'comparator' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <MultiSourceComparatorPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: GitCompare,
+                      title: 'Genuis Direct vs Google Analytics 4 en direct',
+                      desc: 'Comparez sur le même graphique les visites réellement captées par Genuis (+45,8 %) face à celles tronquées par GA4.',
+                    },
+                    {
+                      icon: Search,
+                      title: 'Google + Bing + Yandex réunis sans doublons',
+                      desc: 'Centralisez les clics et impressions issus de vos connecteurs Google Search Console, Bing Webmaster Tools et Yandex.',
+                    },
+                    {
+                      icon: ShieldCheck,
+                      title: 'Récupération des visites bloquées sans cookie',
+                      desc: 'Mesurez l’audience invisible sur GA4 tout en filtrant automatiquement les faux robots grâce au bouclier 7 couches.',
+                    },
+                    {
+                      icon: BarChart3,
+                      title: 'Un seul score fiable pour décider vite',
+                      desc: 'Plus besoin de jongler entre 4 onglets : visualisez l’impact réel de chaque canal sur vos appels et demandes de devis.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi le Comparateur Multisources surpasse les exports manuels</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Croisement GA4 + Google + Bing + Yandex', 'Exports CSV séparés', 'Courbes synchronisées en temps réel'],
+                    ['Visites récupérées malgré bloqueurs cookies', 'Pertes invisibles (~30 %)', 'Comptabilisées & chiffrées en direct'],
+                    ['Attribution par moteur & page de destination', 'Tableaux croisés manuels', 'Vue unifiée prête à présenter'],
+                  ].map(([feature, manual, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{manual}</span>
+                      <span className="md:col-span-4 font-semibold text-cyan-700 dark:text-cyan-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : compareTab === 'seoGeo' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <SeoGeoSuitePreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Bot,
+                      title: 'Mesurez vos citations dans Gemini, ChatGPT & Perplexity',
+                      desc: 'Suivez exactement quelles requêtes font citer votre marque comme source #1 dans les réponses des moteurs IA.',
+                    },
+                    {
+                      icon: Sparkles,
+                      title: 'Générateur llms.txt & Schema FAQ vérifiés',
+                      desc: 'Publiez les fichiers structurés que les assistants IA lisent en priorité pour recommander vos produits et services.',
+                    },
+                    {
+                      icon: CheckCircle2,
+                      title: 'Proof-of-Index & suivi Google en continu',
+                      desc: 'Vérifiez page par page (118/124 URLs) que Google et les moteurs IA ont réellement indexé vos contenus stratégiques.',
+                    },
+                    {
+                      icon: Undo2,
+                      title: 'Diff-Guard : zéro régression après mise en ligne',
+                      desc: 'Chaque modification SEO est sauvegardée par snapshot (#42) avec alerte instantanée et retour arrière sécurisé.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi la Suite SEO & GEO vous prépare aux recherches de demain</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Suivi des recommandations Gemini, ChatGPT & Perplexity', 'Absent des outils SEO classiques', 'Score GEO & citations par requête'],
+                    ['Validation d’indexation réelle Proof-of-Index', 'Vérification manuelle site:URL', 'Contrôle continu 100 % automatisé'],
+                    ['Protection contre la perte de balises (Diff-Guard)', 'Découverte tardive après chute', 'Alerte & restauration snapshot 1-clic'],
+                  ].map(([feature, classic, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{classic}</span>
+                      <span className="md:col-span-4 font-semibold text-violet-700 dark:text-violet-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : compareTab === 'competitors' ? (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <CompetitorSitesPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Layers,
+                      title: 'Tableau comparatif domaine par domaine',
+                      desc: 'Suivez Atelier Kora face à maison-wax.example, studio-broderie.example et couture-express.example sur le même écran.',
+                    },
+                    {
+                      icon: Gauge,
+                      title: 'Score technique & temps de chargement rivaux',
+                      desc: 'Repérez d’un coup d’œil quels concurrents ont un site lent ou mal structuré pour les dépasser plus facilement.',
+                    },
+                    {
+                      icon: Crosshair,
+                      title: 'Mots-clés communs & opportunités manquantes',
+                      desc: 'Identifiez les 34+ requêtes lucratives que vos concurrents captent déjà sans apparaître encore sur vos pages.',
+                    },
+                    {
+                      icon: TrendingUp,
+                      title: 'Évolution de part de voix semaine après semaine',
+                      desc: 'Mesurez votre progression réelle (score 92/100) et vos gains de clics à mesure que vous déployez vos correctifs.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi l’analyse Sites Concurrents révèle exactement où attaquer</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Comparaison score SEO & vitesse mobile adverse', 'Tests séparés page par page', 'Classement multi-sites en temps réel'],
+                    ['Détection des failles techniques chez les rivaux', 'Audit manuel chronophage', 'Points faibles signalés automatiquement'],
+                    ['Liste des mots-clés à fort ROI absents de votre site', 'Feuilles Excel complexes', 'Écart chiffré prêt à cibler en 1 clic'],
+                  ].map(([feature, manual, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{manual}</span>
+                      <span className="md:col-span-4 font-semibold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+                <div className="lg:col-span-7 flex flex-col">
+                  <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex-1 flex flex-col">
+                    <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                      <WordPressConnectorPreview lang={lang} onSelectSection={handleSection01SidebarSelect} />
+                    </div>
+                    <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-slate-900 dark:text-white truncate">
+                          {lang === 'fr' ? section01FooterMeta.titleFr : section01FooterMeta.titleEn}
+                        </p>
+                        <p className="text-slate-500 dark:text-slate-400 truncate">
+                          {lang === 'fr' ? section01FooterMeta.subFr : section01FooterMeta.subEn}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onEnterWorkspace(section01FooterMeta.view)}
+                        className="min-h-[38px] px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>{lang === 'fr' ? section01FooterMeta.ctaFr : section01FooterMeta.ctaEn}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                  {[
+                    {
+                      icon: Plug,
+                      title: 'Extension WordPress Bridge connectée en 30 secondes',
+                      desc: 'Synchronisez articles, pages et fiches WooCommerce sans code grâce à la clé Bridge générée dans votre cockpit.',
+                    },
+                    {
+                      icon: Wrench,
+                      title: 'Déploiement 1-clic des titres, méta et balises Alt',
+                      desc: 'Appliquez directement vos optimisations SEO & GEO sur WordPress sans modifier de fichiers PHP ni casser le thème.',
+                    },
+                    {
+                      icon: Undo2,
+                      title: 'Sauvegarde chiffrée avant chaque écriture',
+                      desc: 'Chaque envoi vers WordPress crée un instantané automatique pour revenir en arrière instantanément si besoin.',
+                    },
+                    {
+                      icon: RefreshCw,
+                      title: 'Écosystème unifié Search, Bing, Yandex & Local',
+                      desc: 'Vos performances WordPress alimentent en direct votre comparateur, vos mots-clés et vos fiches Google Business.',
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                        <div className="w-9 h-9 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="space-y-1">
+                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                  <span className="text-slate-900 dark:text-white">Pourquoi le Connecteur WordPress Genuis remplace les plugins lourds</span>
+                  <span className="text-slate-500 font-normal hidden sm:inline">Comparaison directe</span>
+                </div>
+                <div className="divide-y divide-slate-200/70 dark:divide-slate-800 text-xs sm:text-sm">
+                  {[
+                    ['Poids sur WordPress & temps de réponse', 'Plugins lourds qui ralentissent PHP', 'Bridge ultra-léger (< 2 Ko côté site)'],
+                    ['Corrections méta, H1, Alt & Schema en lot', 'Édition manuelle article par article', 'Application 1-clic sur 38+ pages'],
+                    ['Sauvegarde & retour arrière sécurisé', 'Risque de casse à chaque mise à jour', 'Snapshot & rollback instantané'],
+                  ].map(([feature, plugin, genuis]) => (
+                    <div key={feature} className="grid grid-cols-1 md:grid-cols-12 px-5 py-3 gap-2 items-center">
+                      <span className="md:col-span-5 font-medium text-slate-900 dark:text-white">{feature}</span>
+                      <span className="md:col-span-3 text-slate-500 dark:text-slate-400">{plugin}</span>
+                      <span className="md:col-span-4 font-semibold text-sky-700 dark:text-sky-400 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 shrink-0" />
+                        <span>{genuis}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           )}
         </div>
       </section>
@@ -1324,13 +2273,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <section id="audit-xray" className="max-w-7xl mx-auto px-4 lg:px-8 py-16 lg:py-24 space-y-10">
         <div className="max-w-3xl space-y-3">
           <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-            02. Audit SEO aux Rayons X
+            {lang === 'fr' ? '02. Audit SEO aux Rayons X' : '02. X-Ray SEO Audit'}
           </p>
           <h2 className="font-display text-2xl sm:text-4xl font-extrabold text-slate-950 dark:text-white text-balance">
-            Passez votre site aux rayons X avant que vos clients ne partent ailleurs.
+            {lang === 'fr'
+              ? 'Passez votre site aux rayons X avant que vos clients ne partent ailleurs.'
+              : 'X-ray your website before visitors leave for a competitor.'}
           </h2>
           <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed text-balance">
-            Notre robot explore votre site comme un client exigeant et comme Google. Il repère chaque frein caché et vous traduit chaque anomalie en français clair — avec le correctif prêt à appliquer.
+            {lang === 'fr'
+              ? 'Notre robot explore votre site comme un client exigeant et comme Google. Il repère chaque frein caché et vous traduit chaque anomalie en langage clair — avec le correctif prêt à appliquer.'
+              : 'Our crawler inspects your site like a demanding visitor and like Google. It spots every hidden blocker and explains each issue in plain language — with the ready-to-apply fix.'}
           </p>
         </div>
 
@@ -1361,21 +2314,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-7">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg h-full flex flex-col">
-              <div className="aspect-[4/3] bg-slate-900 relative overflow-hidden">
-                <img
-                  src={seoAuditXrayImg}
-                  alt="Audit SEO aux rayons X pointant les freins de vitesse, structure H1, liens cassés, étoiles FAQ et mobile"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+              <div className="flex-1 flex flex-col bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                <AuditXrayPreview lang={lang} lens={activeLens} />
               </div>
               <div className="p-4 sm:p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs mt-auto">
                 <div>
                   <p className="font-semibold text-slate-900 dark:text-white">
-                    Exemple d’inspection complète : de 58/100 à 96/100
+                    {lang === 'fr'
+                      ? 'Exemple d’inspection complète : de 58/100 à 96/100'
+                      : 'Sample full inspection: from 58/100 to 96/100'}
                   </p>
                   <p className="text-slate-500 dark:text-slate-400">
-                    Scan multi-pages · Preuve visuelle · Recommandation concrète
+                    {lang === 'fr'
+                      ? 'Scan multi-pages · Preuve visuelle · Recommandation concrète'
+                      : 'Multi-page scan · Live proof · Ready-to-apply fix'}
                   </p>
                 </div>
                 <button
@@ -1383,7 +2335,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
                   className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold transition-colors whitespace-nowrap"
                 >
-                  Tester mon site gratuitement
+                  {lang === 'fr' ? 'Tester mon site gratuitement' : 'Test my site for free'}
                 </button>
               </div>
             </div>
@@ -1394,27 +2346,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                 <span className="font-semibold text-teal-700 dark:text-teal-400">
-                  Loupe active : {lang === 'fr' ? currentLens.labelFr : currentLens.labelEn}
+                  {lang === 'fr' ? 'Loupe active' : 'Active lens'}: {lang === 'fr' ? currentLens.labelFr : currentLens.labelEn}
                 </span>
-                <span>Exemple concret</span>
+                <span>{lang === 'fr' ? 'Aperçu d’interface' : 'UI preview'}</span>
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">Ce que l’audit repère</p>
+                <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                  {lang === 'fr' ? 'Ce que l’audit repère' : 'What the audit detects'}
+                </p>
                 <p className="text-base sm:text-lg font-bold text-slate-950 dark:text-white leading-snug">
                   {lang === 'fr' ? currentLens.problemFr : currentLens.problemEn}
                 </p>
               </div>
 
               <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-slate-800">
-                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Pourquoi c’est important pour votre business</p>
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {lang === 'fr' ? 'Pourquoi c’est important pour votre business' : 'Why it matters for your business'}
+                </p>
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                   {lang === 'fr' ? currentLens.impactFr : currentLens.impactEn}
                 </p>
               </div>
 
               <div className="space-y-1.5 pt-3 border-t border-slate-200/70 dark:border-slate-800">
-                <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">Comment Genuis répare</p>
+                <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                  {lang === 'fr' ? 'Comment Genuis répare' : 'How Genuis fixes it'}
+                </p>
                 <p className="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
                   {lang === 'fr' ? currentLens.fixFr : currentLens.fixEn}
                 </p>
@@ -1422,11 +2380,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
                 <div className="p-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/60">
-                  <p className="font-semibold text-rose-700 dark:text-rose-300 mb-1">Avant</p>
+                  <p className="font-semibold text-rose-700 dark:text-rose-300 mb-1">{lang === 'fr' ? 'Avant' : 'Before'}</p>
                   <p className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-words">{currentLens.exampleBefore}</p>
                 </div>
                 <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900/60">
-                  <p className="font-semibold text-emerald-700 dark:text-emerald-300 mb-1">Après</p>
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300 mb-1">{lang === 'fr' ? 'Après' : 'After'}</p>
                   <p className="font-mono text-[11px] text-slate-700 dark:text-slate-300 break-words">{currentLens.exampleAfter}</p>
                 </div>
               </div>
@@ -1437,7 +2395,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               onClick={() => onEnterWorkspace('audit')}
               className="w-full min-h-[44px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors"
             >
-              <span>Ouvrir le module d’audit complet</span>
+              <span>{lang === 'fr' ? 'Ouvrir le module d’audit complet' : 'Open full audit module'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -1500,13 +2458,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             <div className="lg:col-span-7">
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
-                <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
-                  <img
-                    src={fixEngineStudioImg}
-                    alt="Studio de réparation SEO montrant l'avant-après, la sécurité de retour arrière et la validation humaine"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                <div className="aspect-[4/3] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 relative overflow-hidden">
+                  <FixEngineStudioPreview lang={lang} />
                 </div>
                 <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
@@ -1546,25 +2499,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </p>
         </div>
 
-        {/* Full-bleed Editorial Local Spotlight Visual */}
+        {/* Full-bleed Localized Local Spotlight Showcase */}
         <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
-          <div className="aspect-[16/9] sm:aspect-[21/9] bg-slate-900 relative overflow-hidden">
-            <img
-              src={localBusinessSpotlightImg}
-              alt="Commerces locaux dynamiques — boulangerie artisanale et cabinet dentaire — connectés au suivi de classement local et d'appels"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent flex items-end p-5 sm:p-8">
-              <div className="max-w-2xl text-white space-y-1.5">
-                <p className="text-xs font-semibold text-emerald-300">
-                  Pensé pour les commerces de proximité · 100 % autonome
-                </p>
-                <p className="font-display text-lg sm:text-2xl font-bold leading-snug">
-                  Vos voisins vous cherchent sur leur téléphone avant de franchir la porte. Soyez leur premier choix.
-                </p>
-              </div>
-            </div>
+          <div className="min-h-[320px] relative overflow-hidden">
+            <LocalSpotlightPreview lang={lang} activeBusiness={activeBusiness} />
           </div>
         </div>
 
@@ -1692,13 +2630,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="md:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden flex flex-col">
-                <div className="aspect-[4/3] bg-slate-900 overflow-hidden flex-1">
-                  <img
-                    src={localSeoRadarImg}
-                    alt="Radar géo-grille local montrant la position exacte dans un quartier et la synchronisation sur 34 annuaires"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+                <div className="aspect-[4/3] sm:aspect-auto sm:min-h-[240px] bg-slate-100 dark:bg-slate-900 overflow-hidden flex-1">
+                  <LocalSeoRadarPreview lang={lang} />
                 </div>
                 <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 text-xs">
                   <p className="font-semibold text-slate-900 dark:text-white">
@@ -1731,13 +2664,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
-                <img
-                  src={audienceComparatorImg}
-                  alt="Comparateur d'audience côte à côte entre Google Analytics 4 et Genuis Direct Telemetry"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+              <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+                <AudienceComparatorPreview lang={lang} />
               </div>
               <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
                 <div className="space-y-2">
@@ -1764,13 +2692,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </article>
 
             <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
-                <img
-                  src={trafficShieldImg}
-                  alt="Bouclier qualité filtrant les vrais visiteurs humains et Googlebot tout en isolant les faux robots en quarantaine"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
+              <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+                <TrafficShieldPreview lang={lang} />
               </div>
               <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
                 <div className="space-y-2">
@@ -1895,15 +2818,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-7">
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg">
-                <div className="aspect-[16/9] bg-slate-900 overflow-hidden">
-                  <img
-                    src={agencyWhiteLabelImg}
-                    alt="Portail client en marque blanche pour agence avec devis, calcul de marge et mode fantôme"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
+            <div className="lg:col-span-8">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden shadow-lg flex flex-col">
+                <div className="flex flex-col flex-1 bg-slate-100 dark:bg-slate-900 overflow-hidden">
+                  <AgencyWhiteLabelPreview lang={lang} />
                 </div>
                 <div className="p-5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
@@ -1925,7 +2843,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-5 space-y-4">
+            <div className="lg:col-span-4 space-y-4">
               {[
                 {
                   icon: Building2,
@@ -2001,95 +2919,402 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        {/* Pricing Plans */}
-        <div className="space-y-4">
-          <div className="max-w-2xl space-y-2">
-            <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-              08. Offres claires &amp; Crédits d’action
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-slate-950 dark:text-white">
-              Commencez gratuitement, évoluez selon vos besoins.
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Chaque offre inclut le suivi complet de vos liens, l’audit SEO et un quota clair de crédits pour vos réparations automatiques.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-4">
-            {plans.map((p) => (
-              <div
-                key={p.code}
-                className={`rounded-2xl border p-6 flex flex-col justify-between gap-6 transition-all ${
-                  p.code === 'professional'
-                    ? 'border-teal-500 bg-white dark:bg-[#0F1623] shadow-md ring-1 ring-teal-500/30'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623]'
-                }`}
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">{p.name}</h3>
-                    {p.code === 'professional' && (
-                      <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
-                        Recommandé
-                      </span>
-                    )}
+        {/* Pricing Plans — Modern Editorial Layout */}
+        <div className="space-y-10">
+          {(() => {
+            const anyAnnual = plans.some((p) => p.code !== 'free' && p.annualBillingEnabled !== false);
+            const maxDiscount = plans
+              .filter((p) => p.code !== 'free' && p.annualBillingEnabled !== false)
+              .reduce((acc, p) => Math.max(acc, getEffectivePlanPricing(p, 'annual').discountPercent), 0);
+            const effectiveCycle: BillingCycle = anyAnnual ? billingCycle : 'monthly';
+            const isFr = lang === 'fr';
+            return (
+              <>
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                  <div className="max-w-2xl space-y-2.5">
+                    <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                      08. {isFr ? 'Tarification transparente' : 'Transparent pricing'}
+                    </p>
+                    <h2 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-950 dark:text-white text-balance">
+                      {isFr
+                        ? 'Un tarif clair à chaque étape de votre croissance.'
+                        : 'Clear pricing for every stage of your growth.'}
+                    </h2>
+                    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
+                      {isFr
+                        ? 'Audit technique, suivi de positions et crédits d’action réunis sans frais cachés. Paiement instantané par Mobile Money ou carte bancaire via FeexPay.'
+                        : 'Technical audits, rank tracking, and action credits with no hidden fees. Pay instantly via Mobile Money or card through FeexPay.'}
+                    </p>
                   </div>
-                  <p className="font-display text-3xl font-extrabold tabular-nums text-slate-950 dark:text-white">
-                    {formatPlanPriceLabel(p.priceMonthlyLabel)}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lt.pricingSubtitle}
-                  </p>
-                  <ul className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300 pt-3 border-t border-slate-200/80 dark:border-slate-800">
-                    <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                      <span className="tabular-nums font-medium">{p.sitesLimit} site(s) connecté(s)</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                      <span className="tabular-nums font-medium">{p.eventsPerMonth.toLocaleString('fr-FR')} clics &amp; visites / mois</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                      <span className="tabular-nums font-medium">{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} pages auditées / mois</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                      <span className="tabular-nums font-medium">{p.creditsIncluded} Crédits Genuis inclus</span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0" />
-                      <span>
-                        {p.code === 'free'
-                          ? 'Audit & suivi de base'
-                          : p.code === 'starter'
-                            ? 'Réparation 1-clic assistée'
-                            : p.code === 'professional'
-                              ? 'Réparation auto + annulation'
-                              : 'Marque blanche agence complète'}
-                      </span>
-                    </li>
-                  </ul>
+
+                  {anyAnnual && (
+                    <div
+                      role="group"
+                      aria-label={isFr ? 'Fréquence de facturation' : 'Billing cycle'}
+                      className="inline-flex self-start lg:self-end p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0F1623] text-xs font-semibold shrink-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setBillingCycle('monthly')}
+                        className={`min-h-[40px] px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+                          effectiveCycle === 'monthly'
+                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                        }`}
+                      >
+                        {isFr ? 'Mensuel' : 'Monthly'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBillingCycle('annual')}
+                        className={`min-h-[40px] px-4 rounded-lg transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                          effectiveCycle === 'annual'
+                            ? 'bg-slate-950 dark:bg-teal-600 text-white shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
+                        }`}
+                      >
+                        <span>{isFr ? 'Annuel' : 'Annual'}</span>
+                        {maxDiscount > 0 && (
+                          <span
+                            className={`font-mono text-[11px] tabular-nums ${
+                              effectiveCycle === 'annual'
+                                ? 'text-teal-300 dark:text-teal-100'
+                                : 'text-teal-700 dark:text-teal-400'
+                            }`}
+                          >
+                            −{maxDiscount}%
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    !isAuthenticated && onOpenAuth
-                      ? onOpenAuth('signup')
-                      : onEnterWorkspace(p.code === 'free' ? 'overview' : 'integrations')
-                  }
-                  className={`w-full min-h-[42px] rounded-xl text-xs font-semibold transition-colors ${
-                    p.code === 'professional'
-                      ? 'bg-teal-600 hover:bg-teal-700 text-white shadow-xs'
-                      : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-white dark:hover:text-slate-950 text-slate-900 dark:text-white'
-                  }`}
-                >
-                  {p.code === 'free' ? 'Commencer gratuitement' : 'Choisir cette offre'}
-                </button>
-              </div>
-            ))}
-          </div>
+                {/* Tier Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch">
+                  {plans.map((p) => {
+                    const pricing = getEffectivePlanPricing(p, effectiveCycle);
+                    const isHighlighted = Boolean(p.highlighted ?? p.code === 'professional');
+                    const features = getPlanFeatures(p, lang);
+                    const sitesText =
+                      p.sitesLimit >= 999
+                        ? isFr ? 'Sites illimités' : 'Unlimited sites'
+                        : `${p.sitesLimit} ${p.sitesLimit > 1 ? (isFr ? 'sites' : 'sites') : 'site'}`;
+                    const creditsText = `${p.creditsIncluded.toLocaleString('fr-FR')} ${isFr ? 'crédits/mois' : 'credits/mo'}`;
+
+                    return (
+                      <article
+                        key={p.code}
+                        className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-7 transition-colors ${
+                          isHighlighted
+                            ? 'border-slate-900 bg-slate-950 text-white dark:border-teal-500/70 dark:bg-[#0D1A28]'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="space-y-5">
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <h3 className="font-display font-bold text-xl tracking-tight">
+                                {p.name}
+                              </h3>
+                              {isHighlighted && (
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    isHighlighted ? 'text-teal-400' : 'text-teal-700 dark:text-teal-400'
+                                  }`}
+                                >
+                                  {isFr ? 'Recommandé' : 'Recommended'}
+                                </span>
+                              )}
+                            </div>
+                            <p
+                              className={`text-xs leading-relaxed ${
+                                isHighlighted ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {p.audience}
+                            </p>
+                          </div>
+
+                          <div
+                            className={`pb-5 border-b ${
+                              isHighlighted ? 'border-white/15' : 'border-slate-100 dark:border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-baseline gap-1.5 flex-wrap">
+                              <p className="font-display text-4xl font-extrabold tracking-tight tabular-nums">
+                                {p.code === 'free'
+                                  ? isFr ? '0 €' : '€0'
+                                  : pricing.cycle === 'annual'
+                                    ? formatMoneyConverted(pricing.monthlyEquivalentEur, 'EUR', localeCurrency, lang)
+                                    : formatPlanPriceLabel(p.priceMonthlyLabel).replace(/\s*\/\s*(mois|mo).*$/i, '')}
+                              </p>
+                              <span
+                                className={`text-xs ${
+                                  isHighlighted ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {isFr ? '/ mois' : '/ mo'}
+                              </span>
+                            </div>
+
+                            {p.code !== 'free' && pricing.cycle === 'annual' ? (
+                              <p className="text-xs font-medium text-teal-400 dark:text-teal-400 mt-1.5 tabular-nums">
+                                {isFr
+                                  ? `${formatMoneyConverted(pricing.totalEur, 'EUR', localeCurrency, lang)} / an · −${pricing.discountPercent}%`
+                                  : `${formatMoneyConverted(pricing.totalEur, 'EUR', localeCurrency, lang)} / yr · −${pricing.discountPercent}%`}
+                              </p>
+                            ) : p.code !== 'free' && effectiveCycle === 'annual' && !pricing.annualAvailable ? (
+                              <p className="text-xs text-amber-500 mt-1.5">
+                                {isFr ? 'Facturation mensuelle uniquement' : 'Monthly billing only'}
+                              </p>
+                            ) : (
+                              <p
+                                className={`text-xs mt-1.5 tabular-nums ${
+                                  isHighlighted ? 'text-slate-400' : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {p.code === 'free'
+                                  ? isFr ? 'Sans carte bancaire' : 'No card required'
+                                  : lt.pricingSubtitle}
+                              </p>
+                            )}
+
+                            <p
+                              className={`text-xs font-mono tabular-nums mt-3 ${
+                                isHighlighted ? 'text-slate-200' : 'text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {sitesText} <span className="opacity-50 mx-1">·</span> {creditsText}
+                            </p>
+                          </div>
+
+                          <ul
+                            className={`space-y-2.5 text-xs ${
+                              isHighlighted ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {features.slice(0, 6).map((feat, idx) => (
+                              <li key={`${p.code}-lp-${idx}`} className="flex items-start gap-2.5">
+                                <CheckCircle2
+                                  className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                    isHighlighted ? 'text-teal-400' : 'text-teal-600 dark:text-teal-400'
+                                  }`}
+                                />
+                                <span className="leading-snug">{feat}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (onSelectPlan) {
+                              onSelectPlan(p.code, pricing.cycle);
+                              return;
+                            }
+                            if (!isAuthenticated && onOpenAuth) {
+                              onOpenAuth('signup');
+                            } else {
+                              onEnterWorkspace('pricing');
+                            }
+                          }}
+                          className={`mt-auto w-full min-h-[44px] px-4 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+                            isHighlighted
+                              ? 'bg-teal-500 hover:bg-teal-400 text-slate-950'
+                              : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-950 hover:text-white hover:border-slate-950 dark:hover:bg-white dark:hover:text-slate-950 text-slate-900 dark:text-white'
+                          }`}
+                        >
+                          {p.code === 'free'
+                            ? isFr ? 'Commencer gratuitement' : 'Start for free'
+                            : isFr ? 'Choisir cette offre' : 'Choose this plan'}
+                        </button>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {/* Modern Structured Comparison Table */}
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+                  <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h3 className="font-display font-bold text-base text-slate-950 dark:text-white">
+                        {isFr ? 'Comparatif détaillé des capacités' : 'Detailed plan comparison'}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {isFr
+                          ? 'Limites chiffrées et options synchronisées en temps réel avec votre tableau de bord.'
+                          : 'Concrete limits synced in real time with your workspace.'}
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono text-slate-500 tabular-nums">
+                      {effectiveCycle === 'annual'
+                        ? isFr ? 'Tarif annuel affiché' : 'Annual pricing shown'
+                        : isFr ? 'Tarif mensuel affiché' : 'Monthly pricing shown'}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs min-w-[640px]">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                          <th className="py-3.5 pl-6 pr-4 font-semibold w-[30%]">
+                            {isFr ? 'Capacité' : 'Capability'}
+                          </th>
+                          {plans.map((p) => (
+                            <th
+                              key={`th-${p.code}`}
+                              className={`py-3.5 px-4 font-display font-bold text-sm text-right ${
+                                (p.highlighted ?? p.code === 'professional')
+                                  ? 'text-teal-700 dark:text-teal-400'
+                                  : 'text-slate-900 dark:text-white'
+                              }`}
+                            >
+                              {p.name}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Tarif mensuel équivalent' : 'Effective monthly rate'}
+                          </td>
+                          {plans.map((p) => {
+                            const pr = getEffectivePlanPricing(p, effectiveCycle);
+                            return (
+                              <td
+                                key={`rate-${p.code}`}
+                                className="py-3.5 px-4 text-right font-mono font-semibold tabular-nums text-slate-950 dark:text-white"
+                              >
+                                {p.code === 'free'
+                                  ? isFr ? '0 €' : '€0'
+                                  : formatMoneyConverted(pr.monthlyEquivalentEur, 'EUR', localeCurrency, lang)}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Sites web suivis' : 'Tracked websites'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`sites-${p.code}`}
+                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                            >
+                              {p.sitesLimit >= 999 ? (isFr ? 'Illimité' : 'Unlimited') : p.sitesLimit}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Crédits d’action inclus / mois' : 'Action credits / month'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`cr-${p.code}`}
+                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                            >
+                              {p.creditsIncluded.toLocaleString('fr-FR')}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Concurrents surveillés' : 'Tracked competitors'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`cmp-${p.code}`}
+                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                            >
+                              {p.competitorsLimit ?? 3}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Veille concurrentielle active' : 'Competitive watch'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`cw-${p.code}`}
+                              className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
+                            >
+                              {p.competitiveWatchEnabled !== false
+                                ? isFr ? 'Incluse' : 'Included'
+                                : '—'}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Correction sémantique manuelle (1 clic)' : 'One-click semantic fixes'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`mi-${p.code}`}
+                              className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
+                            >
+                              {p.manualSemanticInjectionEnabled !== false
+                                ? isFr ? 'Incluse' : 'Included'
+                                : '—'}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Auto-correction sécurisée / mois' : 'Safe auto-fixes / month'}
+                          </td>
+                          {plans.map((p) => (
+                            <td
+                              key={`ai-${p.code}`}
+                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                            >
+                              {p.autoSemanticInjectionEnabled
+                                ? p.autoInjectionMonthlyLimit && p.autoInjectionMonthlyLimit > 0
+                                  ? p.autoInjectionMonthlyLimit
+                                  : isFr ? 'Incluse' : 'Included'
+                                : '—'}
+                            </td>
+                          ))}
+                        </tr>
+                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                            {isFr ? 'Remise facturation annuelle' : 'Annual billing discount'}
+                          </td>
+                          {plans.map((p) => {
+                            const ann = getEffectivePlanPricing(p, 'annual');
+                            return (
+                              <td
+                                key={`disc-${p.code}`}
+                                className="py-3.5 px-4 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400"
+                              >
+                                {p.code === 'free'
+                                  ? '—'
+                                  : ann.annualAvailable && ann.discountPercent > 0
+                                    ? `−${ann.discountPercent}%`
+                                    : isFr ? 'Mensuel' : 'Monthly'}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Quiet payment reassurance strip */}
+                <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+                  {isFr
+                    ? 'Paiements sécurisés via FeexPay · MTN MoMo · Moov Money · Celtiis · Wave · Orange Money · Free · Airtel · Carte Visa / Mastercard'
+                    : 'Secure payments via FeexPay · MTN MoMo · Moov Money · Celtiis · Wave · Orange Money · Free · Airtel · Visa / Mastercard'}
+                </p>
+              </>
+            );
+          })()}
         </div>
       </section>
 

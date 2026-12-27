@@ -4,8 +4,8 @@ import JSZip from 'jszip';
 
 export type ExtensionBrowserTarget = 'chromium' | 'firefox';
 
-export const EXTENSION_VERSION = '1.0.0';
-export const EXTENSION_RELEASED_AT = '2026-12-25';
+export const EXTENSION_VERSION = '1.1.0';
+export const EXTENSION_RELEASED_AT = '2026-12-26';
 
 function sanitizeBaseUrl(url: string): string {
   const cleaned = String(url || '').trim().replace(/\/+$/, '');
@@ -375,6 +375,17 @@ if (api.runtime.onStartup) {
       </div>
     </main>
 
+    <div class="gseo-xray-bar">
+      <button id="gseo-xray-toggle" class="gseo-xray-btn" type="button">
+        <span class="gseo-xray-dot"></span>
+        <span id="gseo-xray-toggle-label">Activer Rayons X sur la page</span>
+      </button>
+      <button id="gseo-xray-sync" class="gseo-xray-sync" type="button" title="Capturer l’écran et envoyer les coordonnées vers Genuis SEO">
+        Sync
+      </button>
+    </div>
+    <div id="gseo-xray-status" class="gseo-xray-status" hidden></div>
+
     <footer class="gseo-footer">
       <button id="gseo-open-saas" class="gseo-btn-primary">Ouvrir l’audit complet</button>
       <button id="gseo-copy-json" class="gseo-btn-ghost">Copier JSON</button>
@@ -517,6 +528,27 @@ body {
 .gseo-btn-ghost {
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--text);
   padding: 9px 11px; font-weight: 600; font-size: 12px; cursor: pointer;
+}
+.gseo-xray-bar {
+  display: flex; gap: 6px; padding: 8px 12px; background: var(--card); border-top: 1px solid var(--border);
+}
+.gseo-xray-btn {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 7px;
+  border: 1px solid #0d9488; background: rgba(13, 148, 136, 0.08); color: var(--accent);
+  border-radius: 9px; padding: 7px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+}
+.gseo-xray-btn.active { background: #0d9488; color: #fff; }
+.gseo-xray-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex-shrink: 0;
+}
+.gseo-xray-sync {
+  border: 1px solid var(--border); background: var(--bg); color: var(--text);
+  border-radius: 9px; padding: 7px 10px; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.gseo-xray-sync:disabled { opacity: 0.55; cursor: wait; }
+.gseo-xray-status {
+  padding: 4px 12px 7px; font-size: 11px; color: var(--accent); background: var(--card);
+  text-align: center; font-weight: 600;
 }`;
 
   const popupJs = `const api = typeof browser !== 'undefined' ? browser : chrome;
@@ -818,6 +850,214 @@ async function runAudit(trackAction) {
   }
 }
 
+// Pixel-exact live on-page Visual X-Ray overlay injected into the active tab (safe DOM only, zero innerHTML from page content)
+function togglePageXrayOverlay(mode) {
+  const ROOT_ID = '__gseo_xray_root__';
+  const existing = document.getElementById(ROOT_ID);
+  if (mode === 'off' || (mode === 'toggle' && existing)) {
+    if (existing) existing.remove();
+    return { active: false, count: 0, annotations: [], viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
+  }
+  if (existing) existing.remove();
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const isMobile = vw <= 768;
+  const annotations = [];
+
+  const getSelector = (el) => {
+    const id = el.id ? '#' + el.id : '';
+    const cls = typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.')
+      : '';
+    return (el.tagName.toLowerCase() + id + cls).slice(0, 90);
+  };
+
+  const pushDefect = (el, category, severity, label, detail, fixHint, metric) => {
+    if (annotations.length >= 45) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) return;
+    const cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) return;
+    annotations.push({
+      id: 'ext_' + annotations.length + '_' + category,
+      category,
+      severity,
+      viewport: isMobile ? 'mobile' : 'desktop',
+      x: Math.round(r.left),
+      y: Math.round(r.top),
+      width: Math.round(r.width),
+      height: Math.round(r.height),
+      viewportWidth: vw,
+      viewportHeight: vh,
+      selector: getSelector(el),
+      label,
+      detail,
+      fixHint,
+      metric: metric || (Math.round(r.width) + '×' + Math.round(r.height) + ' px')
+    });
+  };
+
+  document.querySelectorAll('img').forEach((img) => {
+    const alt = img.getAttribute('alt');
+    const r = img.getBoundingClientRect();
+    if (r.width < 12 || r.height < 12) return;
+    if (!img.complete || img.naturalWidth === 0) {
+      pushDefect(img, 'image', 'critical', 'Image cassée', 'Ce média ne parvient pas à se charger.', 'Vérifiez l’URL ou remplacez le fichier image.', 'broken');
+    } else if (alt === null || !alt.trim()) {
+      pushDefect(img, 'image', 'warning', 'Image sans alt', 'Attribut alt manquant pour Google et l’accessibilité.', 'Ajoutez un texte alt court et descriptif.', Math.round(r.width) + '×' + Math.round(r.height) + ' px');
+    } else if (/\\.(png|jpe?g)(\\?|$)/i.test(img.currentSrc || img.src || '') && r.width > 300) {
+      pushDefect(img, 'image', 'info', 'Format optimisable', 'Cette grande image utilise encore PNG/JPG.', 'Convertissez-la en WebP ou AVIF pour accélérer le chargement.', 'PNG/JPG');
+    }
+  });
+
+  document.querySelectorAll('a, button').forEach((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return;
+    if (el.tagName === 'A') {
+      const href = (el.getAttribute('href') || '').trim();
+      if (!href || href === '#' || href.toLowerCase().startsWith('javascript:')) {
+        pushDefect(el, 'link', 'warning', 'Lien vide / inactif', 'Ce lien ne redirige vers aucune destination valide.', 'Remplacez href="#" par une URL réelle ou utilisez un <button>.', 'href=#');
+      }
+    }
+    if (r.width < 44 || r.height < 44) {
+      pushDefect(el, 'tap_target', 'warning', 'Bouton trop petit', 'Zone tactile inférieure au seuil recommandé (44×44 px).', 'Augmentez le padding ou min-height à 44 px.', Math.round(r.width) + '×' + Math.round(r.height) + ' px');
+    }
+  });
+
+  const h1List = Array.from(document.querySelectorAll('h1'));
+  if (h1List.length > 1) {
+    h1List.slice(1).forEach((h) => {
+      pushDefect(h, 'heading', 'warning', 'H1 multiple (' + h1List.length + ')', 'Une page devrait idéalement avoir un seul titre H1 principal.', 'Passez les titres secondaires en H2.', 'H1 ×' + h1List.length);
+    });
+  }
+
+  document.querySelectorAll('p, span, a, li').forEach((el) => {
+    if (!el.textContent || !el.textContent.trim() || el.children.length > 0) return;
+    const fs = parseFloat(window.getComputedStyle(el).fontSize || '16');
+    if (fs > 0 && fs < 11.5) {
+      pushDefect(el, 'font', 'info', 'Texte minuscule', 'Taille de police détectée : ' + fs.toFixed(1) + ' px (< 12 px).', 'Relevez la taille minimale à 12–14 px pour le confort mobile.', fs.toFixed(1) + ' px');
+    }
+  });
+
+  if (mode === 'scan_only') {
+    return { active: false, count: annotations.length, annotations, viewportWidth: vw, viewportHeight: vh };
+  }
+
+  const root = document.createElement('div');
+  root.id = ROOT_ID;
+  root.style.cssText = 'position:fixed;inset:0;z-index:2147483646;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+
+  const colors = {
+    critical: '#e11d48',
+    warning: '#d97706',
+    info: '#0d9488'
+  };
+
+  let activeFilter = 'all';
+  const boxLayer = document.createElement('div');
+  boxLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
+  root.appendChild(boxLayer);
+
+  const card = document.createElement('div');
+  card.style.cssText = 'position:fixed;bottom:56px;right:16px;width:300px;max-width:calc(100vw - 32px);background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:12px;padding:12px;box-shadow:0 16px 40px rgba(0,0,0,0.45);pointer-events:auto;display:none;font-size:12px;line-height:1.4;';
+  root.appendChild(card);
+
+  const showDetail = (item) => {
+    card.textContent = '';
+    card.style.display = 'block';
+    const top = document.createElement('div');
+    top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;';
+    const title = document.createElement('strong');
+    title.textContent = item.label + (item.metric ? ' · ' + item.metric : '');
+    title.style.color = colors[item.severity] || '#2dd4bf';
+    const xBtn = document.createElement('button');
+    xBtn.textContent = '×';
+    xBtn.style.cssText = 'background:none;border:none;color:#94a3b8;font-size:16px;cursor:pointer;padding:0 4px;';
+    xBtn.onclick = () => { card.style.display = 'none'; };
+    top.appendChild(title);
+    top.appendChild(xBtn);
+    const sel = document.createElement('div');
+    sel.textContent = item.selector;
+    sel.style.cssText = 'font-family:monospace;font-size:10px;color:#94a3b8;margin-bottom:5px;word-break:break-all;';
+    const det = document.createElement('div');
+    det.textContent = item.detail;
+    det.style.marginBottom = '5px';
+    const fix = document.createElement('div');
+    fix.textContent = 'Correction : ' + item.fixHint;
+    fix.style.cssText = 'color:#5eead4;font-weight:600;';
+    card.appendChild(top);
+    card.appendChild(sel);
+    card.appendChild(det);
+    card.appendChild(fix);
+  };
+
+  const renderBoxes = () => {
+    boxLayer.textContent = '';
+    annotations.forEach((a) => {
+      if (activeFilter !== 'all' && a.category !== activeFilter) return;
+      const col = colors[a.severity] || '#d97706';
+      const box = document.createElement('div');
+      box.style.cssText =
+        'position:fixed;left:' + a.x + 'px;top:' + a.y + 'px;width:' + a.width + 'px;height:' + a.height +
+        'px;border:2px dashed ' + col + ';background:' + col + '18;border-radius:4px;pointer-events:auto;cursor:pointer;box-sizing:border-box;';
+      const badge = document.createElement('span');
+      badge.textContent = a.metric || a.label;
+      badge.style.cssText =
+        'position:absolute;top:-18px;left:0;background:' + col + ';color:#fff;font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;white-space:nowrap;pointer-events:none;line-height:1.4;';
+      box.appendChild(badge);
+      box.onclick = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        showDetail(a);
+      };
+      boxLayer.appendChild(box);
+    });
+  };
+
+  const hud = document.createElement('div');
+  hud.style.cssText = 'position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:999px;padding:6px 12px;display:flex;align-items:center;gap:6px;pointer-events:auto;box-shadow:0 10px 30px rgba(0,0,0,0.4);font-size:11px;max-width:calc(100vw - 24px);overflow-x:auto;';
+  const hudTitle = document.createElement('strong');
+  hudTitle.textContent = 'Rayons X · ' + annotations.length;
+  hudTitle.style.cssText = 'color:#2dd4bf;white-space:nowrap;margin-right:2px;';
+  hud.appendChild(hudTitle);
+
+  const filters = [
+    ['all', 'Tous'],
+    ['image', 'Images'],
+    ['tap_target', 'Boutons'],
+    ['link', 'Liens'],
+    ['heading', 'Titres'],
+    ['font', 'Texte']
+  ];
+  filters.forEach(([key, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.style.cssText = 'border:none;border-radius:999px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;white-space:nowrap;background:' + (key === 'all' ? '#0d9488' : '#1e293b') + ';color:#f8fafc;';
+    b.onclick = () => {
+      activeFilter = key;
+      hud.querySelectorAll('[data-f]').forEach((el) => { el.style.background = '#1e293b'; });
+      b.style.background = '#0d9488';
+      renderBoxes();
+    };
+    b.setAttribute('data-f', key);
+    hud.appendChild(b);
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.textContent = 'Fermer';
+  closeBtn.style.cssText = 'border:1px solid #475569;background:transparent;color:#cbd5e1;border-radius:999px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;margin-left:4px;white-space:nowrap;';
+  closeBtn.onclick = () => root.remove();
+  hud.appendChild(closeBtn);
+
+  root.appendChild(hud);
+  document.documentElement.appendChild(root);
+  renderBoxes();
+
+  return { active: true, count: annotations.length, annotations, viewportWidth: vw, viewportHeight: vh };
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   await loadMeta();
   document.querySelectorAll('.gseo-tab').forEach(btn => {
@@ -829,6 +1069,92 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (lastData) render(lastData);
   });
   document.getElementById('gseo-refresh').addEventListener('click', () => runAudit(true));
+
+  const xrayBtn = document.getElementById('gseo-xray-toggle');
+  const xrayLbl = document.getElementById('gseo-xray-toggle-label');
+  const xraySyncBtn = document.getElementById('gseo-xray-sync');
+  const xrayStatus = document.getElementById('gseo-xray-status');
+
+  const showXrayMsg = (msg) => {
+    xrayStatus.hidden = false;
+    xrayStatus.textContent = msg;
+  };
+
+  xrayBtn.addEventListener('click', async () => {
+    try {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
+        showXrayMsg('Ouvrez une page http(s) pour activer Rayons X.');
+        return;
+      }
+      const res = await api.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: togglePageXrayOverlay,
+        args: ['toggle']
+      });
+      const out = res && res[0] && res[0].result;
+      if (out && out.active) {
+        xrayBtn.classList.add('active');
+        xrayLbl.textContent = 'Rayons X actif (' + out.count + ' points)';
+        showXrayMsg(out.count + ' élément(s) encadré(s) sur la page.');
+        sendTelemetry('action', { siteDomain: lastData ? lastData.host : undefined, actionName: 'xray_overlay_on' });
+      } else {
+        xrayBtn.classList.remove('active');
+        xrayLbl.textContent = 'Activer Rayons X sur la page';
+        showXrayMsg('Calque Rayons X désactivé.');
+      }
+    } catch (_) {
+      showXrayMsg('Impossible d’injecter Rayons X sur cet onglet.');
+    }
+  });
+
+  xraySyncBtn.addEventListener('click', async () => {
+    xraySyncBtn.disabled = true;
+    showXrayMsg('Capture & mesure au pixel près…');
+    try {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
+        throw new Error('Page non compatible.');
+      }
+      // Remove overlay momentarily so the captured screenshot is clean
+      const scanRes = await api.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: togglePageXrayOverlay,
+        args: ['scan_only']
+      });
+      const scan = scanRes && scanRes[0] && scanRes[0].result;
+      let screenshotDataUrl = undefined;
+      try {
+        screenshotDataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 72 });
+      } catch (_) {}
+      const payload = {
+        url: tab.url,
+        viewport: (scan && scan.viewportWidth <= 768) ? 'mobile' : 'desktop',
+        viewportWidth: (scan && scan.viewportWidth) || 1440,
+        viewportHeight: (scan && scan.viewportHeight) || 900,
+        annotations: (scan && scan.annotations) || [],
+        screenshotDataUrl
+      };
+      const resp = await fetch(cfg.appUrl + '/api/audit/visual-xray/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (!resp.ok) throw new Error('Échec de synchronisation.');
+      const data = await resp.json();
+      showXrayMsg(
+        'Envoyé (' + payload.annotations.length + ' repères' + (data.storedInB2 ? ' · stocké B2' : '') + ').'
+      );
+      sendTelemetry('action', { siteDomain: lastData ? lastData.host : undefined, actionName: 'xray_sync_sent' });
+    } catch (err) {
+      showXrayMsg(err && err.message ? err.message : 'Erreur lors de la synchronisation.');
+    } finally {
+      xraySyncBtn.disabled = false;
+    }
+  });
+
   document.getElementById('gseo-open-saas').addEventListener('click', () => {
     const targetUrl = lastData ? lastData.url : '';
     sendTelemetry('action', {
@@ -964,12 +1290,12 @@ export async function getBrowserExtensionInfo(params: { appUrl: string }) {
       downloadUrl: '/api/extension/download?browser=firefox',
     },
     features: [
+      'Mode Rayons X en direct sur la page : encadre au pixel près les boutons trop petits (< 44 px), images sans alt/cassées, liens vides et titres H1 multiples',
+      'Capture & synchronisation directe vers Genuis SEO (capture stockée dans Backblaze B2 + coordonnées pixel)',
       'Audit SEO instantané en 1 clic sur l’onglet actif (Title, Meta, H1–H3, Canonical, Robots, OpenGraph, Schema)',
       'Détection automatique de la langue de la page et rapport multilingue (FR, EN, ES, PT, AR)',
       'Inspecteur de liens internes, externes, nofollow et audit d’accessibilité images',
       'Aperçu Google SERP intégré & mode Studio Vidéo automatique sur YouTube',
-      'Synchronisation directe avec votre tableau de bord Genuis SEO & export JSON',
-      'Formulaire de motif facultatif à l’activation et à la désinstallation',
     ],
   };
 }

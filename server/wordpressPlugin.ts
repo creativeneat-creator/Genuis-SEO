@@ -1265,11 +1265,24 @@ class GenuisSeoConnector {
     new Genuis_SEO_Audit_Dashboard();
     add_action('admin_menu', [$this, 'register_menu']);
     add_action('admin_init', [$this, 'register_settings']);
+    add_action('admin_init', [$this, 'maybe_send_heartbeat']);
     add_action('admin_post_genuis_export_migration_backup', [$this, 'export_migration_backup']);
     add_action('wp_ajax_genuis_send_lifecycle_feedback', [$this, 'ajax_send_lifecycle_feedback']);
     add_action('admin_footer-plugins.php', [$this, 'render_deactivation_modal']);
     add_action('wp_head', [$this, 'inject_tracking_snippet'], 99);
     add_filter('pre_update_option_genuis_seo_bridge_secret', [$this, 'preserve_secret_if_empty'], 10, 2);
+  }
+
+  public function maybe_send_heartbeat() {
+    if (!current_user_can('manage_options')) return;
+    $site_key = get_option('genuis_seo_site_key', '');
+    if (!$site_key) return;
+    if (get_transient('genuis_seo_wp_hb_sent')) return;
+    set_transient('genuis_seo_wp_hb_sent', '1', HOUR_IN_SECONDS);
+    Genuis_SEO_Lifecycle::send('action', [
+      'actionName' => 'wp_heartbeat',
+      'actionTarget' => wp_parse_url(home_url('/'), PHP_URL_HOST) ?: '',
+    ]);
   }
 
   public function ajax_send_lifecycle_feedback() {

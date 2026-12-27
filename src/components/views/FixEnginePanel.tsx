@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  Bot,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -9,6 +10,7 @@ import {
   ExternalLink,
   FlaskConical,
   Image as ImageIcon,
+  KeyRound,
   Lock,
   MessageSquare,
   RefreshCw,
@@ -17,6 +19,8 @@ import {
   Shield,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
+  Trash2,
   UserCheck,
   Video,
   Wrench,
@@ -36,6 +40,13 @@ import type {
 import { api } from '../../lib/api';
 import { useLocale } from '../../lib/locale';
 import { formatMoneyConverted } from '../../../shared/worldData';
+import {
+  classifyFixRouting,
+  computePerIssuePricing,
+  evaluateFixLiveModeration,
+} from '../../../shared/fixModeration';
+import { FixStudioModal, type FixStudioMode } from './FixStudioModal';
+import { BatchSelectionCheckoutModal } from './BatchSelectionCheckoutModal';
 
 interface FixEnginePanelProps {
   site?: SiteRecord;
@@ -43,6 +54,12 @@ interface FixEnginePanelProps {
   isAdmin?: boolean;
   lang: Lang;
   onRefreshAudit?: () => void;
+  onOpenFeexPay?: (opts: {
+    kind: 'expert_mission' | 'credits_pack' | 'service_purchase';
+    mission?: { id: string; title: string; priceUsd: number };
+    creditsAmount?: number;
+    serviceId?: string;
+  }) => void;
 }
 
 type SubTab = 'repairs' | 'shield' | 'experts' | 'guidelines';
@@ -98,6 +115,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
   isAdmin = false,
   lang,
   onRefreshAudit,
+  onOpenFeexPay,
 }) => {
   const { currency: localeCurrency } = useLocale();
   const [subTab, setSubTab] = useState<SubTab>('repairs');
@@ -112,6 +130,14 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
   const [batchApplying, setBatchApplying] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [allMissionsView, setAllMissionsView] = useState(false);
+
+  // Interactive 4-Mode Fix Studio Modal + Batch Cost Checkout Modal + Vault Reveal
+  const [studioModalItem, setStudioModalItem] = useState<FixItemRecord | null>(null);
+  const [studioInitialMode, setStudioInitialMode] = useState<FixStudioMode>('simple');
+  const [batchModalMode, setBatchModalMode] = useState<'ai' | 'human' | null>(null);
+  const [revealedVaults, setRevealedVaults] = useState<
+    Record<string, { channels?: string[]; loginUrl?: string; username?: string; secret?: string; extraNotes?: string }>
+  >({});
 
   // Title A/B Experiment form
   const [expUrl, setExpUrl] = useState('');
@@ -200,6 +226,22 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
       return true;
     });
   }, [items, filter]);
+
+  const selectedTotals = useMemo(() => {
+    const selected = items.filter((i) => selectedIds.includes(i.id));
+    let aiCredits = 0;
+    let expertUsd = 0;
+    for (const it of selected) {
+      const p = computePerIssuePricing({ category: it.category, severity: it.severity, title: it.title });
+      aiCredits += it.aiCreditsCost ?? p.aiCredits;
+      expertUsd += it.expertPriceUsd ?? p.expertUsd;
+    }
+    return {
+      count: selected.length,
+      aiCredits,
+      expertUsd: selected.length > 0 ? Math.max(29, expertUsd) : 0,
+    };
+  }, [items, selectedIds]);
 
   const estimatedQuote = useMemo(() => {
     const scopeDef = expertScopes.find((s) => s.scope === missionScope);
@@ -362,13 +404,39 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
   };
 
   const handleEscalateShortcut = (item: FixItemRecord) => {
-    if (item.issueId) {
-      setMissionIssueIds((prev) => (prev.includes(item.issueId!) ? prev : [...prev, item.issueId!]));
+    setStudioModalItem(item);
+    setStudioInitialMode('human_expert');
+  };
+
+  const handleRevealVault = async (missionId: string) => {
+    setBusyId(missionId);
+    try {
+      const res = await api.revealMissionVault(missionId);
+      setRevealedVaults((prev) => ({ ...prev, [missionId]: res.vault }));
+      await loadState();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Vault error' });
+    } finally {
+      setBusyId(null);
     }
-    setMissionNote((cur) =>
-      cur ? cur : `${fr ? 'Page concernée' : 'Target page'} : ${item.targetUrl} — ${item.title}`
-    );
-    setSubTab('experts');
+  };
+
+  const handlePurgeVault = async (missionId: string) => {
+    setBusyId(missionId);
+    try {
+      await api.purgeMissionVault(missionId);
+      setRevealedVaults((prev) => {
+        const next = { ...prev };
+        delete next[missionId];
+        return next;
+      });
+      setFeedback({ type: 'ok', text: fr ? 'Coffre d’accès purgé définitivement.' : 'Access vault purged.' });
+      await loadState();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error' });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleCreateExperiment = async (e: React.FormEvent) => {
@@ -438,6 +506,16 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
           : `Mission #${res.mission.id} submitted to SEO team ($${res.mission.quotedPriceUsd}, est. ${res.mission.estimatedDeliveryDays} days).`,
       });
       await loadState();
+      if (onOpenFeexPay && res.mission.quotedPriceUsd > 0) {
+        onOpenFeexPay({
+          kind: 'expert_mission',
+          mission: {
+            id: res.mission.id,
+            title: `${res.mission.scopeLabel} · ${res.mission.siteName}`,
+            priceUsd: res.mission.quotedPriceUsd,
+          },
+        });
+      }
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error' });
     } finally {
@@ -754,11 +832,14 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
               </div>
             </div>
             {selectedIds.length > 0 && (
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 rounded-xl border border-teal-500/30 bg-teal-500/[0.06] px-3 py-2">
+                <span className="text-xs font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                  {selectedTotals.count} {fr ? 'cochée(s)' : 'checked'} · IA {selectedTotals.aiCredits} cr. · Expert {formatMoneyConverted(selectedTotals.expertUsd, 'USD', localeCurrency, lang)}
+                </span>
                 <button
                   type="button"
                   onClick={() => setSelectedIds([])}
-                  className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
+                  className="text-xs text-slate-500 hover:text-slate-900 dark:hover:text-white whitespace-nowrap px-1"
                 >
                   {fr ? 'Effacer' : 'Clear'}
                 </button>
@@ -766,16 +847,26 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                   type="button"
                   onClick={handleBatchApply}
                   disabled={batchApplying}
-                  className="inline-flex items-center justify-center gap-2 min-h-[36px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5" />
-                  <span>
-                    {batchApplying
-                      ? fr ? 'Application…' : 'Applying…'
-                      : fr
-                        ? `Appliquer la sélection (${selectedIds.length}/${MAX_BATCH_APPLY})`
-                        : `Apply selected (${selectedIds.length}/${MAX_BATCH_APPLY})`}
-                  </span>
+                  <span>{batchApplying ? (fr ? 'Application…' : 'Applying…') : (fr ? 'Appliquer (0 cr.)' : 'Apply (0 cr.)')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatchModalMode('ai')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span>{fr ? `Expert IA (${selectedTotals.aiCredits} cr.)` : `AI Expert (${selectedTotals.aiCredits} cr.)`}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatchModalMode('human')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>{fr ? `Expert Humain → Caisse` : `Human Expert → Checkout`}</span>
                 </button>
               </div>
             )}
@@ -829,11 +920,33 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                 const sev = SEVERITY_TEXT[item.severity];
                 const checked = selectedIds.includes(item.id);
                 const isBusy = busyId === item.id;
-                const canSelect = item.status === 'proposed' || item.status === 'approved';
+                const canSelect = item.status === 'proposed' || item.status === 'approved' || item.status === 'rolled_back';
+                const routing = classifyFixRouting({
+                  category: item.category,
+                  title: item.title,
+                  fieldLabel: item.fieldLabel,
+                  hasLiveConnector: state?.hasLiveConnector,
+                });
+                const pricing = computePerIssuePricing({
+                  category: item.category,
+                  severity: item.severity,
+                  title: item.title,
+                });
+                const unitAi = item.aiCreditsCost ?? pricing.aiCredits;
+                const unitUsd = item.expertPriceUsd ?? pricing.expertUsd;
+                const liveMod = evaluateFixLiveModeration({
+                  category: item.category,
+                  fieldLabel: item.fieldLabel,
+                  beforeValue: item.beforeValue,
+                  afterValue: item.afterValue,
+                  lang,
+                });
                 return (
                   <article
                     key={item.id}
-                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 sm:p-5 space-y-4"
+                    className={`rounded-2xl border bg-white dark:bg-[#0F1623] p-4 sm:p-5 space-y-4 transition-colors ${
+                      checked ? 'border-teal-500 ring-1 ring-teal-500/20' : 'border-slate-200 dark:border-slate-800'
+                    }`}
                   >
                     {/* Card Header — unboxed inline metadata with · */}
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -872,32 +985,33 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                             <span aria-hidden="true">·</span>
                             <span className={`font-medium ${st.tone}`}>{fr ? st.fr : st.en}</span>
                             <span aria-hidden="true">·</span>
-                            <span>
-                              {item.tier === 'standard_auto'
-                                ? fr ? 'Palier 1 Standard' : 'Tier 1 Standard'
-                                : item.tier === 'studio_advanced'
-                                  ? fr ? 'Palier 2 Studio' : 'Tier 2 Studio'
-                                  : fr ? 'Palier 3 Expert' : 'Tier 3 Expert'}
+                            <span className={routing.feasibilityMode === 'auto_console' ? 'text-teal-700 dark:text-teal-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                              {fr ? routing.badgeLabelFr : routing.badgeLabelEn}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums text-teal-700 dark:text-teal-400">
-                              +{item.estimatedScoreGainPts} pts
+                            <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                              Score {liveMod.beforeScore}→{liveMod.score}/100 (+{item.estimatedScoreGainPts} pts)
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono truncate max-w-[240px]">{item.targetUrl}</span>
                           </p>
                         </div>
                       </div>
-                      <a
-                        href={item.guideline.officialUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-teal-700 dark:text-teal-400 hover:underline shrink-0 whitespace-nowrap"
-                      >
-                        <span className="font-mono">{item.guideline.code}</span>
-                        <span className="hidden sm:inline">· {item.guideline.domain}</span>
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
+                      <div className="flex flex-col items-start sm:items-end gap-1 shrink-0">
+                        <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
+                          {fr ? 'Coût unitaire :' : 'Unit cost:'} 0 cr. | IA {unitAi} cr. | Expert {formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)}
+                        </span>
+                        <a
+                          href={item.guideline.officialUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-xs text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
+                        >
+                          <span className="font-mono">{item.guideline.code}</span>
+                          <span className="hidden sm:inline">· {item.guideline.domain}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
                     </div>
 
                     {/* Google Guideline Policy Note */}
@@ -905,6 +1019,19 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                       <span className="font-medium text-slate-800 dark:text-slate-200">{item.guideline.title} :</span>{' '}
                       {item.guideline.requirement}
                     </p>
+
+                    {item.liveVerification && (
+                      <div
+                        className={`rounded-xl px-3 py-2 text-xs border ${
+                          item.liveVerification.status === 'verified_live'
+                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300'
+                            : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        <span className="font-semibold">{fr ? 'Contrôle live : ' : 'Live verification: '}</span>
+                        <span>{item.liveVerification.detail}</span>
+                      </div>
+                    )}
 
                     {/* Studio Variants Selector (when present) */}
                     {item.variants && item.variants.length > 0 && (
@@ -997,7 +1124,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                       </div>
                       <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3 flex flex-col">
                         <p className="text-[11px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400 font-medium mb-1.5">
-                          {fr ? 'Après (proposé)' : 'After (proposed)'} · {item.sourceLabel}
+                          {fr ? 'Après (proposition en direct)' : 'After (live proposal)'} · {item.sourceLabel}
                         </p>
                         <pre className="font-mono text-[11px] sm:text-xs text-slate-900 dark:text-slate-100 whitespace-pre-wrap break-words flex-1 leading-relaxed">
                           {item.afterValue}
@@ -1008,22 +1135,33 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                     {/* Actions Row */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStudioModalItem(item);
+                            setStudioInitialMode('simple');
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-4 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>{fr ? 'Corriger (4 options)' : 'Fix (4 options)'}</span>
+                        </button>
                         {item.status !== 'applied' ? (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleApply(item)}
-                            className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap transition-colors"
+                            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-teal-500/40 text-teal-700 dark:text-teal-300 hover:bg-teal-500/10 disabled:opacity-50 text-xs font-medium whitespace-nowrap transition-colors"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            <span>{fr ? 'Appliquer ce correctif' : 'Apply fix'}</span>
+                            <span>{fr ? 'Appliquer vite' : 'Quick apply'}</span>
                           </button>
                         ) : (
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleRollback(item)}
-                            className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-lg border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50 text-xs font-medium whitespace-nowrap transition-colors"
+                            className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-amber-500/40 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50 text-xs font-medium whitespace-nowrap transition-colors"
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             <span>{fr ? 'Annuler (Rollback)' : 'Rollback'}</span>
@@ -1031,28 +1169,14 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                         )}
                         <button
                           type="button"
-                          disabled={isBusy || !state?.studioAvailable}
-                          onClick={() => handleStudioGenerate(item, false)}
-                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 text-xs font-medium whitespace-nowrap transition-colors"
+                          onClick={() => {
+                            setStudioModalItem(item);
+                            setStudioInitialMode('ai_expert');
+                          }}
+                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap transition-colors"
                         >
-                          <span>
-                            {fr
-                              ? `Variantes Studio (${state?.pricing?.studioCopyCredits ?? 15} cr.)`
-                              : `Studio variants (${state?.pricing?.studioCopyCredits ?? 15} cr.)`}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy || !state?.studioAvailable}
-                          onClick={() => handleStudioGenerate(item, true)}
-                          className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 text-xs font-medium whitespace-nowrap transition-colors"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" />
-                          <span>
-                            {fr
-                              ? `Brief visuel WebP/AVIF & ALT (${state?.pricing?.studioVisualCredits ?? 25} cr.)`
-                              : `Visual brief WebP/AVIF & ALT (${state?.pricing?.studioVisualCredits ?? 25} cr.)`}
-                          </span>
+                          <Bot className="w-3.5 h-3.5" />
+                          <span>{fr ? `Expert IA (${unitAi} cr.)` : `AI Expert (${unitAi} cr.)`}</span>
                         </button>
                       </div>
                       <button
@@ -1061,7 +1185,11 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                         className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-medium text-indigo-700 dark:text-indigo-400 hover:bg-indigo-500/10 whitespace-nowrap transition-colors"
                       >
                         <UserCheck className="w-3.5 h-3.5" />
-                        <span>{fr ? 'Confier à un Expert' : 'Escalate to Expert'}</span>
+                        <span>
+                          {fr
+                            ? `Expert Humain (${formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)})`
+                            : `Human Expert (${formatMoneyConverted(unitUsd, 'USD', localeCurrency, lang)})`}
+                        </span>
                       </button>
                     </div>
                   </article>
@@ -1195,7 +1323,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                   type="text"
                   value={expUrl}
                   onChange={(e) => setExpUrl(e.target.value)}
-                  placeholder="https://example.com/page"
+                  placeholder="https://votre-site.com/page"
                   className="flex-1 min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent text-xs sm:text-sm text-slate-900 dark:text-white"
                   required
                 />
@@ -1496,17 +1624,37 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                           {mission.assignedExpertName ? ` · Expert : ${mission.assignedExpertName}` : ''}
                         </p>
                       </div>
-                      {mission.videoSummaryUrl && (
-                        <a
-                          href={mission.videoSummaryUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
-                        >
-                          <Video className="w-3.5 h-3.5" />
-                          <span>{fr ? 'Synthèse vidéo' : 'Video recap'}</span>
-                        </a>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {onOpenFeexPay && mission.quotedPriceUsd > 0 && mission.paymentStatus !== 'confirmed' && mission.paymentStatus !== 'refunded' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenFeexPay({
+                                kind: 'expert_mission',
+                                mission: {
+                                  id: mission.id,
+                                  title: `${mission.scopeLabel} · ${mission.siteName}`,
+                                  priceUsd: mission.quotedPriceUsd,
+                                },
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap transition-colors"
+                          >
+                            <span>{fr ? 'Payer avec FeexPay' : 'Pay with FeexPay'}</span>
+                          </button>
+                        )}
+                        {mission.videoSummaryUrl && (
+                          <a
+                            href={mission.videoSummaryUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap shrink-0"
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            <span>{fr ? 'Synthèse vidéo' : 'Video recap'}</span>
+                          </a>
+                        )}
+                      </div>
                     </div>
 
                     {/* 5-step Milestone Timeline */}
@@ -1537,21 +1685,73 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                       </div>
                     </div>
 
-                    {/* J+30 Verification Line */}
-                    <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="font-medium text-slate-800 dark:text-slate-200">
-                        {fr ? 'Vérification J+30' : 'Day+30 verification'} :
-                      </span>
-                      {mission.j30VerifiedAt ? (
-                        <span className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
-                          {formatDateShort(mission.j30VerifiedAt, lang)} · {mission.j30ScoreBefore ?? '—'} → {mission.j30ScoreAfter ?? '—'}/100
+                    {/* J+30 Verification Line & Encrypted Access Vault */}
+                    <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          {fr ? 'Vérification J+30' : 'Day+30 verification'} :
                         </span>
-                      ) : (
-                        <span>
-                          {fr ? 'Planifiée le' : 'Due'} {formatDateShort(mission.followUpAuditDueAt, lang)}
-                        </span>
+                        {mission.j30VerifiedAt ? (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-mono tabular-nums">
+                            {formatDateShort(mission.j30VerifiedAt, lang)} · {mission.j30ScoreBefore ?? '—'} → {mission.j30ScoreAfter ?? '—'}/100
+                          </span>
+                        ) : (
+                          <span>
+                            {fr ? 'Planifiée le' : 'Due'} {formatDateShort(mission.followUpAuditDueAt, lang)}
+                          </span>
+                        )}
+                      </div>
+
+                      {mission.accessVaultSummary && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                            <Lock className="w-3 h-3" />
+                            <span>
+                              {mission.accessVaultSummary.status === 'purged'
+                                ? fr ? 'Coffre purgé' : 'Vault purged'
+                                : mission.accessVaultSummary.status === 'viewed_by_expert'
+                                  ? fr ? 'Accès consulté par l’expert' : 'Viewed by expert'
+                                  : fr ? 'Coffre chiffré AES-256' : 'AES-256 Encrypted Vault'}
+                            </span>
+                            {mission.accessVaultSummary.loginUrlHost ? ` (${mission.accessVaultSummary.loginUrlHost})` : ''}
+                          </span>
+                          {isAdmin && mission.accessVaultSummary.status !== 'purged' && (
+                            <button
+                              type="button"
+                              disabled={busyId === mission.id}
+                              onClick={() => handleRevealVault(mission.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              <span>{fr ? 'Révéler accès' : 'Reveal vault'}</span>
+                            </button>
+                          )}
+                          {mission.accessVaultSummary.status !== 'purged' && (
+                            <button
+                              type="button"
+                              disabled={busyId === mission.id}
+                              onClick={() => handlePurgeVault(mission.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-500/30 text-rose-600 dark:text-rose-400 text-[11px]"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>{fr ? 'Purger' : 'Purge'}</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
+
+                    {isAdmin && revealedVaults[mission.id] && (
+                      <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/5 p-3 text-xs font-mono space-y-1">
+                        <p className="font-sans font-semibold text-indigo-700 dark:text-indigo-300">
+                          {fr ? 'Identifiants déchiffrés (session temporaire) :' : 'Decrypted temporary credentials:'}
+                        </p>
+                        {revealedVaults[mission.id].loginUrl && <p>URL : {revealedVaults[mission.id].loginUrl}</p>}
+                        {revealedVaults[mission.id].username && <p>User : {revealedVaults[mission.id].username}</p>}
+                        {revealedVaults[mission.id].secret && <p>Secret : {revealedVaults[mission.id].secret}</p>}
+                        {revealedVaults[mission.id].extraNotes && <p>Notes : {revealedVaults[mission.id].extraNotes}</p>}
+                      </div>
+                    )}
 
                     {/* Admin Controls */}
                     {isAdmin && (
@@ -1689,6 +1889,72 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
           </div>
         </div>
       )}
+
+      {/* 4-Mode Interactive Fix Studio Modal */}
+      <FixStudioModal
+        open={Boolean(studioModalItem)}
+        item={studioModalItem}
+        site={site}
+        lang={lang}
+        initialMode={studioInitialMode}
+        studioAvailable={Boolean(state?.studioAvailable)}
+        hasLiveConnector={Boolean(state?.hasLiveConnector)}
+        creditsBalance={state?.creditsBalance ?? 0}
+        onClose={() => setStudioModalItem(null)}
+        onUpdated={async (updatedItem) => {
+          if (updatedItem) setStudioModalItem(updatedItem);
+          await loadState();
+          onRefreshAudit?.();
+        }}
+        onMissionCreated={(msn) => {
+          setFeedback({
+            type: 'ok',
+            text: fr
+              ? `Mission #${msn.id} créée (${msn.quotedPriceUsd} $). La messagerie expert est prête.`
+              : `Mission #${msn.id} created ($${msn.quotedPriceUsd}). Expert chat is ready.`,
+          });
+          setSubTab('experts');
+        }}
+        onOpenFeexPay={onOpenFeexPay}
+      />
+
+      {/* Batch Per-Fix Pricing & Vault Checkout Modal */}
+      <BatchSelectionCheckoutModal
+        open={batchModalMode !== null}
+        mode={batchModalMode || 'ai'}
+        items={items}
+        initialSelectedIds={selectedIds}
+        site={site}
+        lang={lang}
+        studioAvailable={Boolean(state?.studioAvailable)}
+        hasLiveConnector={Boolean(state?.hasLiveConnector)}
+        creditsBalance={state?.creditsBalance ?? 0}
+        onClose={() => setBatchModalMode(null)}
+        onCompletedAi={async (processedCount, creditsCharged) => {
+          setFeedback({
+            type: 'ok',
+            text: fr
+              ? `Expert IA terminé : ${processedCount} correction(s) enrichie(s) (${creditsCharged} crédits).`
+              : `AI Expert done: ${processedCount} fix(es) upgraded (${creditsCharged} credits).`,
+          });
+          setSelectedIds([]);
+          await loadState();
+          onRefreshAudit?.();
+        }}
+        onCompletedHuman={async (mission) => {
+          setFeedback({
+            type: 'ok',
+            text: fr
+              ? `Mission #${mission.id} créée (${mission.quotedPriceUsd} $). Finalisez le paiement pour démarrer avec l’expert.`
+              : `Mission #${mission.id} created ($${mission.quotedPriceUsd}). Complete checkout to start with the expert.`,
+          });
+          setSelectedIds([]);
+          setSubTab('experts');
+          await loadState();
+          onRefreshAudit?.();
+        }}
+        onOpenFeexPay={onOpenFeexPay}
+      />
     </div>
   );
 };

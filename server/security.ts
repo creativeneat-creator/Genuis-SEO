@@ -429,3 +429,38 @@ export function parseCookieHeader(cookieHeader?: string): Record<string, string>
 export function isProductionSeedBlocked(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.DISABLE_DEMO_SEED === 'true';
 }
+
+function getVaultCipherKey(): Buffer {
+  const secret = getOrCreateRuntimeSecret(
+    ['EXPERT_VAULT_SECRET', 'SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET'],
+    'expert_access_vault'
+  );
+  return crypto.createHash('sha256').update(secret, 'utf8').digest();
+}
+
+export function encryptVaultPayload(payload: unknown): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getVaultCipherKey(), iv);
+  const plaintext = Buffer.from(JSON.stringify(payload), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function decryptVaultPayload<T = Record<string, unknown>>(encoded: string): T | null {
+  try {
+    const parts = (encoded || '').split('.');
+    if (parts.length !== 3) return null;
+    const [ivB64, tagB64, dataB64] = parts;
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const ciphertext = Buffer.from(dataB64, 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getVaultCipherKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    return JSON.parse(decrypted) as T;
+  } catch {
+    return null;
+  }
+}
+

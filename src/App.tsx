@@ -36,6 +36,7 @@ import {
 import type {
   GeneralSettingsConfig,
   Lang,
+  PlanCode,
   PublicPageRecord,
   PublicPageSlug,
   PublicSiteConfigPayload,
@@ -43,6 +44,8 @@ import type {
   SiteRecord,
   UserModulePermissions,
 } from '../shared/types';
+import type { BillingCycle } from '../shared/pricing';
+import { WORLD_CURRENCIES } from '../shared/worldData';
 import { api, type BootstrapPayload } from './lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from './lib/branding';
 import { getDict, type ViewId } from './lib/i18n';
@@ -62,6 +65,7 @@ import { PublicWordPressPage } from './components/PublicWordPressPage';
 import { ExtensionFeedbackPage, PublicExtensionPage } from './components/PublicExtensionPage';
 import { PublicInfoPage } from './components/PublicInfoPage';
 import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
+import { FeexPayModal } from './components/FeexPayModal';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
 import { AnalyticsView } from './components/views/AnalyticsView';
@@ -75,6 +79,7 @@ import { MediaContentView } from './components/views/MediaContentView';
 import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
 import { IntegrationsView } from './components/views/IntegrationsView';
+import { PricingView } from './components/views/PricingView';
 import { AdminControlCenter } from './components/views/AdminControlCenter';
 import { AgencyStudioPanel } from './components/views/AgencyStudioPanel';
 import { PublicClientPortal } from './components/views/PublicClientPortal';
@@ -103,6 +108,7 @@ const VALID_VIEWS: ViewId[] = [
   'intelligence',
   'specialty',
   'integrations',
+  'pricing',
   'admin',
   'adminHome',
   'adminUsers',
@@ -112,6 +118,7 @@ const VALID_VIEWS: ViewId[] = [
   'adminPages',
   'adminExtensions',
   'adminSettings',
+  'adminSupabase',
   'agencyHome',
   'agencyClients',
   'agencyBilling',
@@ -137,10 +144,18 @@ const ADMIN_GLOBAL_VIEWS: ViewId[] = [
   'adminPages',
   'adminExtensions',
   'adminSettings',
+  'adminSupabase',
 ];
 
 export default function App() {
-  const { baseLang: lang, setLanguage, t: lt } = useLocale();
+  const {
+    baseLang: lang,
+    currency: localeCurrency,
+    setLanguage,
+    setCurrency: setLocaleCurrency,
+    hydrateFromAccount,
+    t: lt,
+  } = useLocale();
   const setLang = (next: Lang) => setLanguage(next);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [portalRoute, setPortalRoute] = useState<{ clientId: string; token?: string } | null>(() => {
@@ -216,6 +231,46 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false);
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [activationSite, setActivationSite] = useState<SiteRecord | null>(null);
+  const [agencySetupModalOpen, setAgencySetupModalOpen] = useState(false);
+  const [oauthAgencyName, setOauthAgencyName] = useState('');
+  const [oauthAgencyCurrency, setOauthAgencyCurrency] = useState<string>(() => localeCurrency || 'EUR');
+  const [oauthAgencyRange, setOauthAgencyRange] = useState('1-5');
+  const [oauthAgencySaving, setOauthAgencySaving] = useState(false);
+  const [feexPayModalOpen, setFeexPayModalOpen] = useState(false);
+  const [feexPayDefaults, setFeexPayDefaults] = useState<{
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    planCode?: PlanCode;
+    billingCycle?: BillingCycle;
+    creditsAmount?: number;
+    serviceId?: string;
+    mission?: { id: string; title: string; priceUsd: number };
+  }>({ kind: 'credits_pack', creditsAmount: 1500 });
+  const [selectedPricingPlan, setSelectedPricingPlan] = useState<PlanCode | null>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('plan');
+    if (fromUrl === 'free' || fromUrl === 'starter' || fromUrl === 'professional' || fromUrl === 'agency') {
+      return fromUrl;
+    }
+    try {
+      const saved = window.sessionStorage.getItem('gseo_pending_plan');
+      if (saved === 'free' || saved === 'starter' || saved === 'professional' || saved === 'agency') {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+  const [selectedPricingCycle, setSelectedPricingCycle] = useState<BillingCycle>(() => {
+    const fromUrl = new URLSearchParams(window.location.search).get('cycle');
+    if (fromUrl === 'annual' || fromUrl === 'monthly') return fromUrl;
+    try {
+      const saved = window.sessionStorage.getItem('gseo_pending_cycle');
+      if (saved === 'annual' || saved === 'monthly') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'monthly';
+  });
   const [testAccountsEnabled, setTestAccountsEnabled] = useState(false);
 
   const t = getDict(lang);
@@ -345,9 +400,9 @@ export default function App() {
       setView(isAdminRole ? 'adminHome' : 'overview');
     } else if (!canViewModule(view)) {
       setView(isAdminRole ? 'adminHome' : isAgencyRole ? 'agencyHome' : 'overview');
-    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view)) {
+    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view) && view !== 'pricing') {
       setView('agencyHome');
-    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view)) {
+    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view) && view !== 'pricing') {
       setView('adminHome');
     }
   }, [data, view, isAdminRole, isAgencyRole, selectedAgencyClientId, selectedAdminAccountId, canViewModule]);
@@ -394,19 +449,60 @@ export default function App() {
                     : undefined;
               const normalizedProvider: 'google' | 'twitter' | 'facebook' =
                 oauthProvider === 'twitter' || oauthProvider === 'facebook' ? oauthProvider : 'google';
+              const oauthRoleParam = params.get('oauth_role');
+              let pendingOAuth: {
+                requestedRole?: 'user' | 'agency';
+                agencyName?: string;
+                countryCode?: string;
+                preferredCurrency?: string;
+              } = {};
+              try {
+                const rawPending = sessionStorage.getItem('gseo_pending_oauth_signup');
+                if (rawPending) pendingOAuth = JSON.parse(rawPending);
+                sessionStorage.removeItem('gseo_pending_oauth_signup');
+              } catch {
+                // ignore storage errors
+              }
+              const effectiveRequestedRole: 'user' | 'agency' =
+                oauthRoleParam === 'agency' || pendingOAuth.requestedRole === 'agency' ? 'agency' : 'user';
               const syncRes = await api.syncOAuthSession(
                 sess.session.access_token,
                 normalizedProvider,
-                fullNameMeta
+                fullNameMeta,
+                {
+                  requestedRole: effectiveRequestedRole,
+                  agencyName: pendingOAuth.agencyName,
+                  countryCode: pendingOAuth.countryCode,
+                  preferredCurrency: pendingOAuth.preferredCurrency,
+                }
               );
               if (syncRes.ok && syncRes.actor && mounted) {
                 setAuthUser(syncRes.actor);
+                if (syncRes.actorLocale) {
+                  hydrateFromAccount({
+                    countryCode: syncRes.actorLocale.countryCode,
+                    currency: syncRes.actorLocale.preferredCurrency,
+                    language: syncRes.actorLocale.preferredLanguage,
+                  });
+                } else if (pendingOAuth.countryCode || pendingOAuth.preferredCurrency) {
+                  hydrateFromAccount({
+                    countryCode: pendingOAuth.countryCode,
+                    currency: pendingOAuth.preferredCurrency,
+                  });
+                }
                 const target =
                   syncRes.actor.role === 'admin' || syncRes.actor.role === 'owner'
-                    ? 'admin'
+                    ? 'adminHome'
                     : syncRes.actor.role === 'agency'
-                      ? 'specialty'
+                      ? 'agencyHome'
                       : 'overview';
+                if (syncRes.actor.role === 'agency') setSelectedAgencyClientId(null);
+                if (syncRes.needsAgencySetup) {
+                  setOauthAgencyCurrency(
+                    syncRes.actorLocale?.preferredCurrency || pendingOAuth.preferredCurrency || localeCurrency || 'EUR'
+                  );
+                  setAgencySetupModalOpen(true);
+                }
                 setView(target);
                 setSurface('workspace');
                 window.history.replaceState({}, document.title, `/?page=workspace&tab=${encodeURIComponent(target)}`);
@@ -466,6 +562,13 @@ export default function App() {
       }
       const payload = await api.bootstrap(siteId);
       setData(payload);
+      if (payload.actorLocale) {
+        hydrateFromAccount({
+          countryCode: payload.actorLocale.countryCode,
+          currency: payload.actorLocale.preferredCurrency,
+          language: payload.actorLocale.preferredLanguage,
+        });
+      }
       if (typeof payload.testAccounts?.enabled === 'boolean') {
         setTestAccountsEnabled(payload.testAccounts.enabled);
       }
@@ -479,7 +582,7 @@ export default function App() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [hydrateFromAccount]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -547,6 +650,50 @@ export default function App() {
     }
   }, [surface, view, activeSiteId, activeInfoSlug, authInitialMode, isAgencyRole, selectedAgencyClientId, isAdminRole, selectedAdminAccountId]);
 
+  useEffect(() => {
+    if (!data?.actor?.authenticated) return;
+    const params = new URLSearchParams(window.location.search);
+    const feexRef = params.get('feexpay_ref');
+    if (!feexRef || feexRef.length > 120) return;
+
+    params.delete('feexpay_ref');
+    const cleanQs = params.toString();
+    window.history.replaceState({}, document.title, cleanQs ? `${window.location.pathname}?${cleanQs}` : window.location.pathname);
+
+    let active = true;
+    api
+      .checkFeexPayPaymentStatus(feexRef)
+      .then((res) => {
+        if (!active) return;
+        if (res.transaction?.status === 'confirmed') {
+          showToast(
+            lang === 'fr'
+              ? `Paiement FeexPay confirmé (${res.transaction.referenceCode}). Vos crédits sont disponibles.`
+              : `FeexPay payment confirmed (${res.transaction.referenceCode}). Your credits are now available.`
+          );
+          loadBootstrap(activeSiteId, { silent: true });
+        } else if (res.transaction?.status === 'failed') {
+          showToast(
+            lang === 'fr'
+              ? `Paiement FeexPay non abouti (${res.reason || res.transaction.failureReason || 'échec'}).`
+              : `FeexPay payment was not completed (${res.reason || res.transaction.failureReason || 'failed'}).`
+          );
+        } else {
+          showToast(
+            lang === 'fr'
+              ? 'Paiement FeexPay en cours de validation par l’opérateur. Actualisation sous peu.'
+              : 'FeexPay payment is still pending operator confirmation.'
+          );
+        }
+      })
+      .catch(() => {
+        // Ignore transient verification errors on return
+      });
+    return () => {
+      active = false;
+    };
+  }, [data?.actor?.authenticated]);
+
   const handleEnterWorkspace = (initialTab?: ViewId) => {
     if (!authUser && !data?.actor?.authenticated) {
       setPendingViewAfterAuth(initialTab || 'overview');
@@ -563,6 +710,44 @@ export default function App() {
     if (initialTab && (!ADMIN_GLOBAL_VIEWS.includes(initialTab) || isAdminRole)) {
       setView(initialTab === 'admin' ? 'adminHome' : initialTab);
     }
+    setSurface('workspace');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenFeexPay = (opts: {
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    planCode?: PlanCode;
+    billingCycle?: BillingCycle;
+    creditsAmount?: number;
+    serviceId?: string;
+    mission?: { id: string; title: string; priceUsd: number };
+  }) => {
+    setFeexPayDefaults(opts);
+    setFeexPayModalOpen(true);
+  };
+
+  const handleSelectPlanFromLanding = (planCode: PlanCode, billingCycle: BillingCycle) => {
+    setSelectedPricingPlan(planCode);
+    setSelectedPricingCycle(billingCycle);
+    try {
+      window.sessionStorage.setItem('gseo_pending_plan', planCode);
+      window.sessionStorage.setItem('gseo_pending_cycle', billingCycle);
+    } catch {
+      // ignore storage errors
+    }
+    if (!authUser && !data?.actor?.authenticated) {
+      setPendingViewAfterAuth('pricing');
+      setAuthInitialMode('signup');
+      setSurface('auth');
+      showToast(
+        lang === 'fr'
+          ? `Connectez-vous ou créez un compte pour continuer avec l’offre ${planCode} (${billingCycle === 'annual' ? 'annuel' : 'mensuel'}).`
+          : `Sign in or create an account to continue with the ${planCode} plan (${billingCycle}).`
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setView('pricing');
     setSurface('workspace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -850,6 +1035,7 @@ export default function App() {
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
           onToggleLang={() => setLang(lang === 'fr' ? 'en' : 'fr')}
           onEnterWorkspace={handleEnterWorkspace}
+          onSelectPlan={handleSelectPlanFromLanding}
           onOpenWordPressPage={() => {
             setSurface('wordpress');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1100,6 +1286,7 @@ export default function App() {
       items: [
         { id: 'specialty', label: t.nav.specialty, icon: Store },
         { id: 'integrations', label: t.nav.integrations, icon: Link2 },
+        { id: 'pricing', label: t.nav.pricing, icon: CreditCard },
       ],
     },
   ];
@@ -1159,6 +1346,7 @@ export default function App() {
     { id: 'adminIdentity', label: t.nav.adminIdentity, icon: Palette },
     { id: 'adminPages', label: t.nav.adminPages, icon: FileText },
     { id: 'adminExtensions', label: t.nav.adminExtensions, icon: Plug },
+    { id: 'adminSupabase', label: t.nav.adminSupabase, icon: Database },
     { id: 'adminSettings', label: t.nav.adminSettings, icon: Settings },
   ];
 
@@ -1746,10 +1934,22 @@ export default function App() {
         )}
 
         <div className="px-4 lg:px-8 pt-4 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.demoNotice}
-            {' · '}
-            {data.actorCreditsBalance ?? data.organization.creditsBalance} {t.common.credits.toLowerCase()}
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5">
+            <span>{data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.localNotice}</span>
+            <span>·</span>
+            <button
+              type="button"
+              onClick={() => handleOpenFeexPay({ kind: 'credits_pack', creditsAmount: 1500 })}
+              className="inline-flex items-center gap-1 font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              title={lang === 'fr' ? 'Recharger via FeexPay (Mobile Money / Carte)' : 'Top up via FeexPay (Mobile Money / Card)'}
+            >
+              <span>
+                {data.actorCreditsBalance ?? data.organization.creditsBalance} {t.common.credits.toLowerCase()}
+              </span>
+              <span className="text-[10px] font-semibold">
+                {lang === 'fr' ? '+ Recharger' : '+ Top up'}
+              </span>
+            </button>
           </p>
           <div className="flex flex-wrap items-center gap-3 text-[11px]">
             <button
@@ -1837,7 +2037,8 @@ export default function App() {
               view === 'adminIdentity' ||
               view === 'adminPages' ||
               view === 'adminExtensions' ||
-              view === 'adminSettings') && (
+              view === 'adminSettings' ||
+              view === 'adminSupabase') && (
               <AdminControlCenter
                 lang={lang}
                 sites={data.sites}
@@ -1845,6 +2046,9 @@ export default function App() {
                 organization={data.organization}
                 infra={data.infrastructure}
                 plans={data.plans}
+                creditPacks={data.creditPacks}
+                paidServices={data.paidServices}
+                pricingMatrix={data.pricingMatrix}
                 featureFlags={data.featureFlags}
                 creditTransactions={data.creditTransactions}
                 paymentTransactions={data.paymentTransactions || []}
@@ -1867,7 +2071,9 @@ export default function App() {
                             ? 'pages'
                             : view === 'adminExtensions'
                               ? 'extensions'
-                              : 'settings'
+                              : view === 'adminSupabase'
+                                ? 'supabase'
+                                : 'settings'
                 }
                 autoOpenNewUserToken={adminNewAccountToken}
                 onOpenAccountCockpit={handleSelectAdminAccount}
@@ -1954,7 +2160,7 @@ export default function App() {
             )}
 
           {/* Empty State if Admin inspects an account with 0 assigned sites yet */}
-          {isAdminRole && activeAdminAccount && !isAdminGlobalView && scopedSites.length === 0 ? (
+          {isAdminRole && activeAdminAccount && !isAdminGlobalView && view !== 'pricing' && scopedSites.length === 0 ? (
             <AdminNoSiteState
               lang={lang}
               account={activeAdminAccount}
@@ -1967,7 +2173,7 @@ export default function App() {
               }}
               onExitToAdmin={handleExitAdminAccount}
             />
-          ) : isAgencyRole && activeAgencyClient && !isAgencyGlobalView && scopedSites.length === 0 ? (
+          ) : isAgencyRole && activeAgencyClient && !isAgencyGlobalView && view !== 'pricing' && scopedSites.length === 0 ? (
             <AgencyNoSiteState
               lang={lang}
               client={activeAgencyClient}
@@ -2095,6 +2301,7 @@ export default function App() {
               isAdmin={isAdminRole}
               onRunAudit={handleRunAudit}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+              onOpenFeexPay={handleOpenFeexPay}
             />
           )}
           {view === 'keywords' && (
@@ -2150,6 +2357,7 @@ export default function App() {
               agencyInvoices={data.agencyInvoices || []}
               agencyTeam={data.agencyTeam || []}
               isAdmin={data.actor?.role === 'admin' || data.actor?.role === 'owner'}
+              isAgency={isAgencyRole}
               spotifyConfigured={data.infrastructure.bridges.spotifyConfigured}
               socialChannels={data.socialChannels || []}
               socialComments={data.socialComments || []}
@@ -2168,6 +2376,8 @@ export default function App() {
             <IntegrationsView
               lang={lang}
               site={activeSite}
+              sites={scopedSites}
+              actorRole={data.actor?.role}
               latestIssueId={data.audits[0]?.issues[0]?.id}
               outbox={data.outbox}
               dlq={data.dlq}
@@ -2177,6 +2387,29 @@ export default function App() {
               infra={data.infrastructure}
               appUrl={data.appUrl}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+            />
+          )}
+          {view === 'pricing' && (
+            <PricingView
+              lang={lang}
+              plans={data.plans || []}
+              creditPacks={data.creditPacks}
+              paidServices={data.paidServices}
+              organization={data.organization}
+              creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
+              selectedPlanCode={selectedPricingPlan}
+              selectedBillingCycle={selectedPricingCycle}
+              onSelectPlanChange={(planCode, cycle) => {
+                setSelectedPricingPlan(planCode);
+                setSelectedPricingCycle(cycle);
+                try {
+                  window.sessionStorage.setItem('gseo_pending_plan', planCode);
+                  window.sessionStorage.setItem('gseo_pending_cycle', cycle);
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+              onOpenFeexPay={handleOpenFeexPay}
             />
           )}
             </>
@@ -2357,6 +2590,7 @@ export default function App() {
                   { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
                   { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
                   { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
+                  { id: 'pricing' as const, label: t.nav.pricing, icon: CreditCard },
                 ] as const).filter((item) => canViewModule(item.id)).map((item) => {
                   const Icon = item.icon;
                   return (
@@ -2502,6 +2736,135 @@ export default function App() {
           loadBootstrap(updatedSite.id, { silent: true });
         }}
       />
+
+      <FeexPayModal
+        open={feexPayModalOpen}
+        onClose={() => setFeexPayModalOpen(false)}
+        lang={lang}
+        plans={data.plans || []}
+        creditPacks={data.creditPacks}
+        paidServices={data.paidServices}
+        defaultKind={feexPayDefaults.kind}
+        defaultPlanCode={feexPayDefaults.planCode}
+        defaultBillingCycle={feexPayDefaults.billingCycle}
+        defaultCreditsAmount={feexPayDefaults.creditsAmount}
+        defaultServiceId={feexPayDefaults.serviceId}
+        mission={feexPayDefaults.mission}
+        customerEmail={authUser?.email}
+        onSuccess={(tx) => {
+          showToast(
+            lang === 'fr'
+              ? `Paiement FeexPay confirmé (${tx.referenceCode}). Vos crédits et droits sont à jour.`
+              : `FeexPay payment confirmed (${tx.referenceCode}). Your credits and plan are updated.`
+          );
+          loadBootstrap(activeSiteId, { silent: true });
+        }}
+      />
+
+      {agencySetupModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-[#0F1623] p-6 shadow-2xl space-y-4"
+          >
+            <div>
+              <span className="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300">
+                {lang === 'fr' ? 'Bienvenue dans votre Cockpit Agence' : 'Welcome to your Agency Cockpit'}
+              </span>
+              <h2 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
+                {lang === 'fr' ? 'Finalisez votre marque blanche (15 sec)' : 'Finish your white-label setup (15 sec)'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {lang === 'fr'
+                  ? 'Ces informations personnalisent immédiatement vos rapports, devis et portails clients.'
+                  : 'This instantly personalizes your reports, quotes, and client portals.'}
+              </p>
+            </div>
+            <div className="space-y-3 text-xs">
+              <label className="block space-y-1">
+                <span className="font-medium text-slate-700 dark:text-slate-300">
+                  {lang === 'fr' ? 'Nom de votre agence *' : 'Agency name *'}
+                </span>
+                <input
+                  value={oauthAgencyName}
+                  onChange={(e) => setOauthAgencyName(e.target.value)}
+                  placeholder="Ex. Studio Atlas Digital"
+                  className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    {lang === 'fr' ? 'Devise clients' : 'Client currency'}
+                  </span>
+                  <select
+                    value={oauthAgencyCurrency}
+                    onChange={(e) => setOauthAgencyCurrency(e.target.value)}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3"
+                  >
+                    {WORLD_CURRENCIES.map((cur) => (
+                      <option key={cur.code} value={cur.code}>
+                        {cur.code} ({cur.symbol}) — {cur.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-700 dark:text-slate-300">
+                    {lang === 'fr' ? 'Clients actifs' : 'Active clients'}
+                  </span>
+                  <select
+                    value={oauthAgencyRange}
+                    onChange={(e) => setOauthAgencyRange(e.target.value)}
+                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3"
+                  >
+                    <option value="1-5">1–5</option>
+                    <option value="6-20">6–20</option>
+                    <option value="20+">20+</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAgencySetupModalOpen(false)}
+                className="min-h-[38px] px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
+              >
+                {lang === 'fr' ? 'Plus tard' : 'Later'}
+              </button>
+              <button
+                type="button"
+                disabled={oauthAgencySaving || oauthAgencyName.trim().length < 2}
+                onClick={async () => {
+                  setOauthAgencySaving(true);
+                  try {
+                    await api.completeOAuthAgencySetup({
+                      agencyName: oauthAgencyName.trim(),
+                      defaultCurrency: oauthAgencyCurrency,
+                      agencyClientRange: oauthAgencyRange,
+                    });
+                    setLocaleCurrency(oauthAgencyCurrency);
+                    setAgencySetupModalOpen(false);
+                    showToast(
+                      lang === 'fr'
+                        ? `Agence « ${oauthAgencyName.trim()} » configurée !`
+                        : `Agency "${oauthAgencyName.trim()}" configured!`
+                    );
+                    await loadBootstrap(activeSiteId, { silent: true });
+                  } finally {
+                    setOauthAgencySaving(false);
+                  }
+                }}
+                className="min-h-[38px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {oauthAgencySaving ? '…' : lang === 'fr' ? 'Ouvrir mon Cockpit Agence' : 'Open Agency Cockpit'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-3 text-xs font-medium shadow-xl">

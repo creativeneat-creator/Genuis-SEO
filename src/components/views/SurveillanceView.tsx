@@ -27,6 +27,7 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { InjectionPlacementModal, getPlacementMeta } from '../InjectionPlacementModal';
+import { KeywordTelemetryStrip, buildOpportunitySeries } from '../ui/KeywordMiniCharts';
 import { SocialWatchPanel } from './surveillance/SocialWatchPanel';
 
 interface SurveillanceViewProps {
@@ -478,63 +479,74 @@ export const SurveillanceView: React.FC<SurveillanceViewProps> = ({
             <div className="space-y-4">
               {filtered.map((opp) => {
                 const placeMeta = getPlacementMeta(opp.recommendedPlacement);
+                const telemetry = buildOpportunitySeries(opp, lang);
                 return (
                   <article
                     key={opp.id}
                     className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4"
                   >
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                      <div className="space-y-1.5 min-w-0">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="font-semibold text-teal-600 dark:text-teal-400">
-                            {opp.source || 'Rival Gap'}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span>{opp.country}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{opp.intent}</span>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            className={
-                              opp.status === 'injected'
-                                ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                                : opp.status === 'dismissed'
-                                  ? 'text-slate-400'
-                                  : 'text-amber-600 dark:text-amber-400 font-medium'
-                            }
-                          >
-                            {opp.status === 'injected'
-                              ? lang === 'fr'
-                                ? 'Injectée'
-                                : 'Injected'
-                              : opp.status === 'dismissed'
-                                ? lang === 'fr'
-                                  ? 'Ignorée'
-                                  : 'Dismissed'
-                                : lang === 'fr'
-                                  ? 'Opportunité détectée'
-                                  : 'Detected'}
-                          </span>
-                        </div>
-                        <h2 className="text-base font-semibold text-slate-900 dark:text-white">{opp.query}</h2>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                          <span className="font-mono text-slate-500 truncate">
-                            {lang === 'fr' ? 'Page cible : ' : 'Target URL: '}
-                            {opp.targetUrl}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-medium">
-                            <MapPin className="w-3 h-3" />
-                            <span>
-                              {lang === 'fr' ? `Zone : ${placeMeta.labelFr}` : `Slot: ${placeMeta.labelEn}`} (
-                              {opp.discoverySpeedLabel || (lang === 'fr' ? placeMeta.speedFr : placeMeta.speedEn)})
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 min-w-0 flex-1">
+                        <KeywordTelemetryStrip
+                          points={telemetry.points}
+                          bars={telemetry.bars}
+                          tone={telemetry.tone}
+                          badgeText={`+${opp.growthPct}%`}
+                          caption={lang === 'fr' ? 'Évolution 30j' : '30d trend'}
+                        />
+
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="font-semibold text-teal-600 dark:text-teal-400">
+                              {opp.source || 'Rival Gap'}
                             </span>
-                          </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{opp.country}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{opp.intent}</span>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                opp.status === 'injected'
+                                  ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                                  : opp.status === 'dismissed'
+                                    ? 'text-slate-400'
+                                    : 'text-amber-600 dark:text-amber-400 font-medium'
+                              }
+                            >
+                              {opp.status === 'injected'
+                                ? lang === 'fr'
+                                  ? 'Injectée'
+                                  : 'Injected'
+                                : opp.status === 'dismissed'
+                                  ? lang === 'fr'
+                                    ? 'Ignorée'
+                                    : 'Dismissed'
+                                  : lang === 'fr'
+                                    ? 'Opportunité détectée'
+                                    : 'Detected'}
+                            </span>
+                          </div>
+                          <h2 className="text-base font-semibold text-slate-900 dark:text-white">{opp.query}</h2>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                            <span className="font-mono text-slate-500 truncate">
+                              {lang === 'fr' ? 'Page cible : ' : 'Target URL: '}
+                              {opp.targetUrl}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-300 font-medium">
+                              <MapPin className="w-3 h-3" />
+                              <span>
+                                {lang === 'fr' ? `Zone : ${placeMeta.labelFr}` : `Slot: ${placeMeta.labelEn}`} (
+                                {opp.discoverySpeedLabel || (lang === 'fr' ? placeMeta.speedFr : placeMeta.speedEn)})
+                              </span>
+                            </span>
+                          </div>
+                          {opp.originCommentSnippet && (
+                            <p className="text-[11px] italic text-slate-500 dark:text-slate-400">
+                              {opp.originCommentSnippet}
+                            </p>
+                          )}
                         </div>
-                        {opp.originCommentSnippet && (
-                          <p className="text-[11px] italic text-slate-500 dark:text-slate-400">
-                            {opp.originCommentSnippet}
-                          </p>
-                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-5 shrink-0 font-mono text-xs tabular-nums">

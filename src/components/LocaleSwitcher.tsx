@@ -9,6 +9,8 @@ import {
   WORLD_LANGUAGES,
 } from '../../shared/worldData';
 import { useLocale } from '../lib/locale';
+import { api } from '../lib/api';
+import { getInMemoryAccessToken } from '../lib/supabaseClient';
 
 interface LocaleSwitcherProps {
   compact?: boolean;
@@ -236,6 +238,16 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                             type="button"
                             onClick={() => {
                               setCountry(c.code, applyCountryDefaults);
+                              if (getInMemoryAccessToken()) {
+                                void api
+                                  .updateMyLocale({
+                                    countryCode: c.code,
+                                    ...(applyCountryDefaults
+                                      ? { preferredCurrency: c.currency, preferredLanguage: c.lang }
+                                      : {}),
+                                  })
+                                  .catch(() => {});
+                              }
                               setOpen(false);
                             }}
                             className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs border transition-colors cursor-pointer ${
@@ -269,6 +281,9 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                         type="button"
                         onClick={() => {
                           setLanguage(l.code);
+                          if (getInMemoryAccessToken()) {
+                            void api.updateMyLocale({ preferredLanguage: l.code }).catch(() => {});
+                          }
                           setOpen(false);
                         }}
                         className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-xs border transition-colors cursor-pointer ${
@@ -307,6 +322,9 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                         type="button"
                         onClick={() => {
                           setCurrency(c.code);
+                          if (getInMemoryAccessToken()) {
+                            void api.updateMyLocale({ preferredCurrency: c.code }).catch(() => {});
+                          }
                           setOpen(false);
                         }}
                         className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-left text-xs border transition-colors cursor-pointer ${
