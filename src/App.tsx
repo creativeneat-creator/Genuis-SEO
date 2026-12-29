@@ -31,6 +31,7 @@ import {
   User,
   UserCog,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -78,9 +79,13 @@ import { SearchKeywordsView } from './components/views/SearchKeywordsView';
 import { MediaContentView } from './components/views/MediaContentView';
 import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
+import { SiteToolkitView } from './components/views/SiteToolkitView';
 import { IntegrationsView } from './components/views/IntegrationsView';
 import { PricingView } from './components/views/PricingView';
 import { AdminControlCenter } from './components/views/AdminControlCenter';
+import { AdminWarRoomView } from './components/views/AdminWarRoomView';
+import { AdminConfigurationView, type AdminConfigTab } from './components/views/AdminConfigurationView';
+import { ProfileView } from './components/views/ProfileView';
 import { AgencyStudioPanel } from './components/views/AgencyStudioPanel';
 import { PublicClientPortal } from './components/views/PublicClientPortal';
 import { AgencyClientSwitcher } from './components/agency/AgencyClientSwitcher';
@@ -91,6 +96,9 @@ import { AdminAccountSwitcher } from './components/admin/AdminAccountSwitcher';
 import { AdminContextBanner } from './components/admin/AdminContextBanner';
 import { AdminHomeView } from './components/admin/AdminHomeView';
 import { AdminNoSiteState } from './components/admin/AdminNoSiteState';
+import { CopilotProvider } from './lib/copilot';
+import { CopilotEdgeDock } from './components/copilot/CopilotEdgeDock';
+import { CopilotVisualGuide } from './components/copilot/CopilotVisualGuide';
 
 type AppSurface = 'landing' | 'wordpress' | 'extension' | 'extensionFeedback' | 'info' | 'auth' | 'portal' | 'workspace';
 
@@ -107,6 +115,7 @@ const VALID_VIEWS: ViewId[] = [
   'media',
   'intelligence',
   'specialty',
+  'siteToolkit',
   'integrations',
   'pricing',
   'admin',
@@ -119,11 +128,15 @@ const VALID_VIEWS: ViewId[] = [
   'adminExtensions',
   'adminSettings',
   'adminSupabase',
+  'adminWarRoom',
+  'adminConfig',
+  'profile',
   'agencyHome',
   'agencyClients',
   'agencyBilling',
   'agencyTeam',
   'agencyBranding',
+  'agencyProfile',
 ];
 
 const AGENCY_GLOBAL_VIEWS: ViewId[] = [
@@ -132,6 +145,7 @@ const AGENCY_GLOBAL_VIEWS: ViewId[] = [
   'agencyBilling',
   'agencyTeam',
   'agencyBranding',
+  'agencyProfile',
 ];
 
 const ADMIN_GLOBAL_VIEWS: ViewId[] = [
@@ -145,6 +159,8 @@ const ADMIN_GLOBAL_VIEWS: ViewId[] = [
   'adminExtensions',
   'adminSettings',
   'adminSupabase',
+  'adminWarRoom',
+  'adminConfig',
 ];
 
 export default function App() {
@@ -194,6 +210,7 @@ export default function App() {
     return 'about';
   });
   const [publicConfig, setPublicConfig] = useState<PublicSiteConfigPayload | null>(null);
+  const [adminConfigTab, setAdminConfigTab] = useState<AdminConfigTab>('profile');
   const [view, setView] = useState<ViewId>(() => {
     const rawTab = new URLSearchParams(window.location.search).get('tab');
     const tabMap: Record<string, ViewId> = {
@@ -400,12 +417,31 @@ export default function App() {
       setView(isAdminRole ? 'adminHome' : 'overview');
     } else if (!canViewModule(view)) {
       setView(isAdminRole ? 'adminHome' : isAgencyRole ? 'agencyHome' : 'overview');
-    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view) && view !== 'pricing') {
+    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile') {
       setView('agencyHome');
-    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view) && view !== 'pricing') {
+    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile') {
       setView('adminHome');
     }
   }, [data, view, isAdminRole, isAgencyRole, selectedAgencyClientId, selectedAdminAccountId, canViewModule]);
+
+  // Keep document <head> synced with persisted platform SEO config (title, description, GSC verification)
+  useEffect(() => {
+    const seoHead = publicConfig?.seoHead;
+    if (!seoHead) return;
+    if (seoHead.metaTitle) document.title = seoHead.metaTitle;
+    const upsertMeta = (name: string, content: string) => {
+      if (!content) return;
+      let tag = document.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute('name', name);
+        document.head.appendChild(tag);
+      }
+      tag.setAttribute('content', content);
+    };
+    if (seoHead.metaDescription) upsertMeta('description', seoHead.metaDescription);
+    if (seoHead.gscVerificationToken) upsertMeta('google-site-verification', seoHead.gscVerificationToken);
+  }, [publicConfig?.seoHead]);
 
   useEffect(() => {
     let mounted = true;
@@ -879,8 +915,8 @@ export default function App() {
         : '';
     showToast(
       lang === 'fr'
-        ? `Site « ${res.site.siteName} » ajouté${gdaNote}.${isBridgeAuto ? '' : ' Installez le script unique pour activer les mesures.'}`
-        : `Site "${res.site.siteName}" added${gdaNote}.${isBridgeAuto ? '' : ' Install the unique script to unlock metrics.'}`
+        ? `Site « ${res.site.siteName} » ajouté${gdaNote} · Pages Contact, Mentions légales & Sitemap XML prêts.${isBridgeAuto ? '' : ' Installez le script unique pour activer les mesures.'}`
+        : `Site "${res.site.siteName}" added${gdaNote} · Auto Contact, Legal & XML Sitemap ready.${isBridgeAuto ? '' : ' Install the unique script to unlock metrics.'}`
     );
     await loadBootstrap(res.site.id, { silent: true });
     if (!isBridgeAuto) {
@@ -1049,6 +1085,8 @@ export default function App() {
           onOpenAuth={handleOpenAuth}
           onDemoLogin={handleDemoLogin}
           testAccountsEnabled={effectiveTestAccountsEnabled}
+          faqs={publicConfig?.faqs || []}
+          seoHead={publicConfig?.seoHead}
         />
         {toastNode}
         <OfflineIndicator lang={lang} />
@@ -1277,6 +1315,7 @@ export default function App() {
     {
       label: t.groups.studio,
       items: [
+        { id: 'siteToolkit', label: t.nav.siteToolkit, icon: Wand2 },
         { id: 'media', label: t.nav.media, icon: HardDrive },
         { id: 'intelligence', label: t.nav.intelligence, icon: Bot },
       ],
@@ -1287,6 +1326,7 @@ export default function App() {
         { id: 'specialty', label: t.nav.specialty, icon: Store },
         { id: 'integrations', label: t.nav.integrations, icon: Link2 },
         { id: 'pricing', label: t.nav.pricing, icon: CreditCard },
+        { id: 'profile', label: t.nav.profile, icon: User },
       ],
     },
   ];
@@ -1334,11 +1374,13 @@ export default function App() {
     { id: 'agencyBilling', label: t.nav.agencyBilling, icon: FileText },
     { id: 'agencyTeam', label: t.nav.agencyTeam, icon: UserCog },
     { id: 'agencyBranding', label: t.nav.agencyBranding, icon: Palette },
+    { id: 'agencyProfile', label: t.nav.agencyProfile, icon: User },
   ];
 
   const adminTopNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'adminHome', label: t.nav.adminHome, icon: ShieldCheck },
     { id: 'adminUsers', label: t.nav.adminUsers, icon: Users },
+    { id: 'adminWarRoom', label: t.nav.adminWarRoom, icon: Sparkles },
   ];
   const adminBottomNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'adminSites', label: t.nav.adminSites, icon: Layers },
@@ -1347,6 +1389,7 @@ export default function App() {
     { id: 'adminPages', label: t.nav.adminPages, icon: FileText },
     { id: 'adminExtensions', label: t.nav.adminExtensions, icon: Plug },
     { id: 'adminSupabase', label: t.nav.adminSupabase, icon: Database },
+    { id: 'adminConfig', label: t.nav.adminConfig, icon: Settings },
     { id: 'adminSettings', label: t.nav.adminSettings, icon: Settings },
   ];
 
@@ -1459,6 +1502,31 @@ export default function App() {
   const { showLogo, showText } = getBrandDisplayFlags(liveIdentity);
 
   return (
+    <CopilotProvider
+      authenticated={Boolean(authUser)}
+      ownerKey={authUser?.email || ''}
+      lang={lang}
+      currency={localeCurrency || 'EUR'}
+      activeView={view}
+      activeSiteId={activeSiteId}
+      activeSiteLanguage={activeSite?.language}
+      onboarding={{
+        sitesCount: scopedSites.length,
+        trackingActive: Boolean(activeSite && isSiteTrackingAuthorized(activeSite)),
+        hasAudit: Boolean(data?.audits?.length),
+        keywordsCount: data?.keywords?.length || 0,
+      }}
+      onNavigate={(targetView, targetSiteId) => {
+        if (targetSiteId && targetSiteId !== activeSiteId) {
+          handleSelectSite(targetSiteId);
+        }
+        const safeView = VALID_VIEWS.includes(targetView as ViewId) ? (targetView as ViewId) : 'overview';
+        go(safeView);
+      }}
+      onDataChanged={() => {
+        loadBootstrap(activeSiteId, { silent: true });
+      }}
+    >
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 border-r rtl:border-r-0 rtl:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
@@ -1564,6 +1632,7 @@ export default function App() {
                   return (
                     <button
                       key={item.id}
+                      data-guide={`nav-${item.id}`}
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
@@ -1605,6 +1674,7 @@ export default function App() {
                           return (
                             <button
                               key={item.id}
+                              data-guide={`nav-${item.id}`}
                               onClick={() => go(item.id)}
                               className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                                 active
@@ -1642,6 +1712,7 @@ export default function App() {
                   return (
                     <button
                       key={item.id}
+                      data-guide={`nav-${item.id}`}
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
@@ -1669,6 +1740,7 @@ export default function App() {
                   return (
                     <button
                       key={item.id}
+                      data-guide={`nav-${item.id}`}
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
@@ -1711,6 +1783,7 @@ export default function App() {
                           return (
                             <button
                               key={item.id}
+                              data-guide={`nav-${item.id}`}
                               onClick={() => go(item.id)}
                               className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                                 active
@@ -1748,6 +1821,7 @@ export default function App() {
                   return (
                     <button
                       key={item.id}
+                      data-guide={`nav-${item.id}`}
                       onClick={() => go(item.id)}
                       className={`w-full flex items-center gap-3 px-3 py-2 min-h-[38px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                         active
@@ -1775,6 +1849,7 @@ export default function App() {
                     return (
                       <button
                         key={item.id}
+                        data-guide={`nav-${item.id}`}
                         onClick={() => go(item.id)}
                         className={`w-full flex items-center gap-3 px-3 py-2.5 min-h-[40px] rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                           active
@@ -1819,18 +1894,20 @@ export default function App() {
             )}
           </div>
           <PWAInstallButton lang={lang} />
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-slate-500">
-              <span>{lang === 'fr' ? 'Espace de données' : 'Data storage'}</span>
-              <span className="font-mono tabular-nums">{data.infrastructure.supabase.estimatedDiskMb} / 500 Mo</span>
+          {isAdminRole && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-500">
+                <span>{lang === 'fr' ? 'Espace de données' : 'Data storage'}</span>
+                <span className="font-mono tabular-nums">{data.infrastructure.supabase.estimatedDiskMb} / 500 Mo</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-teal-500 rounded-full"
+                  style={{ width: `${Math.max(2, Math.min(100, data.infrastructure.supabase.diskUsagePct))}%` }}
+                />
+              </div>
             </div>
-            <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-teal-500 rounded-full"
-                style={{ width: `${Math.max(2, Math.min(100, data.infrastructure.supabase.diskUsagePct))}%` }}
-              />
-            </div>
-          </div>
+          )}
           <div className="flex items-center gap-2">
             <button
               onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
@@ -2104,6 +2181,39 @@ export default function App() {
               />
             )}
 
+          {isAdminRole && view === 'adminWarRoom' && (
+            <AdminWarRoomView
+              lang={lang}
+              onNotify={(msg) => showToast(msg)}
+              onNavigateConfig={(tab) => {
+                setAdminConfigTab(tab || 'seo');
+                go('adminConfig');
+              }}
+            />
+          )}
+
+          {isAdminRole && view === 'adminConfig' && (
+            <AdminConfigurationView
+              lang={lang}
+              initialTab={adminConfigTab}
+              onNotify={(msg) => showToast(msg)}
+              onOpenIdentity={() => go('adminIdentity')}
+              onOpenPages={() => go('adminPages')}
+              onOpenSettings={() => go('adminSettings')}
+              onOpenWarRoom={() => go('adminWarRoom')}
+              onConfigUpdated={() => {
+                api
+                  .getPublicSiteConfig()
+                  .then((cfg) => setPublicConfig(cfg))
+                  .catch(() => {});
+              }}
+            />
+          )}
+
+          {view === 'profile' && (
+            <ProfileView lang={lang} onNotify={(msg) => showToast(msg)} />
+          )}
+
           {/* Dedicated Agency Views */}
           {isAgencyRole && view === 'agencyHome' && (
             <AgencyHomeView
@@ -2158,6 +2268,26 @@ export default function App() {
                 onNotify={(msg) => showToast(msg)}
               />
             )}
+
+          {isAgencyRole && view === 'agencyProfile' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 px-5 py-3.5">
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {lang === 'fr'
+                    ? 'Profil personnel Agence · Pour le logo et le domaine marque blanche, ouvrez « Marque blanche ».'
+                    : 'Agency personal profile · For white-label logo and domain, open "White-label".'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => go('agencyBranding')}
+                  className="px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {lang === 'fr' ? 'Ouvrir Marque blanche' : 'Open White-label'}
+                </button>
+              </div>
+              <ProfileView lang={lang} onNotify={(msg) => showToast(msg)} />
+            </div>
+          )}
 
           {/* Empty State if Admin inspects an account with 0 assigned sites yet */}
           {isAdminRole && activeAdminAccount && !isAdminGlobalView && view !== 'pricing' && scopedSites.length === 0 ? (
@@ -2258,6 +2388,13 @@ export default function App() {
               zeroPartyIntent={data.zeroPartyIntent || []}
               seoDiffGuards={data.seoDiffGuards || []}
               botHits={data.botHits || []}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+            />
+          )}
+          {view === 'siteToolkit' && (
+            <SiteToolkitView
+              lang={lang}
+              site={activeSite}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
@@ -2463,7 +2600,7 @@ export default function App() {
             onClick={() => setMoreSheetOpen(true)}
             className={`flex flex-col items-center justify-center min-h-[44px] transition-colors ${
               moreSheetOpen ||
-              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
+              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
                 ? 'text-teal-600 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
@@ -2588,6 +2725,7 @@ export default function App() {
                   { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
                   { id: 'media' as const, label: t.nav.media, icon: HardDrive },
                   { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
+                  { id: 'siteToolkit' as const, label: t.nav.siteToolkit, icon: Wand2 },
                   { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
                   { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
                   { id: 'pricing' as const, label: t.nav.pricing, icon: CreditCard },
@@ -2726,6 +2864,10 @@ export default function App() {
         site={activationSite || undefined}
         appUrl={data.appUrl}
         onClose={() => setActivationSite(null)}
+        onOpenToolkit={() => {
+          setActivationSite(null);
+          setView('siteToolkit');
+        }}
         onVerified={(updatedSite) => {
           setActivationSite(updatedSite);
           showToast(
@@ -2873,6 +3015,9 @@ export default function App() {
       )}
 
       <OfflineIndicator lang={lang} />
+      <CopilotEdgeDock lang={lang} />
+      <CopilotVisualGuide lang={lang} />
     </div>
+    </CopilotProvider>
   );
 }

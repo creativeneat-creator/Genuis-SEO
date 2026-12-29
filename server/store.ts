@@ -21,6 +21,10 @@ import type {
   BotHitRecord,
   CompetitorRecord,
   ContentDraft,
+  AgencyCopilotConfig,
+  CopilotPendingAction,
+  CopilotPermissionSettings,
+  CopilotSession,
   CrawlJob,
   CreditPackConfig,
   CreditTransaction,
@@ -80,13 +84,26 @@ import type {
   PublicPageRecord,
   PublicPageSlug,
   SiteIdentityConfig,
+  SiteHealthReport,
+  SiteLeadRecord,
+  SiteToolkitConfig,
+  SiteUxTelemetrySummary,
+  PlatformFaqItem,
+  PlatformGa4Snapshot,
+  PlatformSeoConfig,
+  PlatformVisitorSessionRecord,
+  PlatformWarRoomCompetitor,
+  PlatformWarRoomKeyword,
+  PlatformWarRoomState,
   TrackingEventBuffer,
   UserModulePermissions,
+  UserNotificationPrefs,
   ZeroPartyIntentSignal,
 } from '../shared/types.js';
 import { getCountryByCode } from '../shared/worldData.js';
 import { DEFAULT_CREDIT_PACKS, DEFAULT_PAID_SERVICES, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../shared/pricing.js';
 import { getB2Config } from './b2Service.js';
+import { recordCopilotStorageMetric } from './copilotCache.js';
 import { normalizeCanonicalEmail } from './emailSecurityService.js';
 import { generateSiteKey, getGeniisBridgeSecret, getOrCreateRuntimeSecret, hashSha256, isProductionSeedBlocked } from './security.js';
 import {
@@ -95,6 +112,11 @@ import {
   buildDefaultPublicPages,
   buildDefaultSiteIdentity,
 } from './siteDefaults.js';
+import {
+  buildDefaultPlatformFaqs,
+  buildDefaultPlatformSeoConfig,
+  extractGscToken,
+} from './platformSeoService.js';
 
 function hasForbiddenBase64Media(value: string): boolean {
   return /^data:(image|video|audio|application\/pdf|application\/octet-stream|application\/zip)/i.test(value) || /;base64,[a-zA-Z0-9+/=]{32,}/i.test(value);
@@ -226,6 +248,16 @@ interface StoreState {
   searchSitemaps?: SearchSitemapRecord[];
   linkProspects?: LinkProspectRecord[];
   lifecycleEvents?: LifecycleEventRecord[];
+  copilotSessions?: CopilotSession[];
+  copilotPermissionsByUser?: Record<string, CopilotPermissionSettings>;
+  agencyCopilotConfigByOwner?: Record<string, AgencyCopilotConfig>;
+  siteToolkits?: Record<string, SiteToolkitConfig>;
+  siteHealthReports?: Record<string, SiteHealthReport>;
+  siteLeads?: SiteLeadRecord[];
+  siteUxTelemetry?: Record<string, SiteUxTelemetrySummary>;
+  platformSeoConfig?: PlatformSeoConfig;
+  platformFaqs?: PlatformFaqItem[];
+  platformWarRoom?: PlatformWarRoomState;
   blockedEmailDomains?: string[];
   encryptedVault?: string;
   wpBridgeSecrets?: Record<string, { keyId: string; secret: string; updatedAt: string }>;
@@ -262,6 +294,14 @@ const DATA_DIR = path.resolve(process.env.GENIUS_SEO_DATA_DIR || path.join(proce
 const STORE_PATH = path.join(
   DATA_DIR,
   isProductionSeedBlocked() ? 'genius-seo-prod-store.json' : 'genius-seo-store.json'
+);
+const COPILOT_SESSIONS_PATH = path.join(
+  DATA_DIR,
+  isProductionSeedBlocked() ? 'copilot-sessions-prod.json' : 'copilot-sessions.json'
+);
+const COPILOT_NDJSON_PATH = path.join(
+  DATA_DIR,
+  isProductionSeedBlocked() ? 'copilot-chat-prod.ndjson' : 'copilot-chat.ndjson'
 );
 
 export const PLAN_CATALOG: PlanConfig[] = [
@@ -417,6 +457,10 @@ export function buildEmptyProductionState(): StoreState {
     titleExperiments: [],
     expertMissions: [],
     searchSitemaps: [],
+    siteToolkits: {},
+    siteHealthReports: {},
+    siteLeads: [],
+    siteUxTelemetry: {},
     plans: PLAN_CATALOG.map((p) => ({ ...p })),
     featureFlags: {
       autopilotSafeMode: true,
@@ -452,6 +496,11 @@ class GeniusSeoStore {
   private lastSupabaseSnapshotHash = '';
   private responseCache = new Map<string, { value: unknown; expiresAt: number }>();
   private migrationRunner: (() => Promise<{ ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string }>) | null = null;
+  private dirtyCopilotOwners = new Set<string>();
+  private pendingNdjsonOps: Array<Record<string, unknown>> = [];
+  private ndjsonLinesSinceCompact = 0;
+  private lastCopilotOwnerHashes = new Map<string, string>();
+  private copilotSplitTableAvailable = false;
 
   public setMigrationRunner(
     runner: () => Promise<{ ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string }>
@@ -620,6 +669,15 @@ class GeniusSeoStore {
       socialChannels: raw.socialChannels ?? base.socialChannels,
       socialComments: raw.socialComments ?? base.socialComments,
       paymentTransactions: raw.paymentTransactions ?? base.paymentTransactions,
+      copilotSessions: Array.isArray(raw.copilotSessions) ? raw.copilotSessions : [],
+      copilotPermissionsByUser:
+        raw.copilotPermissionsByUser && typeof raw.copilotPermissionsByUser === 'object'
+          ? raw.copilotPermissionsByUser
+          : {},
+      agencyCopilotConfigByOwner:
+        raw.agencyCopilotConfigByOwner && typeof raw.agencyCopilotConfigByOwner === 'object'
+          ? raw.agencyCopilotConfigByOwner
+          : {},
       managedUsers: (() => {
         const legacyEmails = new Set([
           'admin.demo@genuis-seo.com',
@@ -661,6 +719,10 @@ class GeniusSeoStore {
       titleExperiments: raw.titleExperiments ?? [],
       expertMissions: raw.expertMissions ?? [],
       searchSitemaps: raw.searchSitemaps ?? [],
+      siteToolkits: raw.siteToolkits ?? {},
+      siteHealthReports: raw.siteHealthReports ?? {},
+      siteLeads: Array.isArray(raw.siteLeads) ? raw.siteLeads : [],
+      siteUxTelemetry: raw.siteUxTelemetry ?? {},
       blockedEmailDomains: raw.blockedEmailDomains ?? [],
       userCredentials: raw.userCredentials ?? {},
       googleOAuthTokens: raw.googleOAuthTokens || {},
@@ -801,7 +863,108 @@ class GeniusSeoStore {
       expertMissions: (candidate.expertMissions || []).filter((m) => realSiteIds.has(m.siteId)),
       searchSitemaps: (candidate.searchSitemaps || []).filter((s) => realSiteIds.has(s.siteId)),
       scheduledAudits: (candidate.scheduledAudits || []).filter((s) => realSiteIds.has(s.siteId)),
+      siteLeads: (candidate.siteLeads || []).filter((l) => realSiteIds.has(l.siteId)),
     });
+  }
+
+  private loadLocalCopilotSplit(state: StoreState): StoreState {
+    const byId = new Map<string, CopilotSession>();
+    for (const s of state.copilotSessions || []) {
+      if (s?.id) byId.set(s.id, s);
+    }
+    const permsByUser: Record<string, CopilotPermissionSettings> = {
+      ...(state.copilotPermissionsByUser || {}),
+    };
+
+    try {
+      if (fs.existsSync(COPILOT_SESSIONS_PATH)) {
+        const splitRaw = JSON.parse(fs.readFileSync(COPILOT_SESSIONS_PATH, 'utf8')) as {
+          sessions?: CopilotSession[];
+          permissionsByUser?: Record<string, CopilotPermissionSettings>;
+        };
+        if (Array.isArray(splitRaw.sessions)) {
+          for (const s of splitRaw.sessions) {
+            if (!s?.id) continue;
+            const prev = byId.get(s.id);
+            if (!prev || (s.updatedAt || '') >= (prev.updatedAt || '')) {
+              byId.set(s.id, s);
+            }
+          }
+        }
+        if (splitRaw.permissionsByUser && typeof splitRaw.permissionsByUser === 'object') {
+          Object.assign(permsByUser, splitRaw.permissionsByUser);
+        }
+      }
+    } catch {
+      // ignore corrupted split file and recover from NDJSON / main store
+    }
+
+    try {
+      if (fs.existsSync(COPILOT_NDJSON_PATH)) {
+        const lines = fs.readFileSync(COPILOT_NDJSON_PATH, 'utf8').split('\n');
+        let lineCount = 0;
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          lineCount += 1;
+          try {
+            const ev = JSON.parse(line) as {
+              op?: string;
+              ownerKey?: string;
+              session?: CopilotSession;
+              id?: string;
+              perms?: CopilotPermissionSettings;
+            };
+            if (ev.op === 'upsert_session' && ev.session?.id) {
+              byId.set(ev.session.id, ev.session);
+            } else if (ev.op === 'delete_session' && ev.id) {
+              const owner = String(ev.ownerKey || '').trim().toLowerCase();
+              const existing = byId.get(ev.id);
+              if (existing && (!owner || existing.ownerKey.toLowerCase() === owner)) {
+                byId.delete(ev.id);
+              }
+            } else if (ev.op === 'update_perms' && ev.ownerKey && ev.perms) {
+              permsByUser[ev.ownerKey.trim().toLowerCase()] = ev.perms;
+            }
+          } catch {
+            // skip malformed NDJSON line
+          }
+        }
+        this.ndjsonLinesSinceCompact = lineCount;
+      }
+    } catch {
+      // ignore transient NDJSON read error
+    }
+
+    const mergedSessions = this.compactCopilotSessionsPerUser(Array.from(byId.values()));
+    // One-time safe migration if legacy store.json contained chat state and split file does not exist yet
+    if (
+      !fs.existsSync(COPILOT_SESSIONS_PATH) &&
+      (mergedSessions.length > 0 || Object.keys(permsByUser).length > 0)
+    ) {
+      try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        const tmpSplit = `${COPILOT_SESSIONS_PATH}.${process.pid}.tmp`;
+        fs.writeFileSync(
+          tmpSplit,
+          JSON.stringify({
+            sessions: mergedSessions,
+            permissionsByUser: permsByUser,
+            updatedAt: new Date().toISOString(),
+          }),
+          'utf8'
+        );
+        fs.renameSync(tmpSplit, COPILOT_SESSIONS_PATH);
+      } catch {
+        // ignore transient migration write error
+      }
+    }
+
+    return {
+      ...state,
+      copilotSessions: mergedSessions,
+      copilotPermissionsByUser: permsByUser,
+    };
   }
 
   private loadLocal(): StoreState {
@@ -810,17 +973,17 @@ class GeniusSeoStore {
         const rawText = fs.readFileSync(STORE_PATH, 'utf8');
         const parsed = JSON.parse(rawText) as Partial<StoreState>;
         if (this.isSeedSnapshot(parsed)) {
-          const cleaned = this.scrubSeedSnapshotKeepingRealConfig(parsed);
+          const cleaned = this.loadLocalCopilotSplit(this.scrubSeedSnapshotKeepingRealConfig(parsed));
           this.state = cleaned;
           this.writeLocalOnly();
           return cleaned;
         }
-        return this.hydrateDefaults(parsed);
+        return this.loadLocalCopilotSplit(this.hydrateDefaults(parsed));
       }
     } catch {
       // Fallback to clean empty state (no demo seed)
     }
-    const clean = this.hydrateDefaults(buildEmptyProductionState());
+    const clean = this.loadLocalCopilotSplit(this.hydrateDefaults(buildEmptyProductionState()));
     this.state = clean;
     this.writeLocalOnly();
     return clean;
@@ -830,7 +993,14 @@ class GeniusSeoStore {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(this.state), 'utf8');
+      // Split chat persistence: omit copilotSessions & copilotPermissionsByUser from store.json
+      // because COPILOT_SESSIONS_PATH + COPILOT_NDJSON_PATH are authoritative and avoid double disk rewrites.
+      const stateWithoutSplitChat: StoreState = {
+        ...this.state,
+        copilotSessions: [],
+        copilotPermissionsByUser: {},
+      };
+      fs.writeFileSync(tmpPath, JSON.stringify(stateWithoutSplitChat), 'utf8');
       fs.renameSync(tmpPath, STORE_PATH);
     } catch (err) {
       console.warn('[Store writeLocal warning]', err instanceof Error ? err.message : String(err));
@@ -1001,7 +1171,9 @@ class GeniusSeoStore {
       eventsBuffer: this.state.eventsBuffer
         .filter((e) => Date.parse(e.occurredAt) >= cutoffMs)
         .slice(0, 100),
-      botHits: this.state.botHits.slice(0, 80),
+      botHits: this.state.botHits
+        .filter((b) => !b.observedAt || Date.parse(b.observedAt) >= cutoffMs)
+        .slice(0, 80),
       rollups: this.state.rollups.slice(-180),
       audits: this.state.audits.slice(0, 60).map((a) => ({
         ...a,
@@ -1012,6 +1184,52 @@ class GeniusSeoStore {
       auditLogs: this.state.auditLogs.slice(0, 80),
       adminAuditLogs: this.state.adminAuditLogs.slice(0, 100),
       serpObservations: this.state.serpObservations.slice(0, 150),
+      lifecycleEvents: (this.state.lifecycleEvents || []).slice(0, 150),
+      linkProspects: (this.state.linkProspects || []).slice(0, 200),
+      creditTransactions: (this.state.creditTransactions || []).slice(0, 200),
+      paymentTransactions: (this.state.paymentTransactions || []).slice(0, 200),
+      siteHealthReports: Object.fromEntries(
+        Object.entries(this.state.siteHealthReports || {}).map(([sid, rep]) => [
+          sid,
+          { ...rep, issues: (rep.issues || []).slice(0, 12) },
+        ])
+      ),
+      siteUxTelemetry: Object.fromEntries(
+        Object.entries(this.state.siteUxTelemetry || {}).map(([sid, ux]) => {
+          const uxCutoffMs = Date.now() - 48 * 3_600_000;
+          return [
+            sid,
+            {
+              ...ux,
+              recentSignals: (ux.recentSignals || [])
+                .filter((s) => !s.lastSeenAt || Date.parse(s.lastSeenAt) >= uxCutoffMs)
+                .slice(0, 15),
+            },
+          ];
+        })
+      ),
+      platformWarRoom: this.state.platformWarRoom
+        ? {
+            ...this.state.platformWarRoom,
+            ga4Snapshots: (this.state.platformWarRoom.ga4Snapshots || []).slice(0, 24),
+            keywords: (this.state.platformWarRoom.keywords || []).slice(0, 150),
+            competitors: (this.state.platformWarRoom.competitors || []).slice(0, 20),
+            botCrawls: (this.state.platformWarRoom.botCrawls || [])
+              .filter((b) => !b.observedAt || Date.parse(b.observedAt) >= cutoffMs)
+              .slice(0, 80),
+            visitorSessions: (this.state.platformWarRoom.visitorSessions || [])
+              .filter((s) => !s.lastSeenAt || Date.parse(s.lastSeenAt) >= cutoffMs)
+              .slice(0, 60)
+              .map((s) => ({
+                ...s,
+                pages: (s.pages || []).slice(0, 12),
+                actions: (s.actions || []).slice(0, 15),
+              })),
+          }
+        : undefined,
+      copilotSessions: this.copilotSplitTableAvailable
+        ? []
+        : this.compactCopilotSessionsPerUser(this.state.copilotSessions || []),
     };
     const { cleaned, blockedCount } = scrubBase64MediaPayload(compact);
     if (blockedCount > 0) {
@@ -1087,24 +1305,34 @@ class GeniusSeoStore {
               }
             }
           }
-          this.state = this.hydrateDefaults({
-            ...snapPayload,
-            userCredentials: {
-              ...vaultCreds,
-              ...(snapPayload.userCredentials || {}),
-              ...preservedCreds,
-            },
-            googleOAuthTokens: {
-              ...vaultGoogle,
-              ...(snapPayload.googleOAuthTokens || {}),
-              ...preservedGoogle,
-            },
-            wpBridgeSecrets: {
-              ...vaultWpSecrets,
-              ...(snapPayload.wpBridgeSecrets || {}),
-              ...preservedWpSecrets,
-            },
-          });
+          this.state = this.loadLocalCopilotSplit(
+            this.hydrateDefaults({
+              ...snapPayload,
+              copilotSessions:
+                (this.state.copilotSessions?.length || 0) >= (snapPayload.copilotSessions?.length || 0)
+                  ? this.state.copilotSessions
+                  : snapPayload.copilotSessions,
+              copilotPermissionsByUser: {
+                ...(snapPayload.copilotPermissionsByUser || {}),
+                ...(this.state.copilotPermissionsByUser || {}),
+              },
+              userCredentials: {
+                ...vaultCreds,
+                ...(snapPayload.userCredentials || {}),
+                ...preservedCreds,
+              },
+              googleOAuthTokens: {
+                ...vaultGoogle,
+                ...(snapPayload.googleOAuthTokens || {}),
+                ...preservedGoogle,
+              },
+              wpBridgeSecrets: {
+                ...vaultWpSecrets,
+                ...(snapPayload.wpBridgeSecrets || {}),
+                ...preservedWpSecrets,
+              },
+            })
+          );
           this.writeLocalOnly();
           const hydratedCompact = this.buildCompactSupabaseSnapshot();
           this.lastSupabaseSnapshotHash = crypto
@@ -1115,6 +1343,7 @@ class GeniusSeoStore {
       } else {
         await this.pushStateToSupabase({ force: true });
       }
+      await this.initCopilotSplitThreadsSupabase().catch(() => {});
       this.supabaseSynced = true;
       this.lastSupabaseSyncError = null;
       this.lastMigrationError = null;
@@ -1362,6 +1591,7 @@ class GeniusSeoStore {
     }
     const tablesToCheck = [
       'genius_seo_state_snapshot',
+      'genius_copilot_threads',
       'seo_organizations',
       'seo_sites',
       'managed_users',
@@ -2220,6 +2450,7 @@ class GeniusSeoStore {
       `${site.normalizedDomain} (${keyId})${actorEmail ? ` par ${actorEmail}` : ''}`
     );
     this.saveLocal();
+    this.flushSupabaseNow();
     return { siteKey: site.genuisSiteKey, keyId, secret, updatedAt };
   }
 
@@ -2238,7 +2469,34 @@ class GeniusSeoStore {
       `${site.normalizedDomain}${actorEmail ? ` par ${actorEmail}` : ''}`
     );
     this.saveLocal();
+    this.flushSupabaseNow();
     return true;
+  }
+
+  public syncSiteDomainFromBridge(
+    siteId: string,
+    newSiteUrl: string,
+    newNormalizedDomain: string
+  ): SiteRecord | null {
+    const site = this.state.sites.find((s) => s.id === siteId);
+    if (!site) return null;
+    const prevDomain = site.normalizedDomain;
+    const prevUrl = site.siteUrl;
+    if (prevDomain === newNormalizedDomain && prevUrl === newSiteUrl) {
+      return site;
+    }
+    site.siteUrl = newSiteUrl;
+    site.normalizedDomain = newNormalizedDomain;
+    site.updatedAt = new Date().toISOString();
+    this.logAdminAction(
+      'wordpress.domain_synced',
+      'site',
+      `${prevDomain} -> ${newNormalizedDomain} (${newSiteUrl})`
+    );
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    this.flushSupabaseNow();
+    return site;
   }
 
   private generateUniqueSiteKey(): string {
@@ -2333,6 +2591,7 @@ class GeniusSeoStore {
       indexedPages: 0,
       monthlyVisitors: 0,
       rankedKeywords: 0,
+      publicSlug: this.allocateUniqueSiteSlug(input.normalizedDomain || input.siteName, id),
       localProfile: input.assetKind === 'local_store'
         ? {
             city: cityName || 'Cotonou',
@@ -2355,6 +2614,7 @@ class GeniusSeoStore {
     site.category = input.assetKind === 'local_store' ? 'Commerce local' : 'SaaS & E-commerce';
 
     this.state.sites.unshift(site);
+    this.ensureSiteToolkit(site);
     this.state.rollups.push({
       siteId: id,
       day: now.slice(0, 10),
@@ -5163,7 +5423,7 @@ class GeniusSeoStore {
   public getAgencyProfile(ownerEmail?: string): AgencyProfileConfig {
     if (!this.state.agencyProfile) this.state.agencyProfile = this.buildDefaultAgencyProfile();
     const norm = ownerEmail?.trim().toLowerCase();
-    if (norm && norm !== 'agence@genuis-seo.test') {
+    if (norm) {
       const scoped = this.state.agencyProfilesByOwner?.[norm];
       if (scoped) return scoped;
       return {
@@ -5199,7 +5459,7 @@ class GeniusSeoStore {
           : cur.defaultPaymentTermsDays,
       updatedAt: new Date().toISOString(),
     };
-    if (norm && norm !== 'agence@genuis-seo.test') {
+    if (norm) {
       this.state.agencyProfilesByOwner = {
         ...(this.state.agencyProfilesByOwner || {}),
         [norm]: next,
@@ -5209,6 +5469,7 @@ class GeniusSeoStore {
     }
     this.logAdminAction('agency.profile_updated', 'agency_profile', next.agencyName, ownerEmail);
     this.saveLocal();
+    this.flushSupabaseNow();
     return next;
   }
 
@@ -5738,6 +5999,7 @@ class GeniusSeoStore {
       },
     };
     this.saveLocal();
+    this.flushSupabaseNow();
     return saved;
   }
 
@@ -5900,6 +6162,7 @@ class GeniusSeoStore {
     this.state.expertMissions = [mission, ...(this.state.expertMissions || [])].slice(0, 200);
     this.logAdminAction('expert_mission.requested', 'mission', `${mission.siteName} — ${mission.scopeLabel} ($${mission.quotedPriceUsd})`, mission.createdBy);
     this.saveLocal();
+    this.flushSupabaseNow();
     return mission;
   }
 
@@ -5914,6 +6177,7 @@ class GeniusSeoStore {
     list[idx] = updated;
     this.state.expertMissions = list;
     this.saveLocal();
+    this.flushSupabaseNow();
     return updated;
   }
 
@@ -5959,6 +6223,7 @@ class GeniusSeoStore {
     };
     this.state.linkProspects = [record, ...(this.state.linkProspects || [])].slice(0, 500);
     this.saveLocal();
+    this.flushSupabaseNow();
     return record;
   }
 
@@ -5978,6 +6243,7 @@ class GeniusSeoStore {
     if (typeof patch.pageUrl === 'string') found.pageUrl = patch.pageUrl;
     found.updatedAt = new Date().toISOString();
     this.saveLocal();
+    this.flushSupabaseNow();
     return found;
   }
 
@@ -5985,7 +6251,10 @@ class GeniusSeoStore {
     const before = (this.state.linkProspects || []).length;
     this.state.linkProspects = (this.state.linkProspects || []).filter((p) => !(p.id === id && p.siteId === siteId));
     const removed = (this.state.linkProspects || []).length < before;
-    if (removed) this.saveLocal();
+    if (removed) {
+      this.saveLocal();
+      this.flushSupabaseNow();
+    }
     return removed;
   }
 
@@ -6235,6 +6504,1287 @@ class GeniusSeoStore {
       events: filteredEvents.slice(0, 400),
       comments,
     };
+  }
+
+  // ============================================================================
+  // Sovereign Internal Copilot Persistence (Strict Multi-Tenant Partitioning)
+  // ============================================================================
+  public getDefaultCopilotPermissions(): CopilotPermissionSettings {
+    return {
+      readAnalytics: true,
+      readSearch: true,
+      readKeywords: true,
+      readAudits: true,
+      readRepairs: true,
+      readAgency: true,
+      proposeActions: true,
+      executeSiteCreate: true,
+      executeAuditCrawl: true,
+      executeKeywords: true,
+      executeRepairs: true,
+      autoNavigate: true,
+      autoReadVoice: false,
+      voiceSpeed: 1.0,
+      visualGuideEnabled: true,
+      dismissedGuides: [],
+    };
+  }
+
+  public getCopilotPermissions(ownerKey: string): CopilotPermissionSettings {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const defaults = this.getDefaultCopilotPermissions();
+    const saved = this.state.copilotPermissionsByUser?.[key];
+    return saved
+      ? {
+          ...defaults,
+          ...saved,
+          visualGuideEnabled: saved.visualGuideEnabled !== false,
+          dismissedGuides: Array.isArray(saved.dismissedGuides) ? saved.dismissedGuides : [],
+        }
+      : defaults;
+  }
+
+  public updateCopilotPermissions(
+    ownerKey: string,
+    patch: Partial<CopilotPermissionSettings>
+  ): CopilotPermissionSettings {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const current = this.getCopilotPermissions(key);
+    const nextSpeed =
+      typeof patch.voiceSpeed === 'number'
+        ? Math.min(1.5, Math.max(0.8, Math.round(patch.voiceSpeed * 100) / 100))
+        : current.voiceSpeed;
+    const nextDismissed = Array.isArray(patch.dismissedGuides)
+      ? Array.from(new Set(patch.dismissedGuides.map((g) => String(g || '').trim().slice(0, 60)).filter(Boolean))).slice(0, 40)
+      : current.dismissedGuides || [];
+    const next: CopilotPermissionSettings = {
+      ...current,
+      ...patch,
+      voiceSpeed: nextSpeed,
+      visualGuideEnabled:
+        typeof patch.visualGuideEnabled === 'boolean'
+          ? patch.visualGuideEnabled
+          : current.visualGuideEnabled !== false,
+      dismissedGuides: nextDismissed,
+    };
+    if (!this.state.copilotPermissionsByUser) this.state.copilotPermissionsByUser = {};
+    this.state.copilotPermissionsByUser[key] = next;
+    // Isolated chat persistence: never invalidate global bootstrap cache or block event loop
+    this.scheduleCopilotPersist(key, { op: 'update_perms', ownerKey: key, perms: next, ts: Date.now() });
+    return next;
+  }
+
+  private chatLocalTimer: NodeJS.Timeout | null = null;
+  private chatSupabaseTimer: NodeJS.Timeout | null = null;
+
+  public getOwnerKeysForSite(siteId: string): string[] {
+    const keys = new Set<string>();
+    for (const u of this.state.managedUsers || []) {
+      const email = String(u.email || '').trim().toLowerCase();
+      if (!email) continue;
+      if (
+        u.role === 'admin' ||
+        u.role === 'owner' ||
+        u.role === 'agency' ||
+        (Array.isArray(u.assignedSiteIds) && u.assignedSiteIds.includes(siteId))
+      ) {
+        keys.add(email);
+      }
+    }
+    for (const s of this.state.copilotSessions || []) {
+      if (s.siteId === siteId && s.ownerKey) {
+        keys.add(String(s.ownerKey).trim().toLowerCase());
+      }
+    }
+    return Array.from(keys);
+  }
+
+  private async initCopilotSplitThreadsSupabase(): Promise<void> {
+    if (!this.supabase) return;
+    const { data, error } = await this.supabase
+      .from('genius_copilot_threads')
+      .select('owner_key, sessions_json, permissions_json, payload_hash');
+    if (error) return;
+    this.copilotSplitTableAvailable = true;
+    recordCopilotStorageMetric({ splitStorageMode: 'supabase_split_threads' });
+
+    const byId = new Map<string, CopilotSession>();
+    for (const s of this.state.copilotSessions || []) {
+      if (s?.id) byId.set(s.id, s);
+    }
+    if (!this.state.copilotPermissionsByUser) this.state.copilotPermissionsByUser = {};
+
+    if (Array.isArray(data)) {
+      for (const row of data as Array<{
+        owner_key?: string;
+        sessions_json?: unknown;
+        permissions_json?: unknown;
+        payload_hash?: string;
+      }>) {
+        const ok = String(row.owner_key || '').trim().toLowerCase();
+        if (!ok) continue;
+        if (typeof row.payload_hash === 'string' && row.payload_hash) {
+          this.lastCopilotOwnerHashes.set(ok, row.payload_hash);
+        }
+        if (Array.isArray(row.sessions_json)) {
+          for (const cs of row.sessions_json as CopilotSession[]) {
+            if (!cs?.id) continue;
+            const local = byId.get(cs.id);
+            if (!local || (cs.updatedAt || '') > (local.updatedAt || '')) {
+              byId.set(cs.id, cs);
+            }
+          }
+        }
+        if (row.permissions_json && typeof row.permissions_json === 'object' && !this.state.copilotPermissionsByUser[ok]) {
+          this.state.copilotPermissionsByUser[ok] = row.permissions_json as CopilotPermissionSettings;
+        }
+      }
+    }
+
+    this.state.copilotSessions = this.compactCopilotSessionsPerUser(Array.from(byId.values()));
+
+    const allOwners = new Set<string>([
+      ...(this.state.copilotSessions || []).map((s) => String(s.ownerKey || '').trim().toLowerCase()).filter(Boolean),
+      ...Object.keys(this.state.copilotPermissionsByUser || {}).map((k) => k.trim().toLowerCase()).filter(Boolean),
+    ]);
+    for (const ok of allOwners) {
+      const ownerSessions = this.compactCopilotSessionsPerUser(
+        (this.state.copilotSessions || []).filter((s) => s.ownerKey.toLowerCase() === ok)
+      );
+      const ownerPerms = this.state.copilotPermissionsByUser?.[ok] || null;
+      const hash = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({ sessions: ownerSessions, permissions: ownerPerms }))
+        .digest('hex');
+      if (this.lastCopilotOwnerHashes.get(ok) !== hash) {
+        this.dirtyCopilotOwners.add(ok);
+      }
+    }
+    if (this.dirtyCopilotOwners.size > 0) {
+      await this.syncDirtyCopilotOwnersToSupabase();
+    }
+    // Best-effort DB retention cleanup via SQL helper (safe if migration 007 RPC is installed)
+    void Promise.resolve(this.supabase.rpc('prune_copilot_split_threads')).catch(() => {});
+  }
+
+  private async syncDirtyCopilotOwnersToSupabase(): Promise<void> {
+    if (!this.supabase || !this.copilotSplitTableAvailable || this.dirtyCopilotOwners.size === 0) return;
+    const owners = Array.from(this.dirtyCopilotOwners);
+    this.dirtyCopilotOwners.clear();
+    const rowsToUpsert: Array<Record<string, unknown>> = [];
+    const ownersToDelete: string[] = [];
+
+    for (const ok of owners) {
+      const ownerSessions = this.compactCopilotSessionsPerUser(
+        (this.state.copilotSessions || []).filter((s) => s.ownerKey.toLowerCase() === ok)
+      );
+      const ownerPerms = this.state.copilotPermissionsByUser?.[ok] || null;
+      if (ownerSessions.length === 0 && !ownerPerms) {
+        if (this.lastCopilotOwnerHashes.has(ok)) {
+          ownersToDelete.push(ok);
+        }
+        continue;
+      }
+      const serialized = JSON.stringify({ sessions: ownerSessions, permissions: ownerPerms });
+      const payloadHash = crypto.createHash('sha256').update(serialized).digest('hex');
+      if (this.lastCopilotOwnerHashes.get(ok) === payloadHash) {
+        continue;
+      }
+      const approxBytes = Buffer.byteLength(serialized, 'utf8');
+      rowsToUpsert.push({
+        owner_key: ok,
+        sessions_json: ownerSessions,
+        permissions_json: ownerPerms,
+        payload_hash: payloadHash,
+        approx_bytes: approxBytes,
+        updated_at: new Date().toISOString(),
+      });
+    }
+
+    if (ownersToDelete.length > 0) {
+      const { error: delErr } = await this.supabase
+        .from('genius_copilot_threads')
+        .delete()
+        .in('owner_key', ownersToDelete);
+      if (!delErr) {
+        for (const ok of ownersToDelete) this.lastCopilotOwnerHashes.delete(ok);
+      }
+    }
+
+    if (rowsToUpsert.length === 0) return;
+    const { error } = await this.supabase
+      .from('genius_copilot_threads')
+      .upsert(rowsToUpsert, { onConflict: 'owner_key' });
+    if (error) {
+      const code = String((error as { code?: string }).code || '');
+      if (code === '42P01' || code === 'PGRST205') {
+        this.copilotSplitTableAvailable = false;
+        recordCopilotStorageMetric({ splitStorageMode: 'ndjson_local' });
+        await this.pushStateToSupabase();
+      } else {
+        console.warn('[Supabase split copilot upsert warning]', error.message);
+      }
+      return;
+    }
+
+    const fullSnapshotEstBytes = Math.max(25_000, Buffer.byteLength(JSON.stringify(this.state.sites || []), 'utf8') + 20_000);
+    let savedBytes = 0;
+    for (const r of rowsToUpsert) {
+      const ok = String(r.owner_key || '');
+      const h = String(r.payload_hash || '');
+      if (ok && h) this.lastCopilotOwnerHashes.set(ok, h);
+      savedBytes += Math.max(1000, fullSnapshotEstBytes - Number(r.approx_bytes || 0));
+    }
+    recordCopilotStorageMetric({
+      splitStorageMode: 'supabase_split_threads',
+      supabaseOwnerRowsSyncedDelta: rowsToUpsert.length,
+      bytesSavedDelta: savedBytes,
+    });
+  }
+
+  public async flushCopilotPersistNow(): Promise<void> {
+    if (this.chatLocalTimer) {
+      clearTimeout(this.chatLocalTimer);
+      this.chatLocalTimer = null;
+    }
+    if (this.chatSupabaseTimer) {
+      clearTimeout(this.chatSupabaseTimer);
+      this.chatSupabaseTimer = null;
+    }
+    const opsToFlush = this.pendingNdjsonOps.splice(0, this.pendingNdjsonOps.length);
+    if (opsToFlush.length > 0) {
+      try {
+        await fs.promises.mkdir(DATA_DIR, { recursive: true });
+        await fs.promises.appendFile(
+          COPILOT_NDJSON_PATH,
+          `${opsToFlush.map((op) => JSON.stringify(op)).join('\n')}\n`,
+          'utf8'
+        );
+        this.ndjsonLinesSinceCompact += opsToFlush.length;
+        if (this.ndjsonLinesSinceCompact >= 60) {
+          await this.compactCopilotSplitDisk();
+        }
+      } catch {
+        // ignore transient shutdown disk error
+      }
+    }
+    if (this.supabase && this.supabaseSynced && this.dirtyCopilotOwners.size > 0) {
+      if (this.copilotSplitTableAvailable) {
+        await this.syncDirtyCopilotOwnersToSupabase().catch(() => {});
+      } else {
+        await this.pushStateToSupabase().catch(() => {});
+      }
+    }
+  }
+
+  private async compactCopilotSplitDisk(): Promise<void> {
+    const tmpPath = `${COPILOT_SESSIONS_PATH}.${process.pid}.tmp`;
+    const payload = JSON.stringify({
+      sessions: this.state.copilotSessions || [],
+      permissionsByUser: this.state.copilotPermissionsByUser || {},
+      updatedAt: new Date().toISOString(),
+    });
+    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    await fs.promises.writeFile(tmpPath, payload, 'utf8');
+    await fs.promises.rename(tmpPath, COPILOT_SESSIONS_PATH);
+    await fs.promises.writeFile(COPILOT_NDJSON_PATH, '', 'utf8');
+    this.ndjsonLinesSinceCompact = 0;
+    recordCopilotStorageMetric({ ndjsonCompactionsDelta: 1 });
+  }
+
+  private compactCopilotSessionsPerUser(raw: CopilotSession[]): CopilotSession[] {
+    const MAX_PER_USER = 10;
+    const MAX_GLOBAL = 200;
+    const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+    const cutoffTs = Date.now() - RETENTION_MS;
+    const byOwner = new Map<string, CopilotSession[]>();
+
+    for (const s of raw) {
+      if (!s || !s.id) continue;
+      const updatedMs = Date.parse(s.updatedAt || s.createdAt || '');
+      if (Number.isFinite(updatedMs) && updatedMs < cutoffTs) continue;
+      const owner = String(s.ownerKey || '').trim().toLowerCase();
+      const bucket = byOwner.get(owner) || [];
+      bucket.push(s);
+      byOwner.set(owner, bucket);
+    }
+
+    const result: CopilotSession[] = [];
+    for (const bucket of byOwner.values()) {
+      bucket.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      for (const s of bucket.slice(0, MAX_PER_USER)) {
+        const msgs = (s.messages || []).slice(-24);
+        const msgCutoff = Math.max(0, msgs.length - 6);
+        result.push({
+          ...s,
+          ownerKey: String(s.ownerKey || '').trim().toLowerCase(),
+          messages: msgs.map((m, idx) =>
+            idx < msgCutoff
+              ? {
+                  ...m,
+                  text: (m.text || '').slice(0, 360),
+                  spokenSummary: undefined,
+                  suggestedFollowUps: undefined,
+                  evidence: undefined,
+                }
+              : {
+                  ...m,
+                  text: (m.text || '').slice(0, 1800),
+                }
+          ),
+        });
+      }
+    }
+    return result
+      .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+      .slice(0, MAX_GLOBAL);
+  }
+
+  private scheduleCopilotPersist(changedOwnerKey?: string, ndjsonOp?: Record<string, unknown>) {
+    if (changedOwnerKey) {
+      this.dirtyCopilotOwners.add(String(changedOwnerKey).trim().toLowerCase());
+    }
+    if (ndjsonOp) {
+      this.pendingNdjsonOps.push(ndjsonOp);
+    }
+
+    // Coalesce local append-only NDJSON disk write asynchronously (400ms) — zero full store rewrite!
+    if (this.chatLocalTimer) clearTimeout(this.chatLocalTimer);
+    this.chatLocalTimer = setTimeout(() => {
+      this.chatLocalTimer = null;
+      const opsToFlush = this.pendingNdjsonOps.splice(0, this.pendingNdjsonOps.length);
+      if (opsToFlush.length === 0) return;
+      const lines = `${opsToFlush.map((op) => JSON.stringify(op)).join('\n')}\n`;
+      const estSavedBytes = Math.max(2000, Buffer.byteLength(JSON.stringify(this.state.sites || []), 'utf8') + 12_000 - Buffer.byteLength(lines, 'utf8'));
+      fs.promises
+        .mkdir(DATA_DIR, { recursive: true })
+        .then(() => fs.promises.appendFile(COPILOT_NDJSON_PATH, lines, 'utf8'))
+        .then(() => {
+          this.ndjsonLinesSinceCompact += opsToFlush.length;
+          recordCopilotStorageMetric({
+            ndjsonAppendsDelta: opsToFlush.length,
+            bytesSavedDelta: estSavedBytes,
+          });
+          if (this.ndjsonLinesSinceCompact >= 60) {
+            return this.compactCopilotSplitDisk();
+          }
+          return undefined;
+        })
+        .catch(() => {
+          // ignore transient local disk warning
+        });
+    }, 400);
+
+    // Coalesce Supabase push (15s) to slash egress & write amplification during active chats
+    if (!this.supabase || !this.supabaseSynced) return;
+    if (this.chatSupabaseTimer) clearTimeout(this.chatSupabaseTimer);
+    this.chatSupabaseTimer = setTimeout(() => {
+      this.chatSupabaseTimer = null;
+      const runner = this.copilotSplitTableAvailable
+        ? this.syncDirtyCopilotOwnersToSupabase()
+        : this.pushStateToSupabase();
+      runner.catch((err) => {
+        console.error('[Supabase copilot sync warning]', err instanceof Error ? err.message : err);
+      });
+    }, 15_000);
+  }
+
+  public getCopilotSessionsStats() {
+    const sessions = this.state.copilotSessions || [];
+    const owners = new Set(sessions.map((s) => String(s.ownerKey || '').trim().toLowerCase()));
+    return {
+      totalSessions: sessions.length,
+      uniqueOwners: owners.size,
+      maxSessionsPerUser: 10,
+      retentionDays: 30,
+    };
+  }
+
+  public getCopilotSessions(
+    ownerKey: string,
+    scope: 'workspace' | 'portal' = 'workspace',
+    portalClientId?: string
+  ): CopilotSession[] {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    return (this.state.copilotSessions || [])
+      .filter(
+        (s) =>
+          s.ownerKey.toLowerCase() === key &&
+          s.scope === scope &&
+          (!portalClientId || s.portalClientId === portalClientId)
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  public getCopilotSessionSummaries(
+    ownerKey: string,
+    scope: 'workspace' | 'portal' = 'workspace',
+    portalClientId?: string
+  ) {
+    return this.getCopilotSessions(ownerKey, scope, portalClientId).map((s) => {
+      const last = s.messages[s.messages.length - 1];
+      return {
+        id: s.id,
+        ownerKey: s.ownerKey,
+        scope: s.scope,
+        portalClientId: s.portalClientId,
+        siteId: s.siteId,
+        title: s.title,
+        tone: s.tone,
+        preferredReplyLang: s.preferredReplyLang,
+        lockedLang: s.lockedLang,
+        contextMemory: s.contextMemory,
+        messageCount: s.messages.length,
+        lastMessagePreview: last ? (last.text || '').replace(/\*\*/g, '').slice(0, 90) : undefined,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      };
+    });
+  }
+
+  public getCopilotSessionDelta(id: string, ownerKey: string, since?: string) {
+    const session = this.getCopilotSessionById(id, ownerKey);
+    if (!session) return null;
+    const sinceMs = since ? Date.parse(since) : NaN;
+    const messages = Number.isFinite(sinceMs)
+      ? session.messages.filter((m) => Date.parse(m.createdAt || '') > sinceMs)
+      : session.messages;
+    return {
+      session: {
+        ...session,
+        messages,
+      },
+      totalMessages: session.messages.length,
+      isDelta: Number.isFinite(sinceMs),
+    };
+  }
+
+  public getCopilotSessionById(id: string, ownerKey: string): CopilotSession | undefined {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    return (this.state.copilotSessions || []).find(
+      (s) => s.id === id && s.ownerKey.toLowerCase() === key
+    );
+  }
+
+  public upsertCopilotSession(session: CopilotSession): CopilotSession {
+    const list = [...(this.state.copilotSessions || [])];
+    const ownerKey = String(session.ownerKey || '').trim().toLowerCase();
+    const trimmed: CopilotSession = {
+      ...session,
+      ownerKey,
+      updatedAt: new Date().toISOString(),
+    };
+    const idx = list.findIndex((s) => s.id === trimmed.id);
+    if (idx >= 0) {
+      list[idx] = trimmed;
+    } else {
+      list.unshift(trimmed);
+    }
+    this.state.copilotSessions = this.compactCopilotSessionsPerUser(list);
+    const saved = this.state.copilotSessions.find((s) => s.id === trimmed.id) || trimmed;
+    // Isolated async append-only persistence — zero global bootstrap invalidation, 15s split Supabase coalescing
+    this.scheduleCopilotPersist(ownerKey, {
+      op: 'upsert_session',
+      ownerKey,
+      session: saved,
+      ts: Date.now(),
+    });
+    return saved;
+  }
+
+  public deleteCopilotSession(id: string, ownerKey: string): boolean {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const before = (this.state.copilotSessions || []).length;
+    this.state.copilotSessions = (this.state.copilotSessions || []).filter(
+      (s) => !(s.id === id && s.ownerKey.toLowerCase() === key)
+    );
+    if (this.state.copilotSessions.length !== before) {
+      this.scheduleCopilotPersist(key, {
+        op: 'delete_session',
+        ownerKey: key,
+        id,
+        ts: Date.now(),
+      });
+      return true;
+    }
+    return false;
+  }
+
+  public findCopilotPendingAction(
+    ownerKey: string,
+    actionId: string
+  ): { session: CopilotSession; messageId: string; action: CopilotPendingAction } | null {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    for (const session of this.state.copilotSessions || []) {
+      if (session.ownerKey.toLowerCase() !== key) continue;
+      for (const msg of session.messages || []) {
+        if (msg.pendingAction?.id === actionId) {
+          return { session, messageId: msg.id, action: msg.pendingAction };
+        }
+      }
+    }
+    return null;
+  }
+
+  public updateCopilotPendingAction(
+    ownerKey: string,
+    actionId: string,
+    patch: Partial<CopilotPendingAction>
+  ): CopilotPendingAction | null {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const list = [...(this.state.copilotSessions || [])];
+    for (let i = 0; i < list.length; i++) {
+      const session = list[i];
+      if (session.ownerKey.toLowerCase() !== key) continue;
+      const msgIdx = (session.messages || []).findIndex((m) => m.pendingAction?.id === actionId);
+      if (msgIdx >= 0) {
+        const current = session.messages[msgIdx].pendingAction!;
+        const updated: CopilotPendingAction = {
+          ...current,
+          ...patch,
+          resolvedAt: patch.resolvedAt || (patch.status && patch.status !== 'pending' ? new Date().toISOString() : current.resolvedAt),
+        };
+        const nextMessages = [...session.messages];
+        nextMessages[msgIdx] = { ...nextMessages[msgIdx], pendingAction: updated };
+        const nextSession = { ...session, messages: nextMessages, updatedAt: new Date().toISOString() };
+        list[i] = nextSession;
+        this.state.copilotSessions = list;
+        this.scheduleCopilotPersist(key, {
+          op: 'upsert_session',
+          ownerKey: key,
+          session: nextSession,
+          ts: Date.now(),
+        });
+        return updated;
+      }
+    }
+    return null;
+  }
+
+  public getDefaultAgencyCopilotConfig(): AgencyCopilotConfig {
+    return {
+      enabled: true,
+      assistantName: '',
+      welcomeMessage: '',
+      defaultTone: 'simple',
+      allowedModules: ['seo', 'keywords', 'audits', 'analytics'],
+      clientOverrides: {},
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public getAgencyCopilotConfig(ownerEmail?: string): AgencyCopilotConfig {
+    const key = String(ownerEmail || '__default__').trim().toLowerCase();
+    const defaults = this.getDefaultAgencyCopilotConfig();
+    const saved = this.state.agencyCopilotConfigByOwner?.[key];
+    return saved
+      ? {
+          ...defaults,
+          ...saved,
+          allowedModules: Array.isArray(saved.allowedModules) ? saved.allowedModules : defaults.allowedModules,
+          clientOverrides: saved.clientOverrides || {},
+        }
+      : defaults;
+  }
+
+  public updateAgencyCopilotConfig(
+    patch: Partial<AgencyCopilotConfig>,
+    ownerEmail?: string
+  ): AgencyCopilotConfig {
+    const key = String(ownerEmail || '__default__').trim().toLowerCase();
+    const current = this.getAgencyCopilotConfig(ownerEmail);
+    const next: AgencyCopilotConfig = {
+      ...current,
+      ...patch,
+      clientOverrides: patch.clientOverrides
+        ? { ...(current.clientOverrides || {}), ...patch.clientOverrides }
+        : current.clientOverrides,
+      updatedAt: new Date().toISOString(),
+    };
+    if (!this.state.agencyCopilotConfigByOwner) this.state.agencyCopilotConfigByOwner = {};
+    this.state.agencyCopilotConfigByOwner[key] = next;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return next;
+  }
+
+  // ============================================================================
+  // Universal Site Toolkit (Auto Hosted Pages, Health Sentinel, Leads CRM, UX)
+  // ============================================================================
+  public allocateUniqueSiteSlug(domainOrName: string, siteId?: string): string {
+    const base = String(domainOrName || 'site')
+      .toLowerCase()
+      .replace(/^https?:\/\/(www\.)?/, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 42) || 'site';
+    const taken = new Set<string>();
+    for (const s of this.state.sites || []) {
+      if (s.id === siteId) continue;
+      if (s.publicSlug) taken.add(s.publicSlug);
+    }
+    for (const [k, tk] of Object.entries(this.state.siteToolkits || {})) {
+      if (k !== siteId && tk?.publicSlug) taken.add(tk.publicSlug);
+    }
+    if (!taken.has(base)) return base;
+    let i = 2;
+    while (taken.has(`${base}-${i}`)) i += 1;
+    return `${base}-${i}`;
+  }
+
+  public getSiteByPublicSlug(slug: string): SiteRecord | undefined {
+    const clean = String(slug || '').trim().toLowerCase();
+    if (!clean) return undefined;
+    for (const [siteId, tk] of Object.entries(this.state.siteToolkits || {})) {
+      if (tk?.publicSlug?.toLowerCase() === clean) {
+        const s = this.state.sites.find((x) => x.id === siteId);
+        if (s) return s;
+      }
+    }
+    return this.state.sites.find((s) => {
+      if (s.publicSlug?.toLowerCase() === clean || s.id.toLowerCase() === clean) return true;
+      const derived = (s.normalizedDomain || s.siteName || '')
+        .toLowerCase()
+        .replace(/^www\./, '')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      return derived === clean;
+    });
+  }
+
+  public ensureSiteToolkit(site: SiteRecord): SiteToolkitConfig {
+    if (!this.state.siteToolkits) this.state.siteToolkits = {};
+    const existing = this.state.siteToolkits[site.id];
+    const slug =
+      existing?.publicSlug ||
+      site.publicSlug ||
+      this.allocateUniqueSiteSlug(site.normalizedDomain || site.siteName, site.id);
+    if (!site.publicSlug) {
+      site.publicSlug = slug;
+    }
+    if (existing) {
+      if (!existing.publicSlug) existing.publicSlug = slug;
+      return existing;
+    }
+    const created: SiteToolkitConfig = {
+      siteId: site.id,
+      publicSlug: slug,
+      companyName: site.siteName,
+      legalRepresentative: '',
+      contactEmail: '',
+      phone: site.localProfile?.phone || '',
+      whatsapp: site.localProfile?.phone || '',
+      address: site.localProfile?.city || '',
+      countryCode: site.countryCode || 'BJ',
+      language: site.language || 'fr',
+      detectedTools: ['Genuis Analytics (Cookieless)'],
+      autoLegalEnabled: true,
+      autoPrivacyEnabled: true,
+      autoContactEnabled: true,
+      autoSitemapEnabled: true,
+      autoBioEnabled: true,
+      autoStatusEnabled: true,
+      customSitemapUrls: [],
+      bioTagline: '',
+      bioLinks: [{ label: site.siteName, url: site.siteUrl }],
+      widgets: {
+        cookieBannerEnabled: false,
+        contactWidgetEnabled: false,
+        accessibilityWidgetEnabled: false,
+        aiVisitorAssistantEnabled: false,
+        trustBadgeEnabled: false,
+        uxSentinelEnabled: true,
+        accentColor: '#0d9488',
+        assistantWelcome: '',
+        assistantLanguage: 'auto',
+      },
+      preferredLinkMode: 'site',
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.siteToolkits[site.id] = created;
+    return created;
+  }
+
+  public getSiteToolkit(siteId: string): SiteToolkitConfig | undefined {
+    const site = this.getSiteById(siteId);
+    if (!site) return undefined;
+    return this.ensureSiteToolkit(site);
+  }
+
+  public updateSiteToolkit(
+    siteId: string,
+    patch: Partial<Omit<SiteToolkitConfig, 'siteId' | 'widgets'>> & {
+      widgets?: Partial<SiteToolkitConfig['widgets']>;
+    }
+  ): SiteToolkitConfig | undefined {
+    const site = this.getSiteById(siteId);
+    if (!site) return undefined;
+    const current = this.ensureSiteToolkit(site);
+    const nextSlug = patch.publicSlug
+      ? this.allocateUniqueSiteSlug(patch.publicSlug, siteId)
+      : current.publicSlug;
+    site.publicSlug = nextSlug;
+    const next: SiteToolkitConfig = {
+      ...current,
+      ...patch,
+      siteId,
+      publicSlug: nextSlug,
+      detectedTools: Array.isArray(patch.detectedTools) ? patch.detectedTools.slice(0, 24) : current.detectedTools,
+      customSitemapUrls: Array.isArray(patch.customSitemapUrls)
+        ? patch.customSitemapUrls.slice(0, 200)
+        : current.customSitemapUrls,
+      bioLinks: Array.isArray(patch.bioLinks) ? patch.bioLinks.slice(0, 12) : current.bioLinks,
+      widgets: {
+        ...current.widgets,
+        ...(patch.widgets || {}),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    if (!this.state.siteToolkits) this.state.siteToolkits = {};
+    this.state.siteToolkits[siteId] = next;
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    this.flushSupabaseNow();
+    return next;
+  }
+
+  public getSiteHealthReport(siteId: string): SiteHealthReport | undefined {
+    return this.state.siteHealthReports?.[siteId];
+  }
+
+  public saveSiteHealthReport(report: SiteHealthReport): SiteHealthReport {
+    if (!this.state.siteHealthReports) this.state.siteHealthReports = {};
+    this.state.siteHealthReports[report.siteId] = report;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return report;
+  }
+
+  public getSiteLeads(siteId: string): SiteLeadRecord[] {
+    return (this.state.siteLeads || [])
+      .filter((l) => l.siteId === siteId)
+      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  }
+
+  public addSiteLead(input: Omit<SiteLeadRecord, 'id' | 'status' | 'createdAt'>): SiteLeadRecord {
+    if (!this.state.siteLeads) this.state.siteLeads = [];
+    const record: SiteLeadRecord = {
+      id: `lead_${crypto.randomBytes(5).toString('hex')}`,
+      ...input,
+      status: 'new',
+      createdAt: new Date().toISOString(),
+    };
+    this.state.siteLeads.unshift(record);
+    // Keep max 120 leads per site (anti-egress cap)
+    const perSite = this.state.siteLeads.filter((l) => l.siteId === input.siteId);
+    if (perSite.length > 120) {
+      const keepIds = new Set(perSite.slice(0, 120).map((l) => l.id));
+      this.state.siteLeads = this.state.siteLeads.filter((l) => l.siteId !== input.siteId || keepIds.has(l.id));
+    }
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return record;
+  }
+
+  public updateSiteLeadStatus(
+    siteId: string,
+    leadId: string,
+    status: SiteLeadRecord['status']
+  ): SiteLeadRecord | undefined {
+    const lead = (this.state.siteLeads || []).find((l) => l.id === leadId && l.siteId === siteId);
+    if (!lead) return undefined;
+    lead.status = status;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return lead;
+  }
+
+  public getSiteUxTelemetry(siteId: string): SiteUxTelemetrySummary {
+    const existing = this.state.siteUxTelemetry?.[siteId];
+    if (existing) return existing;
+    return {
+      siteId,
+      rageClicksCount: 0,
+      jsErrorsCount: 0,
+      brokenLinksCount: 0,
+      recentSignals: [],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  public recordSiteUxSignal(
+    siteId: string,
+    kind: 'rage_click' | 'js_error' | 'broken_link',
+    path: string,
+    detail: string
+  ): void {
+    if (!this.state.siteUxTelemetry) this.state.siteUxTelemetry = {};
+    const current = this.getSiteUxTelemetry(siteId);
+    if (kind === 'rage_click') current.rageClicksCount += 1;
+    else if (kind === 'js_error') current.jsErrorsCount += 1;
+    else current.brokenLinksCount += 1;
+
+    const cleanPath = String(path || '/').slice(0, 160);
+    const cleanDetail = String(detail || '').slice(0, 180);
+    const now = new Date().toISOString();
+    const existingSig = current.recentSignals.find(
+      (s) => s.kind === kind && s.path === cleanPath && s.detail === cleanDetail
+    );
+    if (existingSig) {
+      existingSig.count += 1;
+      existingSig.lastSeenAt = now;
+    } else {
+      current.recentSignals.unshift({
+        id: `ux_${crypto.randomBytes(4).toString('hex')}`,
+        kind,
+        path: cleanPath,
+        detail: cleanDetail,
+        count: 1,
+        lastSeenAt: now,
+      });
+      current.recentSignals = current.recentSignals.slice(0, 25);
+    }
+    const uxCutoffMs = Date.now() - 48 * 3_600_000;
+    current.recentSignals = current.recentSignals
+      .filter((s) => !s.lastSeenAt || Date.parse(s.lastSeenAt) >= uxCutoffMs)
+      .slice(0, 20);
+    current.updatedAt = now;
+    this.state.siteUxTelemetry[siteId] = current;
+    this.saveLocal();
+  }
+
+  // ============================================================================
+  // Platform Self-SEO, Dynamic FAQs & War Room (100% Real Data, Supabase-Synced)
+  // ============================================================================
+  public getPlatformSeoConfig(fallbackAppUrl = ''): PlatformSeoConfig {
+    if (!this.state.platformSeoConfig) {
+      this.state.platformSeoConfig = buildDefaultPlatformSeoConfig(fallbackAppUrl);
+    }
+    return this.state.platformSeoConfig;
+  }
+
+  public updatePlatformSeoConfig(
+    patch: Partial<PlatformSeoConfig>,
+    actor = 'admin@genuis-seo.com',
+    fallbackAppUrl = ''
+  ): PlatformSeoConfig {
+    const cur = this.getPlatformSeoConfig(fallbackAppUrl);
+    const cleanGa4 =
+      patch.ga4MeasurementId !== undefined
+        ? patch.ga4MeasurementId.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 20)
+        : cur.ga4MeasurementId;
+    const cleanProp =
+      patch.ga4PropertyId !== undefined
+        ? patch.ga4PropertyId.replace(/\D/g, '').slice(0, 20)
+        : cur.ga4PropertyId;
+    const cleanKeywords = Array.isArray(patch.targetKeywords)
+      ? patch.targetKeywords
+          .map((k) => String(k || '').trim().slice(0, 80))
+          .filter(Boolean)
+          .slice(0, 30)
+      : cur.targetKeywords;
+    const cleanIndexNow =
+      patch.indexNowKey !== undefined
+        ? patch.indexNowKey.trim().replace(/[^a-zA-Z0-9-]/g, '').slice(0, 64)
+        : cur.indexNowKey;
+    const next: PlatformSeoConfig = {
+      ...cur,
+      canonicalUrl:
+        patch.canonicalUrl !== undefined
+          ? patch.canonicalUrl.trim().replace(/\/+$/, '').slice(0, 200)
+          : cur.canonicalUrl,
+      metaTitle: patch.metaTitle !== undefined ? patch.metaTitle.trim().slice(0, 120) : cur.metaTitle,
+      metaDescription:
+        patch.metaDescription !== undefined ? patch.metaDescription.trim().slice(0, 320) : cur.metaDescription,
+      targetKeywords: cleanKeywords,
+      robotsTxt: patch.robotsTxt !== undefined ? patch.robotsTxt.replace(/\r\n/g, '\n').slice(0, 4000) : cur.robotsTxt,
+      ga4MeasurementId: cleanGa4,
+      ga4PropertyId: cleanProp,
+      gscVerificationToken:
+        patch.gscVerificationToken !== undefined
+          ? extractGscToken(patch.gscVerificationToken)
+          : cur.gscVerificationToken,
+      gscSiteUrl: patch.gscSiteUrl !== undefined ? patch.gscSiteUrl.trim().slice(0, 220) : cur.gscSiteUrl,
+      indexNowKey: cleanIndexNow,
+      autopilotMinorEnabled:
+        typeof patch.autopilotMinorEnabled === 'boolean' ? patch.autopilotMinorEnabled : cur.autopilotMinorEnabled,
+      settingsLocked: typeof patch.settingsLocked === 'boolean' ? patch.settingsLocked : cur.settingsLocked,
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.platformSeoConfig = next;
+    this.logAdminAction('platform_seo.updated', 'platform', `SEO plateforme mis à jour (${next.canonicalUrl || 'auto'})`, actor);
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return next;
+  }
+
+  public getPlatformFaqs(): PlatformFaqItem[] {
+    if (!this.state.platformFaqs || this.state.platformFaqs.length === 0) {
+      this.state.platformFaqs = buildDefaultPlatformFaqs();
+    }
+    return [...this.state.platformFaqs].sort((a, b) => a.order - b.order);
+  }
+
+  public upsertPlatformFaq(
+    input: Partial<PlatformFaqItem> & Pick<PlatformFaqItem, 'questionFr' | 'answerFr' | 'category'>,
+    actor = 'admin@genuis-seo.com'
+  ): PlatformFaqItem {
+    const list = this.getPlatformFaqs();
+    const now = new Date().toISOString();
+    if (input.id) {
+      const idx = list.findIndex((f) => f.id === input.id);
+      if (idx >= 0) {
+        const updated: PlatformFaqItem = {
+          ...list[idx],
+          category: input.category,
+          questionFr: input.questionFr.trim().slice(0, 240),
+          questionEn: (input.questionEn ?? list[idx].questionEn).trim().slice(0, 240) || input.questionFr.trim().slice(0, 240),
+          answerFr: input.answerFr.trim().slice(0, 1200),
+          answerEn: (input.answerEn ?? list[idx].answerEn).trim().slice(0, 1200) || input.answerFr.trim().slice(0, 1200),
+          order: typeof input.order === 'number' ? input.order : list[idx].order,
+          published: typeof input.published === 'boolean' ? input.published : list[idx].published,
+          updatedAt: now,
+        };
+        list[idx] = updated;
+        this.state.platformFaqs = list;
+        this.logAdminAction('platform_faq.updated', 'faq', updated.questionFr.slice(0, 80), actor);
+        this.saveLocal();
+        this.invalidateCache('bootstrap');
+        return updated;
+      }
+    }
+    const maxOrder = list.reduce((m, f) => Math.max(m, f.order), 0);
+    const created: PlatformFaqItem = {
+      id: `faq_${crypto.randomBytes(5).toString('hex')}`,
+      category: input.category,
+      questionFr: input.questionFr.trim().slice(0, 240),
+      questionEn: (input.questionEn || input.questionFr).trim().slice(0, 240),
+      answerFr: input.answerFr.trim().slice(0, 1200),
+      answerEn: (input.answerEn || input.answerFr).trim().slice(0, 1200),
+      order: typeof input.order === 'number' ? input.order : maxOrder + 1,
+      published: input.published !== false,
+      source: input.source === 'war_room_keyword' ? 'war_room_keyword' : 'admin',
+      keywordRef: input.keywordRef ? input.keywordRef.slice(0, 140) : undefined,
+      createdAt: now,
+      updatedAt: now,
+    };
+    list.push(created);
+    this.state.platformFaqs = list;
+    this.logAdminAction('platform_faq.created', 'faq', created.questionFr.slice(0, 80), actor);
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return created;
+  }
+
+  public deletePlatformFaq(id: string, actor = 'admin@genuis-seo.com'): boolean {
+    const list = this.getPlatformFaqs();
+    const next = list.filter((f) => f.id !== id);
+    if (next.length === list.length) return false;
+    this.state.platformFaqs = next;
+    this.logAdminAction('platform_faq.deleted', 'faq', id, actor);
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    return true;
+  }
+
+  public getPlatformWarRoomState(): PlatformWarRoomState {
+    if (!this.state.platformWarRoom) {
+      this.state.platformWarRoom = {
+        ga4Snapshots: [],
+        keywords: [],
+        competitors: [],
+        botCrawls: [],
+        visitorSessions: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return this.state.platformWarRoom;
+  }
+
+  public updatePlatformWarRoomState(patch: Partial<PlatformWarRoomState>): PlatformWarRoomState {
+    const cur = this.getPlatformWarRoomState();
+    const next: PlatformWarRoomState = {
+      ...cur,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.state.platformWarRoom = next;
+    this.saveLocal();
+    return next;
+  }
+
+  public addPlatformGa4Snapshot(snap: Omit<PlatformGa4Snapshot, 'id' | 'importedAt'>): PlatformGa4Snapshot {
+    const wr = this.getPlatformWarRoomState();
+    const rec: PlatformGa4Snapshot = {
+      id: `ga4_${crypto.randomBytes(4).toString('hex')}`,
+      ...snap,
+      importedAt: new Date().toISOString(),
+    };
+    wr.ga4Snapshots = [rec, ...(wr.ga4Snapshots || [])].slice(0, 24);
+    wr.updatedAt = rec.importedAt;
+    this.saveLocal();
+    return rec;
+  }
+
+  public upsertPlatformKeywords(items: PlatformWarRoomKeyword[]): PlatformWarRoomKeyword[] {
+    const wr = this.getPlatformWarRoomState();
+    const existing = [...(wr.keywords || [])];
+    const byKey = new Map(existing.map((k) => [k.keyword.toLowerCase(), k]));
+    for (const item of items) {
+      const k = item.keyword.trim().toLowerCase();
+      if (!k) continue;
+      const prev = byKey.get(k);
+      if (prev) {
+        byKey.set(k, {
+          ...prev,
+          clicks: item.clicks ?? prev.clicks,
+          impressions: item.impressions ?? prev.impressions,
+          ctrPct: item.ctrPct ?? prev.ctrPct,
+          position: item.position ?? prev.position,
+          source: item.source === 'gsc_official' ? 'gsc_official' : prev.source,
+        });
+      } else {
+        byKey.set(k, item);
+      }
+    }
+    wr.keywords = Array.from(byKey.values()).slice(0, 150);
+    wr.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return wr.keywords;
+  }
+
+  public updatePlatformKeywordStatus(
+    id: string,
+    status: PlatformWarRoomKeyword['status'],
+    faqId?: string
+  ): PlatformWarRoomKeyword | null {
+    const wr = this.getPlatformWarRoomState();
+    const found = (wr.keywords || []).find((k) => k.id === id);
+    if (!found) return null;
+    found.status = status;
+    if (faqId) found.faqId = faqId;
+    wr.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return found;
+  }
+
+  public upsertPlatformCompetitor(comp: PlatformWarRoomCompetitor): PlatformWarRoomCompetitor[] {
+    const wr = this.getPlatformWarRoomState();
+    const list = (wr.competitors || []).filter((c) => c.domain.toLowerCase() !== comp.domain.toLowerCase());
+    wr.competitors = [comp, ...list].slice(0, 20);
+    wr.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return wr.competitors;
+  }
+
+  public deletePlatformCompetitor(id: string): boolean {
+    const wr = this.getPlatformWarRoomState();
+    const next = (wr.competitors || []).filter((c) => c.id !== id);
+    if (next.length === (wr.competitors || []).length) return false;
+    wr.competitors = next;
+    wr.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return true;
+  }
+
+  public recordPlatformBotCrawl(input: {
+    botFamily: string;
+    userAgent: string;
+    path: string;
+    statusCode: number;
+  }): void {
+    const wr = this.getPlatformWarRoomState();
+    const now = new Date().toISOString();
+    const cutoff = Date.now() - 7 * 86_400_000;
+    wr.botCrawls = [
+      {
+        id: `bot_${crypto.randomBytes(4).toString('hex')}`,
+        botFamily: input.botFamily.slice(0, 40),
+        userAgent: input.userAgent.slice(0, 180),
+        path: input.path.slice(0, 180),
+        statusCode: input.statusCode,
+        observedAt: now,
+      },
+      ...(wr.botCrawls || []).filter((b) => Date.parse(b.observedAt) >= cutoff),
+    ].slice(0, 80);
+    wr.updatedAt = now;
+    this.saveLocal();
+  }
+
+  public recordPlatformVisitorTelemetry(input: {
+    visitorKey: string;
+    ipMasked: string;
+    countryCode: string;
+    deviceType: 'mobile' | 'desktop' | 'tablet';
+    browser: string;
+    os: string;
+    referrerHost: string;
+    isAdmin: boolean;
+    path: string;
+    durationSec: number;
+    scrollPct: number;
+    actionKind?: string;
+    actionLabel?: string;
+  }): void {
+    const wr = this.getPlatformWarRoomState();
+    const now = new Date().toISOString();
+    const cutoff = Date.now() - 7 * 86_400_000;
+    const sessions = (wr.visitorSessions || []).filter((s) => Date.parse(s.lastSeenAt) >= cutoff);
+    const cleanPath = String(input.path || '/').slice(0, 160);
+    let session = sessions.find((s) => s.visitorKey === input.visitorKey);
+    if (!session) {
+      session = {
+        id: `vs_${crypto.randomBytes(5).toString('hex')}`,
+        visitorKey: input.visitorKey.slice(0, 64),
+        ipMasked: input.ipMasked.slice(0, 48),
+        countryCode: (input.countryCode || '—').slice(0, 4).toUpperCase(),
+        deviceType: input.deviceType,
+        browser: input.browser.slice(0, 32),
+        os: input.os.slice(0, 32),
+        referrerHost: input.referrerHost.slice(0, 100),
+        isReturning: false,
+        isAdmin: input.isAdmin,
+        firstSeenAt: now,
+        lastSeenAt: now,
+        totalDurationSec: 0,
+        pageviewsCount: 0,
+        actionsCount: 0,
+        maxScrollPct: 0,
+        pages: [],
+        actions: [],
+      };
+      sessions.unshift(session);
+    } else {
+      const gapMs = Date.now() - Date.parse(session.lastSeenAt);
+      if (gapMs > 30 * 60_000) session.isReturning = true;
+      session.lastSeenAt = now;
+      if (input.isAdmin) session.isAdmin = true;
+      if (input.countryCode && session.countryCode === '—') {
+        session.countryCode = input.countryCode.slice(0, 4).toUpperCase();
+      }
+    }
+
+    const dur = Math.max(0, Math.min(600, Math.round(input.durationSec || 0)));
+    const scroll = Math.max(0, Math.min(100, Math.round(input.scrollPct || 0)));
+    session.totalDurationSec += dur;
+    session.maxScrollPct = Math.max(session.maxScrollPct, scroll);
+
+    let pStat = session.pages.find((p) => p.path === cleanPath);
+    if (!pStat) {
+      pStat = { path: cleanPath, views: 0, durationSec: 0, maxScrollPct: 0 };
+      session.pages.unshift(pStat);
+    }
+    if (!input.actionKind || input.actionKind === 'pageview') {
+      pStat.views += 1;
+      session.pageviewsCount += 1;
+    }
+    pStat.durationSec += dur;
+    pStat.maxScrollPct = Math.max(pStat.maxScrollPct, scroll);
+    session.pages = session.pages.slice(0, 15);
+
+    if (input.actionKind && input.actionKind !== 'pageview') {
+      session.actionsCount += 1;
+      session.actions.unshift({
+        kind: input.actionKind.slice(0, 24),
+        label: String(input.actionLabel || input.actionKind).slice(0, 100),
+        path: cleanPath,
+        scrollPct: scroll,
+        occurredAt: now,
+      });
+      session.actions = session.actions.slice(0, 20);
+    }
+
+    // Recompute intent deterministically from real observed behavior
+    const paths = session.pages.map((p) => p.path.toLowerCase());
+    if (paths.some((p) => p.includes('legal') || p.includes('privacy') || p.includes('terms'))) {
+      session.detectedIntent = 'Vérifie la fiabilité juridique et la confidentialité';
+    } else if (paths.some((p) => p.includes('pricing') || p.includes('tarif'))) {
+      session.detectedIntent = 'Évalue les tarifs et les fonctionnalités';
+    } else if (paths.some((p) => p.includes('wordpress') || p.includes('extension'))) {
+      session.detectedIntent = 'Explore l’intégration WordPress ou Extension';
+    } else if (session.maxScrollPct >= 75) {
+      session.detectedIntent = 'Lecture attentive de la page d’accueil';
+    } else {
+      session.detectedIntent = 'Découverte initiale de la plateforme';
+    }
+
+    wr.visitorSessions = sessions.sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt)).slice(0, 80);
+    wr.updatedAt = now;
+    this.saveLocal();
+  }
+
+  public updateVisitorAiSummary(sessionId: string, summary: string): PlatformVisitorSessionRecord | null {
+    const wr = this.getPlatformWarRoomState();
+    const found = (wr.visitorSessions || []).find((s) => s.id === sessionId);
+    if (!found) return null;
+    found.aiSummary = summary.slice(0, 1200);
+    wr.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return found;
+  }
+
+  public applyProfileToUserToolkits(
+    userEmail: string,
+    profile: {
+      company?: string;
+      fullName?: string;
+      phone?: string;
+      whatsapp?: string;
+      address?: string;
+      countryCode?: string;
+      preferredLanguage?: string;
+    }
+  ): number {
+    const managed = this.getManagedUsers().find((u) => u.email.toLowerCase() === userEmail.toLowerCase());
+    const allowedIds =
+      managed && managed.role !== 'admin' && managed.role !== 'owner'
+        ? new Set(managed.assignedSiteIds || [])
+        : null;
+    const sites = this.getSites().filter((s) => (!allowedIds ? true : allowedIds.has(s.id)));
+    let updatedCount = 0;
+    for (const s of sites) {
+      this.updateSiteToolkit(s.id, {
+        companyName: profile.company || s.siteName,
+        legalRepresentative: profile.fullName || '',
+        contactEmail: userEmail,
+        phone: profile.phone || '',
+        whatsapp: profile.whatsapp || '',
+        address: profile.address || '',
+        countryCode: profile.countryCode || s.countryCode,
+        language: profile.preferredLanguage || s.language,
+      });
+      updatedCount += 1;
+    }
+    return updatedCount;
+  }
+
+  public findManagedUserByEmail(email: string): ManagedUserRecord | undefined {
+    const norm = (email || '').trim().toLowerCase();
+    return this.getManagedUsers().find((u) => u.email.toLowerCase() === norm);
+  }
+
+  public ensureManagedUserForProfile(
+    email: string,
+    fallbackName: string,
+    role: ManagedUserRole
+  ): ManagedUserRecord {
+    const existing = this.findManagedUserByEmail(email);
+    if (existing) return existing;
+    return this.createManagedUser(
+      {
+        fullName: fallbackName || email.split('@')[0] || 'Utilisateur',
+        email,
+        role,
+        status: 'active',
+        planCode: this.state.organization.planCode || 'free',
+        countryCode: 'BJ',
+      },
+      email
+    );
+  }
+
+  public setUserNotifications(userId: string, prefs: UserNotificationPrefs): ManagedUserRecord | null {
+    return this.updateManagedUser(userId, { notifications: prefs }, userId);
   }
 }
 

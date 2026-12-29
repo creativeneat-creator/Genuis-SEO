@@ -1,6 +1,7 @@
 import type {
   AdminAuditEntry,
   AgencyClient,
+  AgencyCopilotConfig,
   AgencyDocumentLine,
   AgencyInvoiceRecord,
   AgencyProfileConfig,
@@ -9,6 +10,14 @@ import type {
   AgentPermission,
   AiTaskLog,
   AuditReport,
+  CopilotBriefingPayload,
+  CopilotLang,
+  CopilotMessage,
+  CopilotPendingAction,
+  CopilotPermissionSettings,
+  CopilotSession,
+  CopilotSessionSummary,
+  CopilotTone,
   AutopilotMode,
   AutopilotRun,
   B2MediaAsset,
@@ -85,7 +94,23 @@ import type {
   FixItemRecord,
   GoogleGuidelineRef,
   RegressionAlert,
+  SiteHealthReport,
+  SiteLeadRecord,
   SiteSeoBaseline,
+  SiteToolkitConfig,
+  PlatformFaqCategory,
+  PlatformFaqItem,
+  PlatformGa4Snapshot,
+  PlatformSeoConfig,
+  PlatformWarRoomAuditSnapshot,
+  PlatformWarRoomCompetitor,
+  PlatformWarRoomDecision,
+  PlatformWarRoomKeyword,
+  PlatformWarRoomState,
+  UserNotificationPrefs,
+  UserProfileViewPayload,
+  SiteToolkitLinks,
+  SiteUxTelemetrySummary,
   TitleExperimentRecord,
   UniversalDeployPack,
   YouTubeAuditResult,
@@ -602,6 +627,8 @@ export const api = {
       trackingSnippet?: string;
       gdaScore?: number;
       competitorsDetectedCount?: number;
+      toolkit?: SiteToolkitConfig;
+      toolkitLinks?: SiteToolkitLinks;
     }>('/api/sites', { method: 'POST', body: JSON.stringify(payload) }),
 
   verifySiteTracking: (siteId: string) => {
@@ -2180,4 +2207,600 @@ export const api = {
     if (!res.ok) throw new Error('Export CSV impossible');
     return res.blob();
   },
+
+  downloadVerifiedZip: async (url: string, filename: string): Promise<{ bytes: number }> => {
+    const token = getInMemoryAccessToken();
+    const res = await fetch(url, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'fetch',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      let msg = `Téléchargement impossible (HTTP ${res.status}).`;
+      try {
+        const errJson = (await res.json()) as { error?: string; message?: string };
+        if (errJson?.message || errJson?.error) msg = errJson.message || errJson.error || msg;
+      } catch {
+        // non-JSON response
+      }
+      throw new Error(msg);
+    }
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const ab = await res.arrayBuffer();
+    const view = new Uint8Array(ab);
+    const isZipMagic =
+      view.byteLength > 22 &&
+      view[0] === 0x50 &&
+      view[1] === 0x4b &&
+      view[2] === 0x03 &&
+      view[3] === 0x04;
+    if (!isZipMagic) {
+      throw new Error(
+        `Le serveur n’a pas renvoyé une archive ZIP valide (${contentType || 'format inconnu'}, ${view.byteLength} octets). Réessayez ou vérifiez la connexion.`
+      );
+    }
+    const blob = new Blob([ab], { type: 'application/zip' });
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+    return { bytes: view.byteLength };
+  },
+
+  // --- Sovereign Internal Copilot ---
+  getCopilotState: async (etag?: string, lite = false): Promise<{
+    ok: boolean;
+    notModified?: boolean;
+    etag?: string;
+    brandName?: string;
+    mode?: 'full' | 'lite';
+    sessions?: CopilotSession[];
+    sessionSummaries?: CopilotSessionSummary[];
+    permissions?: CopilotPermissionSettings;
+    alertsCount?: number;
+    criticalCount?: number;
+  }> => {
+    const token = getInMemoryAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (etag) headers['If-None-Match'] = etag;
+    const url = lite ? '/api/copilot/state?lite=1' : '/api/copilot/state';
+    const res = await fetch(url, { headers });
+    if (res.status === 304) {
+      return { ok: true, notModified: true, etag };
+    }
+    const json = (await res.json().catch(() => null)) as {
+      ok: boolean;
+      brandName?: string;
+      mode?: 'full' | 'lite';
+      sessions?: CopilotSession[];
+      sessionSummaries?: CopilotSessionSummary[];
+      permissions?: CopilotPermissionSettings;
+      alertsCount?: number;
+      criticalCount?: number;
+      etag?: string;
+    } | null;
+    if (!res.ok || !json?.ok) {
+      return { ok: false };
+    }
+    return {
+      ...json,
+      etag: res.headers.get('ETag') || json.etag,
+    };
+  },
+
+  getCopilotSessionMessages: async (
+    sessionId: string,
+    since?: string,
+    etag?: string
+  ): Promise<{
+    ok: boolean;
+    notModified?: boolean;
+    etag?: string;
+    session?: CopilotSession;
+    totalMessages?: number;
+    isDelta?: boolean;
+  }> => {
+    const token = getInMemoryAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (etag) headers['If-None-Match'] = etag;
+    const qs = since ? `?since=${encodeURIComponent(since)}` : '';
+    const res = await fetch(`/api/copilot/sessions/${encodeURIComponent(sessionId)}${qs}`, { headers });
+    if (res.status === 304) {
+      return { ok: true, notModified: true, etag };
+    }
+    const json = (await res.json().catch(() => null)) as {
+      ok: boolean;
+      session?: CopilotSession;
+      totalMessages?: number;
+      isDelta?: boolean;
+      etag?: string;
+    } | null;
+    if (!res.ok || !json?.ok) return { ok: false };
+    return {
+      ...json,
+      etag: res.headers.get('ETag') || json.etag,
+    };
+  },
+
+  subscribeCopilotEvents: (
+    onEvent: (ev: { kind: string; siteId?: string; ownerKey?: string; at?: number }) => void
+  ): (() => void) => {
+    let aborted = false;
+    let activeController: AbortController | null = null;
+    let retryTimer: number | null = null;
+
+    const connect = async () => {
+      if (aborted || typeof window === 'undefined') return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        retryTimer = window.setTimeout(connect, 10_000);
+        return;
+      }
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const token = getInMemoryAccessToken();
+        const headers: Record<string, string> = { Accept: 'text/event-stream' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/copilot/events', { headers, signal: controller.signal });
+        if (res.status === 401 || res.status === 403) {
+          return; // stop retrying on auth failure
+        }
+        if (!res.ok || !res.body) {
+          throw new Error(`sse_status_${res.status}`);
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            nl = buffer.indexOf('\n');
+            if (line.startsWith('data:')) {
+              const raw = line.slice(5).trim();
+              if (raw) {
+                try {
+                  const parsed = JSON.parse(raw) as {
+                    kind: string;
+                    siteId?: string;
+                    ownerKey?: string;
+                    at?: number;
+                  };
+                  onEvent(parsed);
+                } catch {
+                  // ignore malformed frame
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // reconnect gracefully unless aborted
+      }
+      if (!aborted) {
+        retryTimer = window.setTimeout(connect, 10_000);
+      }
+    };
+
+    void connect();
+
+    return () => {
+      aborted = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      activeController?.abort();
+    };
+  },
+
+  getCopilotCacheStats: () =>
+    apiJson<{
+      ok: boolean;
+      cache: {
+        briefingsCached: number;
+        briefingsHitRatePct: number;
+        snapshotsCached: number;
+        snapshotsHitRatePct: number;
+        repliesCached?: number;
+        repliesHitRatePct?: number;
+        etagsCached: number;
+        etagsHitRatePct: number;
+        idempotencyCached: number;
+        totalHits: number;
+        totalMisses: number;
+        hitRatePct: number;
+        totalSessions: number;
+        uniqueOwners: number;
+        maxSessionsPerUser: number;
+        retentionDays: number;
+        splitStorageMode?: string;
+        ndjsonAppends?: number;
+        ndjsonCompactions?: number;
+        supabaseOwnerRowsSynced?: number;
+        bytesSavedEstimate?: number;
+      };
+    }>('/api/copilot/cache-stats'),
+
+  updateCopilotPermissions: (patch: Partial<CopilotPermissionSettings>) =>
+    apiJson<{ ok: boolean; permissions: CopilotPermissionSettings }>('/api/copilot/permissions', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getCopilotBriefing: async (
+    siteId?: string,
+    lang: Lang | CopilotLang = 'fr',
+    etag?: string
+  ): Promise<{
+    ok: boolean;
+    notModified?: boolean;
+    etag?: string;
+    briefing?: CopilotBriefingPayload;
+  }> => {
+    const token = getInMemoryAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (etag) headers['If-None-Match'] = etag;
+    const qs = new URLSearchParams({ lang });
+    if (siteId) qs.set('siteId', siteId);
+    const res = await fetch(`/api/copilot/briefing?${qs.toString()}`, { headers });
+    if (res.status === 304) {
+      return { ok: true, notModified: true, etag };
+    }
+    const json = (await res.json().catch(() => null)) as {
+      ok: boolean;
+      briefing?: CopilotBriefingPayload;
+      etag?: string;
+    } | null;
+    if (!res.ok || !json?.ok) return { ok: false };
+    return {
+      ...json,
+      etag: res.headers.get('ETag') || json.etag,
+    };
+  },
+
+  sendCopilotMessage: (payload: {
+    sessionId?: string;
+    siteId?: string;
+    activeView?: string;
+    message: string;
+    lang: Lang | CopilotLang;
+    lockedLang?: CopilotLang | 'auto';
+    clientMsgId?: string;
+    tone: CopilotTone;
+    inputKind?: 'text' | 'voice';
+    currency?: string;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      deduplicated?: boolean;
+      session: CopilotSession;
+      userMessage: CopilotMessage;
+      assistantMessage: CopilotMessage;
+      action?: CopilotPendingAction;
+      navigation?: { view: string; siteId?: string; label: string };
+      autoNavigate?: boolean;
+      autoResolved?: 'executed' | 'cancelled' | 'failed';
+      error?: string;
+    }>('/api/copilot/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  confirmCopilotAction: (actionId: string, lang: Lang | CopilotLang = 'fr') =>
+    apiJson<{
+      ok: boolean;
+      alreadyResolved?: boolean;
+      action: CopilotPendingAction;
+      resultMessage?: CopilotMessage;
+      session: CopilotSession;
+      navigation?: { view: string; siteId?: string; label: string };
+      autoNavigate?: boolean;
+      error?: string;
+    }>(`/api/copilot/actions/${encodeURIComponent(actionId)}/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ lang }),
+    }),
+
+  cancelCopilotAction: (actionId: string, lang: Lang | CopilotLang = 'fr') =>
+    apiJson<{ ok: boolean; action: CopilotPendingAction; session: CopilotSession }>(
+      `/api/copilot/actions/${encodeURIComponent(actionId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ lang }),
+      }
+    ),
+
+  deleteCopilotSession: (sessionId: string) =>
+    apiJson<{ ok: boolean }>(`/api/copilot/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+
+  getAgencyCopilotConfig: () =>
+    apiJson<{ ok: boolean; config: AgencyCopilotConfig }>('/api/agency/copilot-config'),
+
+  updateAgencyCopilotConfig: (patch: Partial<AgencyCopilotConfig>) =>
+    apiJson<{ ok: boolean; config: AgencyCopilotConfig }>('/api/agency/copilot-config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  sendPortalCopilotMessage: (payload: {
+    clientId: string;
+    token?: string;
+    siteId?: string;
+    message: string;
+    lang: Lang | CopilotLang;
+    previousLang?: CopilotLang;
+    lastTopic?: string;
+    clientMsgId?: string;
+  }) =>
+    apiJson<{ ok: boolean; assistantMessage: CopilotMessage; detectedTopic?: string; brandName: string }>(
+      `/api/portal/${encodeURIComponent(payload.clientId)}/copilot/chat`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          token: payload.token,
+          siteId: payload.siteId,
+          message: payload.message,
+          lang: payload.lang,
+          previousLang: payload.previousLang,
+          lastTopic: payload.lastTopic,
+          clientMsgId: payload.clientMsgId,
+        }),
+      }
+    ),
+
+  getSiteToolkit: (siteId: string) =>
+    apiJson<{
+      ok: boolean;
+      site: SiteRecord;
+      toolkit: SiteToolkitConfig;
+      links: SiteToolkitLinks;
+      robotsTxtPreview: string;
+      health: SiteHealthReport | null;
+      leads: SiteLeadRecord[];
+      ux: SiteUxTelemetrySummary;
+      trackingSnippet: string;
+      wpAutoPages: Array<{ slug: string; title: string; content: string }>;
+    }>(`/api/sites/${encodeURIComponent(siteId)}/toolkit`),
+
+  updateSiteToolkit: (
+    siteId: string,
+    patch: Partial<SiteToolkitConfig> & { widgets?: Partial<SiteToolkitConfig['widgets']>; siteUrl?: string }
+  ) =>
+    apiJson<{
+      ok: boolean;
+      toolkit: SiteToolkitConfig;
+      links: SiteToolkitLinks;
+      robotsTxtPreview: string;
+      wpAutoPages: Array<{ slug: string; title: string; content: string }>;
+    }>(`/api/sites/${encodeURIComponent(siteId)}/toolkit`, {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  runSiteHealthCheck: (siteId: string) =>
+    apiJson<{ ok: boolean; report: SiteHealthReport; toolkit?: SiteToolkitConfig }>(
+      `/api/sites/${encodeURIComponent(siteId)}/health-check`,
+      { method: 'POST' }
+    ),
+
+  updateSiteLeadStatus: (siteId: string, leadId: string, status: 'new' | 'replied' | 'archived') =>
+    apiJson<{ ok: boolean; lead: SiteLeadRecord; leads: SiteLeadRecord[] }>(
+      `/api/sites/${encodeURIComponent(siteId)}/leads/${encodeURIComponent(leadId)}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+
+  pushWordPressAutoPages: (siteId: string) =>
+    apiJson<{
+      ok: boolean;
+      syncStatus: 'delivered' | 'not_configured' | 'failed';
+      detail: string;
+      createdPages: Array<{ slug: string; url: string; status: string }>;
+      pages: Array<{ slug: string; title: string; content: string }>;
+      links: SiteToolkitLinks;
+    }>(`/api/sites/${encodeURIComponent(siteId)}/wordpress/auto-pages`, {
+      method: 'POST',
+    }),
+
+  // --- Platform Self-SEO Configuration, Dynamic FAQs & War Room (100% Real) ---
+  getAdminPlatformSeo: () =>
+    apiJson<{
+      ok: boolean;
+      appUrl: string;
+      seoConfig: PlatformSeoConfig;
+      robotsValidation: { valid: boolean; warnings: string[]; hasSitemap: boolean; blocksRootAll: boolean };
+      faqs: PlatformFaqItem[];
+      connectors: {
+        redirectUri: string;
+        googleOAuthConfigured: boolean;
+        ga4: { configured: boolean; connected: boolean; lastPropertyId: string | null; lastSyncAt: string | null; status: string };
+        gsc: { configured: boolean; connected: boolean; lastSiteUrl: string | null; lastSyncAt: string | null; status: string };
+      };
+      smtpStatus?: { configured?: boolean; provider?: string; fromEmail?: string };
+      geminiConfigured: boolean;
+    }>('/api/admin/platform-seo'),
+
+  updateAdminPlatformSeo: (patch: Partial<PlatformSeoConfig>) =>
+    apiJson<{
+      ok: boolean;
+      seoConfig: PlatformSeoConfig;
+      robotsValidation: { valid: boolean; warnings: string[]; hasSitemap: boolean; blocksRootAll: boolean };
+      syncWarning?: string;
+    }>('/api/admin/platform-seo', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  createAdminFaq: (payload: {
+    category: PlatformFaqCategory;
+    questionFr: string;
+    questionEn?: string;
+    answerFr: string;
+    answerEn?: string;
+    published?: boolean;
+  }) =>
+    apiJson<{ ok: boolean; faq: PlatformFaqItem; faqs: PlatformFaqItem[]; syncWarning?: string }>('/api/admin/faqs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminFaq: (id: string, patch: Partial<PlatformFaqItem>) =>
+    apiJson<{ ok: boolean; faq: PlatformFaqItem; faqs: PlatformFaqItem[]; syncWarning?: string }>(
+      `/api/admin/faqs/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(patch) }
+    ),
+
+  deleteAdminFaq: (id: string) =>
+    apiJson<{ ok: boolean; faqs: PlatformFaqItem[]; syncWarning?: string }>(
+      `/api/admin/faqs/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  getAdminWarRoom: (opts?: { includeAdmin?: boolean; days?: number }) => {
+    const q = new URLSearchParams();
+    if (opts?.includeAdmin) q.set('includeAdmin', '1');
+    if (opts?.days) q.set('days', String(opts.days));
+    const qs = q.toString();
+    return apiJson<{
+      ok: boolean;
+      appUrl: string;
+      seoConfig: PlatformSeoConfig;
+      warRoom: PlatformWarRoomState;
+      faqsCount: number;
+      connectors: {
+        googleOAuthConfigured: boolean;
+        ga4: { configured: boolean; connected: boolean; lastPropertyId: string | null; lastSyncAt: string | null };
+        gsc: { configured: boolean; connected: boolean; lastSiteUrl: string | null; lastSyncAt: string | null };
+      };
+      decisions: PlatformWarRoomDecision[];
+      telemetrySummary: {
+        days: number;
+        includeAdmin: boolean;
+        impressions: number;
+        uniqueVisitors: number;
+        newVisitors: number;
+        returningVisitors: number;
+        avgDurationSec: number;
+        topPages: Array<{ path: string; views: number; durationSec: number; maxScrollPct: number }>;
+        topActions: Array<{ kind: string; label: string; count: number }>;
+        topCountries: Array<{ code: string; count: number }>;
+      };
+      geminiConfigured: boolean;
+    }>(`/api/admin/war-room${qs ? `?${qs}` : ''}`);
+  },
+
+  runWarRoomAudit: () =>
+    apiJson<{ ok: boolean; report: PlatformWarRoomAuditSnapshot; syncWarning?: string }>('/api/admin/war-room/audit', {
+      method: 'POST',
+    }),
+
+  runWarRoomPageSpeed: (strategy: 'mobile' | 'desktop', url?: string) =>
+    apiJson<{ ok: boolean; result: PageSpeedStrategyResult }>('/api/admin/war-room/pagespeed', {
+      method: 'POST',
+      body: JSON.stringify({ strategy, url }),
+    }),
+
+  runWarRoomImages: (url?: string) =>
+    apiJson<{ ok: boolean; report: ImageAuditReport }>('/api/admin/war-room/images', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+
+  pingWarRoomIndexNow: () =>
+    apiJson<{ ok: boolean; status?: number; statusText?: string; message?: string; error?: string }>(
+      '/api/admin/war-room/indexnow',
+      { method: 'POST' }
+    ),
+
+  importWarRoomGa4: (
+    payload:
+      | { mode: 'oauth'; propertyId?: string }
+      | { mode: 'manual'; periodDays: number; sessions: number; users: number; pageviews: number; conversions: number; bounceRatePct: number }
+  ) =>
+    apiJson<{ ok: boolean; snapshot?: PlatformGa4Snapshot; error?: string }>('/api/admin/war-room/ga4-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  syncWarRoomGsc: (siteUrl?: string) =>
+    apiJson<{ ok: boolean; importedCount?: number; keywords?: PlatformWarRoomKeyword[]; period?: string; error?: string }>(
+      '/api/admin/war-room/gsc-sync',
+      { method: 'POST', body: JSON.stringify({ siteUrl }) }
+    ),
+
+  discoverWarRoomKeywords: (seed: string, countryCode: string, channel: PlatformWarRoomKeyword['channel']) =>
+    apiJson<{ ok: boolean; discoveredCount: number; keywords: PlatformWarRoomKeyword[] }>(
+      '/api/admin/war-room/keywords/discover',
+      { method: 'POST', body: JSON.stringify({ seed, countryCode, channel }) }
+    ),
+
+  importWarRoomKeywordsCsv: (csv: string, countryCode = 'FR') =>
+    apiJson<{ ok: boolean; importedCount: number; keywords: PlatformWarRoomKeyword[] }>(
+      '/api/admin/war-room/keywords/import-csv',
+      { method: 'POST', body: JSON.stringify({ csv, countryCode }) }
+    ),
+
+  convertWarRoomKeywordToFaq: (id: string, payload?: { questionFr?: string; answerFr?: string; published?: boolean }) =>
+    apiJson<{ ok: boolean; faq: PlatformFaqItem; keywords: PlatformWarRoomKeyword[] }>(
+      `/api/admin/war-room/keywords/${encodeURIComponent(id)}/to-faq`,
+      { method: 'POST', body: JSON.stringify(payload || {}) }
+    ),
+
+  updateWarRoomKeywordStatus: (id: string, status: PlatformWarRoomKeyword['status']) =>
+    apiJson<{ ok: boolean; keyword: PlatformWarRoomKeyword }>(
+      `/api/admin/war-room/keywords/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) }
+    ),
+
+  addWarRoomCompetitor: (url: string, name: string, countryCode: string) =>
+    apiJson<{ ok: boolean; competitor: PlatformWarRoomCompetitor; competitors: PlatformWarRoomCompetitor[] }>(
+      '/api/admin/war-room/competitors',
+      { method: 'POST', body: JSON.stringify({ url, name, countryCode }) }
+    ),
+
+  deleteWarRoomCompetitor: (id: string) =>
+    apiJson<{ ok: boolean; competitors: PlatformWarRoomCompetitor[] }>(
+      `/api/admin/war-room/competitors/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  analyzeWarRoomVisitor: (id: string) =>
+    apiJson<{ ok: boolean; summary?: string; model?: string; error?: string }>(
+      `/api/admin/war-room/visitors/${encodeURIComponent(id)}/analyze`,
+      { method: 'POST' }
+    ),
+
+  // --- Self-Profile (User, Agency, Admin) ---
+  getMyProfile: () =>
+    apiJson<{ ok: boolean; profile: UserProfileViewPayload }>('/api/profile/me'),
+
+  updateMyProfile: (patch: Partial<UserProfileViewPayload> & { notifications?: UserNotificationPrefs }) =>
+    apiJson<{ ok: boolean; profile: ManagedUserRecord; syncWarning?: string }>('/api/profile/me', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  updateMyPassword: (payload: { currentPassword?: string; newPassword: string }) =>
+    apiJson<{ ok: boolean; message?: string; error?: string; syncWarning?: string }>('/api/profile/me/password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  applyProfileToToolkits: () =>
+    apiJson<{ ok: boolean; updatedCount: number }>('/api/profile/me/apply-to-toolkits', {
+      method: 'POST',
+    }),
 };

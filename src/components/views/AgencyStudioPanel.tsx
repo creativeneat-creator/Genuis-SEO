@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AgencyCopilotSettingsCard } from '../agency/AgencyCopilotSettingsCard';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1641,6 +1642,12 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                 >
                   {saving ? 'Enregistrement…' : 'Enregistrer la configuration agence'}
                 </button>
+              </div>
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
+                <AgencyCopilotSettingsCard
+                  clients={clients}
+                  agencyName={profile.agencyName}
+                />
               </div>
             </div>
           )}

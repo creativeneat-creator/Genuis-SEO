@@ -13,6 +13,7 @@ export type ViewId =
   | 'media'
   | 'intelligence'
   | 'specialty'
+  | 'siteToolkit'
   | 'integrations'
   | 'pricing'
   | 'admin'
@@ -25,11 +26,15 @@ export type ViewId =
   | 'adminExtensions'
   | 'adminSettings'
   | 'adminSupabase'
+  | 'adminWarRoom'
+  | 'adminConfig'
+  | 'profile'
   | 'agencyHome'
   | 'agencyClients'
   | 'agencyBilling'
   | 'agencyTeam'
-  | 'agencyBranding';
+  | 'agencyBranding'
+  | 'agencyProfile';
 
 export const DICT = {
   fr: {
@@ -52,8 +57,9 @@ export const DICT = {
       audit: 'Audit, Crawler & War Room',
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Médias',
-      intelligence: 'IA, Veille & Recovery',
+      intelligence: 'Copilot, Veille & Recovery',
       specialty: 'Solutions par Activité',
+      siteToolkit: 'Kit Web & Pages Auto',
       integrations: 'WordPress & Connecteurs',
       pricing: 'Prix & Facturation',
       admin: 'Paiements, Coûts & Admin',
@@ -66,17 +72,21 @@ export const DICT = {
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'Paramètres généraux',
       adminSupabase: 'Gestion Supabase',
+      adminWarRoom: 'Genuis SEO War Room',
+      adminConfig: 'Configuration',
+      profile: 'Mon Profil',
       agencyHome: 'Vue globale Agence',
       agencyClients: 'Gestion des clients',
       agencyBilling: 'Factures & Devis',
       agencyTeam: 'Équipe & Rôles',
       agencyBranding: 'Marque blanche & Tarifs',
+      agencyProfile: 'Profil Agence',
     },
     mobileNav: {
       overview: 'Accueil',
       analytics: 'Analytics',
       searchControl: 'Search',
-      innovations: 'Innov.',
+      innovations: 'SEO & GEO',
       more: 'Plus',
     },
     groups: {
@@ -130,8 +140,9 @@ export const DICT = {
       audit: 'Audit, Crawler & War Room',
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Media',
-      intelligence: 'AI, Watch & Recovery',
+      intelligence: 'Copilot, Watch & Recovery',
       specialty: 'Business Toolkits',
+      siteToolkit: 'Web Kit & Auto Pages',
       integrations: 'WordPress & Connectors',
       pricing: 'Pricing & Billing',
       admin: 'Payments, Costs & Admin',
@@ -144,17 +155,21 @@ export const DICT = {
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'General Settings',
       adminSupabase: 'Supabase Manager',
+      adminWarRoom: 'Genuis SEO War Room',
+      adminConfig: 'Configuration',
+      profile: 'My Profile',
       agencyHome: 'Agency Overview',
       agencyClients: 'Client Management',
       agencyBilling: 'Invoices & Quotes',
       agencyTeam: 'Team & Roles',
       agencyBranding: 'White-label & Pricing',
+      agencyProfile: 'Agency Profile',
     },
     mobileNav: {
       overview: 'Home',
       analytics: 'Analytics',
       searchControl: 'Search',
-      innovations: 'Innov.',
+      innovations: 'SEO & GEO',
       more: 'More',
     },
     groups: {

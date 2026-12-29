@@ -206,6 +206,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </div>
           <button
             type="button"
+            data-guide="btn-add-site"
             onClick={() => setShowAdd(true)}
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium shrink-0"
           >
@@ -252,6 +253,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 ) : (
                   <button
                     type="button"
+                    data-guide="btn-install-script"
                     onClick={onOpenScriptModal}
                     className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
                   >
@@ -262,12 +264,25 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 <span>
                   {lang === 'fr' ? 'Potentiel estimé' : 'Estimated upside'} +{activeSite?.estimatedTrafficUpsidePercent || 0}%
                 </span>
+                {activeSite && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('siteToolkit')}
+                      className="font-medium text-teal-600 dark:text-teal-400 hover:underline"
+                    >
+                      {lang === 'fr' ? 'Pages légales, Contact & Sitemap prêts →' : 'Auto Legal, Contact & Sitemap →'}
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
             <button
+              data-guide="btn-run-audit"
               onClick={onRunAudit}
               disabled={!activeSite || auditing}
               className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-sm font-medium transition-colors whitespace-nowrap"
@@ -276,6 +291,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <span>{auditing ? t.auditing : t.runAudit}</span>
             </button>
             <button
+              data-guide={sites.length > 0 ? 'btn-add-site' : undefined}
               onClick={() => setShowAdd(true)}
               className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors whitespace-nowrap"
             >
@@ -522,17 +538,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               ))
             )}
           </div>
-          <div className="pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
-              {lang === 'fr' ? 'Espace utilisé' : 'Storage used'} {infra.supabase.diskUsagePct}%
-            </span>
-            {isAdmin && (
+          {isAdmin && (
+            <div className="pt-4 mt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-teal-500" />
+                {lang === 'fr' ? 'Espace utilisé' : 'Storage used'} {infra.supabase.diskUsagePct}%
+              </span>
               <button onClick={() => onNavigate('admin')} className="hover:text-slate-900 dark:hover:text-white underline">
                 {lang === 'fr' ? 'Gérer' : 'Manage'}
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </section>
       </div>
 

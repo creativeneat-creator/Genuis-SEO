@@ -22,6 +22,7 @@ interface SiteActivationModalProps {
   appUrl: string;
   onClose: () => void;
   onVerified: (updatedSite: SiteRecord) => void;
+  onOpenToolkit?: () => void;
 }
 
 type InstallTab = 'html' | 'wordpress' | 'shopify' | 'gtm';
@@ -39,6 +40,7 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
   appUrl,
   onClose,
   onVerified,
+  onOpenToolkit,
 }) => {
   const [tab, setTab] = useState<InstallTab>('html');
   const [copied, setCopied] = useState(false);
@@ -47,10 +49,29 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; title: string; detail: string } | null>(null);
 
   const baseUrl = useMemo(() => (appUrl || window.location.origin).replace(/\/$/, ''), [appUrl]);
+  const siteOrigin = useMemo(() => {
+    if (!site?.siteUrl) return '';
+    try {
+      return new URL(site.siteUrl).origin.replace(/\/$/, '');
+    } catch {
+      return site.siteUrl.replace(/\/$/, '');
+    }
+  }, [site?.siteUrl]);
+
   const snippet = useMemo(() => {
     if (!site) return '';
     return `<script async defer src="${baseUrl}/t.js?key=${encodeURIComponent(site.genuisSiteKey)}" data-genius-key="${site.genuisSiteKey}"></script>`;
   }, [baseUrl, site]);
+
+  const fallbackSlug = useMemo(() => {
+    if (!site) return '';
+    if (site.publicSlug) return site.publicSlug;
+    return (site.normalizedDomain || site.siteName || site.id)
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
+  }, [site]);
 
   if (!open || !site) return null;
 
@@ -190,6 +211,80 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
                     ? 'Cette clé est générée exclusivement pour ce domaine et alimente à la fois Genuis Analytics et Genuis Search Control (visiteurs en direct, sources, pages 404, vitesse réelle). Les statistiques restent verrouillées jusqu’à validation.'
                     : 'This key is generated exclusively for this domain and feeds both Genuis Analytics and Genuis Search Control (live visitors, sources, 404s, real speed). Metrics remain locked until verified.'}
                 </p>
+              </div>
+            </div>
+          )}
+
+          {/* Instant Site Domain Pages & XML Sitemap Preview */}
+          {fallbackSlug && (
+            <div className="rounded-xl border border-teal-200/80 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/25 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-teal-950 dark:text-teal-200">
+                    {lang === 'fr'
+                      ? `Pages générées pour votre domaine (${site.normalizedDomain}) :`
+                      : `Pages generated for your domain (${site.normalizedDomain}):`}
+                  </p>
+                  <p className="text-[11px] text-teal-800 dark:text-teal-300">
+                    {lang === 'fr'
+                      ? 'Sitemap XML et pages essentielles structurés automatiquement selon votre lien.'
+                      : 'XML sitemap and essential pages structured automatically from your URL.'}
+                  </p>
+                </div>
+                {onOpenToolkit && (
+                  <button
+                    type="button"
+                    onClick={onOpenToolkit}
+                    className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline shrink-0"
+                  >
+                    {lang === 'fr' ? 'Ouvrir Kit Web & Pages Auto →' : 'Open Web Kit & Auto Pages →'}
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+                <a
+                  href={siteOrigin ? `${siteOrigin}/contact` : `${baseUrl}/site/${encodeURIComponent(fallbackSlug)}/contact`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-800 dark:text-slate-200 hover:text-teal-600 underline font-mono text-[11px]"
+                >
+                  /contact ↗
+                </a>
+                <a
+                  href={siteOrigin ? `${siteOrigin}/mentions-legales` : `${baseUrl}/site/${encodeURIComponent(fallbackSlug)}/legal`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-800 dark:text-slate-200 hover:text-teal-600 underline font-mono text-[11px]"
+                >
+                  /mentions-legales ↗
+                </a>
+                <a
+                  href={siteOrigin ? `${siteOrigin}/politique-de-confidentialite` : `${baseUrl}/site/${encodeURIComponent(fallbackSlug)}/privacy`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-800 dark:text-slate-200 hover:text-teal-600 underline font-mono text-[11px]"
+                >
+                  /politique-de-confidentialite ↗
+                </a>
+                <a
+                  href={siteOrigin ? `${siteOrigin}/sitemap.xml` : `${baseUrl}/site/${encodeURIComponent(fallbackSlug)}/sitemap.xml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-slate-800 dark:text-slate-200 hover:text-teal-600 underline font-mono text-[11px]"
+                >
+                  /sitemap.xml ↗
+                </a>
+              </div>
+              <div className="pt-1 border-t border-teal-200/50 dark:border-teal-800/40 flex flex-wrap items-center gap-2 text-[11px] text-teal-800/90 dark:text-teal-300/90">
+                <span>{lang === 'fr' ? 'Miroir hébergé direct (sans code) :' : 'Instant hosted mirror (no-code):'}</span>
+                <a
+                  href={`${baseUrl}/site/${encodeURIComponent(fallbackSlug)}/sitemap.xml`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-teal-700 dark:text-teal-400 underline"
+                >
+                  {`${baseUrl}/site/${fallbackSlug}/sitemap.xml`} ↗
+                </a>
               </div>
             </div>
           )}

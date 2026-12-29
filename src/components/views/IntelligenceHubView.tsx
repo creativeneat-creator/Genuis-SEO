@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
-  Bot,
   Check,
   Eye,
   Plus,
   RefreshCw,
-  Send,
   ShieldAlert,
   ShieldCheck,
   TrendingUp,
@@ -23,6 +21,8 @@ import type {
   SiteRecord,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
+import { CopilotPanel } from '../copilot/CopilotPanel';
+import { useCopilot } from '../../lib/copilot';
 
 interface IntelligenceHubViewProps {
   lang: Lang;
@@ -58,11 +58,15 @@ export function IntelligenceHubView({
   geminiConfigured,
   onRefresh,
 }: IntelligenceHubViewProps) {
+  const copilot = useCopilot();
   const [tab, setTab] = useState<'ai' | 'watch' | 'recovery' | 'bi' | 'network'>('ai');
-  const [question, setQuestion] = useState('');
-  const [messages, setMessages] = useState<Array<{ role: 'user' | 'ai'; text: string; meta?: string }>>([]);
-  const [sending, setSending] = useState(false);
-  const [aiError, setAiError] = useState('');
+  const copilotActions = copilot.sessions
+    .flatMap((s) =>
+      s.messages
+        .filter((m) => m.pendingAction)
+        .map((m) => ({ sessionTitle: s.title, action: m.pendingAction! }))
+    )
+    .sort((a, b) => (b.action.resolvedAt || b.action.createdAt).localeCompare(a.action.resolvedAt || a.action.createdAt));
   const [newCompetitor, setNewCompetitor] = useState('');
   const [addingComp, setAddingComp] = useState(false);
   const [compError, setCompError] = useState('');
@@ -90,29 +94,6 @@ export function IntelligenceHubView({
   const totalConv30d = rollups.reduce((s, r) => s + r.conversions, 0);
   const totalRevEst = rollups.reduce((s, r) => s + (r.revenueEstimatedUsd || 0), 0);
   const convRate = totalVisitors30d > 0 ? ((totalConv30d / totalVisitors30d) * 100).toFixed(2) : '0.00';
-
-  const handleAsk = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!site || !question.trim() || sending) return;
-    const q = question.trim();
-    setQuestion('');
-    setAiError('');
-    setMessages((prev) => [...prev, { role: 'user', text: q }]);
-    setSending(true);
-    try {
-      const res = await api.aiChat(site.id, q, lang);
-      setMessages((prev) => [
-        ...prev,
-        { role: 'ai', text: res.answer, meta: `${res.model} · -5 crédits · Solde ${res.creditsBalance}` },
-      ]);
-      onRefresh();
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Erreur Gemini API');
-      onRefresh();
-    } finally {
-      setSending(false);
-    }
-  };
 
   const handleAddCompetitor = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -196,7 +177,7 @@ export function IntelligenceHubView({
       {/* Sub-navigation */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         {([
-          { id: 'ai', label: lang === 'fr' ? 'AI Intelligence & Agents' : 'AI Intelligence & Agents' },
+          { id: 'ai', label: lang === 'fr' ? 'Genuis Copilot & Agents' : 'Genuis Copilot & Agents' },
           { id: 'watch', label: lang === 'fr' ? 'Veille & Marché' : 'Competitor Watch' },
           { id: 'recovery', label: 'Recovery Center' },
           { id: 'bi', label: 'Business Intelligence' },
@@ -216,86 +197,22 @@ export function IntelligenceHubView({
         ))}
       </div>
 
-      {/* Tab 1: AI Intelligence + Advisor + Agents + Task log */}
+      {/* Tab 1: Sovereign Internal Copilot + Agents + Task log */}
       {tab === 'ai' && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-          <div className="xl:col-span-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col gap-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display font-semibold text-base text-slate-900 dark:text-white">
-                  {lang === 'fr' ? 'Consultant AI Intelligence & Advisor' : 'AI Intelligence & SEO Advisor'}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {geminiConfigured
-                    ? 'Gemini serveur actif · Protection anti-prompt injection · 5 crédits / analyse'
-                    : 'GEMINI_API_KEY non configurée côté serveur · Remboursement idempotent garanti'}
-                </p>
-              </div>
-              <span className="font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
-                {creditsBalance} cr.
-              </span>
-            </div>
-
-            <div className="min-h-[260px] max-h-[380px] overflow-y-auto space-y-3 pr-1">
-              {messages.length === 0 ? (
-                <div className="h-56 flex flex-col items-center justify-center text-center px-4 text-slate-500">
-                  <Bot className="w-8 h-8 mb-2 text-teal-500/70" />
-                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                    {lang === 'fr'
-                      ? 'Posez une question transversale sur ce site'
-                      : 'Ask a cross-module SEO question about this site'}
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-md">
-                    {lang === 'fr'
-                      ? 'Ex. « Quelles sont mes 3 priorités techniques avant de lancer un brief local ? »'
-                      : 'Ex. "What are my top 3 technical priorities before writing a local brief?"'}
-                  </p>
-                </div>
-              ) : (
-                messages.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`rounded-xl px-4 py-3 text-sm whitespace-pre-wrap ${
-                      m.role === 'user'
-                        ? 'bg-teal-600 text-white ml-8'
-                        : 'bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 mr-4'
-                    }`}
-                  >
-                    <p>{m.text}</p>
-                    {m.meta && <p className="text-[11px] opacity-70 mt-2 font-mono">{m.meta}</p>}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {aiError && (
-              <p className="text-xs text-rose-600 dark:text-rose-400">
-                {aiError} — {lang === 'fr' ? 'crédits automatiquement remboursés.' : 'credits automatically refunded.'}
-              </p>
-            )}
-
-            <form onSubmit={handleAsk} className="flex gap-2">
-              <input
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                placeholder={lang === 'fr' ? 'Interroger Advisor SEO…' : 'Ask SEO Advisor…'}
-                className="flex-1 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3.5 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-              />
-              <button
-                type="submit"
-                disabled={!site || sending || !question.trim()}
-                className="min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium inline-flex items-center gap-2 disabled:opacity-60"
-              >
-                <Send className="w-4 h-4" />
-                <span className="hidden sm:inline">{sending ? '…' : lang === 'fr' ? 'Analyser' : 'Ask'}</span>
-              </button>
-            </form>
+          <div className="xl:col-span-2 space-y-2">
+            <CopilotPanel lang={lang} />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 px-1">
+              {lang === 'fr'
+                ? `Moteur interne souverain gratuit (0 crédit, synchronisé avec le tiroir latéral droit). ${geminiConfigured ? 'Gemini serveur reste disponible en option dans les studios dédiés.' : ''}`
+                : `Free sovereign internal engine (0 credits, synced with the right-edge dock). ${geminiConfigured ? 'Server Gemini remains optional inside dedicated studios.' : ''}`}
+            </p>
           </div>
 
           <div className="space-y-6">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
               <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-                {lang === 'fr' ? 'Agents IA Geniis autorisés' : 'Authorized Geniis AI Agents'}
+                {lang === 'fr' ? 'Agents Genuis autorisés' : 'Authorized Genuis Agents'}
               </h3>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 gseo-scroll max-h-[380px] pr-1">
                 {agents.map((ag) => (
@@ -318,22 +235,62 @@ export function IntelligenceHubView({
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
-                {lang === 'fr' ? 'Journal tâches & tokens IA' : 'AI Task & Token Log'}
-              </h3>
-              <div className="space-y-2 max-h-56 overflow-y-auto">
-                {aiTasks.slice(0, 8).map((task) => (
-                  <div key={task.id} className="text-xs border-b border-slate-100 dark:border-slate-800 pb-2">
-                    <div className="flex justify-between gap-2">
-                      <span className="font-medium text-slate-800 dark:text-slate-200">{task.taskType}</span>
-                      <span className="font-mono tabular-nums text-slate-500">{task.tokensEst} tok</span>
-                    </div>
-                    <p className="text-slate-500 mt-0.5">
-                      {task.model} · {task.refunded ? 'Remboursé' : `${task.creditsCharged} cr.`} · confiance {task.confidence}
-                    </p>
-                  </div>
-                ))}
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display font-semibold text-sm text-slate-900 dark:text-white">
+                  {lang === 'fr' ? 'Journal des actions Copilot' : 'Copilot Actions Log'}
+                </h3>
+                <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">
+                  0 cr.
+                </span>
               </div>
+              {copilotActions.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">
+                  {lang === 'fr'
+                    ? 'Aucune action demandée pour le moment. Collez un lien ou demandez un audit dans le chat pour voir son suivi ici.'
+                    : 'No actions requested yet. Paste a link or request an audit in chat to track it here.'}
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto gseo-scroll pr-1">
+                  {copilotActions.slice(0, 10).map(({ action }) => (
+                    <div key={action.id} className="text-xs border-b border-slate-100 dark:border-slate-800 pb-2 last:border-b-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                          {action.title}
+                        </span>
+                        <span
+                          className={`font-mono text-[10px] shrink-0 ${
+                            action.status === 'executed'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : action.status === 'failed'
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : action.status === 'cancelled'
+                                  ? 'text-slate-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {action.status === 'executed'
+                            ? lang === 'fr' ? 'Exécutée' : 'Executed'
+                            : action.status === 'failed'
+                              ? lang === 'fr' ? 'Échec' : 'Failed'
+                              : action.status === 'cancelled'
+                                ? lang === 'fr' ? 'Annulée' : 'Cancelled'
+                                : lang === 'fr' ? 'En attente' : 'Pending'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        {action.directLinkLabel || action.targetView}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {aiTasks.length > 0 && (
+                <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  {lang === 'fr'
+                    ? `${aiTasks.length} tâche(s) Gemini optionnelle(s) enregistrée(s) depuis les studios éditoriaux.`
+                    : `${aiTasks.length} optional Gemini task(s) logged from editorial studios.`}
+                </p>
+              )}
             </div>
           </div>
         </div>

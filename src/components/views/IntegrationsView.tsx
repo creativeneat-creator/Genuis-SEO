@@ -795,13 +795,25 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               <WpBridgeCredentialsBox site={site} lang={lang} onRefresh={onRefresh} />
             )}
           </div>
-          <a
-            href={`/api/wordpress/download?siteKey=${encodeURIComponent(site?.genuisSiteKey || '')}`}
+          <button
+            type="button"
+            onClick={() => {
+              api
+                .downloadVerifiedZip(
+                  `/api/wordpress/download?siteKey=${encodeURIComponent(site?.genuisSiteKey || '')}`,
+                  'genuis-seo-connector-1.0.0.zip'
+                )
+                .catch((err) => {
+                  const box = document.getElementById('gseo-wp-int-err');
+                  if (box) box.textContent = err instanceof Error ? err.message : 'Téléchargement impossible.';
+                });
+            }}
             className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium whitespace-nowrap w-fit"
           >
             <Download className="w-4 h-4" />
             <span>Télécharger WordPress (.ZIP)</span>
-          </a>
+          </button>
+          <span id="gseo-wp-int-err" className="text-xs text-rose-600 dark:text-rose-400" />
         </div>
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">

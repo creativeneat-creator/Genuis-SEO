@@ -1656,8 +1656,8 @@ export const AuditView: React.FC<AuditViewProps> = ({
         onMissionCreated={(msn) => {
           setAuditNotice(
             lang === 'fr'
-              ? `Mission #${msn.id} créée (${msn.quotedPriceUsd} $). Retrouvez le suivi & chat expert dans l’onglet Réparations.`
-              : `Mission #${msn.id} created ($${msn.quotedPriceUsd}). Track progress & chat in the Repairs tab.`
+              ? `Mission #${msn.id} créée (${formatMoneyConverted(msn.quotedPriceUsd, 'USD', localeCurrency, lang)}). Retrouvez le suivi & chat expert dans l’onglet Réparations.`
+              : `Mission #${msn.id} created (${formatMoneyConverted(msn.quotedPriceUsd, 'USD', localeCurrency, lang)}). Track progress & chat in the Repairs tab.`
           );
           setTab('repairs');
         }}
@@ -1691,8 +1691,8 @@ export const AuditView: React.FC<AuditViewProps> = ({
         onCompletedHuman={async (mission) => {
           setAuditNotice(
             lang === 'fr'
-              ? `Mission #${mission.id} transmise à nos experts (${mission.quotedPriceUsd} $).`
-              : `Mission #${mission.id} submitted to experts ($${mission.quotedPriceUsd}).`
+              ? `Mission #${mission.id} transmise à nos experts (${formatMoneyConverted(mission.quotedPriceUsd, 'USD', localeCurrency, lang)}).`
+              : `Mission #${mission.id} submitted to experts (${formatMoneyConverted(mission.quotedPriceUsd, 'USD', localeCurrency, lang)}).`
           );
           setCheckedIssueIds([]);
           setTab('repairs');

@@ -92,21 +92,38 @@ export const PublicExtensionPage: React.FC<PublicExtensionPageProps> = ({
           </p>
 
           <div className="flex flex-wrap gap-3">
-            <a
-              href={chromiumUrl}
+            <button
+              type="button"
+              onClick={() => {
+                api
+                  .downloadVerifiedZip(chromiumUrl, `genuis-seo-extension-chromium-${info?.version || '1.1.0'}.zip`)
+                  .catch((err) => {
+                    const el = document.getElementById('gseo-ext-dl-err');
+                    if (el) el.textContent = err instanceof Error ? err.message : 'Téléchargement impossible.';
+                  });
+              }}
               className="inline-flex items-center gap-2 min-h-[46px] px-5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 font-bold text-sm transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Chrome / Edge / Brave / Opera / Vivaldi / Arc</span>
-            </a>
-            <a
-              href={firefoxUrl}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                api
+                  .downloadVerifiedZip(firefoxUrl, `genuis-seo-extension-firefox-${info?.version || '1.1.0'}.zip`)
+                  .catch((err) => {
+                    const el = document.getElementById('gseo-ext-dl-err');
+                    if (el) el.textContent = err instanceof Error ? err.message : 'Téléchargement impossible.';
+                  });
+              }}
               className="inline-flex items-center gap-2 min-h-[46px] px-5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white font-semibold text-sm transition-colors"
             >
               <Globe className="w-4 h-4" />
               <span>Firefox</span>
-            </a>
+            </button>
           </div>
+          <p id="gseo-ext-dl-err" className="text-xs text-rose-300" />
           {info && (
             <p className="text-[11px] text-slate-400 font-mono">
               Chromium : {Math.round(info.chromium.sizeBytes / 1024)} Ko · Firefox : {Math.round(info.firefox.sizeBytes / 1024)} Ko

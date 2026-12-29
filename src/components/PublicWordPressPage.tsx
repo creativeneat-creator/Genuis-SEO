@@ -192,17 +192,27 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             </p>
 
             <div className="flex flex-wrap items-center gap-3">
-              <a
-                href="/api/wordpress/download"
-                download={info?.filename || `genuis-seo-connector-${version}.zip`}
+              <button
+                type="button"
+                onClick={() => {
+                  const fname = info?.filename || `genuis-seo-connector-${version}.zip`;
+                  api
+                    .downloadVerifiedZip('/api/wordpress/download', fname)
+                    .catch((err) => {
+                      const msg = err instanceof Error ? err.message : 'Téléchargement impossible.';
+                      const box = document.getElementById('gseo-wp-dl-err');
+                      if (box) box.textContent = msg;
+                    });
+                }}
                 className="min-h-[46px] px-6 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shadow-sm"
               >
                 <Download className="w-4 h-4" />
                 <span>Télécharger gratuitement (.ZIP)</span>
-              </a>
+              </button>
               <span className="text-xs text-slate-500">
-                {info ? `${(info.sizeBytes / 1024).toFixed(1)} Ko · ` : ''}WordPress 6.0 à 6.7+
+                {info ? `${(info.sizeBytes / 1024).toFixed(1)} Ko · ` : ''}WordPress 5.8 à 6.7+
               </span>
+              <span id="gseo-wp-dl-err" className="text-xs text-rose-600 dark:text-rose-400" />
             </div>
 
             {info?.sha256Checksum && (
@@ -236,8 +246,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                 />
               </div>
               <div className="p-4 border-t border-slate-200/70 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-                <p className="font-semibold text-slate-900 dark:text-white">Tableau de bord unifié 3 blocs</p>
-                <p>Suivi d’audience, alertes 404 &amp; robots, et optimisation éditoriale — reliés à votre compte sans mot de passe.</p>
+                <p className="font-semibold text-slate-900 dark:text-white">Tableau de bord unifié 6 piliers</p>
+                <p>Sitemaps XML, Schema &amp; SEO local, WooCommerce &amp; redirections, score éditorial IA, bouclier bots &amp; RGPD — reliés à votre compte sans mot de passe.</p>
               </div>
             </div>
           </div>

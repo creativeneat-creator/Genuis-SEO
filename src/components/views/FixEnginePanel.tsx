@@ -502,8 +502,8 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
       setFeedback({
         type: 'ok',
         text: fr
-          ? `Mission #${res.mission.id} transmise à l’équipe SEO (${res.mission.quotedPriceUsd} $, délai estimé ${res.mission.estimatedDeliveryDays} j).`
-          : `Mission #${res.mission.id} submitted to SEO team ($${res.mission.quotedPriceUsd}, est. ${res.mission.estimatedDeliveryDays} days).`,
+          ? `Mission #${res.mission.id} transmise à l’équipe SEO (${formatMoneyConverted(res.mission.quotedPriceUsd, 'USD', localeCurrency, lang)}, délai estimé ${res.mission.estimatedDeliveryDays} j).`
+          : `Mission #${res.mission.id} submitted to SEO team (${formatMoneyConverted(res.mission.quotedPriceUsd, 'USD', localeCurrency, lang)}, est. ${res.mission.estimatedDeliveryDays} days).`,
       });
       await loadState();
       if (onOpenFeexPay && res.mission.quotedPriceUsd > 0) {
@@ -1502,7 +1502,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                   >
                     <p className="text-sm font-semibold text-slate-900 dark:text-white">{sc.label}</p>
                     <p className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                      {fr ? 'Dès' : 'From'} {sc.baseUsd} $ · {sc.deliveryDays} j
+                      {fr ? 'Dès' : 'From'} {formatMoneyConverted(sc.baseUsd, 'USD', localeCurrency, lang)} · {sc.deliveryDays} j
                     </p>
                   </button>
                 );
@@ -1602,7 +1602,7 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
                         <p className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1.5">
                           <span>#{mission.id}</span>
                           <span>·</span>
-                          <span>{mission.quotedPriceUsd} $</span>
+                          <span>{formatMoneyConverted(mission.quotedPriceUsd, 'USD', localeCurrency, lang)}</span>
                           {mission.paymentStatus && (
                             <>
                               <span>·</span>
@@ -1910,8 +1910,8 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
           setFeedback({
             type: 'ok',
             text: fr
-              ? `Mission #${msn.id} créée (${msn.quotedPriceUsd} $). La messagerie expert est prête.`
-              : `Mission #${msn.id} created ($${msn.quotedPriceUsd}). Expert chat is ready.`,
+              ? `Mission #${msn.id} créée (${formatMoneyConverted(msn.quotedPriceUsd, 'USD', localeCurrency, lang)}). La messagerie expert est prête.`
+              : `Mission #${msn.id} created (${formatMoneyConverted(msn.quotedPriceUsd, 'USD', localeCurrency, lang)}). Expert chat is ready.`,
           });
           setSubTab('experts');
         }}
@@ -1945,8 +1945,8 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
           setFeedback({
             type: 'ok',
             text: fr
-              ? `Mission #${mission.id} créée (${mission.quotedPriceUsd} $). Finalisez le paiement pour démarrer avec l’expert.`
-              : `Mission #${mission.id} created ($${mission.quotedPriceUsd}). Complete checkout to start with the expert.`,
+              ? `Mission #${mission.id} créée (${formatMoneyConverted(mission.quotedPriceUsd, 'USD', localeCurrency, lang)}). Finalisez le paiement pour démarrer avec l’expert.`
+              : `Mission #${mission.id} created (${formatMoneyConverted(mission.quotedPriceUsd, 'USD', localeCurrency, lang)}). Complete checkout to start with the expert.`,
           });
           setSelectedIds([]);
           setSubTab('experts');

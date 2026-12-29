@@ -1,17 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Compass,
   Copy,
   ExternalLink,
   Globe,
+  Loader2,
   Lock,
+  Mic,
+  MicOff,
   Printer,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
+  Square,
+  Volume2,
+  X,
 } from 'lucide-react';
-import type { AuditReport, KeywordRecord, SiteRecord } from '../../../shared/types';
+import {
+  COPILOT_EXTRA_COPY,
+  COPILOT_UI_COPY,
+  LANG_SHORT_LABEL,
+  detectMessageLang,
+  isRtlLang,
+  normalizeCopilotLang,
+} from '../../../shared/copilotLang';
+import type { AuditReport, CopilotLang, CopilotMessage, CopilotModuleScope, CopilotTone, KeywordRecord, SiteRecord } from '../../../shared/types';
 import { getInMemoryAccessToken } from '../../lib/supabaseClient';
+import { api } from '../../lib/api';
+import { useCopilotVoice } from '../../lib/useCopilotVoice';
 
 interface PublicPortalPayload {
   ok: boolean;
@@ -39,6 +57,13 @@ interface PublicPortalPayload {
   sites: SiteRecord[];
   keywords: KeywordRecord[];
   audits: AuditReport[];
+  copilot?: {
+    enabled: boolean;
+    assistantName: string;
+    welcomeMessage?: string;
+    defaultTone: CopilotTone;
+    allowedModules: CopilotModuleScope[];
+  };
 }
 
 interface PublicClientPortalProps {
@@ -58,6 +83,46 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<PublicPortalPayload | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [assistantInput, setAssistantInput] = useState('');
+  const [assistantSending, setAssistantSending] = useState(false);
+  const [lastPortalTopic, setLastPortalTopic] = useState<string | undefined>(undefined);
+  const portalChatCacheKey = `gseo_portal_chat_${clientId}`;
+  const [assistantMessages, setAssistantMessages] = useState<CopilotMessage[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(portalChatCacheKey);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.slice(-20) : [];
+    } catch {
+      return [];
+    }
+  });
+  const siteBaseLang: CopilotLang = normalizeCopilotLang(data?.sites?.[0]?.language, 'fr');
+  const activePortalLang: CopilotLang = (() => {
+    for (let i = assistantMessages.length - 1; i >= 0; i--) {
+      if (assistantMessages[i].role === 'assistant' && assistantMessages[i].detectedLang) {
+        return normalizeCopilotLang(assistantMessages[i].detectedLang, siteBaseLang);
+      }
+    }
+    return siteBaseLang;
+  })();
+  const livePortalLang: CopilotLang = assistantInput.trim()
+    ? detectMessageLang(assistantInput, activePortalLang)
+    : activePortalLang;
+  const portalUi = COPILOT_UI_COPY[activePortalLang] || COPILOT_UI_COPY.fr;
+  const portalExtra = COPILOT_EXTRA_COPY[activePortalLang] || COPILOT_EXTRA_COPY.fr;
+  const voice = useCopilotVoice(activePortalLang, 1.0);
+
+  useEffect(() => {
+    try {
+      if (assistantMessages.length > 0) {
+        window.localStorage.setItem(portalChatCacheKey, JSON.stringify(assistantMessages.slice(-20)));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [assistantMessages, portalChatCacheKey]);
 
   const fetchPortalData = async () => {
     setLoading(true);
@@ -433,6 +498,227 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
           </button>
         </div>
       </main>
+
+      {/* White-Label Client Assistant Edge Dock (Zero platform vendor mention!) */}
+      {data.copilot?.enabled && (
+        <>
+          {!assistantOpen && (
+            <button
+              type="button"
+              onClick={() => setAssistantOpen(true)}
+              aria-label={data.copilot.assistantName}
+              className="group fixed right-0 top-1/2 -translate-y-1/2 z-40 flex items-center justify-end print:hidden focus:outline-none"
+            >
+              <span className="flex items-center gap-2 overflow-hidden max-w-0 opacity-0 group-hover:max-w-[200px] group-hover:opacity-100 transition-all duration-300 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-r-0 border-slate-200 dark:border-slate-700 rounded-l-xl py-2.5 pl-3 pr-2.5 shadow-lg whitespace-nowrap">
+                <Compass className="w-4 h-4 shrink-0" style={{ color: brandColor }} />
+                <span className="text-xs font-semibold text-slate-900 dark:text-white">
+                  {data.copilot.assistantName}
+                </span>
+              </span>
+              <span
+                className="block w-[6px] h-28 rounded-l-full transition-all duration-300 group-hover:h-11"
+                style={{ backgroundColor: brandColor }}
+              />
+            </button>
+          )}
+
+          {assistantOpen && (
+            <div className="fixed inset-0 sm:inset-auto sm:right-4 sm:bottom-4 sm:top-20 z-50 flex flex-col sm:w-[390px] sm:max-h-[calc(100vh-6rem)] bg-white dark:bg-slate-900 sm:rounded-2xl shadow-2xl border-0 sm:border border-slate-200 dark:border-slate-700 overflow-hidden print:hidden">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/90">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-white shrink-0"
+                    style={{ backgroundColor: brandColor }}
+                  >
+                    <Compass className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {data.copilot.assistantName}
+                    </h3>
+                    <p className="text-[11px] text-slate-500 truncate">{agency.agencyName}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAssistantOpen(false)}
+                  aria-label="Fermer"
+                  className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+                {assistantMessages.length === 0 && (
+                  <div
+                    dir={isRtlLang(activePortalLang) ? 'rtl' : 'ltr'}
+                    className="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 text-slate-600 dark:text-slate-300 leading-relaxed"
+                  >
+                    {data.copilot.welcomeMessage || portalExtra.portalGreeting(client.clientName, agency.agencyName)}
+                  </div>
+                )}
+
+                {assistantMessages.map((m) => {
+                  const mLang = normalizeCopilotLang(m.detectedLang, activePortalLang);
+                  const mUi = COPILOT_UI_COPY[mLang] || portalUi;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+                    >
+                      <div
+                        dir={m.dir || (isRtlLang(mLang) ? 'rtl' : 'ltr')}
+                        className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 whitespace-pre-wrap leading-relaxed ${
+                          m.role === 'user'
+                            ? 'text-white rounded-br-sm'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-bl-sm'
+                        }`}
+                        style={m.role === 'user' ? { backgroundColor: brandColor } : undefined}
+                      >
+                        {m.text.replace(/\*\*/g, '')}
+                        {m.role === 'assistant' && (voice.ttsSupported || m.detectedLang) && (
+                          <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                            {m.detectedLang ? (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700/70 text-[9px] font-mono font-semibold text-slate-600 dark:text-slate-300">
+                                {LANG_SHORT_LABEL[mLang] || mLang.toUpperCase()}
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                            {voice.ttsSupported && m.spokenSummary && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  voice.speakingId === m.id
+                                    ? voice.stopSpeaking()
+                                    : voice.speak(m.id, m.spokenSummary!, undefined, mLang)
+                                }
+                                className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                              >
+                                {voice.speakingId === m.id ? (
+                                  <>
+                                    <Square className="w-2.5 h-2.5 fill-current" />
+                                    <span>{mUi.stop}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3 h-3" />
+                                    <span>{mUi.listen}</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {assistantSending && (
+                  <div dir={isRtlLang(livePortalLang) ? 'rtl' : 'ltr'} className="flex items-center gap-2 text-slate-500">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>{portalExtra.portalThinking}</span>
+                  </div>
+                )}
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const msg = assistantInput.trim();
+                  if (!msg || assistantSending) return;
+                  const turnLang = detectMessageLang(msg, activePortalLang);
+                  const turnExtra = COPILOT_EXTRA_COPY[turnLang] || portalExtra;
+                  const clientMsgId = `pm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+                  setAssistantInput('');
+                  const userMsg: CopilotMessage = {
+                    id: `pu_${Date.now()}`,
+                    role: 'user',
+                    text: msg,
+                    detectedLang: turnLang,
+                    dir: isRtlLang(turnLang) ? 'rtl' : 'ltr',
+                    createdAt: new Date().toISOString(),
+                  };
+                  setAssistantMessages((prev) => [...prev, userMsg]);
+                  setAssistantSending(true);
+                  try {
+                    const res = await api.sendPortalCopilotMessage({
+                      clientId,
+                      token: shareToken,
+                      siteId: sites[0]?.id,
+                      message: msg,
+                      lang: turnLang,
+                      previousLang: activePortalLang,
+                      lastTopic: lastPortalTopic,
+                      clientMsgId,
+                    });
+                    if (res.detectedTopic) setLastPortalTopic(res.detectedTopic);
+                    if (res.ok && res.assistantMessage) {
+                      setAssistantMessages((prev) => [...prev, res.assistantMessage]);
+                    }
+                  } catch (err) {
+                    setAssistantMessages((prev) => [
+                      ...prev,
+                      {
+                        id: `pe_${Date.now()}`,
+                        role: 'assistant',
+                        detectedLang: turnLang,
+                        dir: isRtlLang(turnLang) ? 'rtl' : 'ltr',
+                        text:
+                          err instanceof Error
+                            ? err.message
+                            : turnExtra.portalFallbackError(agency.agencyName),
+                        createdAt: new Date().toISOString(),
+                      },
+                    ]);
+                  } finally {
+                    setAssistantSending(false);
+                  }
+                }}
+                className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
+              >
+                {voice.sttSupported && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      voice.listening
+                        ? voice.stopListening()
+                        : voice.startListening((text) => setAssistantInput(text), livePortalLang)
+                    }
+                    className={`w-9 h-9 rounded-xl border inline-flex items-center justify-center shrink-0 ${
+                      voice.listening
+                        ? 'border-rose-500 bg-rose-500 text-white animate-pulse'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {voice.listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                )}
+                <span className="px-1.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-mono font-semibold text-slate-500 dark:text-slate-300 shrink-0">
+                  {LANG_SHORT_LABEL[livePortalLang]}
+                </span>
+                <input
+                  value={assistantInput}
+                  dir={isRtlLang(livePortalLang) ? 'rtl' : 'ltr'}
+                  onChange={(e) => setAssistantInput(e.target.value)}
+                  placeholder={portalExtra.portalPlaceholder}
+                  className="flex-1 min-w-0 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-xs text-slate-900 dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={assistantSending || !assistantInput.trim()}
+                  className="w-9 h-9 rounded-xl text-white inline-flex items-center justify-center shrink-0 disabled:opacity-50"
+                  style={{ backgroundColor: brandColor }}
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

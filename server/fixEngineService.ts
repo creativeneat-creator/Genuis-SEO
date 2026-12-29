@@ -180,7 +180,7 @@ function safeOrigin(url: string): string {
   try {
     return new URL(url).origin;
   } catch {
-    return 'https://example.com';
+    return '';
   }
 }
 
@@ -199,7 +199,7 @@ function buildStandardSchemaJsonLd(site: SiteRecord): string {
         '@context': 'https://schema.org',
         '@type': site.localProfile?.schemaType || 'LocalBusiness',
         name: site.siteName,
-        url: origin,
+        ...(origin ? { url: origin } : {}),
         ...(site.localProfile?.phone ? { telephone: site.localProfile.phone } : {}),
         ...(site.localProfile?.city
           ? {

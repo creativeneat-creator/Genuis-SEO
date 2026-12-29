@@ -146,13 +146,17 @@ export const AdminLifecyclePanel: React.FC<AdminLifecyclePanelProps> = ({
               <span>{lang === 'fr' ? 'Page de téléchargement' : 'Download page'}</span>
             </button>
           )}
-          <a
-            href={downloadUrl}
+          <button
+            type="button"
+            onClick={() => {
+              const fname = isWp ? 'genuis-seo-connector-1.0.0.zip' : 'genuis-seo-extension-chromium-1.1.0.zip';
+              api.downloadVerifiedZip(downloadUrl, fname).catch(() => {});
+            }}
             className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
           >
             <Download className="w-3.5 h-3.5" />
             <span>{isWp ? 'Télécharger ZIP WP' : 'Télécharger Extension'}</span>
-          </a>
+          </button>
           <button
             type="button"
             onClick={handleExportCsv}

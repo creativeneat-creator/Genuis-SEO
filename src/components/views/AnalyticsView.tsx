@@ -50,6 +50,7 @@ import { LiveActivityPanel } from '../LiveActivityPanel';
 import { isSiteTrackingAuthorized } from '../SiteActivationModal';
 import { DateRangeSelector, getDefaultPeriod, type SelectedPeriod } from '../DateRangeSelector';
 import { useLocale } from '../../lib/locale';
+import { AnalyticsEmptyState } from '../analytics/AnalyticsEmptyState';
 
 interface AnalyticsViewProps {
   lang: Lang;
@@ -553,15 +554,32 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         ))}
       </div>
 
-      {/* Default Live Activity Panel (always shown first; displays lock gate if standalone site script not validated) */}
-      <LiveActivityPanel
-        lang={lang}
-        site={site}
-        eventsBuffer={eventsBuffer}
-        rollups={rollups}
-        botHits={botHits}
-        onOpenScriptModal={onOpenScriptModal}
-      />
+      {/* Default Live Activity Panel (shown once a site exists; when no site exists, the tailored Radar-on-Standby card below takes center stage) */}
+      {site && (
+        <LiveActivityPanel
+          lang={lang}
+          site={site}
+          eventsBuffer={eventsBuffer}
+          rollups={rollups}
+          botHits={botHits}
+          onOpenScriptModal={onOpenScriptModal}
+        />
+      )}
+
+      {/* Tailored Creative Empty State for all 7 data tabs when no site or tracking tag is pending */}
+      {!isAuthorized && section !== 'privacy_ga4' && (
+        <AnalyticsEmptyState
+          lang={lang}
+          section={section}
+          site={site}
+          onSiteCreated={onRefresh}
+          onOpenScriptModal={onOpenScriptModal}
+          onSwitchToPrivacy={() => {
+            setSection('privacy_ga4');
+            loadConnectors();
+          }}
+        />
+      )}
 
       {/* Core KPI Strip with real inline sparklines & active currency sync */}
       {isAuthorized && (
@@ -1161,27 +1179,57 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       {/* SECTION 7: PRIVACY CENTER & OFFICIAL GA4 OAUTH */}
       {section === 'privacy_ga4' && (
         <div className="space-y-6">
+          {!site && (
+            <div className="rounded-xl border border-dashed border-teal-500/35 bg-teal-500/5 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <span>
+                {lang === 'fr'
+                  ? 'Aucune donnée Genuis Analytics disponible : ajoutez d’abord un site ou un lien. Vous pouvez toutefois déjà préparer Google Analytics 4 ci-dessous.'
+                  : 'No Genuis Analytics data yet: add a site or URL first. You can still configure Google Analytics 4 below.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSection('realtime')}
+                className="font-semibold text-teal-700 dark:text-teal-400 hover:underline shrink-0"
+              >
+                {lang === 'fr' ? '+ Ajouter un site →' : '+ Add a site →'}
+              </button>
+            </div>
+          )}
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
                 <Shield className="w-4 h-4 text-teal-600" />
-                <span>Mode Cookieless strict</span>
+                <span>{lang === 'fr' ? 'Mode Cookieless strict' : 'Strict Cookieless Mode'}</span>
               </div>
-              <p className="text-slate-600 dark:text-slate-400">Zéro cookie publicitaire, aucune adresse personnelle stockée, identifiant anonyme renouvelé chaque jour.</p>
+              <p className="text-slate-600 dark:text-slate-400">
+                {lang === 'fr'
+                  ? 'Zéro cookie publicitaire, aucune adresse personnelle stockée, identifiant anonyme renouvelé chaque jour.'
+                  : 'Zero advertising cookies, no personal address stored, anonymous identifier rotated daily.'}
+              </p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
                 <Globe className="w-4 h-4 text-teal-600" />
-                <span>Rétention & Minimisation</span>
+                <span>{lang === 'fr' ? 'Rétention & Minimisation' : 'Retention & Minimization'}</span>
               </div>
-              <p className="text-slate-600 dark:text-slate-400">Purge automatique des événements bruts à 7/30 jours ; seuls les rollups anonymes agrégés sont conservés.</p>
+              <p className="text-slate-600 dark:text-slate-400">
+                {lang === 'fr'
+                  ? 'Purge automatique des événements bruts à 7/30 jours ; seuls les rollups anonymes agrégés sont conservés.'
+                  : 'Automatic purge of raw events after 7/30 days; only aggregated anonymous rollups are kept.'}
+              </p>
             </div>
             <div className="space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
                 <Link2 className="w-4 h-4 text-teal-600" />
-                <span>Séparation stricte GA4</span>
+                <span>{lang === 'fr' ? 'Séparation stricte GA4' : 'Strict GA4 Separation'}</span>
               </div>
-              <p className="text-slate-600 dark:text-slate-400">Les données GA4 officielles restent étiquetées <span className="font-mono">ga4 · officiel</span> et ne sont jamais fusionnées silencieusement.</p>
+              <p className="text-slate-600 dark:text-slate-400">
+                {lang === 'fr' ? (
+                  <>Les données GA4 officielles restent étiquetées <span className="font-mono">ga4 · officiel</span> et ne sont jamais fusionnées silencieusement.</>
+                ) : (
+                  <>Official GA4 data stays labeled <span className="font-mono">ga4 · official</span> and is never silently merged.</>
+                )}
+              </p>
             </div>
           </div>
 
@@ -1192,18 +1240,26 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   {lang === 'fr' ? 'Connexion officielle Google Analytics 4' : 'Official Google Analytics 4 connection'}
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Chargez vos métriques officielles GA4 pour les comparer à Genuis Analytics dans le Comparateur Multi-Sources.
+                  {lang === 'fr'
+                    ? 'Chargez vos métriques officielles GA4 pour les comparer à Genuis Analytics dans le Comparateur Multi-Sources.'
+                    : 'Load your official GA4 metrics to compare them with Genuis Analytics in the Multi-Source Comparator.'}
                 </p>
               </div>
               <span className={`text-xs font-mono shrink-0 ${ga4Connected ? 'text-emerald-600 dark:text-emerald-400' : ga4Configured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                {ga4Connected ? 'connecté' : ga4Configured ? 'prêt à relier' : 'non activé'}
+                {ga4Connected
+                  ? (lang === 'fr' ? 'connecté' : 'connected')
+                  : ga4Configured
+                    ? (lang === 'fr' ? 'prêt à relier' : 'ready to connect')
+                    : (lang === 'fr' ? 'non activé' : 'not enabled')}
               </span>
             </div>
 
             {connectors?.redirectUri && (
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
-                  <p className="text-slate-500">Redirect URI autorisée Google Cloud Console</p>
+                  <p className="text-slate-500">
+                    {lang === 'fr' ? 'Redirect URI autorisée Google Cloud Console' : 'Authorized Google Cloud Console Redirect URI'}
+                  </p>
                   <p className="font-mono text-slate-900 dark:text-slate-200 break-all mt-0.5">{connectors.redirectUri}</p>
                 </div>
                 <button
@@ -1212,7 +1268,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium shrink-0"
                 >
                   {copiedRedirect ? <Check className="w-3.5 h-3.5 text-teal-500" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedRedirect ? 'Copié' : 'Copier URI'}</span>
+                  <span>
+                    {copiedRedirect
+                      ? (lang === 'fr' ? 'Copié' : 'Copied')
+                      : (lang === 'fr' ? 'Copier URI' : 'Copy URI')}
+                  </span>
                 </button>
               </div>
             )}
@@ -1235,7 +1295,11 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
               >
                 <Link2 className="w-3.5 h-3.5" />
-                <span>{ga4Connected ? 'Reconnecter Google Analytics 4' : 'Relier Google Analytics 4'}</span>
+                <span>
+                  {ga4Connected
+                    ? (lang === 'fr' ? 'Reconnecter Google Analytics 4' : 'Reconnect Google Analytics 4')
+                    : (lang === 'fr' ? 'Relier Google Analytics 4' : 'Connect Google Analytics 4')}
+                </span>
               </button>
               <button
                 type="button"
@@ -1244,7 +1308,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Actualiser statut</span>
+                <span>{lang === 'fr' ? 'Actualiser statut' : 'Refresh status'}</span>
               </button>
               {ga4Connected && (
                 <button
@@ -1254,7 +1318,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 text-xs font-medium text-rose-700 dark:text-rose-300"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span>Déconnecter</span>
+                  <span>{lang === 'fr' ? 'Déconnecter' : 'Disconnect'}</span>
                 </button>
               )}
             </div>
@@ -1263,7 +1327,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <input
                 value={propertyId}
                 onChange={(e) => setPropertyId(e.target.value)}
-                placeholder="Property ID GA4 (ex: 123456789)"
+                placeholder={lang === 'fr' ? 'Property ID GA4 (ex: 123456789)' : 'GA4 Property ID (e.g. 123456789)'}
                 className="sm:col-span-8 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs font-mono"
               />
               <button
@@ -1271,7 +1335,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 disabled={!ga4Connected || !propertyId.trim() || ga4Busy}
                 className="sm:col-span-4 min-h-[42px] rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-medium disabled:opacity-50"
               >
-                {ga4Busy ? 'Chargement…' : 'Charger le rapport GA4'}
+                {ga4Busy
+                  ? (lang === 'fr' ? 'Chargement…' : 'Loading…')
+                  : (lang === 'fr' ? 'Charger le rapport GA4' : 'Load GA4 report')}
               </button>
             </form>
 
@@ -1281,15 +1347,29 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             {ga4Report && (
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2">
                 {[
-                  { label: 'Utilisateurs actifs (30j)', val: ga4Report.metrics.activeUsers.toLocaleString('fr-FR') },
-                  { label: 'Sessions GA4', val: ga4Report.metrics.sessions.toLocaleString('fr-FR') },
-                  { label: 'Vues de page', val: ga4Report.metrics.screenPageViews.toLocaleString('fr-FR') },
-                  { label: 'Conversions GA4', val: ga4Report.metrics.conversions.toLocaleString('fr-FR') },
+                  {
+                    label: lang === 'fr' ? 'Utilisateurs actifs (30j)' : 'Active users (30d)',
+                    val: ga4Report.metrics.activeUsers.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US'),
+                  },
+                  {
+                    label: lang === 'fr' ? 'Sessions GA4' : 'GA4 Sessions',
+                    val: ga4Report.metrics.sessions.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US'),
+                  },
+                  {
+                    label: lang === 'fr' ? 'Vues de page' : 'Page views',
+                    val: ga4Report.metrics.screenPageViews.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US'),
+                  },
+                  {
+                    label: lang === 'fr' ? 'Conversions GA4' : 'GA4 Conversions',
+                    val: ga4Report.metrics.conversions.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US'),
+                  },
                 ].map((m) => (
                   <div key={m.label} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5">
                     <p className="text-xs text-slate-500">{m.label}</p>
                     <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-white">{m.val}</p>
-                    <p className="text-[11px] font-mono text-teal-600 dark:text-teal-400 mt-0.5">ga4_api · officiel</p>
+                    <p className="text-[11px] font-mono text-teal-600 dark:text-teal-400 mt-0.5">
+                      {lang === 'fr' ? 'ga4_api · officiel' : 'ga4_api · official'}
+                    </p>
                   </div>
                 ))}
               </div>

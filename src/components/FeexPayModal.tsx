@@ -527,6 +527,11 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                             <p className="text-[11px] text-slate-500 mt-0.5">{isFr ? 'crédits' : 'credits'}</p>
                             <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-300 mt-1.5">
                               {formatXof(pack.priceUsd * activeFxRate)}
+                              {localeCurrency !== 'XOF' && localeCurrency !== 'XAF' && (
+                                <span className="block text-[10px] font-normal text-slate-500">
+                                  ≈ {formatMoneyConverted(pack.priceUsd, 'USD', localeCurrency, lang)}
+                                </span>
+                              )}
                             </p>
                           </button>
                         );
@@ -618,6 +623,11 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                               </p>
                               <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-300 mt-1.5">
                                 {formatXof(pr.totalUsd * activeFxRate)} {pr.cycle === 'annual' ? (isFr ? '/ an' : '/ yr') : isFr ? '/ mois' : '/ mo'}
+                                {localeCurrency !== 'XOF' && localeCurrency !== 'XAF' && (
+                                  <span className="block text-[10px] font-normal text-slate-500">
+                                    ≈ {formatMoneyConverted(pr.totalUsd, 'USD', localeCurrency, lang)}
+                                  </span>
+                                )}
                               </p>
                             </button>
                           );

@@ -50,11 +50,14 @@ import type {
   GeneralSettingsConfig,
   Lang,
   PlanConfig,
+  PlatformFaqItem,
+  PlatformPublicSeoHead,
   PublicPageSlug,
   ReportLang,
   SiteIdentityConfig,
   YouTubeAuditResult,
 } from '../../shared/types';
+import { AdvantagesAndFaqSections } from './landing/AdvantagesAndFaqSections';
 import { api } from '../lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import type { ViewId } from '../lib/i18n';
@@ -113,6 +116,8 @@ interface LandingPageProps {
   onDemoLogin?: (mode: 'user' | 'agency' | 'admin') => void;
   isAuthenticated?: boolean;
   testAccountsEnabled?: boolean;
+  faqs?: PlatformFaqItem[];
+  seoHead?: PlatformPublicSeoHead;
 }
 
 type LocalBusinessKey = 'bakery' | 'restaurant' | 'dentist' | 'artisan' | 'boutique';
@@ -584,6 +589,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onDemoLogin,
   isAuthenticated = false,
   testAccountsEnabled = false,
+  faqs = [],
 }) => {
   const { countryCode, currency: localeCurrency, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
@@ -685,6 +691,71 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       .then((res) => setPlans(res.plans || []))
       .catch(() => {});
   }, []);
+
+  // Lightweight first-party telemetry beacon (100% real visits, zero third-party cookies)
+  useEffect(() => {
+    const startTs = Date.now();
+    let maxScrollPct = 0;
+    let visitorKey = '';
+    try {
+      visitorKey = localStorage.getItem('gseo_vk') || '';
+      if (!visitorKey) {
+        visitorKey = `vk_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+        localStorage.setItem('gseo_vk', visitorKey);
+      }
+    } catch {
+      visitorKey = `vk_${Math.random().toString(36).slice(2, 12)}`;
+    }
+    const sendBeaconEvent = (eventType: 'pageview' | 'duration') => {
+      const durationSec = Math.max(0, Math.round((Date.now() - startTs) / 1000));
+      let referrerHost = 'direct';
+      try {
+        if (document.referrer) referrerHost = new URL(document.referrer).hostname.slice(0, 100);
+      } catch {
+        referrerHost = 'direct';
+      }
+      const payload = JSON.stringify({
+        visitorKey,
+        path: window.location.pathname || '/',
+        referrerHost,
+        durationSec: eventType === 'duration' ? durationSec : 0,
+        scrollPct: maxScrollPct,
+        actionKind: eventType === 'pageview' ? 'pageview' : 'engagement',
+        actionLabel: eventType === 'pageview' ? 'Visite accueil' : undefined,
+      });
+      try {
+        if (eventType === 'duration' && typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon('/api/public/platform-telemetry', new Blob([payload], { type: 'application/json' }));
+        } else {
+          fetch('/api/public/platform-telemetry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payload,
+            keepalive: true,
+          }).catch(() => {});
+        }
+      } catch {
+        // ignore telemetry failures
+      }
+    };
+    const onScroll = () => {
+      const total = document.documentElement.scrollHeight - window.innerHeight;
+      if (total > 0) {
+        const pct = Math.min(100, Math.round((window.scrollY / total) * 100));
+        if (pct > maxScrollPct) maxScrollPct = pct;
+      }
+    };
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') sendBeaconEvent('duration');
+    };
+    sendBeaconEvent('pageview');
+    window.addEventListener('scroll', onScroll, { passive: true });
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [countryCode]);
 
   const handleExpressAudit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -889,6 +960,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
             <a href="#tarifs" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
               {lang === 'fr' ? 'Tarifs & Crédits' : 'Plans & Credits'}
+            </a>
+            <a href="#avantages" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              {lang === 'fr' ? 'Avantages comparés' : 'Comparison'}
+            </a>
+            <a href="#faq" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+              FAQ
             </a>
             {!isAuthenticated && (
               <button
@@ -2901,14 +2978,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
-            <a
-              href="/api/wordpress/download"
-              download="genuis-seo-connector-1.0.0.zip"
+            <button
+              type="button"
+              onClick={() => {
+                api
+                  .downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.0.0.zip')
+                  .catch((err) => {
+                    window.dispatchEvent(
+                      new CustomEvent('gseo:toast', {
+                        detail: err instanceof Error ? err.message : 'Téléchargement impossible.',
+                      })
+                    );
+                    setAuditError(err instanceof Error ? err.message : 'Téléchargement impossible.');
+                  });
+              }}
               className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-xs transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>Télécharger le plugin</span>
-            </a>
+            </button>
             <button
               type="button"
               onClick={onOpenWordPressPage}
@@ -3044,10 +3132,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             <div className="flex items-baseline gap-1.5 flex-wrap">
                               <p className="font-display text-4xl font-extrabold tracking-tight tabular-nums">
                                 {p.code === 'free'
-                                  ? isFr ? '0 €' : '€0'
-                                  : pricing.cycle === 'annual'
-                                    ? formatMoneyConverted(pricing.monthlyEquivalentEur, 'EUR', localeCurrency, lang)
-                                    : formatPlanPriceLabel(p.priceMonthlyLabel).replace(/\s*\/\s*(mois|mo).*$/i, '')}
+                                  ? formatMoneyConverted(0, 'EUR', localeCurrency, lang)
+                                  : formatMoneyConverted(pricing.monthlyEquivalentEur, 'EUR', localeCurrency, lang)}
                               </p>
                               <span
                                 className={`text-xs ${
@@ -3189,7 +3275,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                                 className="py-3.5 px-4 text-right font-mono font-semibold tabular-nums text-slate-950 dark:text-white"
                               >
                                 {p.code === 'free'
-                                  ? isFr ? '0 €' : '€0'
+                                  ? formatMoneyConverted(0, 'EUR', localeCurrency, lang)
                                   : formatMoneyConverted(pr.monthlyEquivalentEur, 'EUR', localeCurrency, lang)}
                               </td>
                             );
@@ -3318,6 +3404,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       </section>
 
+      {/* Comparative Advantages (masked competitors) & Dynamic Google-Compliant FAQs */}
+      <AdvantagesAndFaqSections
+        lang={lang}
+        localeCurrency={localeCurrency}
+        plans={plans}
+        faqs={faqs}
+        onOpenAuth={(mode) => (onOpenAuth ? onOpenAuth(mode) : onEnterWorkspace('overview'))}
+        onOpenPublicPage={onOpenPublicPage}
+      />
+
       {/* Clean Editorial Footer */}
       <footer className="border-t border-slate-200 dark:border-slate-800 py-12 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-8">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
@@ -3388,6 +3484,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <button type="button" onClick={onOpenWordPressPage} className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
               Plugin WordPress V1.0
             </button>
+            <a href="#avantages" className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
+              {lang === 'fr' ? 'Avantages' : 'Advantages'}
+            </a>
+            <a href="#faq" className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
+              FAQ
+            </a>
             {onOpenExtensionPage && (
               <button type="button" onClick={onOpenExtensionPage} className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors">
                 {lang === 'fr' ? 'Extension Navigateur' : 'Browser Extension'}

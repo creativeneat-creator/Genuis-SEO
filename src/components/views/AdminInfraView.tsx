@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { CreditCard, Database, Download, FileText, KeyRound, Link2Off, ShieldCheck, Smartphone, Trash2, Users } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CreditCard, Database, Download, FileText, KeyRound, Link2Off, RefreshCw, ShieldCheck, Smartphone, Trash2, Users } from 'lucide-react';
 import type {
   AdminAuditEntry,
   CreditPackConfig,
@@ -73,6 +73,48 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [challenge, setChallenge] = useState<OwnershipVerification | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyFeedback, setVerifyFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [copilotCache, setCopilotCache] = useState<{
+    briefingsCached: number;
+    briefingsHitRatePct: number;
+    snapshotsCached: number;
+    snapshotsHitRatePct: number;
+    repliesCached?: number;
+    repliesHitRatePct?: number;
+    etagsCached: number;
+    etagsHitRatePct: number;
+    idempotencyCached: number;
+    totalHits: number;
+    totalMisses: number;
+    hitRatePct: number;
+    totalSessions: number;
+    uniqueOwners: number;
+    maxSessionsPerUser: number;
+    retentionDays: number;
+    splitStorageMode?: string;
+    ndjsonAppends?: number;
+    ndjsonCompactions?: number;
+    supabaseOwnerRowsSynced?: number;
+    bytesSavedEstimate?: number;
+  } | null>(null);
+  const [copilotCacheLoading, setCopilotCacheLoading] = useState(false);
+
+  const loadCopilotCache = useCallback(async () => {
+    setCopilotCacheLoading(true);
+    try {
+      const res = await api.getCopilotCacheStats();
+      if (res.ok && res.cache) setCopilotCache(res.cache);
+    } catch {
+      // ignore if non-admin or unavailable
+    } finally {
+      setCopilotCacheLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (subTab === 'infra') {
+      void loadCopilotCache();
+    }
+  }, [subTab, loadCopilotCache]);
 
   // Admin Plan / Credits / RBAC / Disassociation state
   const [editingPlan, setEditingPlan] = useState<PlanCode>('starter');
@@ -677,6 +719,91 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </div>
           </div>
 
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                  {lang === 'fr' ? 'Cache & Anti-Egress Genuis Copilot' : 'Genuis Copilot Cache & Anti-Egress'}
+                </span>
+                <p className="text-[11px] text-slate-500">
+                  {lang === 'fr'
+                    ? 'Stockage éclaté NDJSON + Delta Supabase par propriétaire · ETag 304 · Compaction froide'
+                    : 'Split NDJSON + per-owner Supabase delta sync · ETag 304 · Cold compaction'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadCopilotCache}
+                disabled={copilotCacheLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${copilotCacheLoading ? 'animate-spin' : ''}`} />
+                <span>{lang === 'fr' ? 'Actualiser' : 'Refresh'}</span>
+              </button>
+            </div>
+            {copilotCache ? (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Hit Rate Global</p>
+                  <p className="font-mono text-lg font-semibold text-emerald-600 dark:text-emerald-400">
+                    {copilotCache.hitRatePct}%
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {copilotCache.totalHits} hits / {copilotCache.totalMisses} misses
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Réponses &amp; Snapshots</p>
+                  <p className="font-mono text-lg font-semibold text-slate-900 dark:text-white">
+                    {copilotCache.repliesCached ?? 0} / {copilotCache.snapshotsCached}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    ETags {copilotCache.etagsCached} · Briefs {copilotCache.briefingsCached}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Sessions actives</p>
+                  <p className="font-mono text-lg font-semibold text-slate-900 dark:text-white">
+                    {copilotCache.totalSessions}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {copilotCache.uniqueOwners} {lang === 'fr' ? 'comptes uniques' : 'unique owners'}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Stockage éclaté</p>
+                  <p className="font-mono text-sm font-semibold text-teal-600 dark:text-teal-400 truncate">
+                    {copilotCache.splitStorageMode === 'supabase_split_threads' ? 'Supabase Delta' : 'NDJSON Local'}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    NDJSON {copilotCache.ndjsonAppends ?? 0} · Cloud {copilotCache.supabaseOwnerRowsSynced ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Egress économisé</p>
+                  <p className="font-mono text-lg font-semibold text-teal-600 dark:text-teal-400">
+                    {(copilotCache.bytesSavedEstimate || 0) >= 1_048_576
+                      ? `${((copilotCache.bytesSavedEstimate || 0) / 1_048_576).toFixed(2)} Mo`
+                      : `${Math.round((copilotCache.bytesSavedEstimate || 0) / 1024)} Ko`}
+                  </p>
+                  <p className="text-[10px] text-slate-500">
+                    {lang === 'fr' ? `Purge ${copilotCache.retentionDays}j · Comp. ${copilotCache.ndjsonCompactions ?? 0}` : `Purge ${copilotCache.retentionDays}d · Comp. ${copilotCache.ndjsonCompactions ?? 0}`}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                {copilotCacheLoading
+                  ? lang === 'fr'
+                    ? 'Chargement des métriques…'
+                    : 'Loading metrics…'
+                  : lang === 'fr'
+                    ? 'Métriques indisponibles.'
+                    : 'Metrics unavailable.'}
+              </p>
+            )}
+          </div>
+
           <div className="flex flex-wrap gap-3 items-center">
             <button
               onClick={handlePrune}
@@ -736,11 +863,19 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_006.sql', 'all_migrations_001_006.sql')}
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/007_copilot_split_threads.sql', '007_copilot_split_threads.sql')}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-teal-500/40 text-xs font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-500/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Migration 007 (Copilot Split)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_007.sql', 'all_migrations_001_007.sql')}
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-emerald-600/50 bg-emerald-500/10 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Pack complet SQL (001→006)</span>
+              <span>Pack complet SQL (001→007)</span>
             </button>
             <button
               type="button"

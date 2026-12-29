@@ -18,6 +18,8 @@ import type {
   SerpObservation,
   SocialCommentInsight,
 } from '../../../shared/types';
+import { useLocale } from '../../lib/locale';
+import { formatMoneyConverted } from '../../../shared/worldData';
 
 interface KeywordAnalysisModalProps {
   lang: Lang;
@@ -40,6 +42,7 @@ export const KeywordAnalysisModal: React.FC<KeywordAnalysisModalProps> = ({
   onClose,
   onRequestInject,
 }) => {
+  const { currency: localeCurrency } = useLocale();
   const analytics = useMemo(() => {
     if (!keyword) return null;
 
@@ -192,7 +195,7 @@ export const KeywordAnalysisModal: React.FC<KeywordAnalysisModalProps> = ({
             },
             {
               label: lang === 'fr' ? 'CPC enregistré' : 'Recorded CPC',
-              value: hasMeasuredCpc ? `$${keyword.cpcUsd!.toFixed(2)}` : '—',
+              value: hasMeasuredCpc ? formatMoneyConverted(keyword.cpcUsd!, 'USD', localeCurrency, lang) : '—',
               sub: hasMeasuredCpc
                 ? lang === 'fr'
                   ? 'Valeur pub déclarée'

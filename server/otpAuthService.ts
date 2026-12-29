@@ -586,7 +586,7 @@ export async function verifySignupOtp(params: {
     fullName: challenge.pendingPayload?.fullName || challenge.emailRaw.split('@')[0],
     role: assignedRole,
     status: userStatus,
-    planCode: requestedRole === 'agency' ? 'agency' : 'free',
+    planCode: 'free',
     continent: countryMeta?.continent,
     countryCode: resolvedCountryCode,
     preferredLanguage: params.lang || 'fr',

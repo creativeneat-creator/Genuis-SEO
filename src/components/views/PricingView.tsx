@@ -409,7 +409,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
                     <div className="flex items-baseline gap-1.5 flex-wrap">
                       <p className="font-display text-3xl font-extrabold tracking-tight tabular-nums text-slate-950 dark:text-white">
                         {p.code === 'free'
-                          ? isFr ? '0 €' : '€0'
+                          ? formatMoneyConverted(0, 'EUR', localeCurrency, lang)
                           : formatMoneyConverted(pricing.monthlyEquivalentEur, 'EUR', localeCurrency, lang)}
                       </p>
                       <span className="text-xs text-slate-500">{isFr ? '/ mois' : '/ mo'}</span>

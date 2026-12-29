@@ -88,6 +88,7 @@ export interface SiteRecord {
   };
   wpBridgeKeyId?: string;
   wpBridgeSecretConfigured?: boolean;
+  publicSlug?: string;
   lastAuditAt?: string;
   updatedAt: string;
   createdAt: string;
@@ -1255,6 +1256,7 @@ export interface ManagedUserRecord {
   agencyName?: string;
   agencyClientRange?: string;
   agencyWebsite?: string;
+  notifications?: UserNotificationPrefs;
 }
 
 export type BrandDisplayMode = 'logo_only' | 'text_only' | 'logo_and_text';
@@ -1333,6 +1335,8 @@ export interface PublicSiteConfigPayload {
   identity: SiteIdentityConfig;
   settings: GeneralSettingsConfig;
   pages: PublicPageRecord[];
+  faqs?: PlatformFaqItem[];
+  seoHead?: PlatformPublicSeoHead;
 }
 
 // ============================================================================
@@ -2007,4 +2011,532 @@ export interface WordPressLiveStatusPayload {
   syncedAt: string;
 }
 
+// ============================================================================
+// Sovereign Internal Copilot (Zero-Hallucination, Multi-Tenant, Voice & Actions)
+// ============================================================================
+export type CopilotLang = 'fr' | 'en' | 'es' | 'de' | 'pt' | 'it' | 'ar' | 'nl';
+export type CopilotTone = 'simple' | 'expert';
+export type CopilotVeracity = 'measured' | 'correlated' | 'not_measured';
+export type CopilotModuleScope = 'seo' | 'keywords' | 'audits' | 'analytics';
 
+export type CopilotActionType =
+  | 'add_site'
+  | 'run_audit'
+  | 'run_crawl'
+  | 'add_keyword'
+  | 'scan_recovery'
+  | 'auto_detect_competitors'
+  | 'generate_standard_fixes'
+  | 'apply_safe_fix'
+  | 'verify_tracking'
+  | 'switch_site'
+  | 'start_guide'
+  | 'open_view';
+
+export interface CopilotEvidenceItem {
+  label: string;
+  value: string;
+  source: string;
+  veracity: CopilotVeracity;
+  detail?: string;
+}
+
+export interface CopilotNavigationHint {
+  view: string;
+  siteId?: string;
+  label: string;
+}
+
+export interface CopilotGuideHint {
+  guideId: string;
+  label: string;
+  targetView: string;
+}
+
+export interface CopilotPendingAction {
+  id: string;
+  type: CopilotActionType;
+  title: string;
+  summary: string;
+  targetView: string;
+  targetSiteId?: string;
+  targetUrl?: string;
+  requiredPermission: keyof CopilotPermissionSettings;
+  estimatedCredits: number;
+  status: 'pending' | 'executed' | 'cancelled' | 'failed';
+  params: Record<string, string | number | boolean | undefined>;
+  resultSummary?: string;
+  errorMessage?: string;
+  directLinkLabel?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface CopilotMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  spokenSummary?: string;
+  veracity?: CopilotVeracity;
+  tone?: CopilotTone;
+  detectedLang?: CopilotLang;
+  dir?: 'ltr' | 'rtl';
+  evidence?: CopilotEvidenceItem[];
+  pendingAction?: CopilotPendingAction;
+  navigationHint?: CopilotNavigationHint;
+  guideHint?: CopilotGuideHint;
+  suggestedFollowUps?: string[];
+  inputKind?: 'text' | 'voice';
+  brandName?: string;
+  createdAt: string;
+}
+
+export interface CopilotContextMemory {
+  lastSiteId?: string;
+  lastModule?: string;
+  lastActionType?: string;
+}
+
+export interface CopilotSessionSummary {
+  id: string;
+  ownerKey: string;
+  scope: 'workspace' | 'portal';
+  portalClientId?: string;
+  siteId?: string;
+  title: string;
+  tone: CopilotTone;
+  preferredReplyLang?: CopilotLang;
+  lockedLang?: CopilotLang | 'auto';
+  contextMemory?: CopilotContextMemory;
+  messageCount: number;
+  lastMessagePreview?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CopilotSession {
+  id: string;
+  ownerKey: string;
+  scope: 'workspace' | 'portal';
+  portalClientId?: string;
+  siteId?: string;
+  title: string;
+  tone: CopilotTone;
+  preferredReplyLang?: CopilotLang;
+  lockedLang?: CopilotLang | 'auto';
+  contextMemory?: CopilotContextMemory;
+  messages: CopilotMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CopilotPermissionSettings {
+  readAnalytics: boolean;
+  readSearch: boolean;
+  readKeywords: boolean;
+  readAudits: boolean;
+  readRepairs: boolean;
+  readAgency: boolean;
+  proposeActions: boolean;
+  executeSiteCreate: boolean;
+  executeAuditCrawl: boolean;
+  executeKeywords: boolean;
+  executeRepairs: boolean;
+  autoNavigate: boolean;
+  autoReadVoice: boolean;
+  voiceSpeed: number;
+  visualGuideEnabled?: boolean;
+  dismissedGuides?: string[];
+}
+
+export interface AgencyCopilotClientOverride {
+  enabled: boolean;
+  welcomeMessage?: string;
+  allowedModules?: CopilotModuleScope[];
+}
+
+export interface AgencyCopilotConfig {
+  enabled: boolean;
+  assistantName?: string;
+  welcomeMessage?: string;
+  defaultTone: CopilotTone;
+  allowedModules: CopilotModuleScope[];
+  clientOverrides?: Record<string, AgencyCopilotClientOverride>;
+  updatedAt: string;
+}
+
+export interface CopilotBriefingPayload {
+  generatedAt: string;
+  brandName: string;
+  siteId?: string;
+  siteName?: string;
+  writtenSummary: string;
+  spokenScript: string;
+  alertsCount: number;
+  criticalCount: number;
+  evidence: CopilotEvidenceItem[];
+}
+
+export interface SiteToolkitWidgetConfig {
+  cookieBannerEnabled: boolean;
+  contactWidgetEnabled: boolean;
+  accessibilityWidgetEnabled: boolean;
+  aiVisitorAssistantEnabled: boolean;
+  trustBadgeEnabled: boolean;
+  uxSentinelEnabled: boolean;
+  accentColor: string;
+  assistantWelcome: string;
+  assistantLanguage: string;
+}
+
+export interface SiteToolkitBioLink {
+  label: string;
+  url: string;
+}
+
+export interface SiteToolkitConfig {
+  siteId: string;
+  publicSlug: string;
+  companyName: string;
+  legalRepresentative: string;
+  contactEmail: string;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  countryCode: string;
+  language: string;
+  detectedTools: string[];
+  autoLegalEnabled: boolean;
+  autoPrivacyEnabled: boolean;
+  autoContactEnabled: boolean;
+  autoSitemapEnabled: boolean;
+  autoBioEnabled: boolean;
+  autoStatusEnabled: boolean;
+  customSitemapUrls: string[];
+  bioTagline: string;
+  bioLinks: SiteToolkitBioLink[];
+  widgets: SiteToolkitWidgetConfig;
+  preferredLinkMode?: 'site' | 'hosted';
+  customDomain?: string;
+  updatedAt: string;
+}
+
+export interface SiteToolkitLinks {
+  legalUrl: string;
+  privacyUrl: string;
+  contactUrl: string;
+  sitemapUrl: string;
+  bioUrl: string;
+  statusUrl: string;
+  robotsUrl?: string;
+  siteOrigin?: string;
+  siteDomain?: string;
+  preferredSource?: 'site' | 'hosted';
+  siteUrls?: {
+    contact: string;
+    legal: string;
+    privacy: string;
+    sitemap: string;
+    robots: string;
+    bio: string;
+  };
+  hostedUrls?: {
+    contact: string;
+    legal: string;
+    privacy: string;
+    sitemap: string;
+    robots: string;
+    bio: string;
+    status: string;
+  };
+}
+
+export interface SiteHealthIssue {
+  code: string;
+  severity: 'critical' | 'warning' | 'ok';
+  title: string;
+  fixAdvice: string;
+}
+
+export interface SiteHealthReport {
+  siteId: string;
+  checkedAt: string;
+  httpStatus: number | null;
+  responseMs: number | null;
+  isOnline: boolean;
+  uptimeNote: string;
+  sslValid: boolean;
+  sslIssuer?: string;
+  sslExpiresAt?: string;
+  sslDaysRemaining?: number | null;
+  dnsResolved: boolean;
+  emailMxOk: boolean;
+  emailSpfOk: boolean;
+  emailDmarcOk: boolean;
+  emailDmarcPolicy?: string;
+  securityHeaders: {
+    hsts: boolean;
+    xFrame: boolean;
+    xContentType: boolean;
+    csp: boolean;
+  };
+  sitemapFound: boolean;
+  robotsFound: boolean;
+  issues: SiteHealthIssue[];
+}
+
+export interface SiteLeadRecord {
+  id: string;
+  siteId: string;
+  source: 'hosted_contact' | 'widget_form' | 'widget_assistant' | 'bio_page';
+  name: string;
+  email: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+  pagePath?: string;
+  status: 'new' | 'replied' | 'archived';
+  createdAt: string;
+}
+
+export interface SiteUxSignalItem {
+  id: string;
+  kind: 'rage_click' | 'js_error' | 'broken_link';
+  path: string;
+  detail: string;
+  count: number;
+  lastSeenAt: string;
+}
+
+export interface SiteUxTelemetrySummary {
+  siteId: string;
+  rageClicksCount: number;
+  jsErrorsCount: number;
+  brokenLinksCount: number;
+  recentSignals: SiteUxSignalItem[];
+  updatedAt: string;
+}
+
+// ============================================================================
+// Platform Self-SEO, Dynamic FAQs, War Room & User Profiles (100% Real Data)
+// ============================================================================
+export type PlatformFaqCategory = 'start' | 'seo' | 'wordpress' | 'pricing' | 'privacy';
+
+export interface PlatformFaqItem {
+  id: string;
+  category: PlatformFaqCategory;
+  questionFr: string;
+  questionEn: string;
+  answerFr: string;
+  answerEn: string;
+  order: number;
+  published: boolean;
+  source: 'admin' | 'war_room_keyword';
+  keywordRef?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlatformSeoConfig {
+  canonicalUrl: string;
+  metaTitle: string;
+  metaDescription: string;
+  targetKeywords: string[];
+  robotsTxt: string;
+  ga4MeasurementId: string;
+  ga4PropertyId: string;
+  gscVerificationToken: string;
+  gscSiteUrl: string;
+  indexNowKey: string;
+  autopilotMinorEnabled: boolean;
+  settingsLocked: boolean;
+  updatedAt: string;
+}
+
+export interface PlatformPublicSeoHead {
+  canonicalUrl: string;
+  metaTitle: string;
+  metaDescription: string;
+  ga4MeasurementId: string;
+  gscVerificationToken: string;
+  robotsUrl: string;
+  sitemapUrl: string;
+}
+
+export interface PlatformGa4Snapshot {
+  id: string;
+  periodDays: number;
+  sessions: number;
+  users: number;
+  pageviews: number;
+  conversions: number;
+  bounceRatePct: number;
+  source: 'ga4_oauth_official' | 'manual_import';
+  importedAt: string;
+}
+
+export interface PlatformAuditCheck {
+  id: string;
+  guidelineCode: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  observedValue: string;
+  recommendation: string;
+  officialUrl: string;
+}
+
+export interface PlatformWarRoomAuditSnapshot {
+  auditedAt: string;
+  targetUrl: string;
+  httpStatus: number | null;
+  loadMs: number;
+  ttfbMs: number;
+  seoScore: number;
+  technicalScore: number;
+  speedScore: number;
+  indexabilityScore: number;
+  hasRobotsTxt: boolean;
+  hasSitemapXml: boolean;
+  hasSchemaJsonLd: boolean;
+  hasCanonical: boolean;
+  hasViewport: boolean;
+  hasOpenGraph: boolean;
+  titleText: string;
+  metaDescription: string;
+  h1Count: number;
+  wordCount: number;
+  imgCount: number;
+  imgMissingAlt: number;
+  httpsEnabled: boolean;
+  checks: PlatformAuditCheck[];
+  source: 'live_http_audit';
+  notice?: string;
+}
+
+export interface PlatformWarRoomKeyword {
+  id: string;
+  keyword: string;
+  countryCode: string;
+  channel: 'google' | 'youtube' | 'local' | 'ai_search';
+  source: 'google_suggest' | 'gsc_official' | 'csv_import';
+  clicks: number | null;
+  impressions: number | null;
+  ctrPct: number | null;
+  position: number | null;
+  status: 'new' | 'faq_created' | 'meta_applied' | 'archived';
+  faqId?: string;
+  createdAt: string;
+}
+
+export interface PlatformWarRoomCompetitor {
+  id: string;
+  url: string;
+  domain: string;
+  name: string;
+  countryCode: string;
+  lastCheckedAt: string;
+  httpStatus: number | null;
+  ttfbMs: number | null;
+  titleText: string;
+  h1Text: string;
+  metaDescription: string;
+  httpsEnabled: boolean;
+  hasSchemaJsonLd: boolean;
+  wordCount: number;
+  keywordOverlapPct: number;
+  sharedTerms: string[];
+  error?: string;
+}
+
+export interface PlatformVisitorSessionRecord {
+  id: string;
+  visitorKey: string;
+  ipMasked: string;
+  countryCode: string;
+  deviceType: 'mobile' | 'desktop' | 'tablet';
+  browser: string;
+  os: string;
+  referrerHost: string;
+  isReturning: boolean;
+  isAdmin: boolean;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  totalDurationSec: number;
+  pageviewsCount: number;
+  actionsCount: number;
+  maxScrollPct: number;
+  pages: Array<{ path: string; views: number; durationSec: number; maxScrollPct: number }>;
+  actions: Array<{ kind: string; label: string; path: string; scrollPct: number; occurredAt: string }>;
+  detectedIntent?: string;
+  aiSummary?: string;
+}
+
+export interface PlatformBotCrawlRecord {
+  id: string;
+  botFamily: string;
+  userAgent: string;
+  path: string;
+  statusCode: number;
+  observedAt: string;
+}
+
+export interface PlatformWarRoomDecision {
+  id: string;
+  priority: 'high' | 'medium' | 'low';
+  title: string;
+  detail: string;
+  guidelineCode: string;
+  actionType: 'config_ga4' | 'config_gsc' | 'config_seo' | 'run_pagespeed' | 'run_images' | 'ping_indexnow' | 'open_faqs' | 'open_keywords';
+  actionLabel: string;
+}
+
+export interface PlatformWarRoomState {
+  lastAudit?: PlatformWarRoomAuditSnapshot;
+  lastPageSpeedMobile?: PageSpeedStrategyResult;
+  lastPageSpeedDesktop?: PageSpeedStrategyResult;
+  lastImageAudit?: ImageAuditReport;
+  lastIndexNowPingAt?: string;
+  lastIndexNowStatus?: string;
+  ga4Snapshots: PlatformGa4Snapshot[];
+  keywords: PlatformWarRoomKeyword[];
+  competitors: PlatformWarRoomCompetitor[];
+  botCrawls: PlatformBotCrawlRecord[];
+  visitorSessions: PlatformVisitorSessionRecord[];
+  updatedAt: string;
+}
+
+export interface UserNotificationPrefs {
+  emailAlerts: boolean;
+  sslAlerts: boolean;
+  leadAlerts: boolean;
+  weeklyDigest: boolean;
+}
+
+export interface UserProfileViewPayload {
+  id: string;
+  fullName: string;
+  email: string;
+  role: ManagedUserRole;
+  avatarUrl?: string;
+  jobTitle?: string;
+  bio?: string;
+  company?: string;
+  phone?: string;
+  whatsapp?: string;
+  countryCode?: string;
+  city?: string;
+  address?: string;
+  timezone?: string;
+  preferredLanguage?: string;
+  preferredCurrency?: string;
+  businessActivity?: string;
+  firstSiteUrl?: string;
+  agencyName?: string;
+  agencyWebsite?: string;
+  twoFactorEnabled?: boolean;
+  emailVerified?: boolean;
+  planCode: PlanCode;
+  hasPasswordAuth: boolean;
+  notifications: UserNotificationPrefs;
+  updatedAt?: string;
+}

@@ -9,6 +9,7 @@ import zlib from 'node:zlib';
 import JSZip from 'jszip';
 import { computeHmacHex, verifyBridgeV1Signature } from '../server/security.js';
 import { buildEmptyProductionState } from '../server/store.js';
+import { createTestAccountToken } from '../server/supabaseAuth.js';
 
 const DEV_BASE_URL = process.env.VERIFY_BASE_URL || 'http://127.0.0.1:3000';
 const TEST_BRIDGE_SECRET = 'verify_bridge_secret_v4_0123456789';
@@ -163,10 +164,14 @@ async function main() {
   });
 
   await test('Live SSRF protection blocks localhost, metadata, and private IP on POST /api/sites', async () => {
+    const { token } = createTestAccountToken('admin');
     for (const badUrl of ['http://127.0.0.1:8080', 'http://169.254.169.254/latest/meta-data', 'http://10.0.0.1']) {
       const res = await fetch(`${DEV_BASE_URL}/api/sites`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ siteName: 'Bad SSRF Test', siteUrl: badUrl }),
       });
       assert.equal(res.status, 400, `Expected 400 for ${badUrl}`);

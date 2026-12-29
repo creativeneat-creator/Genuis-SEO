@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AgencyClient, Lang, ManagedUserRecord, SiteRecord } from '../../shared/types';
+import { api } from '../lib/api';
 import { getDict, type ViewId } from '../lib/i18n';
 
 interface CommandPaletteProps {
@@ -213,10 +214,7 @@ export function CommandPalette({
         label: lang === 'fr' ? 'Télécharger le plugin WordPress V1.0 (.zip)' : 'Download WordPress plugin V1.0 (.zip)',
         icon: Download,
         action: () => {
-          const link = document.createElement('a');
-          link.href = '/api/wordpress/download';
-          link.download = 'genuis-seo-connector-1.0.0.zip';
-          link.click();
+          api.downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.0.0.zip').catch(() => {});
         },
       }
     );
