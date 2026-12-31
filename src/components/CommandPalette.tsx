@@ -211,10 +211,10 @@ export function CommandPalette({
       {
         id: 'a_wp',
         group: actionsGroup,
-        label: lang === 'fr' ? 'Télécharger le plugin WordPress V1.0 (.zip)' : 'Download WordPress plugin V1.0 (.zip)',
+        label: lang === 'fr' ? 'Télécharger le plugin WordPress V1.1 (.zip)' : 'Download WordPress plugin V1.1 (.zip)',
         icon: Download,
         action: () => {
-          api.downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.0.0.zip').catch(() => {});
+          api.downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.1.0.zip').catch(() => {});
         },
       }
     );

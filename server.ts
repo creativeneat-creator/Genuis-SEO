@@ -7,7 +7,7 @@ import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
-import type { ExpertMissionRecord, FixItemRecord } from './shared/types.js';
+import type { ExpertMissionRecord, FixItemRecord, GeniisEmbedContext, GeniisEmbedTab } from './shared/types.js';
 import {
   checkB2Connectivity,
   checkB2ObjectExists,
@@ -86,6 +86,8 @@ import {
   isStudioGenerationAvailable,
   runAnalyticsAiQuery,
   runSeoAssistantChat,
+  runWordPressGeniisAction,
+  translatePluginCatalog,
 } from './server/geminiService.js';
 import {
   buildBaselineFromAudit,
@@ -121,6 +123,9 @@ import {
   computeHmacHex,
   decryptVaultPayload,
   encryptVaultPayload,
+  getGeniisAllowedOrigins,
+  getGeniisAppUrl,
+  getGeniisBridgeKeyId,
   getGeniisBridgeSecret,
   getOrCreateRuntimeSecret,
   rateLimitMiddleware,
@@ -138,6 +143,10 @@ import {
   buildUniversalTrackerScript,
   dispatchGeniisWebhook,
   getBridgeV1OpenApiSpec,
+  getGeniisEmbedBridgeContract,
+  isValidAllowedParentOrigin,
+  requestGeniisEmbedSession,
+  requestGeniisFullLaunchUrl,
 } from './server/bridgeV1.js';
 import {
   computeDailyFingerprintHash,
@@ -145,6 +154,7 @@ import {
   parseUserAgentAndHints,
 } from './server/telemetryHelper.js';
 import { getEffectivePlanPricing } from './shared/pricing.js';
+import { isFeaturePromoActive } from './shared/planFeatures.js';
 import {
   checkFeexPayStatus,
   findFeexPayOperator,
@@ -182,29 +192,39 @@ import {
   extractBearerToken,
   getActorAllowedSiteIds,
   getActorEffectivePermissions,
+  getActorFeatureEntitlement,
   getActorPlan,
   getTestAccountsAvailability,
   listOrganizationMemberships,
   requireAgencyOrAdmin,
   requireApiActor,
+  requireFeatureEntitlement,
   requireModulePermission,
   resolveApiActor,
   revokeSessionToken,
+  ROLE_RANK,
   type TestAccountType,
   updateOrganizationMembershipRole,
   verifySupabaseBearerToken,
-  verifyTestAccountPassword,
+  verifyTestAccountPasswordAsync,
 } from './server/supabaseAuth.js';
-import { normalizeCanonicalEmail, validateEmailSecurity } from './server/emailSecurityService.js';
-import { getEmailProviderStatus } from './server/mailerService.js';
+import { normalizeCanonicalEmail, validateEmailSecurity, validatePasswordStrength } from './server/emailSecurityService.js';
+import { getEmailProviderStatus, isOtpSandboxAllowed } from './server/mailerService.js';
 import {
   confirmPasswordResetOtp,
+  createAdminVaultUnlockToken,
   createSignedUserSessionToken,
-  hashPasswordWithSalt,
+  getAdminVaultPasscodeSource,
+  hashPasswordWithSaltAsync,
+  maskEmailAddress,
+  requestAdminVaultOtp,
   requestPasswordResetOtp,
   requestSignupOtp,
   resendOtpChallenge,
-  verifyPasswordAgainstHash,
+  verifyAdminVaultOtp,
+  verifyAdminVaultPasscode,
+  verifyAdminVaultUnlockToken,
+  verifyPasswordAgainstHashAsync,
   verifySignupOtp,
 } from './server/otpAuthService.js';
 import {
@@ -219,7 +239,11 @@ import {
   runPlatformLiveAudit,
   validateRobotsTxt,
 } from './server/platformSeoService.js';
-import { whatsAdsBridgeService, type WhatsAdsAsset } from './server/whatsadsBridge.js';
+import {
+  whatsAdsBridgeService,
+  WhatsAdsBridgeError,
+  type WhatsAdsAsset,
+} from './server/whatsadsBridge.js';
 import { generateWordPressPluginZip, getWordPressPackageInfo } from './server/wordpressPlugin.js';
 import { generateLaravelSdkZip } from './server/laravelSdk.js';
 import { searchSpotifyVisibility } from './server/spotifyService.js';
@@ -278,27 +302,56 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$/, '');
+// Domain resolution is handled dynamically per-request via getEffectiveAppUrl(req)
 
-export function getEffectiveAppUrl(req?: express.Request): string {
-  if (req) {
-    const forwardedProto = req.headers['x-forwarded-proto'];
-    const proto =
-      typeof forwardedProto === 'string'
-        ? forwardedProto.split(',')[0].trim()
-        : req.protocol || 'https';
-    const forwardedHost = req.headers['x-forwarded-host'];
-    const host =
-      typeof forwardedHost === 'string'
-        ? forwardedHost.split(',')[0].trim()
-        : req.get('host');
-    if (host && !host.includes('localhost:0')) {
-      return `${proto}://${host}`.replace(/\/$/, '');
+function isTrustedAppHost(candidateHost: string): boolean {
+  const clean = candidateHost.trim().toLowerCase().replace(/\.$/, '');
+  if (!clean || clean.includes('localhost:0') || /[\s/\\@?#]/.test(clean)) return false;
+  const hostname = clean.split(':')[0];
+  const trustedHosts = new Set<string>(['localhost', '127.0.0.1']);
+  for (const rawUrl of [
+    process.env.APP_URL,
+    process.env.ALLOWED_APP_HOSTS ? `https://${process.env.ALLOWED_APP_HOSTS}` : '',
+    ...String(process.env.ALLOWED_APP_HOSTS || '').split(',').map((h) => (h.trim() ? `https://${h.trim()}` : '')),
+  ]) {
+    if (!rawUrl) continue;
+    try {
+      const parsed = new URL(rawUrl.trim());
+      trustedHosts.add(parsed.host.toLowerCase());
+      trustedHosts.add(parsed.hostname.toLowerCase());
+    } catch {
+      // ignore invalid entries
     }
   }
-  const envUrl = process.env.APP_URL || '';
-  if (envUrl && !envUrl.includes('aidevstudio.com')) {
-    return envUrl.replace(/\/$/, '');
+  if (trustedHosts.has(clean) || trustedHosts.has(hostname)) return true;
+  if (process.env.NODE_ENV !== 'production' && (hostname.endsWith('.run.app') || hostname.endsWith('.onrender.com'))) {
+    return true;
+  }
+  if (hostname.startsWith('ais-dev-') || hostname.startsWith('ais-pre-')) {
+    return true;
+  }
+  return false;
+}
+
+export function getEffectiveAppUrl(req?: express.Request): string {
+  const envUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const hasCanonicalEnvUrl = Boolean(envUrl && !envUrl.includes('aidevstudio.com'));
+  if (req) {
+    const rawProto = req.headers['x-forwarded-proto'];
+    const protoCandidate = (typeof rawProto === 'string' ? rawProto.split(',')[0].trim() : req.protocol || 'https').toLowerCase();
+    const proto = protoCandidate === 'http' || protoCandidate === 'https' ? protoCandidate : 'https';
+    const rawForwardedHost = req.headers['x-forwarded-host'];
+    const hostCandidate = (
+      typeof rawForwardedHost === 'string'
+        ? rawForwardedHost.split(',')[0].trim()
+        : req.get('host') || ''
+    ).trim();
+    if (hostCandidate && isTrustedAppHost(hostCandidate)) {
+      return `${proto}://${hostCandidate}`.replace(/\/$/, '');
+    }
+  }
+  if (hasCanonicalEnvUrl) {
+    return envUrl;
   }
   return `http://localhost:${PORT}`;
 }
@@ -329,11 +382,38 @@ app.use((req, res, next) => {
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
+  const allowedFrameOriginsList = Array.from(
+    new Set([...whatsAdsBridgeService.getAllowedOrigins(), ...getGeniisAllowedOrigins()])
+  ).filter(Boolean);
+  const dynamicFrameOrigins = allowedFrameOriginsList.join(' ');
+  const micOrigins = allowedFrameOriginsList.length
+    ? `(self ${allowedFrameOriginsList.map((o) => `"${o}"`).join(' ')})`
+    : '(self)';
+  res.setHeader('Permissions-Policy', `camera=(), microphone=${micOrigins}, geolocation=()`);
+  const extraFrameAncestors = String(process.env.FRAME_ANCESTORS || '')
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim())
+    .filter((entry) => /^(?:'self'|'none'|https?:\/\/(\*\.)?[a-zA-Z0-9.-]+(:\d+)?)$/.test(entry));
+  const reqHost = String(req.hostname || '').toLowerCase();
+  const isAiStudioPreviewHost =
+    process.env.NODE_ENV !== 'production' ||
+    /(^|\.)run\.app$/.test(reqHost) ||
+    /(^|\.)googleusercontent\.com$/.test(reqHost);
+  const frameAncestorsList = Array.from(
+    new Set([
+      "'self'",
+      ...allowedFrameOriginsList,
+      ...extraFrameAncestors,
+      ...(isAiStudioPreviewHost
+        ? ['https://aistudio.google.com', 'https://*.google.com', 'https://*.googleusercontent.com']
+        : []),
+    ])
+  ).filter(Boolean);
+  const frameAncestors = frameAncestorsList.join(' ');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; frame-src 'self' blob:; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self';"
+    `default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' https: data: blob:; frame-src 'self' blob:${dynamicFrameOrigins ? ' ' + dynamicFrameOrigins : ''}; connect-src 'self' https: wss:; object-src 'none'; base-uri 'self'; frame-ancestors ${frameAncestors};`
   );
   const origJson = res.json.bind(res);
   res.json = (body: unknown) => {
@@ -415,6 +495,7 @@ app.get('/api/public/plans', (_req, res) => {
   return res.json({
     ok: true,
     plans: store.getPlans(),
+    featureCatalog: store.getPlanFeatureCatalog(false),
     creditPacks: store.getCreditPacks().filter((p) => p.enabled),
     paidServices: store.getPaidServices().filter((s) => s.enabled),
     pricingMatrix: store.getPricingMatrix(),
@@ -620,7 +701,7 @@ app.post('/api/auth/demo-session', (_req, res) => {
   return res.status(410).json({ ok: false, error: 'demo_endpoint_removed' });
 });
 
-app.post('/api/auth/test-login', authLimiter, (req, res) => {
+app.post('/api/auth/test-login', authLimiter, async (req, res) => {
   const schema = z.object({
     accountType: z.enum(['user', 'agency', 'admin']),
     password: z.string().max(200).optional(),
@@ -630,7 +711,7 @@ app.post('/api/auth/test-login', authLimiter, (req, res) => {
     return res.status(400).json({ ok: false, error: 'invalid_test_account_type' });
   }
   const accountType = parsed.data.accountType as TestAccountType;
-  const pwdCheck = verifyTestAccountPassword(accountType, parsed.data.password);
+  const pwdCheck = await verifyTestAccountPasswordAsync(accountType, parsed.data.password);
   if (!pwdCheck.ok) {
     return res.status(pwdCheck.status).json({ ok: false, error: pwdCheck.error });
   }
@@ -686,8 +767,8 @@ app.get('/api/public/wordpress-info', async (req, res) => {
   try {
     const info = await getWordPressPackageInfo({
       appUrl: getEffectiveAppUrl(req),
-      whatsadsUrl: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
-      geniisUrl: process.env.GENIIS_URL || '',
+      whatsadsUrl: process.env.WHATSADS_URL || '',
+      geniisUrl: getGeniisAppUrl(),
     });
     res.setHeader('Cache-Control', 'no-store');
     return res.json({ ok: true, ...info, sha256: info.sha256Checksum, downloadUrl: '/api/wordpress/download' });
@@ -704,8 +785,8 @@ app.get('/api/public/wordpress-update-manifest', async (req, res) => {
     const info = await getWordPressPackageInfo({
       siteKey,
       appUrl,
-      whatsadsUrl: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
-      geniisUrl: process.env.GENIIS_URL || '',
+      whatsadsUrl: process.env.WHATSADS_URL || '',
+      geniisUrl: getGeniisAppUrl(),
     });
     res.setHeader('Cache-Control', 'no-store');
     return res.json({
@@ -745,7 +826,12 @@ app.get('/api/public/extension-info', async (req, res) => {
 app.get('/api/extension/download', async (req, res) => {
   try {
     const browserTarget = req.query.browser === 'firefox' ? 'firefox' : 'chromium';
-    const userEmail = typeof req.query.email === 'string' ? req.query.email.trim().slice(0, 120) : undefined;
+    // Only embed the caller's email if verified via active session (never trust raw ?email= query param)
+    const resolvedActor = await resolveApiActor(req).catch(() => null);
+    const userEmail =
+      resolvedActor && resolvedActor.ok && resolvedActor.actor.email
+        ? resolvedActor.actor.email.trim().slice(0, 120)
+        : undefined;
     const buffer = await generateBrowserExtensionZip({
       appUrl: getEffectiveAppUrl(req),
       browser: browserTarget,
@@ -1075,6 +1161,7 @@ app.post('/api/audit/visual-xray/ingest', auditLimiter, async (req, res) => {
     annotations: z.array(annotationSchema).max(60).default([]),
     screenshotDataUrl: z.string().max(2_000_000).optional(),
     siteId: z.string().max(120).optional(),
+    siteKey: z.string().max(120).optional(),
   });
   const parsed = payloadSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -1084,18 +1171,33 @@ app.post('/api/audit/visual-xray/ingest', auditLimiter, async (req, res) => {
   if (!safeTarget.ok || !safeTarget.normalizedUrl) {
     return res.status(400).json({ ok: false, error: 'invalid_url' });
   }
-  // Prevent anonymous overwrites of Visual X-Ray cache belonging to registered customer sites
+  // Strictly authenticate every Visual X-Ray ingest (either valid matching siteKey or authenticated actor)
   const targetHost = (safeTarget.normalizedDomain || '').toLowerCase().replace(/^www\./, '');
   const matchedSite = store.getSites(false).find((s) => s.normalizedDomain.toLowerCase().replace(/^www\./, '') === targetHost);
+  const providedKey = String(req.header('X-Genuis-Site-Key') || parsed.data.siteKey || '').trim();
+  const safeKeyEquals = (a: string, b: string) => {
+    const ba = Buffer.from(a, 'utf8');
+    const bb = Buffer.from(b, 'utf8');
+    return ba.length > 0 && ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+  };
+  let authorizedOrgId = 'org_public';
   if (matchedSite) {
-    const providedKey = String(req.header('X-Genuis-Site-Key') || req.body?.siteKey || '').trim();
-    const keyMatches = providedKey && providedKey === matchedSite.genuisSiteKey;
+    const keyMatches = Boolean(providedKey && safeKeyEquals(providedKey, matchedSite.genuisSiteKey));
     if (!keyMatches) {
       const actorRes = await resolveApiActor(req);
       if (!actorRes.ok || !canActorAccessSite(actorRes.actor, matchedSite.id)) {
         return res.status(403).json({ ok: false, error: 'site_auth_required_for_ingest' });
       }
+      authorizedOrgId = actorRes.actor.organizationId;
+    } else {
+      authorizedOrgId = matchedSite.organizationId;
     }
+  } else {
+    const actorRes = await resolveApiActor(req);
+    if (!actorRes.ok) {
+      return res.status(401).json({ ok: false, error: 'auth_required_for_xray_ingest' });
+    }
+    authorizedOrgId = actorRes.actor.organizationId;
   }
   try {
     const out = await ingestExtensionVisualXray({
@@ -1105,8 +1207,8 @@ app.post('/api/audit/visual-xray/ingest', auditLimiter, async (req, res) => {
       viewportHeight: parsed.data.viewportHeight || 900,
       annotations: parsed.data.annotations,
       screenshotDataUrl: parsed.data.screenshotDataUrl,
-      organizationId: 'org_public',
-      siteId: parsed.data.siteId,
+      organizationId: authorizedOrgId,
+      siteId: matchedSite?.id || parsed.data.siteId,
     });
     return res.json({
       ok: true,
@@ -1123,17 +1225,20 @@ app.post('/api/audit/visual-xray/ingest', auditLimiter, async (req, res) => {
 });
 
 // Live desktop & mobile screenshots + optional pixel-exact Cloud Browser X-Ray (B2-cached, PageSpeed fallback)
-app.post('/api/audit/screenshot', requireApiActor('viewer'), auditLimiter, async (req, res) => {
+app.post('/api/audit/screenshot', requireApiActor('viewer'), requireFeatureEntitlement('audit_xray_cwv'), auditLimiter, async (req: AuthenticatedRequest, res) => {
   const rawUrl = String(req.body?.url || '').trim();
   const forceRefresh = Boolean(req.body?.forceRefresh);
   const siteId = typeof req.body?.siteId === 'string' ? req.body.siteId.trim().slice(0, 120) : undefined;
+  if (siteId && !canActorAccessSite(req.actor, siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
   if (!rawUrl || rawUrl.length > 400) {
     return res.status(400).json({ ok: false, error: 'invalid_url' });
   }
   const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
   const xray = await runVisualXrayScan({
     url: normalized,
-    organizationId: 'org_public',
+    organizationId: req.actor?.organizationId || 'org_public',
     siteId,
     forceRefresh,
   });
@@ -1258,6 +1363,7 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
       agencyQuotes: isAgencyActor ? store.getAgencyQuotes(req.actor?.email, isAdminActor) : [],
       agencyInvoices: isAgencyActor ? store.getAgencyInvoices(req.actor?.email, isAdminActor) : [],
       agencyTeam: isAgencyActor ? store.getAgencyTeam(req.actor?.email, isAdminActor) : [],
+      agencyPayouts: isAgencyActor ? store.getAgencyPayouts(req.actor?.email, isAdminActor) : [],
       agencyKeywords: isAgencyActor
         ? (isAdminActor ? store.getKeywords() : store.getKeywords().filter((k) => agencySiteIds.has(k.siteId)))
         : [],
@@ -1291,15 +1397,20 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
       : allSites.filter((s) => allowedSiteIds.includes(s.id));
   const activeSite = (siteId && sites.find((s) => s.id === siteId)) || sites[0];
   const activeSiteId = activeSite?.id;
-  const wpInfo = await getWordPressPackageInfo({ siteKey: activeSite?.genuisSiteKey, appUrl: APP_URL }).catch(() => null);
+  const currentAppUrl = getEffectiveAppUrl(req);
+  const wpInfo = await getWordPressPackageInfo({ siteKey: activeSite?.genuisSiteKey, appUrl: currentAppUrl }).catch(() => null);
   const allowedProjectIds = new Set(sites.map((s) => s.projectId).filter(Boolean));
   const scopedProjects =
     allowedSiteIds === null
       ? store.getProjects()
       : store.getProjects().filter((p) => allowedProjectIds.has(p.id));
 
+  const baseOrg = store.getOrganization();
+  const actorManagedUser = req.actor?.email ? store.findManagedUserByEmail(req.actor.email) : undefined;
+  const effectivePlanCode = actorManagedUser?.planCode || baseOrg.planCode;
   const payload = {
-    organization: store.getOrganization(),
+    organization: { ...baseOrg, planCode: effectivePlanCode },
+    entitlements: store.getPlanEntitlements(effectivePlanCode, req.actor?.email),
     projects: scopedProjects,
     sites,
     activeSiteId,
@@ -1338,6 +1449,7 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
     wordpressPackage: wpInfo,
     featureFlags: store.getFeatureFlags(),
     plans: store.getPlans(),
+    planFeatureCatalog: store.getPlanFeatureCatalog(isAdminActor),
     creditPacks: store.getCreditPacks(),
     paidServices: store.getPaidServices(),
     pricingMatrix: store.getPricingMatrix(),
@@ -1378,6 +1490,7 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
     agencyQuotes: isAgencyActor ? store.getAgencyQuotes(req.actor?.email, isAdminActor) : [],
     agencyInvoices: isAgencyActor ? store.getAgencyInvoices(req.actor?.email, isAdminActor) : [],
     agencyTeam: isAgencyActor ? store.getAgencyTeam(req.actor?.email, isAdminActor) : [],
+    agencyPayouts: isAgencyActor ? store.getAgencyPayouts(req.actor?.email, isAdminActor) : [],
     agencyKeywords: isAgencyActor
       ? (isAdminActor ? store.getKeywords() : store.getKeywords().filter((k) => agencySiteIds.has(k.siteId)))
       : [],
@@ -1432,16 +1545,23 @@ app.post('/api/sites', requireApiActor('editor'), async (req: AuthenticatedReque
   }
   if (!existingSite && !isAdmin) {
     const plan = getActorPlan(req.actor);
+    const sitesEnt = getActorFeatureEntitlement(req.actor, 'sites_limit');
+    if (sitesEnt && !sitesEnt.allowed && !sitesEnt.canUnlockWithCredits) {
+      return res.status(403).json({ ok: false, error: 'feature_disabled', message: 'Création de site non incluse dans votre forfait.' });
+    }
     const managed = store
       .getManagedUsers()
       .find((u) => u.id === req.actor?.userId || (req.actor?.email && u.email.toLowerCase() === req.actor.email.toLowerCase()));
     const allowedIds = getActorAllowedSiteIds(req.actor);
     const actorSiteCount = allowedIds === null ? store.getSites(false).length : allowedIds.length;
+    const isUnlimited = Boolean(sitesEnt?.unlimited);
     const maxSites =
       typeof managed?.maxSitesQuota === 'number' && managed.maxSitesQuota > 0
         ? managed.maxSitesQuota
-        : plan.sitesLimit;
-    if (actorSiteCount >= maxSites) {
+        : typeof sitesEnt?.limit === 'number' && sitesEnt.limit > 0
+          ? sitesEnt.limit
+          : plan.sitesLimit;
+    if (!isUnlimited && actorSiteCount >= maxSites) {
       return res.status(403).json({
         ok: false,
         error: 'site_quota_exceeded',
@@ -1675,7 +1795,7 @@ app.patch('/api/projects/:id/autopilot-mode', requireApiActor('editor'), (req, r
   return res.json({ ok: true, project });
 });
 
-app.post('/api/crawl/run', requireApiActor('editor'), requireModulePermission('audits'), auditLimiter, async (req: AuthenticatedRequest, res) => {
+app.post('/api/crawl/run', requireApiActor('editor'), requireModulePermission('audits'), requireFeatureEntitlement('crawl_urls_monthly'), auditLimiter, async (req: AuthenticatedRequest, res) => {
   const siteId = String(req.body?.siteId || '');
   const maxUrls = Math.min(15, Math.max(1, Number(req.body?.maxUrls || 6)));
   const site = store.getSiteById(siteId);
@@ -1684,16 +1804,24 @@ app.post('/api/crawl/run', requireApiActor('editor'), requireModulePermission('a
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   if (!isAdmin) {
     const plan = getActorPlan(req.actor);
+    const ent = getActorFeatureEntitlement(req.actor, 'crawl_urls_monthly');
+    const crawlLimit =
+      ent?.unlimited
+        ? 5_000_000
+        : typeof ent?.limit === 'number' && ent.limit > 0
+          ? ent.limit
+          : plan.crawlUrlsPerMonth;
+    const allowedIds = getActorAllowedSiteIds(req.actor);
     const monthPrefix = new Date().toISOString().slice(0, 7);
     const monthCrawls = store
       .getCrawlJobs()
-      .filter((j) => j.createdAt.startsWith(monthPrefix))
+      .filter((j) => j.createdAt.startsWith(monthPrefix) && (allowedIds === null || allowedIds.includes(j.siteId)))
       .reduce((acc, j) => acc + (j.pagesCrawled || 0), 0);
-    if (plan.crawlUrlsPerMonth > 0 && monthCrawls + maxUrls > plan.crawlUrlsPerMonth) {
+    if (crawlLimit > 0 && monthCrawls + maxUrls > crawlLimit) {
       return res.status(403).json({
         ok: false,
         error: 'crawl_quota_exceeded',
-        message: `Budget mensuel de crawl dépassé pour le forfait ${plan.name} (${plan.crawlUrlsPerMonth} URLs/mois).`,
+        message: `Budget mensuel de crawl dépassé pour le forfait ${plan.name} (${crawlLimit} pages/mois).`,
       });
     }
   }
@@ -1770,7 +1898,7 @@ app.patch('/api/issues/:issueId/status', requireApiActor('editor'), requireModul
 // ==============================================================================
 app.get('/api/tracking/script.js', (req, res) => {
   const key = String(req.query.key || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  const endpoint = `${APP_URL}/api/tracking/collect`;
+  const endpoint = `${getEffectiveAppUrl(req)}/api/tracking/collect`;
   const script = `/* GENIUS SEO V1.0 Lightweight RGPD Tracker — 0 intrusive cookies */
 (function(){
   var k="${key}"||(document.currentScript&&document.currentScript.getAttribute("data-genius-key"))||"";
@@ -1820,14 +1948,22 @@ app.post('/api/tracking/collect', collectLimiter, (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_event' });
-  const plan = store.getActivePlan();
-  if (plan.eventsPerMonth > 0) {
+  const targetSite = store.getSiteByKey(parsed.data.siteKey);
+  if (!targetSite) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
+  const siteOwner = store
+    .getManagedUsers()
+    .find((u) => Array.isArray(u.assignedSiteIds) && u.assignedSiteIds.includes(targetSite.id));
+  const ownerPlan = siteOwner?.planCode
+    ? store.getPlans().find((p) => p.code === siteOwner.planCode) || store.getActivePlan()
+    : store.getActivePlan();
+  if (ownerPlan.eventsPerMonth > 0) {
     const monthPrefix = new Date().toISOString().slice(0, 7);
+    const ownerSiteIds = siteOwner?.assignedSiteIds?.length ? new Set(siteOwner.assignedSiteIds) : new Set([targetSite.id]);
     const monthEvents = store
       .getRollups(undefined, 31)
-      .filter((r) => r.day.startsWith(monthPrefix))
+      .filter((r) => r.day.startsWith(monthPrefix) && ownerSiteIds.has(r.siteId))
       .reduce((acc, r) => acc + (r.pageviews || 0), 0);
-    if (monthEvents >= plan.eventsPerMonth) {
+    if (monthEvents >= ownerPlan.eventsPerMonth) {
       return res.status(429).json({ ok: false, error: 'monthly_events_quota_exceeded' });
     }
   }
@@ -1863,10 +1999,26 @@ app.get('/t.js', (req, res) => {
 
 app.get('/survey.js', (req, res) => {
   const key = String(req.query.key || '').replace(/[^a-zA-Z0-9_-]/g, '');
-  const script = buildAudienceSurveyScript(APP_URL, key);
+  const script = buildAudienceSurveyScript(getEffectiveAppUrl(req), key);
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   return res.send(script);
+});
+
+app.get('/geniis-embed.js', (_req, res) => {
+  const candidates = [
+    path.resolve(process.cwd(), 'public', 'geniis-embed.js'),
+    path.resolve(__dirname, 'public', 'geniis-embed.js'),
+    path.resolve(__dirname, '../public', 'geniis-embed.js'),
+  ];
+  const filePath = candidates.find((p) => fs.existsSync(p));
+  if (!filePath) {
+    return res.status(404).type('application/javascript').send('/* geniis-embed.js unavailable */');
+  }
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  return res.sendFile(filePath);
 });
 
 app.post('/v1/collect', collectLimiter, (req, res) => {
@@ -1903,19 +2055,25 @@ app.post('/v1/collect', collectLimiter, (req, res) => {
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_beacon' });
-  const plan = store.getActivePlan();
-  if (plan.eventsPerMonth > 0) {
+  const siteLookup = store.getSiteByKey(parsed.data.siteKey);
+  if (!siteLookup) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
+  const siteOwner = store
+    .getManagedUsers()
+    .find((u) => Array.isArray(u.assignedSiteIds) && u.assignedSiteIds.includes(siteLookup.id));
+  const ownerPlan = siteOwner?.planCode
+    ? store.getPlans().find((p) => p.code === siteOwner.planCode) || store.getActivePlan()
+    : store.getActivePlan();
+  if (ownerPlan.eventsPerMonth > 0) {
     const monthPrefix = new Date().toISOString().slice(0, 7);
+    const ownerSiteIds = siteOwner?.assignedSiteIds?.length ? new Set(siteOwner.assignedSiteIds) : new Set([siteLookup.id]);
     const monthEvents = store
       .getRollups(undefined, 31)
-      .filter((r) => r.day.startsWith(monthPrefix))
+      .filter((r) => r.day.startsWith(monthPrefix) && ownerSiteIds.has(r.siteId))
       .reduce((acc, r) => acc + (r.pageviews || 0), 0);
-    if (monthEvents >= plan.eventsPerMonth) {
+    if (monthEvents >= ownerPlan.eventsPerMonth) {
       return res.status(429).json({ ok: false, error: 'monthly_events_quota_exceeded' });
     }
   }
-  const siteLookup = store.getSiteByKey(parsed.data.siteKey);
-  if (!siteLookup) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
 
   const uaRaw = String(req.headers['user-agent'] || '');
   const signals = parseUserAgentAndHints({
@@ -1996,7 +2154,13 @@ app.post('/v1/collect/survey', collectLimiter, (req, res) => {
 
 app.get('/api/analytics/surveys', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
   const siteId = typeof req.query.siteId === 'string' ? req.query.siteId.trim() : undefined;
-  const responses = store.getAudienceSurveys(siteId);
+  if (siteId && !canActorAccessSite(req.actor, siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const allowedIds = getActorAllowedSiteIds(req.actor);
+  const responses = store
+    .getAudienceSurveys(siteId)
+    .filter((r) => allowedIds === null || allowedIds.includes(r.siteId));
   return res.json({ ok: true, responses });
 });
 
@@ -2007,11 +2171,20 @@ app.post('/v1/collect/bot', collectLimiter, (req, res) => {
     path: z.string().max(240).default('/'),
     statusCode: z.number().int().min(100).max(599).default(200),
     source: z.string().max(40).default('cloudflare_worker'),
+    reason: z.string().max(40).optional(),
+    ip: z.string().max(64).optional(), // Accepted for WP plugin compatibility; not persisted raw (GDPR).
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_bot_hit' });
   const ua = (parsed.data.userAgent || '').trim() || 'Unknown/Bot';
-  const hit = store.recordBotHit({ ...parsed.data, userAgent: ua });
+  const hit = store.recordBotHit({
+    siteKey: parsed.data.siteKey,
+    userAgent: ua,
+    path: parsed.data.path,
+    statusCode: parsed.data.statusCode,
+    source: parsed.data.source,
+    reason: parsed.data.reason,
+  });
   if (!hit) return res.status(404).json({ ok: false, error: 'unknown_site_key' });
   return res.status(202).json({ ok: true, botFamily: hit.botFamily, hitId: hit.id });
 });
@@ -2019,13 +2192,14 @@ app.post('/v1/collect/bot', collectLimiter, (req, res) => {
 app.get('/llms.txt', (req, res) => {
   const siteId = typeof req.query.siteId === 'string' ? req.query.siteId : undefined;
   const site = (siteId ? store.getSiteById(siteId) : undefined) || store.getSites()[0];
+  const fallbackAppUrl = getEffectiveAppUrl(req);
   const kwList = site ? store.getKeywords(site.id).slice(0, 8).map((k) => `- ${k.term} (${k.targetUrl})`) : [];
   const body = [
     `# ${site?.siteName || 'GENIUS SEO'}`,
-    `> Source officielle vérifiée : ${site?.siteUrl || APP_URL}`,
+    `> Source officielle vérifiée : ${site?.siteUrl || fallbackAppUrl}`,
     '',
     '## Thématiques & URLs prioritaires',
-    ...(kwList.length ? kwList : [`- Accueil (${site?.siteUrl || APP_URL})`]),
+    ...(kwList.length ? kwList : [`- Accueil (${site?.siteUrl || fallbackAppUrl})`]),
     '',
     '## Directives crawlers IA (GPTBot / ClaudeBot / PerplexityBot)',
     `- Langue principale : ${site?.language || 'fr'} (${site?.countryCode || 'BJ'})`,
@@ -2055,11 +2229,13 @@ app.post('/api/keywords', requireApiActor('editor'), requireModulePermission('se
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   if (!isAdmin) {
     const plan = getActorPlan(req.actor);
-    if (plan.keywordsLimit > 0 && store.getKeywords(site.id).length >= plan.keywordsLimit) {
+    const kwEnt = getActorFeatureEntitlement(req.actor, 'keywords_limit');
+    const kwLimit = kwEnt?.unlimited ? 0 : typeof kwEnt?.limit === 'number' && kwEnt.limit > 0 ? kwEnt.limit : plan.keywordsLimit;
+    if (kwLimit > 0 && store.getKeywords(site.id).length >= kwLimit) {
       return res.status(403).json({
         ok: false,
         error: 'keywords_quota_exceeded',
-        message: `Limite du forfait ${plan.name} atteinte (${plan.keywordsLimit} mots-clés max).`,
+        message: `Limite du forfait ${plan.name} atteinte (${kwLimit} mots-clés max).`,
       });
     }
   }
@@ -2134,16 +2310,18 @@ app.post('/api/keywords/import', requireApiActor('editor'), requireModulePermiss
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   if (!isAdmin) {
     const plan = getActorPlan(req.actor);
+    const kwEnt = getActorFeatureEntitlement(req.actor, 'keywords_limit');
+    const kwLimit = kwEnt?.unlimited ? 0 : typeof kwEnt?.limit === 'number' && kwEnt.limit > 0 ? kwEnt.limit : plan.keywordsLimit;
     const existingCount = store.getKeywords(site.id).length;
-    if (plan.keywordsLimit > 0 && existingCount >= plan.keywordsLimit) {
+    if (kwLimit > 0 && existingCount >= kwLimit) {
       return res.status(403).json({
         ok: false,
         error: 'keywords_quota_exceeded',
-        message: `Limite du forfait ${plan.name} atteinte (${plan.keywordsLimit} mots-clés max).`,
+        message: `Limite du forfait ${plan.name} atteinte (${kwLimit} mots-clés max).`,
       });
     }
-    if (plan.keywordsLimit > 0) {
-      rowsToImport = rowsToImport.slice(0, Math.max(0, plan.keywordsLimit - existingCount));
+    if (kwLimit > 0) {
+      rowsToImport = rowsToImport.slice(0, Math.max(0, kwLimit - existingCount));
     }
   }
   const result = store.importKeywordsCsv(site.id, rowsToImport);
@@ -2209,13 +2387,17 @@ app.post('/api/storage/b2/presign-upload', requireApiActor('editor'), async (req
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   if (!isAdmin) {
     const plan = getActorPlan(req.actor);
+    const allowedIds = getActorAllowedSiteIds(req.actor);
     const limitBytes = Math.max(1, plan.storageB2Gb || 1) * 1024 * 1024 * 1024;
-    const usedBytes = store.getB2Assets().reduce((acc, a) => acc + (a.sizeBytes || 0), 0);
+    const usedBytes = store
+      .getB2Assets()
+      .filter((a) => allowedIds === null || (a.siteId ? allowedIds.includes(a.siteId) : false))
+      .reduce((acc, a) => acc + (a.sizeBytes || 0), 0);
     if (usedBytes + parsed.data.sizeBytes > limitBytes) {
       return res.status(403).json({
         ok: false,
         error: 'storage_quota_exceeded',
-        message: `Quota de stockage Backblaze B2 atteint (${plan.storageB2Gb} Go max pour le forfait ${plan.name}).`,
+        message: `Quota de stockage médias atteint (${plan.storageB2Gb} Go max pour le forfait ${plan.name}).`,
       });
     }
   }
@@ -2232,7 +2414,7 @@ app.post('/api/storage/b2/presign-upload', requireApiActor('editor'), async (req
           bucket: existing.b2Bucket,
           objectKey: existing.b2ObjectKey,
           uploadUrl: null,
-          note: 'Fichier déjà présent (déduplication SHA-256) : aucun double stockage sur Backblaze B2.',
+          note: 'Fichier déjà présent (empreinte identique) : aucun doublon stocké.',
           asset: existing,
         });
       }
@@ -2295,7 +2477,7 @@ app.post(
       return res.status(400).json({
         ok: false,
         error: 'base64_forbidden_use_binary_upload',
-        message: 'Le format base64/JSON est interdit pour les médias. Envoyez le fichier binaire brut pour compression et stockage Backblaze B2.',
+        message: 'Ce format texte n’est pas accepté pour les médias. Envoyez directement le fichier image/vidéo pour compression et enregistrement.',
       });
     }
 
@@ -2340,13 +2522,17 @@ app.post(
     }
     if (!isAdmin) {
       const plan = getActorPlan(req.actor);
+      const allowedIds = getActorAllowedSiteIds(req.actor);
       const limitBytes = Math.max(1, plan.storageB2Gb || 1) * 1024 * 1024 * 1024;
-      const usedBytes = store.getB2Assets().reduce((acc, a) => acc + (a.sizeBytes || 0), 0);
+      const usedBytes = store
+        .getB2Assets()
+        .filter((a) => allowedIds === null || (a.siteId ? allowedIds.includes(a.siteId) : false))
+        .reduce((acc, a) => acc + (a.sizeBytes || 0), 0);
       if (usedBytes + rawBuffer.length > limitBytes) {
         return res.status(403).json({
           ok: false,
           error: 'storage_quota_exceeded',
-          message: `Quota de stockage Backblaze B2 atteint (${plan.storageB2Gb} Go max pour le forfait ${plan.name}).`,
+          message: `Quota de stockage médias atteint (${plan.storageB2Gb} Go max pour le forfait ${plan.name}).`,
         });
       }
     }
@@ -2642,8 +2828,8 @@ app.get('/api/storage/b2/public/:assetId', async (req, res) => {
   return res.status(404).send(lastB2ReadErr ? `Media object error: ${lastB2ReadErr}` : 'Media object unavailable');
 });
 
-app.get('/api/storage/b2/health', requireApiActor('viewer'), async (_req, res) => {
-  const status = await checkB2Connectivity(APP_URL);
+app.get('/api/storage/b2/health', requireApiActor('viewer'), async (req, res) => {
+  const status = await checkB2Connectivity(getEffectiveAppUrl(req));
   return res.json(status);
 });
 
@@ -2761,7 +2947,7 @@ app.patch('/api/storage/b2/:assetId/media-meta', requireApiActor('editor'), (req
 // ==============================================================================
 app.get('/api/connectors/status', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
   const actorKey = req.actor?.userId || req.actor?.email || 'local';
-  return res.json({ ok: true, ...getConnectorsStatus(APP_URL, actorKey) });
+  return res.json({ ok: true, ...getConnectorsStatus(getEffectiveAppUrl(req), actorKey) });
 });
 
 app.get('/api/connectors/google/:service/authorize', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
@@ -2770,7 +2956,7 @@ app.get('/api/connectors/google/:service/authorize', requireApiActor('editor'), 
     return res.status(400).json({ ok: false, error: 'invalid_google_service' });
   }
   const actorKey = req.actor?.userId || req.actor?.email || 'local';
-  const result = createGoogleAuthorizeUrl(service as GoogleService, APP_URL, actorKey);
+  const result = createGoogleAuthorizeUrl(service as GoogleService, getEffectiveAppUrl(req), actorKey);
   return res.status(result.ok ? 200 : 503).json(result);
 });
 
@@ -2795,7 +2981,7 @@ app.post('/api/connectors/google/:service/disconnect', requireApiActor('editor')
   }
   const actorKey = req.actor?.userId || req.actor?.email || 'local';
   await disconnectGoogleConnector(service as GoogleService, actorKey);
-  return res.json({ ok: true, status: getConnectorsStatus(APP_URL, actorKey) });
+  return res.json({ ok: true, status: getConnectorsStatus(getEffectiveAppUrl(req), actorKey) });
 });
 
 app.post('/api/connectors/ga4/report', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
@@ -2848,7 +3034,7 @@ function escapeCsvCell(value: unknown): string {
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 
-app.get('/api/audit/:auditId/export', requireApiActor('viewer'), requireModulePermission('exports'), (req: AuthenticatedRequest, res) => {
+app.get('/api/audit/:auditId/export', requireApiActor('viewer'), requireModulePermission('exports'), requireFeatureEntitlement('data_exports'), (req: AuthenticatedRequest, res) => {
   const audit = store.getAudits().find((a) => a.id === req.params.auditId);
   if (!audit) return res.status(404).json({ ok: false, error: 'audit_not_found' });
   if (!canActorAccessSite(req.actor, audit.siteId)) {
@@ -2880,7 +3066,7 @@ app.get('/api/compliance/export', requireApiActor('admin'), (req: AuthenticatedR
 // ==============================================================================
 // Gemini AI Intelligence & Content Studio (Server-Side Only)
 // ==============================================================================
-app.post('/api/ai/chat', requireApiActor('editor'), aiLimiter, async (req: AuthenticatedRequest, res) => {
+app.post('/api/ai/chat', requireApiActor('editor'), requireFeatureEntitlement('ai_copilot_assistant', { allowCreditsUnlock: true }), aiLimiter, async (req: AuthenticatedRequest, res) => {
   const siteId = String(req.body?.siteId || '');
   const question = String(req.body?.question || '').trim();
   const lang = req.body?.lang === 'en' ? 'en' : 'fr';
@@ -2892,11 +3078,22 @@ app.post('/api/ai/chat', requireApiActor('editor'), aiLimiter, async (req: Authe
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
   if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
 
-  const cost = 5;
-  if (store.getActorCreditsBalance(req.actor?.email) < cost) {
+  const ent = getActorFeatureEntitlement(req.actor, 'ai_copilot_assistant');
+  const matrixCost = store.getPricingMatrix().actionCosts.find((a) => a.id === 'copilot_chat');
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  const cost = isAdmin
+    ? 0
+    : typeof ent?.creditsCost === 'number' && ent.creditsCost > 0
+      ? ent.creditsCost
+      : matrixCost?.enabled && !matrixCost.freeIncluded
+        ? matrixCost.creditsCost
+        : ent?.allowed && ent?.creditsCost === 0
+          ? 0
+          : 5;
+  if (cost > 0 && store.getActorCreditsBalance(req.actor?.email) < cost) {
     return res.status(402).json({ ok: false, error: 'insufficient_credits', requiredCredits: cost });
   }
-  const tx = store.chargeCredits('Assistant IA SEO — Analyse transversale', cost, 'gemini-helium', req.actor?.email);
+  const tx = cost > 0 ? store.chargeCredits('Assistant IA SEO — Analyse transversale', cost, 'gemini-helium', req.actor?.email) : { id: 'ctx_free' };
   try {
     const latestAudit = store.getAudits(site.id)[0];
     const result = await runSeoAssistantChat({
@@ -2985,6 +3182,15 @@ function sendCompressedCopilotJson(req: Request, res: Response, payload: unknown
 }
 
 app.get('/api/copilot/events', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const copilotEnt = getActorFeatureEntitlement(req.actor, 'ai_copilot_assistant');
+  if (copilotEnt && !copilotEnt.allowed && !copilotEnt.canUnlockWithCredits) {
+    return res.status(403).json({
+      ok: false,
+      error: 'feature_not_in_plan',
+      featureKey: 'ai_copilot_assistant',
+      message: copilotEnt.reasonFr || 'L’assistant IA Copilot n’est pas activé sur votre forfait actuel.',
+    });
+  }
   const info = buildCopilotActorInfo(req.actor);
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -3211,6 +3417,7 @@ app.post('/api/copilot/chat', requireApiActor('viewer'), async (req: Authenticat
     lockedLang: resolvedLockedLang,
     contextMemory: existing?.contextMemory,
     recentMessages: existing?.messages,
+    appBaseUrl: getEffectiveAppUrl(req),
   });
 
   const { assistantMessage, siteContextId, detectedLang, contextMemory, autoResolvePendingAction } = reply;
@@ -3796,7 +4003,7 @@ async function dispatchWordPressRollback(
   }
   const siteWpCreds = store.getSiteWpBridgeSecret(site.id);
   const wpSecret = siteWpCreds?.secret || getGeniisBridgeSecret();
-  const wpKeyId = siteWpCreds?.keyId || process.env.GENUIS_BRIDGE_KEY_ID || 'geniis-prod-v1';
+  const wpKeyId = siteWpCreds?.keyId || getGeniisBridgeKeyId();
   const isWpConnected =
     site.sourceProduct === 'wordpress' ||
     site.verificationMethod === 'wordpress' ||
@@ -3855,10 +4062,11 @@ app.post('/api/innovations/diff-guard/:id/rollback', requireApiActor('editor'), 
 app.post('/api/payments/checkout', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     provider: z.enum(['feexpay', 'crypto_metamask', 'crypto_trustwallet', 'bank_transfer']),
-    kind: z.enum(['subscription', 'credits_pack', 'service_purchase']).default('subscription'),
+    kind: z.enum(['subscription', 'credits_pack', 'service_purchase', 'addon_purchase']).default('subscription'),
     planCode: z.enum(['free', 'starter', 'professional', 'agency', 'pro']).optional(),
     billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
     serviceId: z.string().max(80).optional(),
+    addonFeatureId: z.string().max(80).optional(),
     creditsAmount: z.number().int().min(0).max(1_000_000).optional(),
     creditsGranted: z.number().int().min(0).max(1_000_000).optional(),
     amountUsd: z.number().min(0).max(50_000),
@@ -3874,6 +4082,7 @@ app.post('/api/payments/checkout', requireApiActor('editor'), (req: Authenticate
   // Derive authoritative amount & credits server-side to prevent client tampering
   let serverAmountUsd = parsed.data.amountUsd;
   let serverCredits = parsed.data.creditsAmount ?? parsed.data.creditsGranted;
+  let resolvedAddonFeatureKey: string | undefined;
   if (parsed.data.kind === 'subscription' && normalizedPlan) {
     const planCfg = store.getPlans().find((p) => p.code === normalizedPlan);
     if (!planCfg) return res.status(400).json({ ok: false, error: 'unknown_plan' });
@@ -3906,6 +4115,17 @@ app.post('/api/payments/checkout', requireApiActor('editor'), (req: Authenticate
     }
     serverAmountUsd = Math.max(1, svc.priceUsd);
     serverCredits = 0;
+  } else if (parsed.data.kind === 'addon_purchase') {
+    const feat = parsed.data.addonFeatureId
+      ? store.getPlanFeatureCatalog(false).find((f) => f.id === parsed.data.addonFeatureId || f.key === parsed.data.addonFeatureId)
+      : undefined;
+    if (!feat || !feat.addonPriceUsd || feat.addonPriceUsd <= 0) {
+      return res.status(400).json({ ok: false, error: 'addon_not_purchasable' });
+    }
+    const promo = isFeaturePromoActive(feat);
+    serverAmountUsd = promo ? Math.max(1, Number((feat.addonPriceUsd * 0.5).toFixed(2))) : feat.addonPriceUsd;
+    serverCredits = 0;
+    resolvedAddonFeatureKey = feat.key;
   }
   const result = store.createPaymentTransaction({
     provider: parsed.data.provider as PaymentProvider,
@@ -3913,6 +4133,8 @@ app.post('/api/payments/checkout', requireApiActor('editor'), (req: Authenticate
     planCode: normalizedPlan as PlanCode | undefined,
     billingCycle: parsed.data.kind === 'subscription' ? parsed.data.billingCycle : undefined,
     serviceId: parsed.data.serviceId,
+    addonFeatureId: parsed.data.addonFeatureId,
+    addonFeatureKey: resolvedAddonFeatureKey,
     creditsAmount: serverCredits,
     amountUsd: serverAmountUsd,
     currency: parsed.data.currency,
@@ -3931,12 +4153,13 @@ app.get('/api/payments/feexpay/config', (_req, res) => {
 
 app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
   const schema = z.object({
-    kind: z.enum(['subscription', 'credits_pack', 'expert_mission', 'service_purchase']).default('subscription'),
+    kind: z.enum(['subscription', 'credits_pack', 'expert_mission', 'service_purchase', 'addon_purchase']).default('subscription'),
     planCode: z.enum(['free', 'starter', 'professional', 'agency', 'pro']).optional(),
     billingCycle: z.enum(['monthly', 'annual']).default('monthly'),
     creditsAmount: z.number().int().min(0).max(1_000_000).optional(),
     missionId: z.string().max(120).optional(),
     serviceId: z.string().max(80).optional(),
+    addonFeatureId: z.string().max(80).optional(),
     operatorId: z.string().min(2).max(40),
     phoneNumber: z.string().max(24).optional(),
     idempotencyKey: z.string().min(6).max(120).optional(),
@@ -3956,12 +4179,13 @@ app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req
     return res.status(400).json({ ok: false, error: 'unsupported_operator' });
   }
 
-  // Authoritative server-side pricing from Supabase-persisted catalog (never trust client amounts)
+  // Authoritative server-side pricing from persisted catalog (never trust client amounts)
   const normalizedPlan = parsed.data.planCode === 'pro' ? 'professional' : parsed.data.planCode;
   let serverAmountUsd = 0;
   let serverCredits = 0;
   let description = 'Genuis SEO';
   let linkedMissionId: string | undefined;
+  let resolvedAddonFeatureKey: string | undefined;
 
   if (parsed.data.kind === 'subscription') {
     const targetPlanCode = normalizedPlan || 'starter';
@@ -4000,6 +4224,18 @@ app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req
     serverAmountUsd = Math.max(1, svc.priceUsd);
     serverCredits = 0;
     description = `${svc.labelFr} - Genuis`.slice(0, 120);
+  } else if (parsed.data.kind === 'addon_purchase') {
+    const feat = parsed.data.addonFeatureId
+      ? store.getPlanFeatureCatalog(false).find((f) => f.id === parsed.data.addonFeatureId || f.key === parsed.data.addonFeatureId)
+      : undefined;
+    if (!feat || !feat.addonPriceUsd || feat.addonPriceUsd <= 0) {
+      return res.status(400).json({ ok: false, error: 'addon_not_purchasable' });
+    }
+    const promo = isFeaturePromoActive(feat);
+    serverAmountUsd = promo ? Math.max(1, Number((feat.addonPriceUsd * 0.5).toFixed(2))) : feat.addonPriceUsd;
+    serverCredits = 0;
+    resolvedAddonFeatureKey = feat.key;
+    description = `Option ${feat.labelFr} - Genuis`.slice(0, 120);
   } else {
     const mission = parsed.data.missionId ? store.getExpertMissions().find((m) => m.id === parsed.data.missionId) : undefined;
     if (!mission) return res.status(404).json({ ok: false, error: 'mission_not_found' });
@@ -4020,7 +4256,7 @@ app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req
       amountUsd: serverAmountUsd,
       amountXof,
       error: 'feexpay_not_configured',
-      message: 'Passerelle FeexPay non configurée côté serveur. Ajoutez FEEXPAY_API_KEY et FEEXPAY_SHOP_ID dans les variables d’environnement.',
+      message: 'Passerelle FeexPay en attente d’activation par l’administrateur.',
     });
   }
 
@@ -4042,6 +4278,8 @@ app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req
     planCode: normalizedPlan as PlanCode | undefined,
     billingCycle: parsed.data.kind === 'subscription' ? parsed.data.billingCycle : undefined,
     serviceId: parsed.data.serviceId,
+    addonFeatureId: parsed.data.addonFeatureId,
+    addonFeatureKey: resolvedAddonFeatureKey,
     creditsAmount: serverCredits,
     amountUsd: serverAmountUsd,
     currency: operator.currency === 'XAF' ? 'XAF' : 'XOF',
@@ -4074,7 +4312,7 @@ app.post('/api/payments/feexpay/initiate', requireApiActor('editor'), async (req
     });
   }
 
-  const returnBase = APP_URL.replace(/\/$/, '');
+  const returnBase = getEffectiveAppUrl(req).replace(/\/$/, '');
   const remote = await initiateFeexPayPayment({
     operator,
     amountXof,
@@ -4138,7 +4376,13 @@ app.get('/api/payments/feexpay/status/:txId', requireApiActor('viewer'), async (
     return res.status(404).json({ ok: false, error: 'transaction_not_found' });
   }
   const actorRole = req.actor?.role;
-  if (rec.organizationId !== store.getOrganization().id && actorRole !== 'admin' && actorRole !== 'owner') {
+  const isAdminActor = actorRole === 'admin' || actorRole === 'owner';
+  const callerEmail = req.actor?.email?.trim().toLowerCase() || '';
+  const txOwnerEmail =
+    rec.actorEmail?.trim().toLowerCase() ||
+    String(rec.bankProofNote || '').match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/)?.[0]?.toLowerCase() ||
+    '';
+  if (!isAdminActor && (rec.organizationId !== store.getOrganization().id || (txOwnerEmail && txOwnerEmail !== callerEmail))) {
     return res.status(403).json({ ok: false, error: 'payment_access_denied' });
   }
   if (rec.status === 'confirmed' || rec.status === 'refunded') {
@@ -4176,9 +4420,9 @@ app.post('/api/payments/webhook/:provider', bridgeLimiter, async (req: RawBodyRe
   }
   const secret =
     process.env.FEEXPAY_WEBHOOK_SECRET ||
+    process.env.GENIIS_BRIDGE_SECRET ||
     process.env.GENUIS_BRIDGE_SECRET ||
     process.env.GENIUS_BRIDGE_SECRET ||
-    process.env.GENIIS_BRIDGE_SECRET ||
     '';
   const rawBody = req.rawBody || JSON.stringify(req.body || {});
   if (!secret) {
@@ -4269,11 +4513,16 @@ app.post('/api/competitors', requireApiActor('editor'), requireModulePermission(
 
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   const plan = isAdmin ? store.getActivePlan() : getActorPlan(req.actor);
+  const compEnt = isAdmin ? undefined : getActorFeatureEntitlement(req.actor, 'competitors_tracked');
+  if (compEnt && !compEnt.allowed && !compEnt.canUnlockWithCredits) {
+    return res.status(403).json({ ok: false, error: 'feature_not_in_plan', message: compEnt.reasonFr || 'Suivi concurrents non inclus.' });
+  }
+  const compLimit = compEnt?.unlimited ? 0 : typeof compEnt?.limit === 'number' ? compEnt.limit : plan.competitorsLimit;
   const currentCompetitors = store.getCompetitors(site.id);
-  if (!isAdmin && typeof plan.competitorsLimit === 'number' && plan.competitorsLimit > 0 && currentCompetitors.length >= plan.competitorsLimit) {
+  if (!isAdmin && typeof compLimit === 'number' && compLimit > 0 && currentCompetitors.length >= compLimit) {
     return res.status(403).json({
       ok: false,
-      error: `Limite du forfait ${plan.name} atteinte (${plan.competitorsLimit} concurrents max). Mettez à niveau ou ajustez le quota dans Admin.`,
+      error: `Limite du forfait ${plan.name} atteinte (${compLimit} concurrents max). Mettez à niveau ou ajustez le quota dans Admin.`,
     });
   }
 
@@ -4323,13 +4572,14 @@ app.post('/api/competitors/:id/check', requireApiActor('editor'), requireModuleP
   return res.json({ ok: true, competitor });
 });
 
-app.post('/api/surveillance/refresh', requireApiActor('editor'), requireModulePermission('competitors'), (req: AuthenticatedRequest, res) => {
+app.post('/api/surveillance/refresh', requireApiActor('editor'), requireModulePermission('competitors'), requireFeatureEntitlement('competitive_watch', { allowCreditsUnlock: true }), (req: AuthenticatedRequest, res) => {
   const siteId = String(req.body?.siteId || '');
   const site = store.getSiteById(siteId);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
   if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
   const plan = getActorPlan(req.actor);
-  if (plan.competitiveWatchEnabled === false) {
+  const ent = getActorFeatureEntitlement(req.actor, 'competitive_watch');
+  if (plan.competitiveWatchEnabled === false && !ent?.allowed) {
     return res.status(403).json({
       ok: false,
       error: `La veille concurrentielle est désactivée dans le forfait ${plan.name}.`,
@@ -4441,11 +4691,13 @@ app.post('/api/semantic-injection/apply', requireApiActor('editor'), async (req:
 
   const flags = store.getFeatureFlags();
   const plan = getActorPlan(req.actor);
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   if (parsed.data.mode === 'manual') {
     if (flags.semanticInjectionManual === false) {
       return res.status(403).json({ ok: false, error: 'Injection manuelle désactivée globalement par l’administrateur.' });
     }
-    if (plan.manualSemanticInjectionEnabled === false) {
+    const manualEnt = getActorFeatureEntitlement(req.actor, 'manual_semantic_injection');
+    if (plan.manualSemanticInjectionEnabled === false && !manualEnt?.allowed) {
       return res.status(403).json({
         ok: false,
         error: `L’injection sémantique manuelle n’est pas incluse dans le forfait ${plan.name}. Activez-la dans Admin → Forfaits.`,
@@ -4455,22 +4707,32 @@ app.post('/api/semantic-injection/apply', requireApiActor('editor'), async (req:
     if (flags.semanticInjectionAuto === false) {
       return res.status(403).json({ ok: false, error: 'Injection automatique désactivée globalement par l’administrateur.' });
     }
-    if (plan.autoSemanticInjectionEnabled === false) {
+    const autoEnt = getActorFeatureEntitlement(req.actor, 'auto_semantic_injection');
+    if (plan.autoSemanticInjectionEnabled === false && !autoEnt?.allowed) {
       return res.status(403).json({
         ok: false,
         error: `L’injection automatique sécurisée n’est pas incluse dans le forfait ${plan.name}. Passez en Professional/Agency ou activez-la dans Admin.`,
       });
     }
-    const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
-    if (!isAdmin && typeof plan.autoInjectionMonthlyLimit === 'number' && plan.autoInjectionMonthlyLimit > 0) {
+    const autoLimit =
+      typeof autoEnt?.limit === 'number' && autoEnt.limit > 0
+        ? autoEnt.limit
+        : plan.autoInjectionMonthlyLimit;
+    if (!isAdmin && typeof autoLimit === 'number' && autoLimit > 0) {
+      const allowedIds = getActorAllowedSiteIds(req.actor);
       const monthPrefix = new Date().toISOString().slice(0, 7);
       const usedAutoCount = store
         .getSeoDiffGuards()
-        .filter((g) => g.createdAt.startsWith(monthPrefix) && g.summary.includes('Injection (auto_safe)')).length;
-      if (usedAutoCount >= plan.autoInjectionMonthlyLimit) {
+        .filter(
+          (g) =>
+            g.createdAt.startsWith(monthPrefix) &&
+            g.summary.includes('Injection (auto_safe)') &&
+            (allowedIds === null || allowedIds.includes(g.siteId))
+        ).length;
+      if (usedAutoCount >= autoLimit) {
         return res.status(403).json({
           ok: false,
-          error: `Quota mensuel d’injection automatique atteint (${plan.autoInjectionMonthlyLimit}/mois pour le forfait ${plan.name}).`,
+          error: `Quota mensuel d’injection automatique atteint (${autoLimit}/mois pour le forfait ${plan.name}).`,
         });
       }
     }
@@ -4491,14 +4753,14 @@ app.post('/api/semantic-injection/apply', requireApiActor('editor'), async (req:
 
   store.markSemanticOpportunityInjected(parsed.data.opportunityId, guard.id);
 
-  // Envoi réel signé Bridge V1 HMAC vers WordPress uniquement si le site est connecté & configuré
+  // Envoi réel signé Bridge V1 vers WordPress uniquement si le site est connecté & configuré
   const site = store.getSiteById(parsed.data.siteId);
   let wordpressHookTriggered = false;
   let wordpressSyncStatus: 'delivered' | 'not_configured' | 'failed' = 'not_configured';
-  let wordpressSyncDetail = 'Aucun secret HMAC ou domaine WordPress configuré ; changement journalisé dans Rollback Guard.';
+  let wordpressSyncDetail = 'Connexion WordPress sécurisée non configurée ; modification journalisée avec possibilité d’annulation.';
   const siteWpCreds = site ? store.getSiteWpBridgeSecret(site.id) : null;
   const wpSecret = siteWpCreds?.secret || getGeniisBridgeSecret();
-  const wpKeyId = siteWpCreds?.keyId || process.env.GENUIS_BRIDGE_KEY_ID || 'geniis-prod-v1';
+  const wpKeyId = siteWpCreds?.keyId || getGeniisBridgeKeyId();
   if (site && wpSecret && (site.sourceProduct === 'wordpress' || site.verificationMethod === 'wordpress' || Boolean(site.wpBridgeSecretConfigured))) {
     const wpCall = await callWordPressBridgeHook({
       site,
@@ -4857,7 +5119,7 @@ app.get('/api/agency/profile', requireAgencyOrAdmin(), (req: AuthenticatedReques
   return res.json({ ok: true, profile: store.getAgencyProfile(isAdmin ? undefined : req.actor?.email) });
 });
 
-app.put('/api/agency/profile', requireAgencyOrAdmin(), async (req: AuthenticatedRequest, res) => {
+app.put('/api/agency/profile', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_white_label'), async (req: AuthenticatedRequest, res) => {
   const rawBody = (req.body || {}) as Record<string, unknown>;
   const logoFields = [rawBody.logoLightUrl, rawBody.logoDarkUrl, rawBody.faviconUrl];
   if (logoFields.some((v) => typeof v === 'string' && (/^data:/i.test(v.trim()) || /;base64,/i.test(v)))) {
@@ -4865,7 +5127,7 @@ app.put('/api/agency/profile', requireAgencyOrAdmin(), async (req: Authenticated
     return res.status(400).json({
       ok: false,
       error: 'base64_media_forbidden',
-      message: 'Les médias en base64 sont strictement interdits. Tous les logos doivent être envoyés dans Backblaze B2.',
+      message: 'Format image inline non accepté. Téléversez votre logo via le sélecteur de fichier.',
     });
   }
   const parsed = agencyProfilePatchSchema.safeParse(rawBody);
@@ -4956,7 +5218,7 @@ function verifyPortalShareToken(clientId: string, token: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-app.get('/api/agency/clients/:id/portal-link', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+app.get('/api/agency/clients/:id/portal-link', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_client_portal'), (req: AuthenticatedRequest, res) => {
   const clientId = String(req.params.id || '').trim();
   const client = store.getAgencyClientById(clientId);
   if (!client) {
@@ -5132,12 +5394,12 @@ const docLineSchema = z.object({
   taxPct: z.number().min(0).max(50).optional(),
 });
 
-app.get('/api/agency/quotes', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+app.get('/api/agency/quotes', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_quotes_invoices'), (req: AuthenticatedRequest, res) => {
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   return res.json({ ok: true, quotes: store.getAgencyQuotes(req.actor?.email, isAdmin) });
 });
 
-app.post('/api/agency/quotes', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+app.post('/api/agency/quotes', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_quotes_invoices'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     clientId: z.string().min(1),
     currency: z.string().max(6).default('EUR'),
@@ -5210,12 +5472,12 @@ app.post('/api/agency/quotes/:id/convert', requireAgencyOrAdmin(), (req: Authent
   return res.status(201).json({ ok: true, invoice });
 });
 
-app.get('/api/agency/invoices', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+app.get('/api/agency/invoices', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_quotes_invoices'), (req: AuthenticatedRequest, res) => {
   const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
   return res.json({ ok: true, invoices: store.getAgencyInvoices(req.actor?.email, isAdmin) });
 });
 
-app.post('/api/agency/invoices', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+app.post('/api/agency/invoices', requireAgencyOrAdmin(), requireFeatureEntitlement('agency_quotes_invoices'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     clientId: z.string().min(1),
     currency: z.string().max(6).default('EUR'),
@@ -5287,6 +5549,9 @@ app.post('/api/agency/team', requireAgencyOrAdmin(), (req: AuthenticatedRequest,
     email: z.string().email().max(160),
     role: z.enum(['manager', 'seo_lead', 'editor', 'analyst', 'viewer']).default('seo_lead'),
     assignedClientIds: z.array(z.string()).default([]),
+    salaryMonthlyUsd: z.number().min(0).max(500_000).optional(),
+    commissionRatePct: z.number().min(0).max(100).optional(),
+    payoutMethod: z.string().max(80).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_team_member' });
@@ -5312,6 +5577,9 @@ app.patch('/api/agency/team/:id', requireAgencyOrAdmin(), (req: AuthenticatedReq
     role: z.enum(['manager', 'seo_lead', 'editor', 'analyst', 'viewer']).optional(),
     status: z.enum(['active', 'invited', 'suspended']).optional(),
     assignedClientIds: z.array(z.string().max(80)).max(200).optional(),
+    salaryMonthlyUsd: z.number().min(0).max(500_000).optional(),
+    commissionRatePct: z.number().min(0).max(100).optional(),
+    payoutMethod: z.string().max(80).optional(),
   });
   const parsed = patchSchema.safeParse(req.body || {});
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_team_member_patch' });
@@ -5345,6 +5613,67 @@ app.delete('/api/agency/team/:id', requireAgencyOrAdmin(), (req: AuthenticatedRe
   }
   const ok = store.deleteAgencyTeamMember(req.params.id);
   if (!ok) return res.status(404).json({ ok: false, error: 'member_not_found' });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
+  return res.json({ ok: true });
+});
+
+app.get('/api/agency/payouts', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  return res.json({ ok: true, payouts: store.getAgencyPayouts(req.actor?.email, isAdmin) });
+});
+
+app.post('/api/agency/payouts', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    memberId: z.string().min(1),
+    periodLabel: z.string().min(2).max(60),
+    baseAmountUsd: z.number().min(0).max(500_000),
+    commissionAmountUsd: z.number().min(0).max(500_000).optional(),
+    bonusAmountUsd: z.number().min(0).max(500_000).optional(),
+    currency: z.string().max(6).default('USD'),
+    paymentMethod: z.string().max(80).optional(),
+    status: z.enum(['scheduled', 'paid']).default('paid'),
+    note: z.string().max(240).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_payout_payload' });
+  const member = store.getAgencyTeamMemberById(parsed.data.memberId);
+  if (!member) return res.status(404).json({ ok: false, error: 'member_not_found' });
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin && (!member.ownerAgencyEmail || member.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
+    return res.status(403).json({ ok: false, error: 'agency_team_access_denied' });
+  }
+  const payout = store.createAgencyPayout({ ...parsed.data, ownerAgencyEmail: req.actor?.email });
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
+  return res.status(201).json({ ok: true, payout });
+});
+
+app.patch('/api/agency/payouts/:id', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+  const status = req.body?.status;
+  if (status !== 'scheduled' && status !== 'paid') {
+    return res.status(400).json({ ok: false, error: 'invalid_payout_status' });
+  }
+  const existing = store.getAgencyPayoutById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'payout_not_found' });
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
+    return res.status(403).json({ ok: false, error: 'agency_payout_access_denied' });
+  }
+  const payout = store.updateAgencyPayoutStatus(req.params.id, status);
+  store.invalidateCache('bootstrap');
+  store.flushSupabaseNow();
+  return res.json({ ok: true, payout });
+});
+
+app.delete('/api/agency/payouts/:id', requireAgencyOrAdmin(), (req: AuthenticatedRequest, res) => {
+  const existing = store.getAgencyPayoutById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'payout_not_found' });
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin && (!existing.ownerAgencyEmail || existing.ownerAgencyEmail !== req.actor?.email?.toLowerCase())) {
+    return res.status(403).json({ ok: false, error: 'agency_payout_access_denied' });
+  }
+  store.deleteAgencyPayout(req.params.id);
   store.invalidateCache('bootstrap');
   store.flushSupabaseNow();
   return res.json({ ok: true });
@@ -5668,7 +5997,7 @@ function requireWordPressBridgeAuth(req: RawBodyRequest, res: Response): SiteRec
     res.status(503).json({
       ok: false,
       error: 'bridge_secret_not_configured',
-      message: 'Générez un secret HMAC dédié dans Intégrations → WordPress ou configurez GENUIS_BRIDGE_SECRET côté serveur.',
+      message: 'Générez un secret HMAC dédié dans Intégrations → WordPress ou configurez GENIIS_BRIDGE_SECRET côté serveur.',
     });
     return null;
   }
@@ -6076,10 +6405,329 @@ app.post('/api/integrations/wordpress/seo-assist', bridgeLimiter, async (req: Ra
     relatedKeywords,
     competitorArticles,
     ecosystemLinks: {
-      genuisDashboard: `${APP_URL}`,
-      whatsads: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
-      geniis: process.env.GENIIS_URL || '',
+      genuisDashboard: getEffectiveAppUrl(req),
+      whatsads: process.env.WHATSADS_URL || '',
+      geniis: getGeniisAppUrl(),
     },
+  });
+});
+
+const wpCatalogTranslationCache = new Map<string, { translations: Record<string, string>; source: string; ts: number }>();
+
+app.post('/api/integrations/wordpress/geniis-action', auditLimiter, async (req: RawBodyRequest, res) => {
+  const authedSite = requireWordPressBridgeAuth(req, res);
+  if (!authedSite) return;
+  const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
+
+  const rawAction = String(req.body?.action || 'optimize_seo');
+  const action = (['optimize_seo', 'faq_schema', 'content_brief', 'product_copy', 'chat'].includes(rawAction)
+    ? rawAction
+    : 'optimize_seo') as 'optimize_seo' | 'faq_schema' | 'content_brief' | 'product_copy' | 'chat';
+
+  const result = await runWordPressGeniisAction({
+    action,
+    siteName: site.siteName,
+    domain: site.normalizedDomain,
+    postTitle: String(req.body?.title || ''),
+    postContent: String(req.body?.content || ''),
+    focusKeywords: Array.isArray(req.body?.focusKeywords)
+      ? req.body.focusKeywords.map((x: unknown) => String(x || '').trim()).filter(Boolean)
+      : [],
+    question: String(req.body?.question || ''),
+    lang: String(req.body?.lang || site.language || 'fr'),
+    postType: String(req.body?.postType || 'post'),
+  });
+
+  store.addAuditLog({
+    sourceProduct: 'geniis',
+    endpoint: 'POST /api/integrations/wordpress/geniis-action',
+    outcome: 'success',
+    statusCode: 200,
+    note: `Action ${action} pour ${site.normalizedDomain}`,
+  });
+
+  return res.json({
+    ok: true,
+    siteName: site.siteName,
+    domain: site.normalizedDomain,
+    action,
+    ...result,
+    geniisUrl: getGeniisAppUrl(),
+    dashboardUrl: `${getEffectiveAppUrl(req)}/?site=${encodeURIComponent(site.id)}`,
+  });
+});
+
+app.post('/api/integrations/wordpress/geniis-embed-session', bridgeLimiter, async (req: RawBodyRequest, res) => {
+  const authedSite = requireWordPressBridgeAuth(req, res);
+  if (!authedSite) return;
+  const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
+
+  const schema = z.object({
+    siteUrl: z.string().max(300).optional(),
+    targetTab: z.enum(['campaigns', 'agents', 'chat', 'stats']).default('campaigns'),
+    parentOrigin: z.string().max(300),
+    postId: z.number().int().nonnegative().optional(),
+    postType: z.string().max(40).optional(),
+    title: z.string().max(240).optional(),
+    excerpt: z.string().max(600).optional(),
+    sourceUrl: z.string().max(500).optional(),
+    focusKeyword: z.string().max(160).optional(),
+    seoScore: z.number().min(0).max(100).optional(),
+    lang: z.string().max(24).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, status: 'unreachable', error: 'invalid_wp_geniis_embed_payload' });
+  }
+
+  const allowedSiteOrigins: string[] = [];
+  try {
+    const u = new URL(site.siteUrl);
+    allowedSiteOrigins.push(u.origin);
+    if (u.hostname.startsWith('www.')) {
+      allowedSiteOrigins.push(`${u.protocol}//${u.hostname.slice(4)}${u.port ? ':' + u.port : ''}`);
+    } else {
+      allowedSiteOrigins.push(`${u.protocol}//www.${u.hostname}${u.port ? ':' + u.port : ''}`);
+    }
+  } catch {
+    // ignore malformed stored URL
+  }
+  if (site.normalizedDomain) {
+    allowedSiteOrigins.push(`https://${site.normalizedDomain}`);
+    allowedSiteOrigins.push(`https://www.${site.normalizedDomain}`);
+    if (process.env.NODE_ENV !== 'production') {
+      allowedSiteOrigins.push(`http://${site.normalizedDomain}`);
+      allowedSiteOrigins.push(`http://www.${site.normalizedDomain}`);
+    }
+  }
+  const parentCheck = isValidAllowedParentOrigin(parsed.data.parentOrigin, allowedSiteOrigins);
+  if (!parentCheck.ok || !parentCheck.origin) {
+    return res.status(403).json({
+      ok: false,
+      status: 'unreachable',
+      error: 'invalid_parent_origin',
+      message: 'Origine WordPress non autorisée pour ouvrir le modal GENIIS.',
+    });
+  }
+
+  const latestAudit = store.getAudits(site.id)[0];
+  const topIssues = latestAudit
+    ? latestAudit.issues.slice(0, 5).map((iss) => ({
+        title: iss.title,
+        severity: iss.severity,
+        pageUrl: iss.targetUrl,
+      }))
+    : undefined;
+
+  const context: GeniisEmbedContext = {
+    source: parsed.data.postType === 'product' ? 'woo_product' : parsed.data.postId ? 'wp_post' : 'site',
+    siteId: site.id,
+    siteName: site.siteName,
+    siteUrl: site.siteUrl,
+    seoScore: typeof parsed.data.seoScore === 'number' ? parsed.data.seoScore : site.seoScore,
+    criticalIssuesCount: site.criticalIssuesCount,
+    topIssues,
+    keyword: parsed.data.focusKeyword || undefined,
+    targetUrl: parsed.data.sourceUrl || site.siteUrl,
+    postId: parsed.data.postId,
+    postType: parsed.data.postType,
+    postTitle: parsed.data.title,
+    postExcerpt: parsed.data.excerpt,
+    postUrl: parsed.data.sourceUrl,
+    lang: parsed.data.lang || site.language || 'fr',
+  };
+
+  // Never impersonate the global platform owner/admin for a WordPress site bridge call.
+  // Use a site-scoped identity (or the explicitly linked non-admin site contact).
+  const scopedWpEmail = `wp-site-${site.id.replace(/[^a-zA-Z0-9_-]/g, '')}@wp-bridge.genuis.local`;
+
+  const result = await requestGeniisEmbedSession({
+    site,
+    actorEmail: scopedWpEmail,
+    targetTab: parsed.data.targetTab as GeniisEmbedTab,
+    parentOrigin: parentCheck.origin,
+    context,
+  });
+
+  store.recordLifecycleEvent({
+    product: 'wordpress_plugin',
+    eventType: 'action',
+    instanceId: String(req.body?.instanceId || `wp_${site.id}`).slice(0, 64),
+    siteKey: site.genuisSiteKey,
+    siteDomain: site.normalizedDomain,
+    pluginVersion: '1.1.0',
+    actionName: 'geniis_unified_modal_embed',
+    source: 'wp_plugin',
+    meta: { postId: parsed.data.postId || 0, targetTab: parsed.data.targetTab, status: result.status || 'ok' },
+  });
+
+  return res.json(result);
+});
+
+app.post('/api/integrations/wordpress/geniis-full-launch', bridgeLimiter, async (req: RawBodyRequest, res) => {
+  const authedSite = requireWordPressBridgeAuth(req, res);
+  if (!authedSite) return;
+  const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
+  const schema = z.object({
+    siteUrl: z.string().max(300).optional(),
+    parentOrigin: z.string().max(300).optional(),
+    targetTab: z.enum(['campaigns', 'agents', 'chat', 'stats']).default('stats'),
+    postId: z.number().int().nonnegative().optional(),
+    title: z.string().max(240).optional(),
+    sourceUrl: z.string().max(500).optional(),
+    focusKeyword: z.string().max(160).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  const data = parsed.success ? parsed.data : { targetTab: 'stats' as const };
+  if (data.parentOrigin) {
+    const allowedSiteOrigins = Array.from(
+      new Set([
+        ...(() => {
+          try {
+            return site.siteUrl ? [new URL(site.siteUrl).origin] : [];
+          } catch {
+            return [];
+          }
+        })(),
+        ...(site.normalizedDomain ? [`https://${site.normalizedDomain}`, `https://www.${site.normalizedDomain}`] : []),
+        ...(site.normalizedDomain && process.env.NODE_ENV !== 'production'
+          ? [`http://${site.normalizedDomain}`, `http://www.${site.normalizedDomain}`]
+          : []),
+        ...getGeniisAllowedOrigins(),
+      ])
+    );
+    const parentCheck = isValidAllowedParentOrigin(data.parentOrigin, allowedSiteOrigins);
+    if (!parentCheck.ok) {
+      return res.status(403).json({
+        ok: false,
+        status: 'unreachable',
+        error: 'invalid_parent_origin',
+        message: 'Origine WordPress non autorisée pour générer un lien SSO GENIIS.',
+      });
+    }
+  }
+  const scopedWpEmail = `wp-site-${site.id.replace(/[^a-zA-Z0-9_-]/g, '')}@wp-bridge.genuis.local`;
+  const result = await requestGeniisFullLaunchUrl({
+    site,
+    actorEmail: scopedWpEmail,
+    targetTab: data.targetTab,
+    context: {
+      source: data.postId ? 'wp_post' : 'site',
+      siteId: site.id,
+      siteName: site.siteName,
+      siteUrl: site.siteUrl,
+      seoScore: site.seoScore,
+      keyword: data.focusKeyword,
+      targetUrl: data.sourceUrl || site.siteUrl,
+      postId: data.postId,
+      postTitle: data.title,
+      postUrl: data.sourceUrl,
+    },
+  });
+  return res.json(result);
+});
+
+app.post('/api/integrations/wordpress/whatsads-event', bridgeLimiter, async (req: RawBodyRequest, res) => {
+  const authedSite = requireWordPressBridgeAuth(req, res);
+  if (!authedSite) return;
+  const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
+
+  const eventName = String(req.body?.eventName || 'whatsapp_campaign_sync').slice(0, 80);
+  const campaign = String(req.body?.campaign || '').slice(0, 120);
+  const phone = String(req.body?.phone || '').replace(/[^0-9+]/g, '').slice(0, 24);
+  const targetUrl = String(req.body?.targetUrl || site.siteUrl).slice(0, 300);
+
+  let dispatched = false;
+  if (site.externalSiteId) {
+    try {
+      const dispatch = await whatsAdsBridgeService.dispatchSeoEvent({
+        event_type: 'seo.audit.completed',
+        canonical_asset_id: site.externalSiteId,
+        idempotency_key: `wp_wa_${site.id}_${Date.now()}`,
+        payload: {
+          overall_score: site.seoScore,
+          load_speed_ms: site.loadSpeedMs || 320,
+          indexed_pages: site.indexedPages || 1,
+          critical_issues_count: site.criticalIssuesCount,
+          top_keywords: store.getKeywords(site.id).slice(0, 3).map((k) => k.term),
+        },
+      });
+      dispatched = Boolean(dispatch?.sent);
+    } catch {
+      dispatched = false;
+    }
+  }
+
+  store.recordLifecycleEvent({
+    product: 'wordpress_plugin',
+    eventType: 'action',
+    instanceId: String(req.body?.instanceId || `wp_${site.id}`).slice(0, 64),
+    siteKey: site.genuisSiteKey,
+    siteDomain: site.normalizedDomain,
+    pluginVersion: '1.0.0',
+    actionName: `whatsads:${eventName}`,
+    source: 'wp_plugin',
+    meta: { campaign, hasPhone: Boolean(phone), targetUrl },
+  });
+
+  const rollups = store.getRollups(site.id, 30);
+  const conversions = rollups.reduce((sum, r) => sum + (r.conversions || 0), 0);
+
+  return res.json({
+    ok: true,
+    siteName: site.siteName,
+    domain: site.normalizedDomain,
+    eventName,
+    campaign,
+    dispatchedToWhatsAds: dispatched,
+    whatsadsUrl: process.env.WHATSADS_URL || '',
+    conversions30d: conversions,
+    syncedAt: new Date().toISOString(),
+  });
+});
+
+app.post('/api/wordpress/translate-catalog', auditLimiter, async (req, res) => {
+  const schema = z.object({
+    locale: z.string().min(2).max(20).regex(/^[A-Za-z0-9_-]+$/),
+    languageName: z.string().max(80).optional(),
+    strings: z.array(z.string().min(1).max(500)).min(1).max(1000),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_translation_request' });
+  }
+  const locale = parsed.data.locale;
+  const languageName = (parsed.data.languageName || locale).trim();
+  const catalogHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify([locale, parsed.data.strings]))
+    .digest('hex')
+    .slice(0, 20);
+
+  const cached = wpCatalogTranslationCache.get(catalogHash);
+  if (cached && Date.now() - cached.ts < 24 * 60 * 60 * 1000) {
+    return res.json({ ok: true, locale, source: `${cached.source}_cached`, translations: cached.translations });
+  }
+
+  const out = await translatePluginCatalog({
+    targetLocale: locale,
+    targetLanguageName: languageName,
+    strings: parsed.data.strings,
+  });
+
+  if (out.source === 'gemini') {
+    if (wpCatalogTranslationCache.size > 120) {
+      const oldest = wpCatalogTranslationCache.keys().next().value;
+      if (oldest) wpCatalogTranslationCache.delete(oldest);
+    }
+    wpCatalogTranslationCache.set(catalogHash, { translations: out.translations, source: out.source, ts: Date.now() });
+  }
+
+  return res.json({
+    ok: true,
+    locale,
+    source: out.source,
+    translations: out.translations,
   });
 });
 
@@ -6123,7 +6771,9 @@ app.post('/api/integrations/wordpress/search-analytics', bridgeLimiter, async (r
   if (!authedSite) return;
   const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
 
-  const days = Math.min(90, Math.max(7, Number(req.body?.days || 30)));
+  const rawRange = typeof req.body?.range === 'string' ? req.body.range.trim().toLowerCase() : '';
+  const rangeDays = rawRange === '7d' ? 7 : rawRange === '14d' ? 14 : rawRange === '28d' ? 28 : rawRange === '30d' ? 30 : rawRange === '90d' ? 90 : undefined;
+  const days = Math.min(90, Math.max(7, Number(rangeDays ?? req.body?.days ?? 30)));
   const rollups = store.getRollups(site.id, days);
   const totals = rollups.reduce(
     (acc, r) => ({
@@ -6261,7 +6911,7 @@ app.post('/api/integrations/geniis/sync-site', bridgeLimiter, async (req: RawBod
       genuisSeoSiteId: archived?.id || null,
       status: 'archived',
       trackingSnippetReady: false,
-      dashboardUrl: `${APP_URL}/`,
+      dashboardUrl: `${getEffectiveAppUrl(req)}/`,
       auditSummary: {
         seoScore: archived?.seoScore || 0,
         criticalIssuesCount: archived?.criticalIssuesCount || 0,
@@ -6300,7 +6950,7 @@ app.post('/api/integrations/geniis/sync-site', bridgeLimiter, async (req: RawBod
     genuisSeoSiteId: site.id,
     status: site.trackingStatus,
     trackingSnippetReady: true,
-    dashboardUrl: `${APP_URL}/?site=${encodeURIComponent(site.id)}`,
+    dashboardUrl: `${getEffectiveAppUrl(req)}/?site=${encodeURIComponent(site.id)}`,
     auditSummary: {
       seoScore: site.seoScore,
       criticalIssuesCount: site.criticalIssuesCount,
@@ -6335,7 +6985,7 @@ app.post('/api/integrations/geniis/launch-token', bridgeLimiter, (req: RawBodyRe
     ok: true,
     expiresInSeconds: 60,
     expiresAt,
-    launchUrl: `${APP_URL}/auth/geniis-sso?token=${encodeURIComponent(rawToken)}`,
+    launchUrl: `${getEffectiveAppUrl(req)}/auth/geniis-sso?token=${encodeURIComponent(rawToken)}`,
   });
 });
 
@@ -6349,6 +6999,7 @@ app.get('/auth/geniis-sso', bridgeLimiter, (req, res) => {
   const cookieVal = signSsoSessionCookie({
     siteId: consumed.siteId,
     source: 'geniis',
+    role: 'viewer',
     exp: Date.now() + 2 * 60 * 60 * 1000,
   });
   const isHttps = req.secure || req.header('x-forwarded-proto') === 'https';
@@ -6377,7 +7028,7 @@ app.get('/api/integrations/geniis/site-summary/:externalSiteId', bridgeLimiter, 
     rankedKeywords: site.rankedKeywords,
     seoScore: site.seoScore,
     priorityAlertsCount: site.criticalIssuesCount,
-    auditUrl: `${APP_URL}/?site=${encodeURIComponent(site.id)}&tab=audit`,
+    auditUrl: `${getEffectiveAppUrl(req)}/?site=${encodeURIComponent(site.id)}&tab=audit`,
     updatedAt: site.updatedAt,
   });
 });
@@ -6493,8 +7144,8 @@ function requireBridgeV1Hmac(req: RawBodyRequest, res: Response): boolean {
   return true;
 }
 
-app.get('/api/bridge/v1/openapi.json', (_req, res) => {
-  return res.json(getBridgeV1OpenApiSpec(APP_URL));
+app.get('/api/bridge/v1/openapi.json', (req, res) => {
+  return res.json(getBridgeV1OpenApiSpec(getEffectiveAppUrl(req)));
 });
 
 app.get('/api/bridge/v1/health', bridgeLimiter, (req: RawBodyRequest, res) => {
@@ -6576,13 +7227,14 @@ app.post('/api/bridge/v1/sync-site', bridgeLimiter, async (req: RawBodyRequest, 
       .catch((err) => console.warn('[bridge] async audit failed:', err instanceof Error ? err.message : String(err)));
   }
 
+  const effectiveAppUrl = getEffectiveAppUrl(req);
   return res.json({
     ok: true,
     genuisSeoSiteId: site.id,
     trackingKey: site.genuisSiteKey,
     trackingStatus: site.trackingStatus,
-    trackingSnippet: buildTrackingSnippet(APP_URL, site.genuisSiteKey),
-    deepLinks: buildDeepLinks(APP_URL, site.id),
+    trackingSnippet: buildTrackingSnippet(effectiveAppUrl, site.genuisSiteKey),
+    deepLinks: buildDeepLinks(effectiveAppUrl, site.id),
   });
 });
 
@@ -6641,10 +7293,11 @@ app.post('/api/bridge/v1/sites-summaries', bridgeLimiter, (req: RawBodyRequest, 
         .filter((s): s is NonNullable<typeof s> => Boolean(s && s.status !== 'archived'))
     : store.getSites().filter((s) => s.sourceProduct === 'geniis');
 
+  const effectiveAppUrl = getEffectiveAppUrl(req);
   return res.json({
     ok: true,
     count: list.length,
-    summaries: list.map((s) => buildSiteBridgeSummary(APP_URL, s)),
+    summaries: list.map((s) => buildSiteBridgeSummary(effectiveAppUrl, s)),
   });
 });
 
@@ -6652,7 +7305,7 @@ app.get('/api/bridge/v1/site-summary/:externalSiteId', bridgeLimiter, (req: RawB
   if (!requireBridgeV1Hmac(req, res)) return;
   const site = store.getSiteByExternalId(req.params.externalSiteId);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
-  return res.json({ ok: true, summary: buildSiteBridgeSummary(APP_URL, site) });
+  return res.json({ ok: true, summary: buildSiteBridgeSummary(getEffectiveAppUrl(req), site) });
 });
 
 app.post('/api/bridge/v1/run-audit', bridgeLimiter, async (req: RawBodyRequest, res) => {
@@ -6679,7 +7332,7 @@ app.post('/api/bridge/v1/run-audit', bridgeLimiter, async (req: RawBodyRequest, 
       seoScore: report.seoScore,
       criticalIssuesCount: report.criticalCount,
     }).catch((err) => console.warn('[webhook] audit.completed failed:', err instanceof Error ? err.message : String(err)));
-    return res.json({ ok: true, audit: report, summary: buildSiteBridgeSummary(APP_URL, site) });
+    return res.json({ ok: true, audit: report, summary: buildSiteBridgeSummary(getEffectiveAppUrl(req), site) });
   } catch (err) {
     return res.status(400).json({ ok: false, error: err instanceof Error ? err.message : 'audit_failed' });
   }
@@ -6689,12 +7342,13 @@ app.get('/api/bridge/v1/tracking-snippet/:externalSiteId', bridgeLimiter, (req: 
   if (!requireBridgeV1Hmac(req, res)) return;
   const site = store.getSiteByExternalId(req.params.externalSiteId);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  const effectiveAppUrl = getEffectiveAppUrl(req);
   return res.json({
     ok: true,
     trackingKey: site.genuisSiteKey,
     trackingStatus: site.trackingStatus,
-    snippet: buildTrackingSnippet(APP_URL, site.genuisSiteKey),
-    guides: buildCmsGuides(APP_URL, site),
+    snippet: buildTrackingSnippet(effectiveAppUrl, site.genuisSiteKey),
+    guides: buildCmsGuides(effectiveAppUrl, site),
   });
 });
 
@@ -6722,8 +7376,139 @@ app.post('/api/bridge/v1/launch-token', bridgeLimiter, (req: RawBodyRequest, res
     expiresInSeconds: 60,
     expiresAt,
     targetTab: parsed.data.targetTab,
-    launchUrl: `${APP_URL}/auth/geniis-sso?code=${encodeURIComponent(rawToken)}`,
+    launchUrl: `${getEffectiveAppUrl(req)}/auth/geniis-sso?code=${encodeURIComponent(rawToken)}`,
   });
+});
+
+function resolveAllowedWebParentOrigins(req: Request): string[] {
+  const effectiveOrigin = new URL(getEffectiveAppUrl(req)).origin;
+  const list = [effectiveOrigin];
+  if (process.env.APP_URL) {
+    try {
+      list.push(new URL(process.env.APP_URL).origin);
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  if (process.env.NODE_ENV !== 'production') {
+    list.push(
+      'https://ais-dev-sa6a66akgfpy7nnqrssf42-171168057634.europe-west2.run.app',
+      'https://ais-pre-sa6a66akgfpy7nnqrssf42-171168057634.europe-west2.run.app',
+      `http://localhost:${PORT}`,
+      `http://127.0.0.1:${PORT}`
+    );
+  }
+  return Array.from(new Set(list));
+}
+
+app.post('/api/geniis/embed-session', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().max(120).optional(),
+    targetTab: z.enum(['campaigns', 'agents', 'chat', 'stats']).default('campaigns'),
+    parentOrigin: z.string().max(300),
+    context: z.record(z.string(), z.unknown()).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, status: 'unreachable', error: 'invalid_geniis_embed_payload' });
+  }
+
+  const accessibleSites = store.getSites(false).filter((s) => canActorAccessSite(req.actor, s.id));
+  const site = parsed.data.siteId
+    ? accessibleSites.find((s) => s.id === parsed.data.siteId) || null
+    : accessibleSites[0] || null;
+  if (!site) {
+    return res.status(404).json({ ok: false, status: 'unreachable', error: 'site_not_found' });
+  }
+
+  const parentCheck = isValidAllowedParentOrigin(parsed.data.parentOrigin, resolveAllowedWebParentOrigins(req));
+  if (!parentCheck.ok || !parentCheck.origin) {
+    return res.status(403).json({
+      ok: false,
+      status: 'unreachable',
+      error: 'invalid_parent_origin',
+      message: 'Origine parent non autorisée pour ouvrir le modal GENIIS.',
+    });
+  }
+
+  const latestAudit = store.getAudits(site.id)[0];
+  const topIssues = latestAudit
+    ? latestAudit.issues.slice(0, 5).map((iss) => ({
+        title: iss.title,
+        severity: iss.severity,
+        pageUrl: iss.targetUrl,
+      }))
+    : undefined;
+  const rawCtx = (parsed.data.context || {}) as Partial<GeniisEmbedContext>;
+  const enrichedContext: GeniisEmbedContext = {
+    source: rawCtx.source || 'overview',
+    siteId: site.id,
+    siteName: site.siteName,
+    siteUrl: site.siteUrl,
+    seoScore: typeof rawCtx.seoScore === 'number' ? rawCtx.seoScore : site.seoScore,
+    criticalIssuesCount:
+      typeof rawCtx.criticalIssuesCount === 'number' ? rawCtx.criticalIssuesCount : site.criticalIssuesCount,
+    topIssues: Array.isArray(rawCtx.topIssues) && rawCtx.topIssues.length ? rawCtx.topIssues.slice(0, 5) : topIssues,
+    keyword: typeof rawCtx.keyword === 'string' ? rawCtx.keyword.slice(0, 160) : undefined,
+    targetUrl: typeof rawCtx.targetUrl === 'string' ? rawCtx.targetUrl.slice(0, 500) : site.siteUrl,
+    lang: typeof rawCtx.lang === 'string' ? rawCtx.lang.slice(0, 12) : site.language || 'fr',
+  };
+
+  const fallbackOwnerEmail =
+    store.getManagedUsers().find((u) => u.role === 'owner' || u.role === 'admin')?.email ||
+    `owner@${site.normalizedDomain || 'genuis-seo.local'}`;
+
+  const result = await requestGeniisEmbedSession({
+    site,
+    actorEmail: req.actor?.email || fallbackOwnerEmail,
+    targetTab: parsed.data.targetTab,
+    parentOrigin: parentCheck.origin,
+    context: enrichedContext,
+  });
+
+  return res.json(result);
+});
+
+app.post('/api/geniis/full-launch-url', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().max(120).optional(),
+    targetTab: z.enum(['campaigns', 'agents', 'chat', 'stats']).default('stats'),
+    context: z.record(z.string(), z.unknown()).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, status: 'unreachable', error: 'invalid_geniis_full_launch_payload' });
+  }
+
+  const accessibleSites = store.getSites(false).filter((s) => canActorAccessSite(req.actor, s.id));
+  const site = parsed.data.siteId
+    ? accessibleSites.find((s) => s.id === parsed.data.siteId) || null
+    : accessibleSites[0] || null;
+  if (!site) {
+    return res.status(404).json({ ok: false, status: 'unreachable', error: 'site_not_found' });
+  }
+
+  const rawCtx = (parsed.data.context || {}) as Partial<GeniisEmbedContext>;
+  const fallbackOwnerEmail =
+    store.getManagedUsers().find((u) => u.role === 'owner' || u.role === 'admin')?.email ||
+    `owner@${site.normalizedDomain || 'genuis-seo.local'}`;
+  const result = await requestGeniisFullLaunchUrl({
+    site,
+    actorEmail: req.actor?.email || fallbackOwnerEmail,
+    targetTab: parsed.data.targetTab,
+    context: {
+      source: rawCtx.source || 'overview',
+      siteId: site.id,
+      siteName: site.siteName,
+      siteUrl: site.siteUrl,
+      seoScore: typeof rawCtx.seoScore === 'number' ? rawCtx.seoScore : site.seoScore,
+      keyword: typeof rawCtx.keyword === 'string' ? rawCtx.keyword.slice(0, 160) : undefined,
+      targetUrl: typeof rawCtx.targetUrl === 'string' ? rawCtx.targetUrl.slice(0, 500) : site.siteUrl,
+      lang: typeof rawCtx.lang === 'string' ? rawCtx.lang.slice(0, 12) : site.language || 'fr',
+    },
+  });
+
+  return res.json(result);
 });
 
 // ==============================================================================
@@ -6797,6 +7582,614 @@ app.post('/api/v1/integrations/whatsads/dispatch-event', requireApiActor('admin'
   });
   store.invalidateCache('bootstrap');
   return res.json({ ok: true, ...result });
+});
+
+function escapeHtmlText(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function resolveWhatsAdsCockpitActor(
+  req: Request,
+  res: Response
+): Promise<{
+  organizationId: string;
+  userId: string;
+  siteId?: string;
+  wpPrefill?: import('./shared/types.js').WhatsAdsContextPrefill | null;
+  isWpEmbed: boolean;
+} | null> {
+  const headerWpToken = req.header('X-Genuis-Wp-Embed');
+  const bearerToken = extractBearerToken(req);
+  const candidateWp = headerWpToken || (bearerToken?.startsWith('wt_v1.') ? bearerToken : undefined);
+  if (candidateWp) {
+    const verified = whatsAdsBridgeService.verifyWpEmbedToken(candidateWp);
+    if (!verified) {
+      res.status(401).json({ ok: false, error: 'invalid_wp_embed_token' });
+      return null;
+    }
+    return {
+      organizationId: verified.claims.orgId,
+      userId: verified.claims.userId,
+      siteId: verified.claims.siteId,
+      wpPrefill: verified.prefill,
+      isWpEmbed: true,
+    };
+  }
+
+  const resolved = await resolveApiActor(req);
+  if (!resolved.ok) {
+    res.status(resolved.status).json({ ok: false, error: resolved.error });
+    return null;
+  }
+  if (ROLE_RANK[resolved.actor.role] < ROLE_RANK.editor) {
+    res.status(403).json({ ok: false, error: 'insufficient_role' });
+    return null;
+  }
+  return {
+    organizationId: resolved.actor.organizationId || store.getOrganization().id,
+    userId: resolved.actor.userId,
+    isWpEmbed: false,
+  };
+}
+
+function handleWhatsAdsRouteError(res: Response, err: unknown) {
+  if (err instanceof WhatsAdsBridgeError) {
+    return res.status(err.statusCode).json({ ok: false, error: err.code, message: err.message });
+  }
+  return res.status(502).json({
+    ok: false,
+    error: 'whatsads_proxy_error',
+    message: err instanceof Error ? err.message : 'Erreur de communication avec WhatsAds',
+  });
+}
+
+// Signed WordPress Embed Session (server-to-server HMAC Bridge V1 — never exposes client_secret or OAuth tokens to WP)
+app.post('/api/integrations/wordpress/whatsads-embed-session', bridgeLimiter, async (req: RawBodyRequest, res) => {
+  const authedSite = requireWordPressBridgeAuth(req, res);
+  if (!authedSite) return;
+  const site = await maybeSyncWpBridgeDomain(authedSite, req.body?.siteUrl);
+
+  const schema = z.object({
+    siteUrl: z.string().max(300).optional(),
+    postId: z.number().int().nonnegative().optional(),
+    postType: z.string().max(40).optional(),
+    sourceUrl: z.string().max(500).optional(),
+    title: z.string().max(240).optional(),
+    excerpt: z.string().max(600).optional(),
+    featuredImage: z.string().max(500).optional(),
+    productPrice: z.string().max(80).optional(),
+    currency: z.string().max(12).optional(),
+    seoScore: z.number().min(0).max(100).optional(),
+    focusKeyword: z.string().max(160).optional(),
+    lang: z.string().max(24).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  const ctx = parsed.success ? parsed.data : {};
+  const rawLang = String(ctx.lang || '').toLowerCase();
+  const baseLang = rawLang.startsWith('fr') ? 'fr' : rawLang ? 'en' : '';
+
+  const isWoo = ctx.postType === 'product' || Boolean(ctx.productPrice);
+  const prefill: import('./shared/types.js').WhatsAdsContextPrefill = {
+    sourceType: isWoo ? 'woo_product' : ctx.postId ? 'wp_post' : 'site',
+    siteId: site.id,
+    siteName: site.siteName,
+    sourceUrl: ctx.sourceUrl || site.siteUrl,
+    title: ctx.title || site.siteName,
+    excerpt: ctx.excerpt || '',
+    featuredImage: ctx.featuredImage || '',
+    productPrice: ctx.productPrice || '',
+    currency: ctx.currency || 'USD',
+    seoScore: typeof ctx.seoScore === 'number' ? ctx.seoScore : site.seoScore,
+    focusKeyword: ctx.focusKeyword || '',
+    postId: ctx.postId,
+    postType: ctx.postType,
+    loadSpeedMs: site.loadSpeedMs,
+    hasOgImage: Boolean(ctx.featuredImage),
+    trackerActive: site.trackingStatus === 'tracking_active',
+  };
+
+  const { embedToken, expiresAt } = whatsAdsBridgeService.createWpEmbedSession({ site, prefill });
+  const appBase = getEffectiveAppUrl(req);
+  const embedUrl = `${appBase}/?embed=whatsads&wt=${encodeURIComponent(embedToken)}${baseLang ? `&lang=${encodeURIComponent(baseLang)}` : ''}`;
+
+  store.recordLifecycleEvent({
+    product: 'wordpress_plugin',
+    eventType: 'action',
+    instanceId: String(req.body?.instanceId || `wp_${site.id}`).slice(0, 64),
+    siteKey: site.genuisSiteKey,
+    siteDomain: site.normalizedDomain,
+    pluginVersion: '1.0.0',
+    actionName: 'whatsads_cockpit_embed',
+    source: 'wp_plugin',
+    meta: { postId: ctx.postId || 0, postType: ctx.postType || 'site', ...(baseLang ? { lang: baseLang } : {}) },
+  });
+
+  return res.json({
+    ok: true,
+    embedToken,
+    embedUrl,
+    expiresAt,
+    siteName: site.siteName,
+    domain: site.normalizedDomain,
+    appOrigin: new URL(appBase).origin,
+    whatsadsOrigin: whatsAdsBridgeService.getAllowedOrigins()[0] || '',
+    ...(baseLang ? { lang: baseLang } : {}),
+  });
+});
+
+app.get('/api/whatsads/embed-bootstrap', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const orgSites = store.getSites(false).filter((s) => s.organizationId === actor.organizationId);
+  const site = actor.siteId
+    ? orgSites.find((s) => s.id === actor.siteId) || null
+    : orgSites[0] || null;
+  const defaultOrg = store.getOrganization();
+  const org =
+    defaultOrg.id === actor.organizationId
+      ? { id: defaultOrg.id, name: defaultOrg.name, planCode: defaultOrg.planCode }
+      : { id: actor.organizationId, name: site?.siteName || actor.organizationId, planCode: defaultOrg.planCode };
+  const status = await whatsAdsBridgeService.getCockpitStatus(actor.organizationId);
+  const prefill: import('./shared/types.js').WhatsAdsContextPrefill = actor.wpPrefill || (site ? {
+    sourceType: 'site',
+    siteId: site.id,
+    siteName: site.siteName,
+    sourceUrl: site.siteUrl,
+    title: site.siteName,
+    seoScore: site.seoScore,
+    loadSpeedMs: site.loadSpeedMs,
+    trackerActive: site.trackingStatus === 'tracking_active',
+  } : {});
+  return res.json({
+    ok: true,
+    organization: org,
+    site: site ? { id: site.id, siteName: site.siteName, siteUrl: site.siteUrl, seoScore: site.seoScore, countryCode: site.countryCode } : null,
+    prefill,
+    status,
+  });
+});
+
+app.get('/api/whatsads/status', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const status = await whatsAdsBridgeService.getCockpitStatus(actor.organizationId);
+    return res.json({ ok: true, status });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/oauth/start', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const appBaseUrl = getEffectiveAppUrl(req);
+    const result = whatsAdsBridgeService.startOAuthPkce({
+      appBaseUrl,
+      organizationId: actor.organizationId,
+      userId: actor.userId,
+      promptConsent: Boolean(req.body?.promptConsent),
+    });
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.get('/api/whatsads/oauth/callback', async (req, res) => {
+  const code = String(req.query.code || '').trim();
+  const state = String(req.query.state || '').trim();
+  const oauthError = String(req.query.error || '').trim();
+  const oauthDesc = String(req.query.error_description || oauthError || '').trim();
+
+  let ok = false;
+  let message = 'Connexion WhatsAds établie avec succès.';
+  let accountLabel = '';
+
+  if (oauthError) {
+    ok = false;
+    message = oauthDesc || 'Autorisation refusée.';
+  } else if (!code || !state) {
+    ok = false;
+    message = 'Paramètres OAuth PKCE incomplets.';
+  } else {
+    try {
+      const result = await whatsAdsBridgeService.exchangeOAuthCode({ code, state });
+      ok = true;
+      accountLabel = result.accountLabel || result.whatsadsOrgName || '';
+      message = 'Compte WhatsAds lié avec succès.';
+    } catch (err) {
+      ok = false;
+      message = err instanceof Error ? err.message : 'Échec de l’échange OAuth PKCE.';
+    }
+  }
+
+  const payloadJson = JSON.stringify({
+    type: 'WHATSADS_OAUTH_CONNECTED',
+    ok,
+    state,
+    accountLabel,
+    message,
+  }).replace(/</g, '\\u003c');
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  return res.send(`<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WhatsAds · Connexion</title>
+<style>body{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}
+.card{max-width:420px;width:100%;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;text-align:center;}
+h1{font-size:18px;margin:0 0 8px;}p{font-size:14px;color:#cbd5e1;margin:0 0 18px;}
+button{background:#0d9488;color:#fff;border:none;border-radius:10px;padding:10px 18px;font-weight:600;cursor:pointer;}</style></head>
+<body><div class="card"><h1>${ok ? 'WhatsAds connecté' : 'Connexion interrompue'}</h1><p>${escapeHtmlText(message)}</p><button onclick="window.close()">Fermer cette fenêtre</button></div>
+<script>(function(){var data=${payloadJson};var targetOrigin=window.location.origin;try{if(window.opener&&!window.opener.closed){window.opener.postMessage(data,targetOrigin);}}catch(e){}try{if(window.parent&&window.parent!==window){window.parent.postMessage(data,targetOrigin);}}catch(e){}try{if(typeof BroadcastChannel!=='undefined'){var bc=new BroadcastChannel('gseo_whatsads_oauth');bc.postMessage(data);bc.close();}}catch(e){}if(data.ok){setTimeout(function(){try{window.close();}catch(e){}},750);}})();</script>
+</body></html>`);
+});
+
+app.post('/api/whatsads/oauth/revoke', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    await whatsAdsBridgeService.revokeOAuthToken(actor.organizationId);
+    return res.json({ ok: true });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.get('/api/whatsads/wallet', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const wallet = await whatsAdsBridgeService.fetchWallet(actor.organizationId);
+    return res.json({ ok: true, wallet });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.get('/api/whatsads/campaigns', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const campaigns = await whatsAdsBridgeService.listCampaigns(actor.organizationId);
+    return res.json({ ok: true, campaigns });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.get('/api/whatsads/campaigns/:campaignId/stats', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const stats = await whatsAdsBridgeService.getCampaignStats(actor.organizationId, String(req.params.campaignId || ''));
+    return res.json({ ok: true, stats });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/predict-worth', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const schema = z.object({
+    sources: z.array(z.string().max(40)).min(1).max(12),
+    objective: z.string().max(40).default('traffic'),
+    budgetAmount: z.number().min(1).max(10_000_000),
+    budgetCurrency: z.string().max(8).default('USD'),
+    durationDays: z.number().int().min(1).max(365).default(7),
+    targetCountries: z.string().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_predict_worth_payload' });
+  }
+  try {
+    const prediction = await whatsAdsBridgeService.predictWorth(actor.organizationId, parsed.data);
+    return res.json({ ok: true, prediction });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/studio/generate', aiLimiter, async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const schema = z.object({
+    prompt: z.string().trim().min(3).max(800),
+    aspectRatio: z.enum(['1:1', '4:5', '9:16', '16:9']).default('1:1'),
+    style: z.string().max(80).optional(),
+    title: z.string().max(200).optional(),
+    destinationUrl: z.string().max(500).optional(),
+    focusKeyword: z.string().max(120).optional(),
+    productPrice: z.string().max(60).optional(),
+    variantsCount: z.number().int().min(1).max(4).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_studio_generate_payload' });
+  }
+  try {
+    const result = await whatsAdsBridgeService.generateStudioMedia(actor.organizationId, parsed.data);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post(
+  '/api/whatsads/media/upload',
+  express.raw({ type: () => true, limit: '10mb' }),
+  async (req, res) => {
+    const actor = await resolveWhatsAdsCockpitActor(req, res);
+    if (!actor) return;
+    const contentType = String(req.headers['content-type'] || '').toLowerCase().split(';')[0].trim();
+    if (contentType === 'application/json' || contentType === 'text/plain') {
+      store.recordBase64Blocked(1);
+      return res.status(400).json({ ok: false, error: 'base64_forbidden', message: 'Envoyez le fichier image brut (JPEG, PNG, WebP ou GIF).' });
+    }
+    const rawBuffer = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    if (rawBuffer.length === 0 || rawBuffer.length > 8 * 1024 * 1024) {
+      return res.status(400).json({ ok: false, error: 'invalid_image_size', message: 'Taille d’image invalide (max 8 Mo).' });
+    }
+    const rawMime = String(req.headers['x-media-mime'] || contentType || 'application/octet-stream').toLowerCase().split(';')[0].trim();
+    if (!/^image\/(jpeg|png|webp|gif)$/i.test(rawMime) || !isAllowedMediaMime(rawMime)) {
+      return res.status(400).json({ ok: false, error: 'unsupported_image_type', message: 'Formats acceptés : JPEG, PNG, WebP ou GIF.' });
+    }
+    const rawFilenameHeader = String(req.headers['x-media-filename'] || req.query.filename || 'whatsads-creative');
+    let filename = 'whatsads-creative';
+    try {
+      filename = decodeURIComponent(rawFilenameHeader).slice(0, 140) || 'whatsads-creative';
+    } catch {
+      filename = rawFilenameHeader.slice(0, 140) || 'whatsads-creative';
+    }
+    try {
+      const compressed = await compressMediaBeforeB2({
+        buffer: rawBuffer,
+        filename,
+        mimeType: rawMime,
+        preset: 'balanced',
+        purpose: 'standard',
+      });
+      const uploaded = await uploadBufferToB2({
+        organizationId: actor.organizationId,
+        siteId: actor.siteId,
+        purpose: 'standard',
+        filename: compressed.outputFilename,
+        mimeType: compressed.outputMimeType,
+        buffer: compressed.outputBuffer,
+      });
+      const asset = store.registerB2Asset({
+        organizationId: actor.organizationId,
+        siteId: actor.siteId,
+        b2Bucket: uploaded.bucket,
+        b2ObjectKey: uploaded.objectKey,
+        filename: compressed.outputFilename,
+        mimeType: compressed.outputMimeType,
+        mediaKind: uploaded.mediaKind,
+        classification: 'media',
+        isPublic: true,
+        sizeBytes: compressed.compressedBytes,
+        originalSizeBytes: compressed.originalBytes,
+        compressedSizeBytes: compressed.compressedBytes,
+        compressionSavedPct: compressed.savedPct,
+        compressionMethod: compressed.compressionMethod,
+        publicUrl: uploaded.publicUrl || undefined,
+        sha256Hash: uploaded.sha256Hash,
+        altText: '',
+        dimensions: compressed.dimensions,
+        webpAvailable: compressed.webpAvailable,
+        seoStatus: 'optimized',
+      });
+      const relOrFullUrl = uploaded.publicUrl || `/api/storage/b2/public/${encodeURIComponent(asset.id)}`;
+      const publicUrl = relOrFullUrl.startsWith('/') ? `${getEffectiveAppUrl(req)}${relOrFullUrl}` : relOrFullUrl;
+      store.setB2AssetPublicUrl(asset.id, publicUrl);
+      return res.json({
+        ok: true,
+        publicUrl,
+        configured: uploaded.configured,
+        storedIn: uploaded.storedIn,
+        savedPct: compressed.savedPct,
+      });
+    } catch (err) {
+      return res.status(400).json({
+        ok: false,
+        error: 'whatsads_media_upload_failed',
+        message: err instanceof Error ? err.message : 'Échec du téléversement média.',
+      });
+    }
+  }
+);
+
+app.post('/api/whatsads/prepare-campaign', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const schema = z.object({
+    intentType: z.enum(['campaign', 'storefront']).default('campaign'),
+    title: z.string().trim().min(2).max(200),
+    destinationUrl: z.string().trim().min(8).max(600).refine((u) => /^https?:\/\//i.test(u), {
+      message: 'destination_url_must_be_http',
+    }),
+    sources: z.array(z.string().max(40)).min(1).max(12),
+    objective: z.string().max(40),
+    hookText: z.string().max(1000).optional(),
+    ctaLabel: z.string().max(80).optional(),
+    targetCountries: z.string().max(200).optional(),
+    targetInterests: z.string().max(400).optional(),
+    targetLanguage: z.string().max(24).optional(),
+    budgetAmount: z.number().min(1).max(10_000_000),
+    budgetCurrency: z.string().max(8).default('USD'),
+    durationDays: z.number().int().min(1).max(365).default(7),
+    mediaAssets: z.array(z.object({
+      slot: z.string().max(40),
+      url: z.string().trim().max(800).refine((u) => /^https?:\/\//i.test(u), {
+        message: 'media_url_must_be_http',
+      }),
+    })).max(8).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_campaign_payload',
+      message: parsed.error.issues[0]?.message || 'Paramètres de campagne invalides.',
+    });
+  }
+  const minByCurrency: Record<string, number> = { USD: 5, EUR: 5, XOF: 3000 };
+  const minBudget = minByCurrency[parsed.data.budgetCurrency.toUpperCase()] ?? 5;
+  if (parsed.data.intentType === 'campaign' && parsed.data.budgetAmount < minBudget) {
+    return res.status(400).json({
+      ok: false,
+      error: 'budget_below_minimum',
+      message: `Budget minimum requis : ${minBudget} ${parsed.data.budgetCurrency.toUpperCase()}.`,
+    });
+  }
+  try {
+    const result = await whatsAdsBridgeService.prepareCampaign(actor.organizationId, parsed.data);
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/retarget-from-seo', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const schema = z.object({
+    siteId: z.string().max(120).optional(),
+    sourceUrl: z.string().trim().max(600).optional(),
+    title: z.string().trim().max(240).optional(),
+    focusKeyword: z.string().trim().max(160).optional(),
+    seoScore: z.number().min(0).max(100).optional(),
+    productPrice: z.string().trim().max(80).optional(),
+    currency: z.string().trim().max(12).optional(),
+    excerpt: z.string().trim().max(600).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_retarget_payload',
+      message: parsed.error.issues[0]?.message || 'Données SEO invalides.',
+    });
+  }
+  try {
+    const result = await whatsAdsBridgeService.retargetFromSeo(actor.organizationId, parsed.data);
+    return res.json({ ok: true, suggestion: result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.get('/api/whatsads/autopilot/proposals', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const proposals = await whatsAdsBridgeService.listAutopilotProposals(actor.organizationId);
+    return res.json({ ok: true, proposals });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/autopilot/proposals/:proposalId/decide', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const schema = z.object({
+    decision: z.enum(['approve', 'reject']),
+    note: z.string().max(300).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_autopilot_decision' });
+  }
+  try {
+    const result = await whatsAdsBridgeService.decideAutopilotProposal(
+      actor.organizationId,
+      String(req.params.proposalId || ''),
+      parsed.data.decision,
+      parsed.data.note
+    );
+    return res.json({ ok: true, result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/autopilot-check', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  try {
+    const result = await whatsAdsBridgeService.runAutopilotCheck(
+      actor.organizationId,
+      typeof req.body?.campaignId === 'string' ? req.body.campaignId : undefined
+    );
+    return res.json({ ok: true, result });
+  } catch (err) {
+    return handleWhatsAdsRouteError(res, err);
+  }
+});
+
+app.post('/api/whatsads/sso-ticket', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const targetPath = typeof req.body?.targetPath === 'string' ? req.body.targetPath : '/dashboard';
+  const sso = await whatsAdsBridgeService.createSsoLaunchUrl(actor.organizationId, targetPath);
+  return res.json({ ok: true, ...sso });
+});
+
+app.get('/api/whatsads/workspace-url', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const workspace = whatsAdsBridgeService.getWorkspaceEmbedUrl(actor.organizationId, actor.wpPrefill || {
+    sourceUrl: typeof req.query.sourceUrl === 'string' ? req.query.sourceUrl : undefined,
+    title: typeof req.query.title === 'string' ? req.query.title : undefined,
+    focusKeyword: typeof req.query.focusKeyword === 'string' ? req.query.focusKeyword : undefined,
+    productPrice: typeof req.query.productPrice === 'string' ? req.query.productPrice : undefined,
+    seoScore: req.query.seoScore ? Number(req.query.seoScore) : undefined,
+  });
+  return res.json({ ok: true, ...workspace });
+});
+
+app.get('/api/whatsads/draft', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const contextKey = String(req.query.contextKey || 'default').slice(0, 120);
+  const draftKey = `${actor.organizationId}:${contextKey}`;
+  return res.json({ ok: true, draft: store.getWhatsAdsDraft(draftKey) });
+});
+
+app.put('/api/whatsads/draft', async (req, res) => {
+  const actor = await resolveWhatsAdsCockpitActor(req, res);
+  if (!actor) return;
+  const body = req.body || {};
+  const contextKey = String(body.contextKey || 'default').slice(0, 120);
+  const draftKey = `${actor.organizationId}:${contextKey}`;
+  store.saveWhatsAdsDraft(draftKey, {
+    contextKey,
+    title: String(body.title || '').slice(0, 200),
+    destinationUrl: String(body.destinationUrl || '').slice(0, 500),
+    sources: Array.isArray(body.sources) ? body.sources.slice(0, 10) : ['whatsapp_status'],
+    objective: body.objective || 'traffic',
+    hookText: String(body.hookText || '').slice(0, 1000),
+    ctaLabel: String(body.ctaLabel || '').slice(0, 80),
+    targetCountries: String(body.targetCountries || '').slice(0, 200),
+    targetInterests: String(body.targetInterests || '').slice(0, 400),
+    targetLanguage: String(body.targetLanguage || 'fr').slice(0, 24),
+    budgetAmount: Number(body.budgetAmount || 25),
+    budgetCurrency: String(body.budgetCurrency || 'USD').slice(0, 8),
+    durationDays: Number(body.durationDays || 7),
+    primaryMediaUrl: String(body.primaryMediaUrl || '').slice(0, 800),
+    storyMediaUrl: String(body.storyMediaUrl || '').slice(0, 800),
+    bannerMediaUrl: String(body.bannerMediaUrl || '').slice(0, 800),
+    updatedAt: new Date().toISOString(),
+  });
+  return res.json({ ok: true });
 });
 
 // ==============================================================================
@@ -6887,6 +8280,191 @@ app.patch('/api/admin/plans/:code', requireApiActor('admin'), async (req: Authen
   return res.json({
     ok: true,
     plan,
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+// Dynamic Plan Feature Catalog & Interactive Matrix (Admin Studio)
+const planFeatureAllocSchema = z.object({
+  enabled: z.boolean(),
+  limit: z.number().int().min(0).max(10_000_000).optional(),
+  unlimited: z.boolean().optional(),
+  tierValue: z.string().max(60).optional(),
+  creditsCost: z.number().int().min(0).max(100_000).optional(),
+  addonPriceUsd: z.number().min(0).max(10_000).optional(),
+});
+
+const planFeatureItemSchema = z.object({
+  id: z.string().max(80).optional(),
+  key: z.string().max(64).optional(),
+  category: z.enum(['audit', 'analytics', 'content', 'watch', 'integrations', 'agency', 'ecosystem', 'support']),
+  type: z.enum(['boolean', 'quota', 'tier', 'credits', 'teaser']),
+  labelFr: z.string().min(1).max(120),
+  labelEn: z.string().max(120).optional(),
+  descriptionFr: z.string().max(280).optional(),
+  descriptionEn: z.string().max(280).optional(),
+  unitFr: z.string().max(32).optional(),
+  unitEn: z.string().max(32).optional(),
+  tierOptionsFr: z.array(z.string().max(48)).max(8).optional(),
+  tierOptionsEn: z.array(z.string().max(48)).max(8).optional(),
+  badge: z.enum(['none', 'new', 'popular', 'exclusive', 'beta', 'partner', 'soon']).optional(),
+  linkedFlagKey: z.string().max(80).optional(),
+  estimatedUnitCostUsd: z.number().min(0).max(1000).optional(),
+  promoStartsAt: z.string().max(40).optional(),
+  promoEndsAt: z.string().max(40).optional(),
+  promoLabelFr: z.string().max(60).optional(),
+  promoLabelEn: z.string().max(60).optional(),
+  grandfatherExisting: z.boolean().optional(),
+  showOnCard: z.boolean().optional(),
+  showInComparison: z.boolean().optional(),
+  archived: z.boolean().optional(),
+  order: z.number().int().min(0).max(10_000).optional(),
+  allocations: z
+    .object({
+      free: planFeatureAllocSchema.partial().optional(),
+      starter: planFeatureAllocSchema.partial().optional(),
+      professional: planFeatureAllocSchema.partial().optional(),
+      agency: planFeatureAllocSchema.partial().optional(),
+    })
+    .optional(),
+});
+
+app.get('/api/billing/entitlements', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const actorPlan = (req.actor?.email ? store.findManagedUserByEmail(req.actor.email)?.planCode : undefined) || store.getOrganization().planCode;
+  return res.json({
+    ok: true,
+    planCode: actorPlan,
+    entitlements: store.getPlanEntitlements(actorPlan, req.actor?.email),
+    featureCatalog: store.getPlanFeatureCatalog(false),
+  });
+});
+
+app.get('/api/admin/plan-features', requireApiActor('admin'), (_req: AuthenticatedRequest, res) => {
+  return res.json({
+    ok: true,
+    featureCatalog: store.getPlanFeatureCatalog(true),
+    plans: store.getPlans(),
+    featureFlags: store.getFeatureFlags(),
+  });
+});
+
+app.post('/api/admin/plan-features', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const parsed = planFeatureItemSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_plan_feature' });
+  const item = store.upsertPlanFeatureItem(parsed.data, req.actor?.email);
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    item,
+    featureCatalog: store.getPlanFeatureCatalog(true),
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.patch('/api/admin/plan-features/matrix/bulk', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    packId: z.string().max(64).optional(),
+    updates: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(80),
+          order: z.number().int().min(0).max(10_000).optional(),
+          badge: z.enum(['none', 'new', 'popular', 'exclusive', 'beta', 'partner', 'soon']).optional(),
+          showOnCard: z.boolean().optional(),
+          showInComparison: z.boolean().optional(),
+          archived: z.boolean().optional(),
+          allocations: z
+            .object({
+              free: planFeatureAllocSchema.optional(),
+              starter: planFeatureAllocSchema.optional(),
+              professional: planFeatureAllocSchema.optional(),
+              agency: planFeatureAllocSchema.optional(),
+            })
+            .optional(),
+        })
+      )
+      .max(100)
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_matrix_payload' });
+  const featureCatalog = store.bulkUpdatePlanFeatureMatrix(parsed.data, req.actor?.email);
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    featureCatalog,
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.post('/api/admin/plan-features/import-presets', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({ keys: z.array(z.string().max(64)).max(50).optional() });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_preset_keys' });
+  const result = store.importPlanFeaturePresets(parsed.data.keys, req.actor?.email);
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    importedCount: result.importedCount,
+    featureCatalog: result.catalog,
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.post('/api/admin/plan-features/clone-plan', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    sourcePlan: z.enum(['free', 'starter', 'professional', 'agency']),
+    targetPlan: z.enum(['free', 'starter', 'professional', 'agency']),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success || parsed.data.sourcePlan === parsed.data.targetPlan) {
+    return res.status(400).json({ ok: false, error: 'invalid_clone_request' });
+  }
+  const featureCatalog = store.clonePlanFeatureAllocations(
+    parsed.data.sourcePlan,
+    parsed.data.targetPlan,
+    req.actor?.email
+  );
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    featureCatalog,
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.patch('/api/admin/plan-features/:id', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const parsed = planFeatureItemSchema.safeParse({ ...(req.body || {}), id: req.params.id });
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_plan_feature' });
+  const item = store.upsertPlanFeatureItem(parsed.data, req.actor?.email);
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    item,
+    featureCatalog: store.getPlanFeatureCatalog(true),
+    plans: store.getPlans(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
+  });
+});
+
+app.delete('/api/admin/plan-features/:id', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
+  const ok = store.deletePlanFeatureItem(req.params.id, req.actor?.email);
+  if (!ok) return res.status(404).json({ ok: false, error: 'plan_feature_not_found' });
+  store.invalidateCache('bootstrap');
+  const sync = await store.persistNow();
+  return res.json({
+    ok: true,
+    featureCatalog: store.getPlanFeatureCatalog(true),
     plans: store.getPlans(),
     ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
   });
@@ -7786,6 +9364,13 @@ app.put('/api/profile/me', requireApiActor(), async (req: AuthenticatedRequest, 
 
 app.post('/api/profile/me/password', requireApiActor(), async (req: AuthenticatedRequest, res) => {
   const actor = req.actor!;
+  if (actor.source === 'geniis_sso') {
+    return res.status(403).json({
+      ok: false,
+      error: 'sso_password_change_forbidden',
+      message: 'La modification du mot de passe est désactivée pour les sessions SSO embarquées.',
+    });
+  }
   const schema = z.object({
     currentPassword: z.string().min(1).max(128).optional(),
     newPassword: z.string().min(8).max(128),
@@ -7794,17 +9379,49 @@ app.post('/api/profile/me/password', requireApiActor(), async (req: Authenticate
   if (!parsed.success) {
     return res.status(400).json({ ok: false, error: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' });
   }
+  const policy = store.getSecurityPolicy();
+  const strength = validatePasswordStrength(parsed.data.newPassword, actor.email, {
+    minLength: policy.minPasswordLength,
+    minClasses: policy.minPasswordClasses,
+    blockCommonWeak: policy.blockCommonWeakPasswords,
+    blockEmailSubstring: policy.blockEmailInPassword,
+  });
+  if (!strength.valid) {
+    return res.status(400).json({
+      ok: false,
+      error: 'weak_password',
+      message: strength.reasonFr || 'Mot de passe insuffisant selon la politique de sécurité.',
+    });
+  }
   const rec = store.ensureManagedUserForProfile(actor.email, actor.email.split('@')[0], actor.role);
   const existingHash = store.getUserPasswordHash(rec.id);
   if (existingHash) {
-    if (!parsed.data.currentPassword || !verifyPasswordAgainstHash(parsed.data.currentPassword, existingHash)) {
+    const matchesCurrent = parsed.data.currentPassword
+      ? await verifyPasswordAgainstHashAsync(parsed.data.currentPassword, existingHash)
+      : false;
+    if (!matchesCurrent) {
       return res.status(401).json({ ok: false, error: 'Mot de passe actuel incorrect.' });
     }
   }
-  store.setUserPasswordHash(rec.id, hashPasswordWithSalt(parsed.data.newPassword));
+  const nextHash = await hashPasswordWithSaltAsync(parsed.data.newPassword);
+  store.setUserPasswordHash(rec.id, nextHash);
+  const supabase = store.getSupabaseClient();
+  if (supabase && /^[0-9a-f-]{36}$/i.test(actor.userId)) {
+    try {
+      await supabase.auth.admin.updateUserById(actor.userId, { password: parsed.data.newPassword });
+    } catch {
+      // Keep sovereign scrypt credential updated even if upstream auth update fails transiently
+    }
+  }
+  const currentBearer = String(req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const newSessionToken = createSignedUserSessionToken(actor);
+  if (currentBearer.length > 20) {
+    revokeSessionToken(currentBearer);
+  }
   const sync = await store.persistNow();
   return res.json({
     ok: true,
+    token: newSessionToken,
     message: 'Mot de passe mis à jour avec succès.',
     ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
   });
@@ -8110,10 +9727,10 @@ app.get('/api/auth/config', (_req, res) => {
   const supabaseAnonKey =
     process.env.VITE_SUPABASE_ANON_KEY ||
     process.env.SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     '';
   const configured = Boolean(supabaseUrl && supabaseAnonKey && !supabaseUrl.includes('YOUR_PROJECT'));
   const emailStatus = getEmailProviderStatus();
+  const secPolicy = store.getSecurityPolicy();
   return res.json({
     ok: true,
     configured,
@@ -8121,6 +9738,13 @@ app.get('/api/auth/config', (_req, res) => {
     supabaseAnonKey: configured ? supabaseAnonKey : '',
     emailDeliveryConfigured: emailStatus.configured,
     emailProvider: emailStatus.provider,
+    otpPolicy: {
+      otpLength: secPolicy.otpLength,
+      otpTtlMinutes: secPolicy.otpTtlMinutes,
+      otpMaxAttempts: secPolicy.otpMaxAttempts,
+      minPasswordLength: secPolicy.minPasswordLength,
+      minPasswordClasses: secPolicy.minPasswordClasses,
+    },
     oauthProviders: {
       google: configured,
       twitter: configured,
@@ -8238,6 +9862,7 @@ app.post('/api/auth/otp/resend', otpLimiter, async (req, res) => {
   const out = await resendOtpChallenge({
     challengeId: parsed.data.challengeId,
     lang: parsed.data.lang || 'fr',
+    allowedPurposes: ['signup', 'password_reset', 'login_2fa'],
   });
   if (!out.ok) {
     return res.status(out.status).json({
@@ -8249,6 +9874,8 @@ app.post('/api/auth/otp/resend', otpLimiter, async (req, res) => {
   }
   return res.json(out);
 });
+
+const loginFailuresByEmail = new Map<string, { count: number; resetAt: number; lockedUntil: number }>();
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
   const schema = z.object({
@@ -8262,6 +9889,17 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
   }
   const { email, password, lang } = parsed.data;
   const info = normalizeCanonicalEmail(email);
+  const existingFail = loginFailuresByEmail.get(info.canonical);
+  if (existingFail && existingFail.lockedUntil > Date.now()) {
+    return res.status(429).json({
+      ok: false,
+      error: 'account_temporarily_locked',
+      message:
+        lang === 'en'
+          ? 'Too many failed attempts. Please wait 15 minutes or reset your password.'
+          : 'Trop de tentatives échouées. Patientez 15 minutes ou réinitialisez votre mot de passe.',
+    });
+  }
   const verdict = await validateEmailSecurity(email, {
     checkMx: false,
     allowRoleAddress: true,
@@ -8319,14 +9957,24 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       usr_test_user: 'user',
     };
     const testAccountType = testAccountMap[managed.id];
-    const validStored = Boolean(storedHash && verifyPasswordAgainstHash(password, storedHash));
+    const validStored = Boolean(storedHash && (await verifyPasswordAgainstHashAsync(password, storedHash)));
+    const testEnvVar =
+      testAccountType === 'admin'
+        ? process.env.TEST_ADMIN_PASSWORD
+        : testAccountType === 'agency'
+          ? process.env.TEST_AGENCY_PASSWORD
+          : testAccountType === 'user'
+            ? process.env.TEST_USER_PASSWORD
+            : '';
     const validEnvTest =
       !validStored &&
       !storedHash &&
       Boolean(testAccountType) &&
-      verifyTestAccountPassword(testAccountType as TestAccountType, password).ok;
+      Boolean(String(testEnvVar || '').trim()) &&
+      (await verifyTestAccountPasswordAsync(testAccountType as TestAccountType, password)).ok;
 
     if (validStored || validEnvTest) {
+      loginFailuresByEmail.delete(info.canonical);
       store.updateManagedUser(managed.id, { lastLoginAt: new Date().toISOString() }, managed.email);
       const actor = {
         authenticated: true,
@@ -8356,19 +10004,21 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ email: info.normalized, password }),
+        signal: AbortSignal.timeout(10_000),
       });
       const sbData = (await sbRes.json().catch(() => ({}))) as {
         access_token?: string;
         user?: { id?: string; email?: string; user_metadata?: { full_name?: string } };
       };
       if (sbRes.ok && sbData.access_token && sbData.user?.id) {
+        loginFailuresByEmail.delete(info.canonical);
         const actor = await ensureUserMembership(sbData.user.id, sbData.user.email || info.normalized);
         store.upsertRegisteredManagedUser(
           {
             id: actor.userId,
             email: actor.email,
             fullName: sbData.user.user_metadata?.full_name || actor.email.split('@')[0],
-            role: actor.role === 'owner' || actor.role === 'admin' ? 'admin' : 'editor',
+            role: actor.role,
             status: 'active',
             planCode: 'free',
             countryCode: 'FR',
@@ -8386,6 +10036,25 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     } catch {
       // Fall through to generic invalid_credentials response
     }
+  }
+
+  const prevFail = loginFailuresByEmail.get(info.canonical);
+  const nowFail = Date.now();
+  const nextCount = prevFail && prevFail.resetAt > nowFail ? prevFail.count + 1 : 1;
+  loginFailuresByEmail.set(info.canonical, {
+    count: nextCount,
+    resetAt: nowFail + 15 * 60_000,
+    lockedUntil: nextCount >= 8 ? nowFail + 15 * 60_000 : 0,
+  });
+  if (nextCount >= 8) {
+    return res.status(429).json({
+      ok: false,
+      error: 'account_temporarily_locked',
+      message:
+        lang === 'en'
+          ? 'Too many failed attempts. Please wait 15 minutes or reset your password.'
+          : 'Trop de tentatives échouées. Patientez 15 minutes ou réinitialisez votre mot de passe.',
+    });
   }
 
   return res.status(401).json({
@@ -8713,10 +10382,16 @@ app.get('/api/admin/supabase-schema/:file', requireApiActor('admin'), (req, res)
     '003_rls_policies_complete.sql',
     '004_bridge_v1_and_whatsads_contracts.sql',
     '005_auth_otp_agency_local_sync.sql',
+    '005b_auth_otp_purposes_and_updated_at.sql',
     '006_dynamic_billing_catalog.sql',
     '007_copilot_split_threads.sql',
+    '008_security_rls_hardening.sql',
   ];
-  if (req.params.file === 'all_migrations_001_006.sql' || req.params.file === 'all_migrations_001_007.sql') {
+  if (
+    req.params.file === 'all_migrations_001_006.sql' ||
+    req.params.file === 'all_migrations_001_007.sql' ||
+    req.params.file === 'all_migrations_001_008.sql'
+  ) {
     const chunks = orderedFiles
       .map((name) => {
         const p = path.resolve(process.cwd(), 'supabase/migrations', name);
@@ -8747,8 +10422,10 @@ function buildCombinedSupabaseSqlBundle(): string {
     '003_rls_policies_complete.sql',
     '004_bridge_v1_and_whatsads_contracts.sql',
     '005_auth_otp_agency_local_sync.sql',
+    '005b_auth_otp_purposes_and_updated_at.sql',
     '006_dynamic_billing_catalog.sql',
     '007_copilot_split_threads.sql',
+    '008_security_rls_hardening.sql',
   ];
   const chunks = orderedFiles
     .map((name) => {
@@ -8773,6 +10450,812 @@ app.get('/api/admin/supabase/status', requireApiActor('admin'), async (_req, res
     ok: true,
     status,
     sqlScript,
+  });
+});
+
+// ============================================================================
+// Admin Security & OTP Policy + Servers Vault Step-Up 2FA (Password + Email OTP)
+// ============================================================================
+
+function getAdminVaultStatusForActor(actor: { userId: string; email: string }, vaultToken?: string | null) {
+  const policy = store.getSecurityPolicy();
+  const passcodeSource = getAdminVaultPasscodeSource();
+  const targetEmail = policy.serversOtpEmailOverride || actor.email;
+  const mailer = getEmailProviderStatus();
+  const tokenCheck = policy.protectServersEnv
+    ? verifyAdminVaultUnlockToken(vaultToken, actor)
+    : { valid: true as const, expiresAtIso: undefined };
+
+  return {
+    protectionEnabled: policy.protectServersEnv,
+    requirePassword: policy.serversRequirePassword,
+    requireOtp: policy.serversRequireOtp,
+    unlockTtlMinutes: policy.serversUnlockTtlMinutes,
+    otpLength: policy.otpLength,
+    otpTtlMinutes: policy.otpTtlMinutes,
+    passcodeConfigured: passcodeSource !== 'none',
+    passcodeSource,
+    canClaimInitialPasscode: passcodeSource === 'none',
+    otpTargetMasked: maskEmailAddress(targetEmail),
+    emailProvider: {
+      configured: mailer.configured,
+      provider: mailer.provider,
+      fromAddress: mailer.fromAddress,
+      sandboxAllowed: isOtpSandboxAllowed(policy.otpAllowSandboxInDev),
+    },
+    unlocked: tokenCheck.valid,
+    unlockedUntil: tokenCheck.expiresAtIso,
+  };
+}
+
+function readVaultTokenFromReq(req: AuthenticatedRequest): string {
+  const raw = req.headers['x-admin-vault-token'];
+  return Array.isArray(raw) ? String(raw[0] || '').trim() : String(raw || '').trim();
+}
+
+app.get('/api/admin/security-policy', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const policy = store.getSecurityPolicy();
+  const mailer = getEmailProviderStatus();
+  return res.json({
+    ok: true,
+    policy,
+    blockedEmailDomains: store.getBlockedEmailDomains(),
+    emailProvider: {
+      configured: mailer.configured,
+      provider: mailer.provider,
+      fromAddress: mailer.fromAddress,
+      sandboxAllowed: isOtpSandboxAllowed(policy.otpAllowSandboxInDev),
+    },
+    secretsHealth: {
+      otpMasterSecretConfigured: Boolean((process.env.OTP_MASTER_SECRET || '').trim()),
+      sessionSecretConfigured: Boolean((process.env.SESSION_SECRET || process.env.SESSION_SIGNING_SECRET || '').trim()),
+      envPasscodeConfigured: Boolean((process.env.ADMIN_SERVERS_PASSCODE || '').trim()),
+      vaultPasscodeConfigured: Boolean(store.getAdminVaultPasscodeHash()),
+      nodeEnv: process.env.NODE_ENV || 'development',
+    },
+    vaultStatus: getAdminVaultStatusForActor(actor, readVaultTokenFromReq(req)),
+  });
+});
+
+app.patch('/api/admin/security-policy', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const schema = z.object({
+    otpLength: z.number().int().min(4).max(10).optional(),
+    otpTtlMinutes: z.number().int().min(1).max(30).optional(),
+    otpMaxAttempts: z.number().int().min(3).max(10).optional(),
+    otpLockoutMinutes: z.number().int().min(5).max(120).optional(),
+    otpMaxResends: z.number().int().min(1).max(10).optional(),
+    otpResendCooldownSec: z.number().int().min(15).max(180).optional(),
+    otpAllowSandboxInDev: z.boolean().optional(),
+    minPasswordLength: z.number().int().min(8).max(24).optional(),
+    minPasswordClasses: z.number().int().min(2).max(4).optional(),
+    blockCommonWeakPasswords: z.boolean().optional(),
+    blockEmailInPassword: z.boolean().optional(),
+    protectServersEnv: z.boolean().optional(),
+    serversRequirePassword: z.boolean().optional(),
+    serversRequireOtp: z.boolean().optional(),
+    serversUnlockTtlMinutes: z.number().int().min(5).max(120).optional(),
+    serversOtpEmailOverride: z.string().email().max(254).or(z.literal('')).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_security_policy', message: 'Valeurs de politique invalides.' });
+  }
+
+  const current = store.getSecurityPolicy();
+  const data = parsed.data;
+  const nextProtect = data.protectServersEnv ?? current.protectServersEnv;
+  const nextReqPwd = data.serversRequirePassword ?? current.serversRequirePassword;
+  const nextReqOtp = data.serversRequireOtp ?? current.serversRequireOtp;
+  if (nextProtect && !nextReqPwd && !nextReqOtp) {
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_lock_mode',
+      message: 'Activez au moins un facteur (mot de passe ou OTP e-mail) lorsque le verrou coffre est activé.',
+    });
+  }
+
+  const isRelaxingProtection =
+    (current.protectServersEnv && data.protectServersEnv === false) ||
+    (current.protectServersEnv && current.serversRequirePassword && data.serversRequirePassword === false) ||
+    (current.protectServersEnv && current.serversRequireOtp && data.serversRequireOtp === false) ||
+    (current.protectServersEnv &&
+      typeof data.serversOtpEmailOverride === 'string' &&
+      data.serversOtpEmailOverride.trim().toLowerCase() !== (current.serversOtpEmailOverride || '')) ||
+    (current.protectServersEnv &&
+      typeof data.serversUnlockTtlMinutes === 'number' &&
+      data.serversUnlockTtlMinutes > current.serversUnlockTtlMinutes) ||
+    (current.protectServersEnv &&
+      typeof data.otpLength === 'number' &&
+      data.otpLength < current.otpLength) ||
+    (current.protectServersEnv &&
+      typeof data.otpTtlMinutes === 'number' &&
+      data.otpTtlMinutes > current.otpTtlMinutes) ||
+    (current.protectServersEnv &&
+      typeof data.otpMaxAttempts === 'number' &&
+      data.otpMaxAttempts > current.otpMaxAttempts) ||
+    (current.protectServersEnv &&
+      typeof data.otpMaxResends === 'number' &&
+      data.otpMaxResends > current.otpMaxResends) ||
+    (current.protectServersEnv &&
+      typeof data.otpResendCooldownSec === 'number' &&
+      data.otpResendCooldownSec < current.otpResendCooldownSec) ||
+    (current.protectServersEnv &&
+      typeof data.otpLockoutMinutes === 'number' &&
+      data.otpLockoutMinutes < current.otpLockoutMinutes) ||
+    (current.protectServersEnv &&
+      typeof data.minPasswordLength === 'number' &&
+      data.minPasswordLength < current.minPasswordLength) ||
+    (current.protectServersEnv &&
+      typeof data.minPasswordClasses === 'number' &&
+      data.minPasswordClasses < current.minPasswordClasses) ||
+    (current.protectServersEnv && current.blockCommonWeakPasswords && data.blockCommonWeakPasswords === false) ||
+    (current.protectServersEnv && current.blockEmailInPassword && data.blockEmailInPassword === false) ||
+    (current.protectServersEnv && !current.otpAllowSandboxInDev && data.otpAllowSandboxInDev === true);
+
+  if (isRelaxingProtection) {
+    const tokenCheck = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), actor);
+    if (!tokenCheck.valid) {
+      return res.status(403).json({
+        ok: false,
+        error: 'vault_unlock_required',
+        message: 'Déverrouillez d’abord la section Serveurs & Variables (mot de passe + OTP) pour assouplir ou désactiver la sécurité.',
+      });
+    }
+  }
+
+  const updated = store.updateSecurityPolicy(
+    {
+      ...data,
+      serversOtpEmailOverride: data.serversOtpEmailOverride !== undefined ? data.serversOtpEmailOverride : undefined,
+    },
+    actor.email
+  );
+  store.flushSupabaseNow();
+  return res.json({
+    ok: true,
+    policy: updated,
+    vaultStatus: getAdminVaultStatusForActor(actor, readVaultTokenFromReq(req)),
+  });
+});
+
+app.post('/api/admin/security-policy/blocked-domains', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const policy = store.getSecurityPolicy();
+  if (policy.protectServersEnv) {
+    const tokenCheck = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), req.actor!);
+    if (!tokenCheck.valid) {
+      return res.status(403).json({
+        ok: false,
+        error: 'vault_locked',
+        message: 'Section verrouillée. Veuillez déverrouiller le coffre (mot de passe + OTP e-mail).',
+      });
+    }
+  }
+  const schema = z.object({ domain: z.string().min(3).max(160) });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_domain', message: 'Domaine invalide.' });
+  }
+  const clean = parsed.data.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^@/, '').split('/')[0];
+  if (!clean || !clean.includes('.') || /\s/.test(clean)) {
+    return res.status(400).json({ ok: false, error: 'invalid_domain', message: 'Saisissez un domaine valide (ex. exemple.com).' });
+  }
+  const list = store.addBlockedEmailDomain(clean);
+  store.logAdminAction('security.domain_blocked', 'security', `Domaine e-mail bloqué : ${clean}`, req.actor!.email);
+  store.flushSupabaseNow();
+  return res.json({ ok: true, blockedEmailDomains: list });
+});
+
+app.delete('/api/admin/security-policy/blocked-domains/:domain', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const policy = store.getSecurityPolicy();
+  if (policy.protectServersEnv) {
+    const tokenCheck = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), req.actor!);
+    if (!tokenCheck.valid) {
+      return res.status(403).json({
+        ok: false,
+        error: 'vault_locked',
+        message: 'Section verrouillée. Veuillez déverrouiller le coffre (mot de passe + OTP e-mail).',
+      });
+    }
+  }
+  let clean = '';
+  try {
+    clean = decodeURIComponent(String(req.params.domain || '')).trim().toLowerCase();
+  } catch {
+    return res.status(400).json({ ok: false, error: 'invalid_domain_encoding' });
+  }
+  const list = store.removeBlockedEmailDomain(clean);
+  store.logAdminAction('security.domain_unblocked', 'security', `Domaine e-mail débloqué : ${clean}`, req.actor!.email);
+  store.flushSupabaseNow();
+  return res.json({ ok: true, blockedEmailDomains: list });
+});
+
+app.post('/api/admin/security-policy/test-otp', requireApiActor('admin'), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const policy = store.getSecurityPolicy();
+  if (policy.protectServersEnv) {
+    const tokenCheck = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), actor);
+    if (!tokenCheck.valid) {
+      return res.status(403).json({
+        ok: false,
+        error: 'vault_locked',
+        message: 'Section verrouillée. Déverrouillez le coffre pour tester l’envoi OTP admin.',
+      });
+    }
+  }
+  const schema = z.object({
+    email: z.string().email().max(254).optional(),
+    lang: z.enum(['fr', 'en']).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_test_otp_payload' });
+  }
+  const targetEmail = (parsed.data.email || policy.serversOtpEmailOverride || actor.email).trim();
+  const lang = parsed.data.lang === 'en' ? 'en' : 'fr';
+  const result = await requestAdminVaultOtp({
+    actorUserId: actor.userId,
+    targetEmail,
+    lang,
+    ip: String(req.ip || req.socket.remoteAddress || '0.0.0.0'),
+    userAgent: String(req.headers['user-agent'] || ''),
+    purpose: 'admin_security_test',
+  });
+  if (!result.ok) {
+    return res.status(result.status).json(result);
+  }
+  return res.json(result);
+});
+
+app.get('/api/admin/servers-vault/status', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  return res.json({
+    ok: true,
+    status: getAdminVaultStatusForActor(req.actor!, readVaultTokenFromReq(req)),
+  });
+});
+
+app.post('/api/admin/servers-vault/claim-password', requireApiActor('admin'), authLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const source = getAdminVaultPasscodeSource();
+  if (source !== 'none') {
+    return res.status(409).json({
+      ok: false,
+      error: 'passcode_already_configured',
+      message: 'Un mot de passe coffre est déjà configuré. Utilisez le changement de mot de passe.',
+    });
+  }
+  const newPassword = String(req.body?.newPassword || '');
+  const policy = store.getSecurityPolicy();
+  const strength = validatePasswordStrength(newPassword, actor.email, {
+    minLength: policy.minPasswordLength,
+    minClasses: policy.minPasswordClasses,
+    blockCommonWeak: policy.blockCommonWeakPasswords,
+    blockEmailSubstring: policy.blockEmailInPassword,
+  });
+  if (!strength.valid) {
+    return res.status(400).json({
+      ok: false,
+      error: 'weak_password',
+      message: strength.reasonFr || 'Mot de passe insuffisant.',
+    });
+  }
+  store.setAdminVaultPasscodeHash(await hashPasswordWithSaltAsync(newPassword), actor.email);
+  store.flushSupabaseNow();
+  return res.json({
+    ok: true,
+    status: getAdminVaultStatusForActor(actor, null),
+  });
+});
+
+app.post('/api/admin/servers-vault/change-password', requireApiActor('admin'), authLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const source = getAdminVaultPasscodeSource();
+  if (source === 'env') {
+    return res.status(409).json({
+      ok: false,
+      error: 'managed_by_env',
+      message: 'Le mot de passe coffre est défini par la variable serveur ADMIN_SERVERS_PASSCODE. Modifiez-la côté hébergeur.',
+    });
+  }
+  const currentPassword = String(req.body?.currentPassword || '');
+  const newPassword = String(req.body?.newPassword || '');
+  if (source === 'vault') {
+    const tokenOk = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), actor).valid;
+    const currentOk = (await verifyAdminVaultPasscode(currentPassword)).ok;
+    if (!currentOk && !tokenOk) {
+      return res.status(401).json({
+        ok: false,
+        error: 'invalid_current_password',
+        message: 'Mot de passe actuel incorrect (ou session coffre expirée).',
+      });
+    }
+  }
+  const policy = store.getSecurityPolicy();
+  const strength = validatePasswordStrength(newPassword, actor.email, {
+    minLength: policy.minPasswordLength,
+    minClasses: policy.minPasswordClasses,
+    blockCommonWeak: policy.blockCommonWeakPasswords,
+    blockEmailSubstring: policy.blockEmailInPassword,
+  });
+  if (!strength.valid) {
+    return res.status(400).json({
+      ok: false,
+      error: 'weak_password',
+      message: strength.reasonFr || 'Mot de passe insuffisant.',
+    });
+  }
+  store.setAdminVaultPasscodeHash(await hashPasswordWithSaltAsync(newPassword), actor.email);
+  store.flushSupabaseNow();
+  return res.json({
+    ok: true,
+    status: getAdminVaultStatusForActor(actor, null),
+  });
+});
+
+app.post('/api/admin/servers-vault/request-unlock', requireApiActor('admin'), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const policy = store.getSecurityPolicy();
+  const lang = req.body?.lang === 'en' ? 'en' : 'fr';
+
+  if (!policy.protectServersEnv) {
+    const unlock = createAdminVaultUnlockToken(actor);
+    return res.json({ ok: true, step: 'unlocked', token: unlock.token, expiresAtIso: unlock.expiresAtIso });
+  }
+
+  if (policy.serversRequirePassword) {
+    const source = getAdminVaultPasscodeSource();
+    if (source === 'none') {
+      return res.status(409).json({
+        ok: false,
+        error: 'passcode_setup_required',
+        message: lang === 'en' ? 'Configure an initial vault passcode first.' : 'Configurez d’abord le mot de passe initial du coffre.',
+      });
+    }
+    const candidate = String(req.body?.password || '');
+    const pwdCheck = await verifyAdminVaultPasscode(candidate);
+    if (!pwdCheck.ok) {
+      store.logAdminAction('security.vault_password_failed', 'security', 'Échec mot de passe coffre Serveurs & Variables', actor.email);
+      return res.status(401).json({
+        ok: false,
+        error: 'invalid_vault_password',
+        message: lang === 'en' ? 'Incorrect vault password.' : 'Mot de passe coffre incorrect.',
+      });
+    }
+  }
+
+  if (!policy.serversRequireOtp) {
+    const unlock = createAdminVaultUnlockToken(actor);
+    store.logAdminAction('security.vault_unlocked', 'security', 'Section Serveurs & Variables déverrouillée (Mot de passe)', actor.email);
+    return res.json({ ok: true, step: 'unlocked', token: unlock.token, expiresAtIso: unlock.expiresAtIso });
+  }
+
+  const targetEmail = policy.serversOtpEmailOverride || actor.email;
+  const otpRes = await requestAdminVaultOtp({
+    actorUserId: actor.userId,
+    targetEmail,
+    lang,
+    ip: String(req.ip || req.socket.remoteAddress || '0.0.0.0'),
+    userAgent: String(req.headers['user-agent'] || ''),
+    purpose: 'admin_servers_unlock',
+  });
+  if (!otpRes.ok) {
+    return res.status(otpRes.status).json(otpRes);
+  }
+  return res.json({
+    ok: true,
+    step: 'otp_required',
+    challengeId: otpRes.challengeId,
+    otpLength: otpRes.otpLength,
+    expiresInSec: otpRes.expiresInSec,
+    resendCooldownSec: otpRes.resendCooldownSec,
+    maskedEmail: otpRes.maskedEmail,
+    provider: otpRes.provider,
+    sandboxCode: otpRes.sandboxCode,
+  });
+});
+
+app.post('/api/admin/servers-vault/resend-unlock-otp', requireApiActor('admin'), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const challengeId = String(req.body?.challengeId || '').trim();
+  if (!challengeId) {
+    return res.status(400).json({ ok: false, error: 'missing_challenge_id', message: 'Défi manquant.' });
+  }
+  const out = await resendOtpChallenge({
+    challengeId,
+    lang: req.body?.lang === 'en' ? 'en' : 'fr',
+    expectedPurpose: 'admin_servers_unlock',
+    boundActorUserId: actor.userId,
+  });
+  if (!out.ok) {
+    return res.status(out.status).json(out);
+  }
+  return res.json(out);
+});
+
+app.post('/api/admin/servers-vault/verify-unlock', requireApiActor('admin'), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const schema = z.object({
+    challengeId: z.string().min(4).max(128),
+    code: z.string().min(4).max(12),
+    lang: z.enum(['fr', 'en']).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_otp_payload', message: 'Code OTP invalide.' });
+  }
+  const out = await verifyAdminVaultOtp({
+    challengeId: parsed.data.challengeId,
+    code: parsed.data.code,
+    actor: { userId: actor.userId, email: actor.email },
+    lang: parsed.data.lang || 'fr',
+  });
+  if (!out.ok) {
+    return res.status(out.status).json(out);
+  }
+  return res.json({
+    ok: true,
+    token: out.token,
+    expiresAtIso: out.expiresAtIso,
+  });
+});
+
+app.post('/api/admin/servers-vault/lock', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  store.bumpAdminVaultEpoch();
+  store.logAdminAction('security.vault_locked', 'security', 'Coffre Serveurs & Variables verrouillé manuellement', req.actor!.email);
+  store.flushSupabaseNow();
+  return res.json({
+    ok: true,
+    status: getAdminVaultStatusForActor(req.actor!, null),
+  });
+});
+
+app.get('/api/admin/server-env-overview', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const policy = store.getSecurityPolicy();
+  if (policy.protectServersEnv) {
+    const tokenCheck = verifyAdminVaultUnlockToken(readVaultTokenFromReq(req), req.actor!);
+    if (!tokenCheck.valid) {
+      return res.status(403).json({
+        ok: false,
+        error: 'vault_locked',
+        message: 'Section verrouillée. Veuillez vous authentifier (mot de passe + OTP e-mail).',
+      });
+    }
+  }
+  const has = (...names: string[]) => names.some((n) => Boolean((process.env[n] || '').trim()));
+  const effectiveAppUrl = getEffectiveAppUrl(req).replace(/\/+$/, '');
+  const specs = whatsAdsBridgeService.getOAuthSpecs();
+  const whatsadsWebUrl = whatsAdsBridgeService.getWebBaseUrl().replace(/\/+$/, '');
+  const whatsadsApiUrl = whatsAdsBridgeService.getApiBaseUrl().replace(/\/+$/, '');
+  const whatsadsWebhookUrl = `${effectiveAppUrl}/api/v1/integrations/whatsads/webhook`;
+  const whatsadsCallbackUrl = `${effectiveAppUrl}/api/whatsads/oauth/callback`;
+  const wpEmbedEndpoint = `${effectiveAppUrl}/api/integrations/wordpress/whatsads-embed-session`;
+  const isProdRuntime = process.env.NODE_ENV === 'production';
+  const devOrigin = 'https://ais-dev-sa6a66akgfpy7nnqrssf42-171168057634.europe-west2.run.app';
+  const sharedOrigin = 'https://ais-pre-sa6a66akgfpy7nnqrssf42-171168057634.europe-west2.run.app';
+  const includePreviewOrigins =
+    !isProdRuntime || effectiveAppUrl.includes('ais-dev-') || effectiveAppUrl.includes('ais-pre-');
+  const configuredAppOrigin = (() => {
+    try {
+      return process.env.APP_URL ? new URL(process.env.APP_URL).origin : '';
+    } catch {
+      return '';
+    }
+  })();
+  const candidateOrigins = Array.from(
+    new Set(
+      [
+        effectiveAppUrl,
+        configuredAppOrigin,
+        ...(includePreviewOrigins ? [devOrigin, sharedOrigin] : []),
+      ].filter(Boolean)
+    )
+  );
+  const redirectUris = candidateOrigins.map((o) => `${o}/api/whatsads/oauth/callback`).join(',');
+
+  const whatsadsRemoteVars = [
+    {
+      name: 'FRONTEND_BRIDGE_ORIGIN',
+      required: true,
+      isSecret: false,
+      valueToCopy: effectiveAppUrl,
+      hintFr: 'Origine exacte de Genuis SEO (sans / final). Autorise frame-ancestors, postMessage et le pont.',
+      hintEn: 'Exact Genuis SEO origin (no trailing slash). Allows frame-ancestors, postMessage and bridge.',
+    },
+    {
+      name: 'GENIIS_REDIRECT_URIS',
+      required: true,
+      isSecret: false,
+      valueToCopy: redirectUris,
+      hintFr: 'Liste exacte des callbacks OAuth PKCE autorisés (séparés par des virgules). Chemin réel : /api/whatsads/oauth/callback.',
+      hintEn: 'Exact allowed OAuth PKCE callback URLs (comma-separated). Real path: /api/whatsads/oauth/callback.',
+    },
+    {
+      name: 'GENIIS_OAUTH_CLIENT_ID',
+      required: true,
+      isSecret: false,
+      valueToCopy: specs.clientId,
+      hintFr: 'Identifiant OAuth du pont (identique à WHATSADS_CLIENT_ID côté Genuis SEO).',
+      hintEn: 'OAuth bridge client ID (matches WHATSADS_CLIENT_ID on Genuis SEO).',
+    },
+    {
+      name: 'GENIIS_OAUTH_CLIENT_SECRET',
+      required: true,
+      isSecret: true,
+      mirrorOf: 'WHATSADS_OAUTH_SECRET',
+      hintFr: 'Secret serveur-à-serveur généré dans l’admin WhatsAds. Copiez la même valeur dans WHATSADS_OAUTH_SECRET sur Genuis SEO.',
+      hintEn: 'Server-to-server secret generated in WhatsAds admin. Mirror it into WHATSADS_OAUTH_SECRET on Genuis SEO.',
+    },
+    {
+      name: 'OAUTH_BRIDGE_JWT_SECRET',
+      required: true,
+      isSecret: true,
+      hintFr: 'Longue clé aléatoire propre à WhatsAds pour signer les jetons du pont (évite les déconnexions au redémarrage).',
+      hintEn: 'Long random secret internal to WhatsAds for signing bridge tokens across restarts.',
+    },
+    {
+      name: 'GENIIS_SEO_APP_URL',
+      required: false,
+      isSecret: false,
+      valueToCopy: effectiveAppUrl,
+      hintFr: 'URL publique de l’application Genuis SEO (alias reconnu : GENUIS_SEO_APP_URL).',
+      hintEn: 'Public Genuis SEO application URL (alias: GENUIS_SEO_APP_URL).',
+    },
+    {
+      name: 'GENIIS_WEBHOOK_SECRET',
+      required: false,
+      isSecret: true,
+      mirrorOf: 'WHATSADS_BRIDGE_SECRET',
+      hintFr: 'Secret HMAC partagé avec Genuis SEO. Copiez la même valeur dans WHATSADS_BRIDGE_SECRET côté Genuis SEO.',
+      hintEn: 'Shared HMAC secret with Genuis SEO. Mirror it into WHATSADS_BRIDGE_SECRET on Genuis SEO.',
+    },
+    {
+      name: 'GENIIS_WEBHOOK_URL',
+      required: false,
+      isSecret: false,
+      valueToCopy: whatsadsWebhookUrl,
+      hintFr: 'URL de réception des webhooks entrants côté Genuis SEO.',
+      hintEn: 'Incoming webhook receiver URL on Genuis SEO.',
+    },
+    {
+      name: 'GENIIS_ASSETS_WEBHOOK_URL',
+      required: false,
+      isSecret: false,
+      valueToCopy: whatsadsWebhookUrl,
+      hintFr: 'URL de synchronisation des vitrines/assets vers Genuis SEO.',
+      hintEn: 'Asset/storefront sync webhook URL pointing to Genuis SEO.',
+    },
+    {
+      name: 'GENIIS_REQUIRE_HMAC_ON_BEARER',
+      required: false,
+      isSecret: false,
+      valueToCopy: 'false',
+      hintFr: 'Laissez false : les appels Bearer REST de Genuis SEO n’envoient pas d’en-tête HMAC.',
+      hintEn: 'Keep false: Genuis SEO REST Bearer calls do not attach an HMAC signature header.',
+    },
+  ];
+
+  const geniisAppUrl = getGeniisAppUrl();
+  const geniisKeyId = getGeniisBridgeKeyId();
+  const geniisEmbedEndpoint = `${effectiveAppUrl}/api/geniis/embed-session`;
+  const geniisWpEmbedEndpoint = `${effectiveAppUrl}/api/integrations/wordpress/geniis-embed-session`;
+  const geniisEmbedContract = getGeniisEmbedBridgeContract(effectiveAppUrl);
+  const frameAncestorsList = candidateOrigins.join(',');
+
+  const geniisRemoteVars = [
+    {
+      name: 'GENUIS_SEO_BRIDGE_ENABLED',
+      required: true,
+      isSecret: false,
+      valueToCopy: 'true',
+      hintFr: 'Active le pont bidirectionnel HMAC V1 + Modal SSO unifié entre GENIIS et Genuis SEO.',
+      hintEn: 'Enables the bidirectional HMAC V1 + Unified SSO Modal bridge with Genuis SEO.',
+    },
+    {
+      name: 'GENUIS_SEO_BASE_URL',
+      required: true,
+      isSecret: false,
+      valueToCopy: effectiveAppUrl,
+      mirrorOf: 'APP_URL (Genuis SEO)',
+      hintFr: 'URL publique canonique de Genuis SEO (sans / final).',
+      hintEn: 'Canonical public URL of Genuis SEO (no trailing slash).',
+    },
+    {
+      name: 'GENUIS_SEO_BRIDGE_KEY_ID',
+      required: true,
+      isSecret: false,
+      valueToCopy: geniisKeyId,
+      mirrorOf: 'GENIIS_BRIDGE_KEY_ID',
+      hintFr: 'Identifiant de clé HMAC partagé (défaut : genuis-seo-v1).',
+      hintEn: 'Shared HMAC key ID (default: genuis-seo-v1).',
+    },
+    {
+      name: 'GENUIS_SEO_BRIDGE_SECRET',
+      required: true,
+      isSecret: true,
+      mirrorOf: 'GENIIS_BRIDGE_SECRET',
+      hintFr: 'Secret HMAC-SHA256 partagé (identique à GENIIS_BRIDGE_SECRET côté Genuis SEO).',
+      hintEn: 'Shared HMAC-SHA256 secret (must match GENIIS_BRIDGE_SECRET on Genuis SEO).',
+    },
+    {
+      name: 'GENUIS_SEO_WEBHOOK_SECRET',
+      required: false,
+      isSecret: true,
+      mirrorOf: 'GENIIS_WEBHOOK_SECRET',
+      hintFr: 'Secret HMAC dédié aux webhooks entrants depuis Genuis SEO.',
+      hintEn: 'HMAC secret for incoming webhooks from Genuis SEO.',
+    },
+    {
+      name: 'GENUIS_SEO_ALLOWED_FRAME_ANCESTORS',
+      required: true,
+      isSecret: false,
+      valueToCopy: frameAncestorsList,
+      hintFr: 'Origines Genuis SEO (+ vos domaines WordPress inscrits) autorisées dans Content-Security-Policy frame-ancestors côté GENIIS pour le Grand Modal.',
+      hintEn: 'Genuis SEO (+ registered WordPress site origins) allowed in CSP frame-ancestors on the GENIIS side for the Unified Modal.',
+    },
+  ];
+
+  const envGroups = [
+    {
+      id: 'whatsads_local',
+      titleFr: '4.1 Pont WhatsAds (variables serveur Genuis SEO)',
+      titleEn: '4.1 WhatsAds Bridge (Genuis SEO server env vars)',
+      descriptionFr: 'À renseigner dans l’environnement de CE serveur Genuis SEO pour contacter WhatsAds, déclencher OAuth PKCE et ouvrir le cockpit embarqué (en miroir de la section 1).',
+      descriptionEn: 'Set on THIS Genuis SEO server to call WhatsAds, initiate OAuth PKCE and embed the cockpit (mirrors section 1).',
+      vars: [
+        { name: 'WHATSADS_URL', required: true, isSecret: false, configured: has('WHATSADS_URL'), mirrorOf: 'URL web WhatsAds', hintFr: 'URL web principale WhatsAds (ex. https://whatsads.onrender.com).', hintEn: 'Primary WhatsAds web URL.' },
+        { name: 'WHATSADS_API_URL', required: true, isSecret: false, configured: has('WHATSADS_API_URL'), mirrorOf: 'URL API WhatsAds', hintFr: 'URL API REST Bridge WhatsAds.', hintEn: 'WhatsAds Bridge REST API base URL.' },
+        { name: 'WHATSADS_CLIENT_ID', required: true, isSecret: false, configured: has('WHATSADS_CLIENT_ID'), mirrorOf: 'GENIIS_OAUTH_CLIENT_ID', hintFr: 'Défaut : geniis_native_bridge.', hintEn: 'Default: geniis_native_bridge.' },
+        { name: 'WHATSADS_OAUTH_SECRET', required: true, isSecret: true, configured: has('WHATSADS_OAUTH_SECRET'), mirrorOf: 'GENIIS_OAUTH_CLIENT_SECRET', hintFr: 'Même secret que GENIIS_OAUTH_CLIENT_SECRET dans WhatsAds.', hintEn: 'Must match GENIIS_OAUTH_CLIENT_SECRET on WhatsAds.' },
+        { name: 'WHATSADS_BRIDGE_SECRET', required: true, isSecret: true, configured: has('WHATSADS_BRIDGE_SECRET', 'GENUIS_BRIDGE_SECRET', 'GENIIS_BRIDGE_SECRET'), mirrorOf: 'GENIIS_WEBHOOK_SECRET', hintFr: 'Secret HMAC partagé (alias acceptés : GENUIS_BRIDGE_SECRET / GENIIS_BRIDGE_SECRET).', hintEn: 'Shared HMAC secret.' },
+        { name: 'WHATSADS_WORKSPACE_EMBED', required: false, isSecret: false, configured: process.env.WHATSADS_WORKSPACE_EMBED === 'true', hintFr: 'Mettez true dès que /bridge/workspace est actif sur WhatsAds.', hintEn: 'Set true once /bridge/workspace is live on WhatsAds.' },
+        { name: 'WHATSADS_SSO_TICKET_ENABLED', required: false, isSecret: false, configured: process.env.WHATSADS_SSO_TICKET_ENABLED === 'true', hintFr: 'Mettez true dès que POST /api/v1/bridge/sso-ticket est actif sur WhatsAds.', hintEn: 'Set true once SSO ticket endpoint is live.' },
+      ],
+    },
+    {
+      id: 'geniis_wp',
+      titleFr: '4.2 Pont Geniis IA (Modal SSO Unifié) & WordPress (variables serveur Genuis SEO)',
+      titleEn: '4.2 Geniis AI (Unified SSO Modal) & WordPress Bridge (Genuis SEO server env vars)',
+      descriptionFr: 'À renseigner dans l’environnement de CE serveur Genuis SEO pour ouvrir le Grand Modal GENIIS (Web + WordPress), signer les appels sortants et vérifier les tickets SSO (en miroir de la section 2).',
+      descriptionEn: 'Set on THIS Genuis SEO server to open the Unified GENIIS Modal (Web + WordPress), sign outbound V1 calls and validate SSO tickets (mirrors section 2).',
+      vars: [
+        { name: 'GENIIS_APP_URL', required: true, isSecret: false, configured: has('GENIIS_APP_URL', 'GENIIS_URL'), mirrorOf: 'APP_URL (serveur GENIIS distant)', hintFr: 'URL publique GENIIS (ex. https://geniis.onrender.com, alias GENIIS_URL).', hintEn: 'Public GENIIS URL (alias GENIIS_URL).' },
+        { name: 'GENIIS_BRIDGE_KEY_ID', required: true, isSecret: false, configured: has('GENIIS_BRIDGE_KEY_ID', 'GENUIS_BRIDGE_KEY_ID'), mirrorOf: 'GENUIS_SEO_BRIDGE_KEY_ID', hintFr: 'Identifiant clé HMAC V1 (défaut : genuis-seo-v1).', hintEn: 'HMAC V1 key ID (default: genuis-seo-v1).' },
+        { name: 'GENIIS_BRIDGE_SECRET', required: true, isSecret: true, configured: has('GENIIS_BRIDGE_SECRET', 'GENUIS_BRIDGE_SECRET', 'GENIUS_BRIDGE_SECRET'), mirrorOf: 'GENUIS_SEO_BRIDGE_SECRET', hintFr: 'Secret HMAC-SHA256 partagé entre GENIIS, Genuis SEO et WordPress.', hintEn: 'Shared HMAC-SHA256 secret across GENIIS, Genuis SEO and WordPress.' },
+        { name: 'GENIIS_ALLOWED_ORIGIN', required: false, isSecret: false, configured: has('GENIIS_ALLOWED_ORIGIN'), hintFr: 'Origine(s) autorisée(s) pour iframe / postMessage GENIIS (séparées par virgules).', hintEn: 'Allowed origin(s) for GENIIS iframe / postMessage (comma-separated).' },
+        { name: 'GENIIS_WEBHOOK_SECRET', required: false, isSecret: true, configured: has('GENIIS_WEBHOOK_SECRET', 'GENUIS_WEBHOOK_SECRET', 'GENIIS_BRIDGE_SECRET', 'GENUIS_BRIDGE_SECRET'), mirrorOf: 'GENUIS_SEO_WEBHOOK_SECRET', hintFr: 'Secret HMAC des webhooks GENIIS ↔ Genuis SEO.', hintEn: 'Webhook HMAC secret.' },
+        { name: 'GENIIS_WEBHOOK_URL', required: false, isSecret: false, configured: has('GENIIS_WEBHOOK_URL', 'GENUIS_WEBHOOK_URL'), hintFr: 'URL webhook sortante vers GENIIS.', hintEn: 'Outbound webhook URL to GENIIS.' },
+        { name: 'GENIIS_SSO_TTL_SECONDS', required: false, isSecret: false, configured: has('GENIIS_SSO_TTL_SECONDS'), hintFr: 'Durée de validité des tickets SSO à usage unique (défaut : 60 s).', hintEn: 'One-time SSO ticket TTL in seconds (default: 60s).' },
+      ],
+    },
+    {
+      id: 'core_server',
+      titleFr: '4.3 Serveur, Sécurité OTP & Base Supabase (variables serveur Genuis SEO)',
+      titleEn: '4.3 Server, OTP Security & Supabase Database (Genuis SEO server env vars)',
+      descriptionFr: 'Clés fondamentales de CE serveur Genuis SEO : origine publique canonique, signature des sessions/embeds, chiffrement OTP, coffre admin et stockage persistant PostgreSQL/Supabase.',
+      descriptionEn: 'Core environment settings for THIS Genuis SEO server: canonical URL, session/embed signing, OTP master secret, admin vault and Supabase/PostgreSQL persistence.',
+      vars: [
+        { name: 'APP_URL', required: true, isSecret: false, configured: has('APP_URL'), hintFr: 'URL publique canonique de Genuis SEO (sans / final).', hintEn: 'Canonical public Genuis SEO URL.' },
+        { name: 'NODE_ENV', required: true, isSecret: false, configured: has('NODE_ENV'), hintFr: 'production en déploiement live.', hintEn: 'production on live deployment.' },
+        { name: 'SESSION_SECRET', required: true, isSecret: true, configured: has('SESSION_SECRET', 'SESSION_SIGNING_SECRET'), hintFr: 'Clé de signature des sessions et des jetons d’embed WordPress.', hintEn: 'Signing secret for sessions and WP embed tokens.' },
+        { name: 'OTP_MASTER_SECRET', required: true, isSecret: true, configured: has('OTP_MASTER_SECRET'), hintFr: 'Clé maître HMAC pour les codes OTP et les jetons coffre admin.', hintEn: 'HMAC master secret for OTP codes and admin vault tokens.' },
+        { name: 'ADMIN_SERVERS_PASSCODE', required: false, isSecret: true, configured: has('ADMIN_SERVERS_PASSCODE'), hintFr: 'Mot de passe coffre Serveurs & Variables (prioritaire sur le mot de passe défini en UI).', hintEn: 'Vault passcode for Servers & Env Vars (overrides UI passcode).' },
+        { name: 'ALLOW_OTP_SANDBOX', required: false, isSecret: false, configured: has('ALLOW_OTP_SANDBOX'), hintFr: 'Contrôle le mode aperçu OTP hors production (toujours coupé en prod).', hintEn: 'Controls non-prod OTP preview sandbox (always off in prod).' },
+        { name: 'SUPABASE_URL', required: false, isSecret: false, configured: has('SUPABASE_URL'), hintFr: 'URL de votre projet Supabase.', hintEn: 'Supabase project URL.' },
+        { name: 'SUPABASE_SERVICE_ROLE_KEY', required: false, isSecret: true, configured: has('SUPABASE_SERVICE_ROLE_KEY'), hintFr: 'Clé serveur Supabase (ne jamais exposer côté navigateur).', hintEn: 'Server-side Supabase service role key.' },
+        { name: 'DATABASE_URL', required: false, isSecret: true, configured: has('DATABASE_URL'), hintFr: 'Connexion PostgreSQL directe pour migrations automatiques.', hintEn: 'Direct PostgreSQL URL for automatic migrations.' },
+        { name: 'GENIUS_SEO_DATA_DIR', required: false, isSecret: false, configured: has('GENIUS_SEO_DATA_DIR'), hintFr: 'Dossier persistant de stockage local (si disque monté).', hintEn: 'Persistent local data directory.' },
+        { name: 'RAW_EVENT_RETENTION_DAYS', required: false, isSecret: false, configured: has('RAW_EVENT_RETENTION_DAYS'), hintFr: 'Rétention des événements bruts (défaut : 7 jours).', hintEn: 'Raw event retention days (default: 7).' },
+      ],
+    },
+    {
+      id: 'storage_b2',
+      titleFr: '4.4 Stockage Médias Backblaze B2 (variables serveur Genuis SEO)',
+      titleEn: '4.4 Backblaze B2 Media Storage (Genuis SEO server env vars)',
+      descriptionFr: 'Identifiants de stockage objet S3 Backblaze B2 utilisés par Genuis SEO pour sauvegarder les logos, captures d’audit et ressources médias optimisées.',
+      descriptionEn: 'S3-compatible Backblaze B2 credentials used by Genuis SEO to store branding logos, audit visuals and optimized media assets.',
+      vars: [
+        { name: 'B2_BUCKET_NAME', required: false, isSecret: false, configured: has('B2_BUCKET_NAME'), hintFr: 'Nom du bucket Backblaze B2.', hintEn: 'Backblaze B2 bucket name.' },
+        { name: 'B2_ENDPOINT', required: false, isSecret: false, configured: has('B2_ENDPOINT'), hintFr: 'Endpoint S3 Backblaze B2.', hintEn: 'Backblaze B2 S3 endpoint.' },
+        { name: 'B2_REGION', required: false, isSecret: false, configured: has('B2_REGION'), hintFr: 'Région du bucket B2.', hintEn: 'B2 bucket region.' },
+        { name: 'B2_KEY_ID', required: false, isSecret: true, configured: has('B2_KEY_ID'), hintFr: 'Key ID d’application B2.', hintEn: 'B2 application Key ID.' },
+        { name: 'B2_APPLICATION_KEY', required: false, isSecret: true, configured: has('B2_APPLICATION_KEY'), hintFr: 'Clé secrète d’application B2.', hintEn: 'B2 application secret key.' },
+        { name: 'B2_PUBLIC_CDN_URL', required: false, isSecret: false, configured: has('B2_PUBLIC_CDN_URL'), hintFr: 'Domaine CDN public optionnel (ex. Cloudflare).', hintEn: 'Optional public CDN URL.' },
+      ],
+    },
+    {
+      id: 'ai_oauth_pay_mail',
+      titleFr: '4.5 IA, OAuth Google, Paiements & Email OTP (variables serveur Genuis SEO)',
+      titleEn: '4.5 AI, Google OAuth, Payments & OTP Email (Genuis SEO server env vars)',
+      descriptionFr: 'Clés API externes de CE serveur Genuis SEO : moteur Gemini, connecteurs Google (Search Console, Analytics, PageSpeed), passerelle de paiement FeexPay et envoi réel des e-mails OTP (Resend, Brevo ou SMTP).',
+      descriptionEn: 'Third-party API credentials on THIS Genuis SEO server: Gemini AI, Google connectors (Search Console, Analytics, PageSpeed), FeexPay billing and real OTP email delivery (Resend, Brevo or SMTP).',
+      vars: [
+        { name: 'GEMINI_API_KEY', required: false, isSecret: true, configured: has('GEMINI_API_KEY'), hintFr: 'Clé serveur pour les analyses et optimisations IA.', hintEn: 'Server key for AI analyses.' },
+        { name: 'GOOGLE_OAUTH_CLIENT_ID', required: false, isSecret: false, configured: has('GOOGLE_OAUTH_CLIENT_ID'), hintFr: 'OAuth Google (Search Console / Analytics).', hintEn: 'Google OAuth client ID.' },
+        { name: 'GOOGLE_OAUTH_CLIENT_SECRET', required: false, isSecret: true, configured: has('GOOGLE_OAUTH_CLIENT_SECRET'), hintFr: 'Secret OAuth Google.', hintEn: 'Google OAuth client secret.' },
+        { name: 'GOOGLE_PAGESPEED_API_KEY', required: false, isSecret: true, configured: has('GOOGLE_PAGESPEED_API_KEY', 'PSI_API_KEY'), hintFr: 'Clé API PageSpeed Insights.', hintEn: 'PageSpeed Insights API key.' },
+        { name: 'FEEXPAY_API_KEY', required: false, isSecret: true, configured: has('FEEXPAY_API_KEY'), hintFr: 'Clé API serveur FeexPay.', hintEn: 'FeexPay server API key.' },
+        { name: 'FEEXPAY_SHOP_ID', required: false, isSecret: false, configured: has('FEEXPAY_SHOP_ID'), hintFr: 'Identifiant boutique FeexPay.', hintEn: 'FeexPay shop ID.' },
+        { name: 'FEEXPAY_WEBHOOK_SECRET', required: false, isSecret: true, configured: has('FEEXPAY_WEBHOOK_SECRET'), hintFr: 'Secret HMAC webhook FeexPay.', hintEn: 'FeexPay webhook secret.' },
+        { name: 'RESEND_API_KEY', required: false, isSecret: true, configured: has('RESEND_API_KEY'), hintFr: 'Fournisseur email transactionnel Resend (recommandé pour OTP).', hintEn: 'Resend transactional email key (recommended for OTP).' },
+        { name: 'BREVO_API_KEY', required: false, isSecret: true, configured: has('BREVO_API_KEY'), hintFr: 'Fournisseur email transactionnel Brevo (alternatif à Resend).', hintEn: 'Brevo transactional email key (alternative to Resend).' },
+        { name: 'SMTP_HOST', required: false, isSecret: false, configured: has('SMTP_HOST'), hintFr: 'Hôte SMTP alternatif.', hintEn: 'Alternative SMTP host.' },
+        { name: 'SMTP_PORT', required: false, isSecret: false, configured: has('SMTP_PORT'), hintFr: 'Port SMTP (ex. 587 ou 465).', hintEn: 'SMTP port (e.g. 587 or 465).' },
+        { name: 'SMTP_SECURE', required: false, isSecret: false, configured: has('SMTP_SECURE'), hintFr: 'TLS direct (true pour le port 465).', hintEn: 'Direct TLS flag (true for port 465).' },
+        { name: 'SMTP_USER', required: false, isSecret: false, configured: has('SMTP_USER'), hintFr: 'Utilisateur d’authentification SMTP.', hintEn: 'SMTP auth username.' },
+        { name: 'SMTP_PASS', required: false, isSecret: true, configured: has('SMTP_PASS'), hintFr: 'Mot de passe SMTP.', hintEn: 'SMTP auth password.' },
+        { name: 'SMTP_FROM', required: false, isSecret: false, configured: has('SMTP_FROM'), hintFr: 'Adresse expéditeur des e-mails OTP (ex. no-reply@domaine.com).', hintEn: 'Sender email address for OTP emails.' },
+      ],
+    },
+  ];
+
+  const envBlockTemplate = [
+    `# === À copier dans les variables serveur de WhatsAds ===`,
+    `FRONTEND_BRIDGE_ORIGIN=${effectiveAppUrl}`,
+    `GENIIS_REDIRECT_URIS=${redirectUris}`,
+    `GENIIS_OAUTH_CLIENT_ID=${specs.clientId}`,
+    `GENIIS_OAUTH_CLIENT_SECRET=<RECUPERER_DANS_ADMIN_WHATSADS>`,
+    `OAUTH_BRIDGE_JWT_SECRET=<CLE_ALEATOIRE_LONGUE_WHATSADS>`,
+    `GENIIS_SEO_APP_URL=${effectiveAppUrl}`,
+    `GENIIS_WEBHOOK_SECRET=<MEME_CLE_HMAC_QUE_WHATSADS_BRIDGE_SECRET>`,
+    `GENIIS_WEBHOOK_URL=${whatsadsWebhookUrl}`,
+    `GENIIS_ASSETS_WEBHOOK_URL=${whatsadsWebhookUrl}`,
+    `GENIIS_REQUIRE_HMAC_ON_BEARER=false`,
+    ``,
+    `# === Miroir à définir dans les variables serveur de Genuis SEO (WhatsAds) ===`,
+    `WHATSADS_URL=${whatsadsWebUrl}`,
+    `WHATSADS_API_URL=${whatsadsApiUrl}`,
+    `WHATSADS_CLIENT_ID=${specs.clientId}`,
+    `WHATSADS_OAUTH_SECRET=<MEME_VALEUR_QUE_GENIIS_OAUTH_CLIENT_SECRET>`,
+    `WHATSADS_BRIDGE_SECRET=<MEME_VALEUR_QUE_GENIIS_WEBHOOK_SECRET>`,
+    `WHATSADS_WORKSPACE_EMBED=false`,
+    `WHATSADS_SSO_TICKET_ENABLED=false`,
+    ``,
+    `# === À copier dans les variables serveur de GENIIS (Pont Bidirectionnel & Modal SSO) ===`,
+    `GENUIS_SEO_BRIDGE_ENABLED=true`,
+    `GENUIS_SEO_BASE_URL=${effectiveAppUrl}`,
+    `GENUIS_SEO_BRIDGE_KEY_ID=${geniisKeyId}`,
+    `GENUIS_SEO_BRIDGE_SECRET=<MEME_SECRET_HMAC_QUE_GENIIS_BRIDGE_SECRET>`,
+    `GENUIS_SEO_WEBHOOK_SECRET=<SECRET_HMAC_WEBHOOKS>`,
+    `GENUIS_SEO_ALLOWED_FRAME_ANCESTORS=${frameAncestorsList}`,
+    ``,
+    `# === Miroir à définir dans les variables serveur de Genuis SEO (GENIIS) ===`,
+    `GENIIS_APP_URL=${geniisAppUrl || 'https://votre-domaine-geniis.example'}`,
+    `GENIIS_BRIDGE_KEY_ID=${geniisKeyId}`,
+    `GENIIS_BRIDGE_SECRET=<MEME_SECRET_HMAC_QUE_GENUIS_SEO_BRIDGE_SECRET>`,
+    `GENIIS_ALLOWED_ORIGIN=${geniisAppUrl || 'https://votre-domaine-geniis.example'}`,
+    `GENIIS_SSO_TTL_SECONDS=60`,
+  ].join('\n');
+
+  return res.json({
+    ok: true,
+    effectiveAppUrl,
+    devOrigin,
+    sharedOrigin,
+    nodeEnv: process.env.NODE_ENV || 'development',
+    region: process.env.RENDER_REGION || process.env.K_SERVICE || 'local',
+    whatsadsConnectedFlag: whatsAdsBridgeService.isConfigured(),
+    whatsadsWorkspaceEmbedEnabled: whatsAdsBridgeService.isWorkspaceEmbedEnabled(),
+    whatsadsSsoTicketEnabled: whatsAdsBridgeService.isSsoTicketEnabled(),
+    geniisConfigured: Boolean(geniisAppUrl && getGeniisBridgeSecret()),
+    publicEndpoints: {
+      whatsadsWebUrl,
+      whatsadsApiUrl,
+      oauthAuthorize: specs.authorizeEndpoint,
+      oauthToken: specs.tokenEndpoint,
+      oauthRevoke: specs.revokeEndpoint,
+      oauthCallback: whatsadsCallbackUrl,
+      whatsadsWebhookUrl,
+      wpEmbedEndpoint,
+      geniisEmbedEndpoint,
+      geniisWpEmbedEndpoint,
+      scopes: specs.scopes,
+    },
+    whatsadsRemoteVars,
+    geniisRemoteVars,
+    geniisEmbedContract,
+    envGroups,
+    envBlockTemplate,
   });
 });
 
@@ -8856,8 +11339,8 @@ app.get('/api/wordpress/download', async (req, res) => {
     const buffer = await generateWordPressPluginZip({
       siteKey,
       appUrl: getEffectiveAppUrl(req),
-      whatsadsUrl: process.env.WHATSADS_URL || process.env.WHATSADS_API_URL || '',
-      geniisUrl: process.env.GENIIS_URL || '',
+      whatsadsUrl: process.env.WHATSADS_URL || '',
+      geniisUrl: getGeniisAppUrl(),
     });
     try {
       store.recordLifecycleEvent({
@@ -8865,7 +11348,7 @@ app.get('/api/wordpress/download', async (req, res) => {
         eventType: 'download',
         instanceId: siteKey ? `wp_dl_${siteKey.slice(0, 24)}` : `wp_dl_${crypto.randomBytes(4).toString('hex')}`,
         siteKey: siteKey?.slice(0, 100),
-        pluginVersion: '1.0.0',
+        pluginVersion: '1.1.0',
         language: String(req.headers['accept-language'] || '').slice(0, 5) || undefined,
         actionName: 'wp_plugin_download',
         source: 'server_download',
@@ -8873,7 +11356,7 @@ app.get('/api/wordpress/download', async (req, res) => {
     } catch {
       // never fail download on telemetry error
     }
-    return sendVerifiedZipBuffer(res, buffer, 'genuis-seo-connector-1.0.0.zip');
+    return sendVerifiedZipBuffer(res, buffer, 'genuis-seo-connector-1.1.0.zip');
   } catch (err) {
     return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'zip_failed' });
   }
@@ -9063,7 +11546,15 @@ app.post('/api/fix-engine/generate-studio', requireApiActor('editor'), requireMo
   const site = store.getSiteById(item.siteId);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
 
-  const cost = includeVisual ? STUDIO_VISUAL_CREDITS : STUDIO_COPY_CREDITS;
+  const dynamicIssuePricing = computePerIssuePricing({
+    category: item.category,
+    severity: item.severity,
+    title: item.title,
+    matrix: store.getPricingMatrix(),
+    isAgency: req.actor?.role === 'agency',
+    feasibilityMode: item.feasibilityMode,
+  });
+  const cost = includeVisual ? dynamicIssuePricing.aiVisualCredits : dynamicIssuePricing.aiCredits;
   if (store.getActorCreditsBalance(req.actor?.email) < cost) {
     return res.status(402).json({ ok: false, error: 'insufficient_credits', requiredCredits: cost });
   }
@@ -9220,8 +11711,17 @@ app.post('/api/fix-engine/batch-ai', requireApiActor('editor'), requireModulePer
     });
   }
 
+  const activePricingMatrix = store.getPricingMatrix();
+  const isAgencyActor = req.actor?.role === 'agency';
   const totalCost = targetItems.reduce((sum: number, it: FixItemRecord) => {
-    const p = computePerIssuePricing({ category: it.category, severity: it.severity, title: it.title });
+    const p = computePerIssuePricing({
+      category: it.category,
+      severity: it.severity,
+      title: it.title,
+      matrix: activePricingMatrix,
+      isAgency: isAgencyActor,
+      feasibilityMode: it.feasibilityMode,
+    });
     return sum + (includeVisual ? p.aiVisualCredits : p.aiCredits);
   }, 0);
 
@@ -9241,8 +11741,6 @@ app.post('/api/fix-engine/batch-ai', requireApiActor('editor'), requireModulePer
   const updatedItems = [];
   let creditsCharged = 0;
 
-  const activePricingMatrix = store.getPricingMatrix();
-  const isAgencyActor = req.actor?.role === 'agency';
   for (const item of targetItems) {
     const p = computePerIssuePricing({
       category: item.category,
@@ -9283,7 +11781,8 @@ app.post('/api/fix-engine/batch-ai', requireApiActor('editor'), requireModulePer
         sourceLabel: 'Expert IA Google-conforme',
       });
       creditsCharged += unitCost;
-      if (updated) updatedItems.push(enrichFixItemMetadata(updated));
+      const hasLiveConnector = Boolean(site.wpBridgeSecretConfigured || site.trackingStatus === 'tracking_active');
+      if (updated) updatedItems.push(enrichFixItemMetadata(updated, { hasLiveConnector, matrix: activePricingMatrix, isAgency: isAgencyActor }));
     } catch {
       store.refundCredits(tx.id, req.actor?.email);
     }
@@ -9404,7 +11903,13 @@ app.post('/api/fix-engine/verify-live', requireApiActor('editor'), requireModule
       observedValue: observedValue.slice(0, 180),
     };
     const updated = store.updateFixItem(item.id, { liveVerification: verification });
-    return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, verification });
+    const vSite = store.getSiteById(item.siteId);
+    const vConn = Boolean(vSite?.wpBridgeSecretConfigured || vSite?.trackingStatus === 'tracking_active');
+    return res.json({
+      ok: true,
+      item: updated ? enrichFixItemMetadata(updated, { hasLiveConnector: vConn, matrix: store.getPricingMatrix(), isAgency: req.actor?.role === 'agency' }) : updated,
+      verification,
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'fetch_failed';
     const verification = {
@@ -9417,7 +11922,13 @@ app.post('/api/fix-engine/verify-live', requireApiActor('editor'), requireModule
           : `Public URL unreachable from verifier (${msg}).`,
     };
     const updated = store.updateFixItem(item.id, { liveVerification: verification });
-    return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, verification });
+    const vSite = store.getSiteById(item.siteId);
+    const vConn = Boolean(vSite?.wpBridgeSecretConfigured || vSite?.trackingStatus === 'tracking_active');
+    return res.json({
+      ok: true,
+      item: updated ? enrichFixItemMetadata(updated, { hasLiveConnector: vConn, matrix: store.getPricingMatrix(), isAgency: req.actor?.role === 'agency' }) : updated,
+      verification,
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -9473,8 +11984,14 @@ app.post('/api/fix-engine/items/:id/apply', requireApiActor('editor'), requireMo
     });
   }
   const site = store.recalculateSiteMetricsFromFixEngine(item.siteId);
+  const hasLiveConn = Boolean(site?.wpBridgeSecretConfigured || site?.trackingStatus === 'tracking_active');
   store.flushSupabaseNow();
-  return res.json({ ok: true, item: updated ? enrichFixItemMetadata(updated) : updated, site, moderation });
+  return res.json({
+    ok: true,
+    item: updated ? enrichFixItemMetadata(updated, { hasLiveConnector: hasLiveConn, matrix: store.getPricingMatrix(), isAgency: req.actor?.role === 'agency' }) : updated,
+    site,
+    moderation,
+  });
 });
 
 app.post('/api/fix-engine/items/:id/rollback', requireApiActor('editor'), requireModulePermission('audits'), async (req: AuthenticatedRequest, res) => {
@@ -9504,14 +12021,32 @@ app.post('/api/fix-engine/items/:id/rollback', requireApiActor('editor'), requir
 app.post('/api/fix-engine/batch-apply', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
   const siteId = String(req.body?.siteId || '');
   const itemIds = Array.isArray(req.body?.itemIds) ? req.body.itemIds.map(String).slice(0, 20) : [];
+  const lang = req.body?.lang === 'en' ? 'en' : 'fr';
   if (!siteId || !canActorAccessSite(req.actor, siteId)) {
     return res.status(403).json({ ok: false, error: 'site_access_denied' });
   }
   const applied: string[] = [];
+  const moderationBlocked: Array<{ id: string; title: string; reason: string }> = [];
   const siteObj = store.getSiteById(siteId);
   for (const id of itemIds) {
     const item = store.getFixItemById(id);
     if (!item || item.siteId !== siteId || item.status === 'applied') continue;
+    const moderation = evaluateFixLiveModeration({
+      category: item.category,
+      fieldLabel: item.fieldLabel,
+      beforeValue: item.beforeValue,
+      afterValue: String(item.afterValue || '').trim(),
+      lang,
+    });
+    if (!moderation.canApply) {
+      const blocker = moderation.checks.find((c) => c.status === 'fail');
+      moderationBlocked.push({
+        id: item.id,
+        title: item.title,
+        reason: blocker ? `${blocker.label} : ${blocker.detail}` : 'Correction bloquée par la modération.',
+      });
+      continue;
+    }
     store.updateFixItem(id, { status: 'applied', appliedAt: new Date().toISOString() });
     if (item.issueId) {
       store.updateIssueFixStatus(item.issueId, 'applied', req.actor?.email || 'editor');
@@ -9536,7 +12071,14 @@ app.post('/api/fix-engine/batch-apply', requireApiActor('editor'), requireModule
   }
   const site = applied.length > 0 ? store.recalculateSiteMetricsFromFixEngine(siteId) : siteObj;
   if (applied.length > 0) store.flushSupabaseNow();
-  return res.json({ ok: true, appliedCount: applied.length, appliedIds: applied, site });
+  return res.json({
+    ok: true,
+    appliedCount: applied.length,
+    appliedIds: applied,
+    blockedCount: moderationBlocked.length,
+    moderationBlocked,
+    site,
+  });
 });
 
 app.post('/api/fix-engine/baseline', requireApiActor('editor'), requireModulePermission('audits'), (req: AuthenticatedRequest, res) => {
@@ -9915,7 +12457,7 @@ app.get('/api/fix-engine/deploy-pack', requireApiActor('viewer'), (req: Authenti
   }
   const site = store.getSiteById(siteId);
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
-  const pack = buildUniversalDeployPack(site, APP_URL, platform, store.getFixItems(siteId));
+  const pack = buildUniversalDeployPack(site, getEffectiveAppUrl(req), platform, store.getFixItems(siteId));
   return res.json({ ok: true, pack });
 });
 
@@ -10390,7 +12932,7 @@ app.get('/api/sites/:id/toolkit', requireApiActor('viewer'), (req: Authenticated
   });
 });
 
-app.put('/api/sites/:id/toolkit', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+app.put('/api/sites/:id/toolkit', requireApiActor('editor'), requireFeatureEntitlement('web_kit_auto'), async (req: AuthenticatedRequest, res) => {
   const site = store.getSiteById(String(req.params.id || ''));
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
   if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
@@ -10480,6 +13022,22 @@ app.put('/api/sites/:id/toolkit', requireApiActor('editor'), async (req: Authent
   });
 });
 
+app.put('/api/sites/:id/traffic-shield', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const site = store.getSiteById(String(req.params.id || ''));
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  if (!canActorAccessSite(req.actor, site.id)) return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  const schema = z.object({
+    botThresholdScore: z.number().min(10).max(95).optional(),
+    blockAutomatedBots: z.boolean().optional(),
+    quarantineSpamReferrers: z.boolean().optional(),
+    whitelistedPaths: z.array(z.string().max(120)).max(25).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_traffic_shield_payload' });
+  const updatedSite = store.updateSiteTrafficShield(site.id, parsed.data);
+  return res.json({ ok: true, site: updatedSite, trafficShield: updatedSite?.trafficShield });
+});
+
 app.post('/api/sites/:id/health-check', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
   const site = store.getSiteById(String(req.params.id || ''));
   if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
@@ -10527,7 +13085,7 @@ app.post('/api/sites/:id/wordpress/auto-pages', requireApiActor('editor'), async
 
   const siteWpCreds = store.getSiteWpBridgeSecret(site.id);
   const wpSecret = siteWpCreds?.secret || getGeniisBridgeSecret();
-  const wpKeyId = siteWpCreds?.keyId || process.env.GENUIS_BRIDGE_KEY_ID || 'geniis-prod-v1';
+  const wpKeyId = siteWpCreds?.keyId || getGeniisBridgeKeyId();
 
   let syncStatus: 'delivered' | 'not_configured' | 'failed' = 'not_configured';
   let detail = 'Plugin WordPress non connecté à distance. Utilisez le bouton 1-Clic directement dans votre admin WordPress → Genuis SEO ou copiez les pages ci-dessous.';

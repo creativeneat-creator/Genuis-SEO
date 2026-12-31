@@ -79,6 +79,8 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
       });
       setQueryPrompt('');
       onRefresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Erreur enregistrement citation');
     } finally {
       setBusy(false);
     }
@@ -112,6 +114,8 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
       await api.rollbackDiffGuard(guardId);
       setMsg('Rollback effectué : modification restaurée sur snapshot antérieur.');
       onRefresh();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Erreur restauration rollback');
     } finally {
       setBusy(false);
     }
@@ -177,7 +181,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <p className="text-xs text-slate-500">Taux de citation IA observé</p>
               <p className="mt-1 font-mono text-2xl font-bold tabular-nums text-indigo-700 dark:text-indigo-400">{citationRate}%</p>
-              <p className="text-[11px] font-mono text-slate-500 mt-1">serp_probe · {geoMentions.length} prompt(s)</p>
+              <p className="text-[11px] text-slate-500 mt-1">Analyse en direct · {geoMentions.length} requête(s)</p>
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
               <p className="text-xs text-slate-500">Hits crawlers IA (logs serveur)</p>
@@ -247,7 +251,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                 <Bot className="w-4 h-4 text-indigo-600" />
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Journal des citations génératives (GEO)</h2>
               </div>
-              <span className="text-xs font-mono text-slate-500">source: serp_probe</span>
+              <span className="text-xs text-slate-500">Vérification moteurs IA</span>
             </div>
             <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
@@ -270,7 +274,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                       </td>
                       <td className="py-2.5 px-4 font-mono text-slate-500">{m.citedUrl || '—'}</td>
                       <td className="py-2.5 px-5 text-right font-mono text-slate-400">
-                        {new Date(m.observedAt).toLocaleDateString('fr-FR')}
+                        {new Date(m.observedAt).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                       </td>
                     </tr>
                   ))}
@@ -295,7 +299,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                 Proof-of-Index & Log-to-Revenue Matrix
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Croisement en temps réel des hits bots, du statut HTTP d’indexation et des conversions Analytics (<span className="font-mono">crawler + observed_tracker</span>).
+                Croisement en temps réel des passages de robots, du statut d’indexation et des conversions mesurées sur le site.
               </p>
             </div>
             <span className="text-xs font-mono text-teal-700 dark:text-teal-400">budget crawl vs rentabilité</span>
@@ -353,7 +357,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                 <p className="text-xs text-slate-500">Reconstitution d’intention à partir du scroll, de l’hésitation formulaire et de la recherche interne.</p>
               </div>
             </div>
-            <span className="text-xs font-mono text-slate-500">observed_tracker</span>
+            <span className="text-xs text-slate-500">Mesure directe</span>
           </div>
           <div className="overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
@@ -423,7 +427,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                 <h3 className="font-semibold text-sm text-slate-900 dark:text-white">
                   Benchmarks sectoriels agrégés ({benchmarks.contributorsCount} domaines · seuil k={benchmarks.minimumRequired})
                 </h3>
-                <span className="font-mono text-slate-500">network_agg</span>
+                <span className="text-slate-500">Moyenne secteur</span>
               </div>
               {!benchmarks.thresholdMet ? (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
@@ -439,7 +443,7 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
                       <p className="font-mono text-slate-500">Collectif anonymisé (k ≥ 5)</p>
                     </div>
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 text-xs space-y-1">
-                      <p className="font-semibold text-slate-900 dark:text-white">Vitesse TTFB médiane</p>
+                      <p className="font-semibold text-slate-900 dark:text-white">Temps de réponse serveur médian</p>
                       <p className="font-mono text-teal-700 dark:text-teal-400">{benchmarks.benchmarks.avgLoadSpeedMs} ms</p>
                       <p className="font-mono text-slate-500">Moyenne réseau</p>
                     </div>

@@ -735,6 +735,7 @@ export function generateCopilotReply(params: {
   lockedLang?: CopilotLang | 'auto';
   contextMemory?: CopilotContextMemory;
   recentMessages?: CopilotMessage[];
+  appBaseUrl?: string;
 }): {
   assistantMessage: CopilotMessage;
   siteContextId?: string;
@@ -1408,7 +1409,7 @@ export function generateCopilotReply(params: {
         text: txt,
         spokenSummary: txt.replace(/\*\*/g, ''),
         veracity: 'measured',
-        navigationHint: { view: 'comparateur', siteId: site.id, label: navOpen('comparateur') },
+        navigationHint: { view: 'comparator', siteId: site.id, label: navOpen('comparator') },
       });
     }
 
@@ -2438,7 +2439,7 @@ export function generateCopilotReply(params: {
   // --------------------------------------------------------------------------
   if (/\b(mentions?\s*legal\w*|legal\s*notice|confidential\w*|rgpd|gdpr|privacy|page\s*contact|sitemap\s*auto|kit\s*web|uptime|ssl|spf|dmarc|delivrabilit|qr\s*code|link\s*in\s*bio|widget\w*|leads?\s*crm)\b/.test(norm)) {
     const tk = store.getSiteToolkit(site.id);
-    const appBase = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const appBase = (params.appBaseUrl || process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
     const slug = encodeURIComponent(tk?.publicSlug || site.publicSlug || site.id);
     const health = store.getSiteHealthReport(site.id);
     const leadsCount = store.getSiteLeads(site.id).length;

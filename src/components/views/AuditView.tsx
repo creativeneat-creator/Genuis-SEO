@@ -29,12 +29,15 @@ import type {
   CrawlJob,
   FixEngineStatePayload,
   FixItemRecord,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   Lang,
   LinkProspectRecord,
   ProjectRecord,
   ReportLang,
   ScheduledAuditRecord,
   SiteRecord,
+  WhatsAdsContextPrefill,
   YouTubeAuditResult,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
@@ -75,6 +78,8 @@ interface AuditViewProps {
     creditsAmount?: number;
     serviceId?: string;
   }) => void;
+  onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 const EFFORT_LABELS: Record<'low' | 'medium' | 'high', string> = {
@@ -96,6 +101,8 @@ export const AuditView: React.FC<AuditViewProps> = ({
   onRunAudit,
   onRefresh,
   onOpenFeexPay,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const [tab, setTab] = useState<
     | 'static'
@@ -380,10 +387,9 @@ export const AuditView: React.FC<AuditViewProps> = ({
     setBatchPreparing(true);
     setAuditNotice(null);
     try {
-      for (const issueId of checkedIssueIds) {
-        if (!fixByIssueId.has(issueId)) {
-          await api.ensureIssueFix(site.id, issueId);
-        }
+      const needed = checkedIssueIds.filter((issueId) => !fixByIssueId.has(issueId));
+      if (needed.length > 0) {
+        await Promise.all(needed.map((issueId) => api.ensureIssueFix(site.id, issueId)));
       }
       await refreshFixState();
       setBatchModalMode(mode);
@@ -593,6 +599,56 @@ export const AuditView: React.FC<AuditViewProps> = ({
                 <Printer className="w-3 h-3" />
                 <span>{lang === 'fr' ? 'Imprimer / PDF' : 'Print / PDF'}</span>
               </button>
+              {onOpenWhatsAds && site && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenWhatsAds({
+                      sourceType: 'audit',
+                      siteId: site.id,
+                      siteName: site.siteName,
+                      sourceUrl: site.siteUrl,
+                      title: site.siteName,
+                      seoScore: latest.seoScore,
+                      loadSpeedMs: latest.loadSpeedMs,
+                      hasOgImage: latest.summary.hasOpenGraph,
+                      trackerActive: site.trackingStatus === 'tracking_active',
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-600/40 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>{lang === 'fr' ? 'Propulser WhatsAds' : 'Boost in WhatsAds'}</span>
+                </button>
+              )}
+              {onOpenGeniis && site && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGeniis({
+                      siteId: site.id,
+                      targetTab: latest.criticalCount > 0 ? 'chat' : 'campaigns',
+                      context: {
+                        source: 'audit',
+                        siteId: site.id,
+                        siteName: site.siteName,
+                        siteUrl: site.siteUrl,
+                        seoScore: latest.seoScore,
+                        criticalIssuesCount: latest.criticalCount,
+                        topIssues: (latest.issues || []).slice(0, 5).map((issue) => ({
+                          title: issue.title,
+                          severity: issue.severity,
+                          pageUrl: issue.targetUrl,
+                        })),
+                      },
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-900 dark:bg-teal-600 text-[11px] font-semibold text-white hover:bg-slate-800 dark:hover:bg-teal-700 whitespace-nowrap"
+                >
+                  <Bot className="w-3 h-3" />
+                  <span>{lang === 'fr' ? 'Corriger avec GENIIS' : 'Launch in GENIIS'}</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1418,6 +1474,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
           mode={tab}
           initialScheduled={scheduledAudits}
           onRefreshBootstrap={onRefresh}
+          lang={lang}
         />
       )}
 

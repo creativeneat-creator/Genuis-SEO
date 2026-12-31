@@ -7,6 +7,7 @@ import type {
   AgencyClient,
   AgencyDocumentLine,
   AgencyInvoiceRecord,
+  AgencyPayoutRecord,
   AgencyProfileConfig,
   AgencyQuoteRecord,
   AgencyTeamMember,
@@ -78,6 +79,7 @@ import type {
   SocialPlatform,
   DynamicPricingMatrixConfig,
   GeneralSettingsConfig,
+  SecurityPolicyConfig,
   ManagedUserRecord,
   ManagedUserRole,
   ManagedUserStatus,
@@ -99,10 +101,25 @@ import type {
   UserModulePermissions,
   UserNotificationPrefs,
   ZeroPartyIntentSignal,
+  PlanFeatureAllocation,
+  PlanFeatureBadge,
+  PlanFeatureCatalogItem,
+  PlanFeatureCategory,
+  PlanFeatureEntitlement,
+  PlanFeatureType,
 } from '../shared/types.js';
 import { getCountryByCode } from '../shared/worldData.js';
 import { DEFAULT_CREDIT_PACKS, DEFAULT_PAID_SERVICES, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../shared/pricing.js';
+import {
+  PLAN_FEATURE_PACKS,
+  PLAN_ORDER,
+  buildDefaultPlanFeatureCatalog,
+  evaluatePlanFeatureAccess,
+  resolveEffectivePlanEntitlements,
+  sanitizeFeatureKey,
+} from '../shared/planFeatures.js';
 import { getB2Config } from './b2Service.js';
+import { getFeexPayFxRate } from './feexpayService.js';
 import { recordCopilotStorageMetric } from './copilotCache.js';
 import { normalizeCanonicalEmail } from './emailSecurityService.js';
 import { generateSiteKey, getGeniisBridgeSecret, getOrCreateRuntimeSecret, hashSha256, isProductionSeedBlocked } from './security.js';
@@ -221,6 +238,8 @@ interface StoreState {
   socialComments: SocialCommentInsight[];
   paymentTransactions: PaymentTransactionRecord[];
   plans: PlanConfig[];
+  planFeatureCatalog?: PlanFeatureCatalogItem[];
+  dismissedPlanFeatureIds?: string[];
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
   pricingMatrix?: DynamicPricingMatrixConfig;
@@ -235,6 +254,7 @@ interface StoreState {
   agencyQuotes?: AgencyQuoteRecord[];
   agencyInvoices?: AgencyInvoiceRecord[];
   agencyTeam?: AgencyTeamMember[];
+  agencyPayouts?: AgencyPayoutRecord[];
   localBranches?: LocalBranchRecord[];
   localPages?: LocalPageRecord[];
   localReviews?: LocalReviewRecord[];
@@ -257,8 +277,12 @@ interface StoreState {
   siteUxTelemetry?: Record<string, SiteUxTelemetrySummary>;
   platformSeoConfig?: PlatformSeoConfig;
   platformFaqs?: PlatformFaqItem[];
+  dismissedDefaultFaqIds?: string[];
   platformWarRoom?: PlatformWarRoomState;
   blockedEmailDomains?: string[];
+  securityPolicy?: SecurityPolicyConfig;
+  adminVaultPasscodeHash?: string;
+  adminVaultEpoch?: number;
   encryptedVault?: string;
   wpBridgeSecrets?: Record<string, { keyId: string; secret: string; updatedAt: string }>;
   userCredentials?: Record<
@@ -282,6 +306,42 @@ interface StoreState {
       lastSyncAt?: string;
     }
   >;
+  whatsadsOAuthTokens?: Record<
+    string,
+    {
+      organizationId: string;
+      accessToken: string;
+      refreshToken?: string;
+      tokenType?: string;
+      expiresAt: number;
+      scope: string;
+      connectedAt: string;
+      accountLabel?: string;
+      whatsadsOrgId?: string;
+      whatsadsOrgName?: string;
+      needsReauth?: boolean;
+    }
+  >;
+  whatsadsPendingPkce?: Record<
+    string,
+    {
+      state: string;
+      codeVerifier: string;
+      redirectUri: string;
+      organizationId: string;
+      userId: string;
+      createdAt: number;
+      expiresAt: number;
+    }
+  >;
+  whatsadsWpPrefills?: Record<
+    string,
+    {
+      prefill: import('../shared/types.js').WhatsAdsContextPrefill;
+      expiresAt: number;
+    }
+  >;
+  whatsadsDrafts?: Record<string, import('../shared/types.js').WhatsAdsCampaignDraft>;
   cumulativeEgressBytes: number;
   rawEgressBytes?: number;
   base64BlockedCount?: number;
@@ -446,6 +506,7 @@ export function buildEmptyProductionState(): StoreState {
     agencyQuotes: [],
     agencyInvoices: [],
     agencyTeam: [],
+    agencyPayouts: [],
     localBranches: [],
     localPages: [],
     localReviews: [],
@@ -473,6 +534,8 @@ export function buildEmptyProductionState(): StoreState {
       competitiveWatchAuto: true,
       semanticInjectionManual: true,
       semanticInjectionAuto: false,
+      whatsadsWorkspaceEmbed: false,
+      whatsadsSsoTicket: false,
     },
     cumulativeEgressBytes: 0,
     cacheHits: 0,
@@ -657,6 +720,20 @@ class GeniusSeoStore {
         return [...mergedDefaults, ...customServices];
       })(),
       pricingMatrix: mergePricingMatrix(raw.pricingMatrix),
+      planFeatureCatalog:
+        Array.isArray(raw.planFeatureCatalog) && raw.planFeatureCatalog.length > 0
+          ? raw.planFeatureCatalog
+          : buildDefaultPlanFeatureCatalog(),
+      dismissedPlanFeatureIds: Array.isArray(raw.dismissedPlanFeatureIds)
+        ? raw.dismissedPlanFeatureIds
+        : [],
+      platformFaqs:
+        Array.isArray(raw.platformFaqs) && raw.platformFaqs.length > 0
+          ? raw.platformFaqs
+          : buildDefaultPlatformFaqs(),
+      dismissedDefaultFaqIds: Array.isArray(raw.dismissedDefaultFaqIds)
+        ? raw.dismissedDefaultFaqIds
+        : [],
       featureFlags: {
         ...base.featureFlags,
         ...(raw.featureFlags || {}),
@@ -708,6 +785,7 @@ class GeniusSeoStore {
       agencyQuotes: Array.isArray(raw.agencyQuotes) ? raw.agencyQuotes : [],
       agencyInvoices: Array.isArray(raw.agencyInvoices) ? raw.agencyInvoices : [],
       agencyTeam: Array.isArray(raw.agencyTeam) ? raw.agencyTeam : [],
+      agencyPayouts: Array.isArray(raw.agencyPayouts) ? raw.agencyPayouts : [],
       localBranches: Array.isArray(raw.localBranches) ? raw.localBranches : [],
       localPages: Array.isArray(raw.localPages) ? raw.localPages : [],
       localReviews: Array.isArray(raw.localReviews) ? raw.localReviews : [],
@@ -724,8 +802,13 @@ class GeniusSeoStore {
       siteLeads: Array.isArray(raw.siteLeads) ? raw.siteLeads : [],
       siteUxTelemetry: raw.siteUxTelemetry ?? {},
       blockedEmailDomains: raw.blockedEmailDomains ?? [],
+      securityPolicy: raw.securityPolicy,
+      adminVaultPasscodeHash: raw.adminVaultPasscodeHash,
+      adminVaultEpoch: typeof raw.adminVaultEpoch === 'number' ? raw.adminVaultEpoch : 1,
       userCredentials: raw.userCredentials ?? {},
       googleOAuthTokens: raw.googleOAuthTokens || {},
+      whatsadsOAuthTokens: raw.whatsadsOAuthTokens || {},
+      whatsadsDrafts: raw.whatsadsDrafts || {},
       encryptedVault: undefined,
       rawEgressBytes: raw.rawEgressBytes ?? raw.cumulativeEgressBytes ?? base.cumulativeEgressBytes,
       base64BlockedCount: raw.base64BlockedCount ?? 0,
@@ -820,6 +903,12 @@ class GeniusSeoStore {
       generalSettings: candidate.generalSettings || empty.generalSettings,
       publicPages: candidate.publicPages?.length ? candidate.publicPages : empty.publicPages,
       plans: candidate.plans?.length ? candidate.plans : empty.plans,
+      planFeatureCatalog: candidate.planFeatureCatalog?.length
+        ? candidate.planFeatureCatalog
+        : buildDefaultPlanFeatureCatalog(),
+      dismissedPlanFeatureIds: candidate.dismissedPlanFeatureIds || [],
+      platformFaqs: candidate.platformFaqs?.length ? candidate.platformFaqs : buildDefaultPlatformFaqs(),
+      dismissedDefaultFaqIds: candidate.dismissedDefaultFaqIds || [],
       creditPacks: candidate.creditPacks?.length ? candidate.creditPacks : empty.creditPacks,
       paidServices: candidate.paidServices?.length ? candidate.paidServices : empty.paidServices,
       pricingMatrix: candidate.pricingMatrix || empty.pricingMatrix,
@@ -828,11 +917,16 @@ class GeniusSeoStore {
       agencyProfile: scrubbedAgencyProfile,
       agencyProfilesByOwner: candidate.agencyProfilesByOwner || {},
       blockedEmailDomains: candidate.blockedEmailDomains || [],
+      securityPolicy: candidate.securityPolicy,
+      adminVaultPasscodeHash: candidate.adminVaultPasscodeHash,
+      adminVaultEpoch: typeof candidate.adminVaultEpoch === 'number' ? candidate.adminVaultEpoch : 1,
       adminAuditLogs: (candidate.adminAuditLogs || [])
         .filter((l) => l.id !== 'adm_1' && l.actor !== 'owner@genius-seo.local')
         .slice(0, 100),
       userCredentials: candidate.userCredentials || {},
       googleOAuthTokens: candidate.googleOAuthTokens || {},
+      whatsadsOAuthTokens: candidate.whatsadsOAuthTokens || {},
+      whatsadsDrafts: candidate.whatsadsDrafts || {},
       wpBridgeSecrets: candidate.wpBridgeSecrets || {},
       sites: realSites,
       projects: realProjects,
@@ -1046,14 +1140,10 @@ class GeniusSeoStore {
       return mismatch;
     }
     if (/schema cache|could not find the table/i.test(rawMsg)) {
-      const dbMissing = !(process.env.DATABASE_URL || '').trim();
       if (this.lastMigrationError) {
-        return `Tables Supabase absentes (${rawMsg}). Échec migration auto : ${this.lastMigrationError}. Téléchargez le script SQL 001→006 dans Admin → Infra & SQL et exécutez-le dans Supabase SQL Editor.`;
+        return `Tables manquantes dans la base distante. Échec de l'initialisation automatique : ${this.lastMigrationError}. Téléchargez puis exécutez le pack d'initialisation dans Admin → Infra & Base de données.`;
       }
-      if (dbMissing) {
-        return `Table Supabase absente (${rawMsg}). Ajoutez DATABASE_URL pour les migrations auto, ou exécutez « Pack complet SQL (001→006) » (Admin → Infra & SQL) dans Supabase SQL Editor.`;
-      }
-      return `Table absente du cache Supabase (${rawMsg}). Cliquez sur « Migrer & Synchroniser Supabase » dans Admin → Infra & SQL.`;
+      return `Tables manquantes dans la base distante. Cliquez sur « Migrer & Synchroniser la base » ou exécutez le pack d'initialisation dans Admin → Infra & Base de données.`;
     }
     return rawMsg;
   }
@@ -1159,12 +1249,21 @@ class GeniusSeoStore {
       // Strict security guard: NEVER store plaintext password hashes, OAuth tokens, or HMAC secrets in JSON; seal inside AES-256-GCM vault
       userCredentials: {},
       googleOAuthTokens: {},
+      whatsadsOAuthTokens: {},
+      whatsadsPendingPkce: {},
+      whatsadsWpPrefills: {},
       wpBridgeSecrets: {},
+      adminVaultPasscodeHash: undefined,
       encryptedVault: this.encryptSecretBlob(
         JSON.stringify({
           userCredentials: this.state.userCredentials || {},
           googleOAuthTokens: this.state.googleOAuthTokens || {},
+          whatsadsOAuthTokens: this.state.whatsadsOAuthTokens || {},
+          whatsadsPendingPkce: this.getActiveWhatsAdsPendingPkceMap(),
+          whatsadsWpPrefills: this.getActiveWhatsAdsWpPrefillsMap(),
           wpBridgeSecrets: this.state.wpBridgeSecrets || {},
+          adminVaultPasscodeHash: this.state.adminVaultPasscodeHash,
+          adminVaultEpoch: this.state.adminVaultEpoch || 1,
         })
       ),
       // Strict retention caps so Supabase 500MB disk & egress stay ultra-lightweight
@@ -1284,10 +1383,20 @@ class GeniusSeoStore {
           // Restore encrypted vault credentials/tokens safely and merge with local secrets
           const preservedCreds = this.state.userCredentials || {};
           const preservedGoogle = this.state.googleOAuthTokens || {};
+          const preservedWhatsAds = this.state.whatsadsOAuthTokens || {};
+          const preservedPkce = this.state.whatsadsPendingPkce || {};
+          const preservedPrefills = this.state.whatsadsWpPrefills || {};
           const preservedWpSecrets = this.state.wpBridgeSecrets || {};
+          const preservedVaultHash = this.state.adminVaultPasscodeHash;
+          const preservedVaultEpoch = this.state.adminVaultEpoch || 1;
           let vaultCreds: NonNullable<StoreState['userCredentials']> = {};
           let vaultGoogle: NonNullable<StoreState['googleOAuthTokens']> = {};
+          let vaultWhatsAds: NonNullable<StoreState['whatsadsOAuthTokens']> = {};
+          let vaultPkce: NonNullable<StoreState['whatsadsPendingPkce']> = {};
+          let vaultPrefills: NonNullable<StoreState['whatsadsWpPrefills']> = {};
           let vaultWpSecrets: NonNullable<StoreState['wpBridgeSecrets']> = {};
+          let vaultAdminHash: string | undefined;
+          let vaultAdminEpoch = 1;
           if (typeof snapPayload.encryptedVault === 'string' && snapPayload.encryptedVault.includes('.')) {
             const dec = this.decryptSecretBlob(snapPayload.encryptedVault);
             if (dec) {
@@ -1295,11 +1404,21 @@ class GeniusSeoStore {
                 const parsedVault = JSON.parse(dec) as {
                   userCredentials?: StoreState['userCredentials'];
                   googleOAuthTokens?: StoreState['googleOAuthTokens'];
+                  whatsadsOAuthTokens?: StoreState['whatsadsOAuthTokens'];
+                  whatsadsPendingPkce?: StoreState['whatsadsPendingPkce'];
+                  whatsadsWpPrefills?: StoreState['whatsadsWpPrefills'];
                   wpBridgeSecrets?: StoreState['wpBridgeSecrets'];
+                  adminVaultPasscodeHash?: string;
+                  adminVaultEpoch?: number;
                 };
                 vaultCreds = parsedVault.userCredentials || {};
                 vaultGoogle = parsedVault.googleOAuthTokens || {};
+                vaultWhatsAds = parsedVault.whatsadsOAuthTokens || {};
+                vaultPkce = parsedVault.whatsadsPendingPkce || {};
+                vaultPrefills = parsedVault.whatsadsWpPrefills || {};
                 vaultWpSecrets = parsedVault.wpBridgeSecrets || {};
+                vaultAdminHash = parsedVault.adminVaultPasscodeHash;
+                vaultAdminEpoch = typeof parsedVault.adminVaultEpoch === 'number' ? parsedVault.adminVaultEpoch : 1;
               } catch {
                 // Ignore invalid vault JSON
               }
@@ -1326,11 +1445,57 @@ class GeniusSeoStore {
                 ...(snapPayload.googleOAuthTokens || {}),
                 ...preservedGoogle,
               },
+              whatsadsOAuthTokens: {
+                ...vaultWhatsAds,
+                ...(snapPayload.whatsadsOAuthTokens || {}),
+                ...preservedWhatsAds,
+              },
+              whatsadsPendingPkce: {
+                ...vaultPkce,
+                ...(snapPayload.whatsadsPendingPkce || {}),
+                ...preservedPkce,
+              },
+              whatsadsWpPrefills: {
+                ...vaultPrefills,
+                ...(snapPayload.whatsadsWpPrefills || {}),
+                ...preservedPrefills,
+              },
+              whatsadsDrafts: {
+                ...(snapPayload.whatsadsDrafts || {}),
+                ...(this.state.whatsadsDrafts || {}),
+              },
               wpBridgeSecrets: {
                 ...vaultWpSecrets,
                 ...(snapPayload.wpBridgeSecrets || {}),
                 ...preservedWpSecrets,
               },
+              adminVaultPasscodeHash: (() => {
+                const candidates: Array<{ hash?: string; epoch: number }> = [
+                  { hash: preservedVaultHash, epoch: preservedVaultEpoch },
+                  {
+                    hash: snapPayload.adminVaultPasscodeHash,
+                    epoch: typeof snapPayload.adminVaultEpoch === 'number' ? snapPayload.adminVaultEpoch : 1,
+                  },
+                  { hash: vaultAdminHash, epoch: vaultAdminEpoch },
+                ].filter((c) => Boolean(c.hash));
+                if (candidates.length === 0) return undefined;
+                candidates.sort((a, b) => b.epoch - a.epoch);
+                return candidates[0].hash;
+              })(),
+              adminVaultEpoch: Math.max(
+                preservedVaultEpoch,
+                typeof snapPayload.adminVaultEpoch === 'number' ? snapPayload.adminVaultEpoch : 1,
+                vaultAdminEpoch
+              ),
+              securityPolicy: (() => {
+                const localPol = this.state.securityPolicy;
+                const cloudPol = snapPayload.securityPolicy;
+                if (!cloudPol) return localPol;
+                if (!localPol) return cloudPol;
+                const localTs = Date.parse(localPol.updatedAt || '') || 0;
+                const cloudTs = Date.parse(cloudPol.updatedAt || '') || 0;
+                return cloudTs >= localTs ? cloudPol : localPol;
+              })(),
             })
           );
           this.writeLocalOnly();
@@ -1733,7 +1898,7 @@ class GeniusSeoStore {
 
   private getVaultSecret(): string {
     return getOrCreateRuntimeSecret(
-      ['SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+      ['SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
       'vault_encryption'
     );
   }
@@ -2128,6 +2293,7 @@ class GeniusSeoStore {
       plan.autoInjectionMonthlyLimit = Math.max(0, Math.min(10_000, Math.round(patch.autoInjectionMonthlyLimit)));
     }
     plan.version += 1;
+    this.syncFeatureCatalogFromLegacyPlan(plan);
     this.logAdminAction(
       'plan.updated',
       'plan',
@@ -2138,6 +2304,418 @@ class GeniusSeoStore {
     this.flushSupabaseNow();
     this.invalidateCache('bootstrap');
     return plan;
+  }
+
+  private syncFeatureCatalogFromLegacyPlan(plan: PlanConfig): void {
+    const catalog = this.getPlanFeatureCatalog(true);
+    let changed = false;
+    const now = new Date().toISOString();
+    for (const item of catalog) {
+      const alloc = item.allocations?.[plan.code];
+      if (!alloc) continue;
+      if (item.key === 'crawl_urls_monthly') {
+        item.allocations[plan.code] = { ...alloc, enabled: plan.crawlUrlsPerMonth > 0, limit: plan.crawlUrlsPerMonth, unlimited: plan.crawlUrlsPerMonth >= 5_000_000 };
+        item.updatedAt = now;
+        changed = true;
+      } else if (item.key === 'competitors_tracked' && typeof plan.competitorsLimit === 'number') {
+        item.allocations[plan.code] = { ...alloc, enabled: plan.competitorsLimit > 0, limit: plan.competitorsLimit, unlimited: plan.competitorsLimit >= 1000 };
+        item.updatedAt = now;
+        changed = true;
+      } else if (item.key === 'competitive_watch' && typeof plan.competitiveWatchEnabled === 'boolean') {
+        item.allocations[plan.code] = { ...alloc, enabled: plan.competitiveWatchEnabled };
+        item.updatedAt = now;
+        changed = true;
+      } else if (item.key === 'manual_semantic_injection' && typeof plan.manualSemanticInjectionEnabled === 'boolean') {
+        item.allocations[plan.code] = { ...alloc, enabled: plan.manualSemanticInjectionEnabled };
+        item.updatedAt = now;
+        changed = true;
+      } else if (item.key === 'auto_semantic_injection' && typeof plan.autoSemanticInjectionEnabled === 'boolean') {
+        item.allocations[plan.code] = {
+          ...alloc,
+          enabled: plan.autoSemanticInjectionEnabled,
+          limit: typeof plan.autoInjectionMonthlyLimit === 'number' ? plan.autoInjectionMonthlyLimit : alloc.limit,
+        };
+        item.updatedAt = now;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.state.planFeatureCatalog = catalog;
+    }
+  }
+
+  private syncLegacyPlanFieldsFromFeature(item: PlanFeatureCatalogItem): void {
+    for (const code of PLAN_ORDER) {
+      const plan = this.state.plans.find((p) => p.code === code);
+      const alloc = item.allocations?.[code];
+      if (!plan || !alloc) continue;
+      if (item.key === 'crawl_urls_monthly' && typeof alloc.limit === 'number') {
+        plan.crawlUrlsPerMonth = alloc.unlimited ? 5_000_000 : Math.max(50, Math.round(alloc.limit));
+      } else if (item.key === 'competitors_tracked' && typeof alloc.limit === 'number') {
+        plan.competitorsLimit = alloc.unlimited ? 1000 : Math.max(0, Math.round(alloc.limit));
+      } else if (item.key === 'sites_limit' && typeof alloc.limit === 'number') {
+        plan.sitesLimit = alloc.unlimited ? 1000 : Math.max(1, Math.round(alloc.limit));
+      } else if (item.key === 'keywords_limit' && typeof alloc.limit === 'number') {
+        plan.keywordsLimit = alloc.unlimited ? 100_000 : Math.max(10, Math.round(alloc.limit));
+      } else if (item.key === 'events_monthly' && typeof alloc.limit === 'number') {
+        plan.eventsPerMonth = alloc.unlimited ? 50_000_000 : Math.max(1000, Math.round(alloc.limit));
+      } else if (item.key === 'storage_b2_gb' && typeof alloc.limit === 'number') {
+        plan.storageB2Gb = alloc.unlimited ? 5000 : Math.max(1, Math.round(alloc.limit));
+      } else if (item.key === 'credits_included' && typeof alloc.limit === 'number') {
+        plan.creditsIncluded = alloc.unlimited ? 50_000 : Math.max(0, Math.round(alloc.limit));
+      } else if (item.key === 'competitive_watch') {
+        plan.competitiveWatchEnabled = Boolean(alloc.enabled);
+      } else if (item.key === 'manual_semantic_injection') {
+        plan.manualSemanticInjectionEnabled = Boolean(alloc.enabled);
+      } else if (item.key === 'auto_semantic_injection') {
+        plan.autoSemanticInjectionEnabled = Boolean(alloc.enabled);
+        if (typeof alloc.limit === 'number') {
+          plan.autoInjectionMonthlyLimit = alloc.unlimited ? 10_000 : Math.max(0, Math.round(alloc.limit));
+        }
+      }
+    }
+  }
+
+  public getPlanFeatureCatalog(includeArchived = false): PlanFeatureCatalogItem[] {
+    if (!Array.isArray(this.state.planFeatureCatalog) || this.state.planFeatureCatalog.length === 0) {
+      this.state.planFeatureCatalog = buildDefaultPlanFeatureCatalog();
+    }
+    const items = [...this.state.planFeatureCatalog].sort((a, b) => a.order - b.order);
+    return includeArchived ? items : items.filter((i) => !i.archived);
+  }
+
+  public getPlanEntitlements(planCode: PlanCode, actorEmail?: string): PlanFeatureEntitlement[] {
+    const flags = this.getFeatureFlags();
+    const catalog = this.getPlanFeatureCatalog(false);
+    const managed = actorEmail ? this.findManagedUserByEmail(actorEmail) : undefined;
+    const purchasedAddonKeys =
+      managed?.purchasedAddonKeys ||
+      (managed ? [] : this.state.organization.purchasedAddonKeys) ||
+      [];
+    const planSnapshot = managed?.planSnapshot || (!managed ? this.state.organization.planSnapshot : undefined);
+    return resolveEffectivePlanEntitlements({
+      catalog,
+      planCode,
+      featureFlags: flags,
+      purchasedAddonKeys,
+      planSnapshot,
+    });
+  }
+
+  public getFeatureEntitlement(featureKey: string, actorEmail?: string, planCodeOverride?: PlanCode): PlanFeatureEntitlement | undefined {
+    const managed = actorEmail ? this.findManagedUserByEmail(actorEmail) : undefined;
+    const effectivePlan = planCodeOverride || managed?.planCode || this.state.organization.planCode;
+    return this.getPlanEntitlements(effectivePlan, actorEmail).find((e) => e.key === featureKey || e.id === featureKey);
+  }
+
+  public upsertPlanFeatureItem(
+    input: {
+      id?: string;
+      key?: string;
+      category: PlanFeatureCategory;
+      type: PlanFeatureType;
+      labelFr: string;
+      labelEn?: string;
+      descriptionFr?: string;
+      descriptionEn?: string;
+      unitFr?: string;
+      unitEn?: string;
+      tierOptionsFr?: string[];
+      tierOptionsEn?: string[];
+      badge?: PlanFeatureBadge;
+      linkedFlagKey?: string;
+      estimatedUnitCostUsd?: number;
+      promoStartsAt?: string;
+      promoEndsAt?: string;
+      promoLabelFr?: string;
+      promoLabelEn?: string;
+      grandfatherExisting?: boolean;
+      showOnCard?: boolean;
+      showInComparison?: boolean;
+      archived?: boolean;
+      order?: number;
+      allocations?: Partial<Record<PlanCode, Partial<PlanFeatureAllocation>>>;
+    },
+    actor = 'admin@genuis-seo.com'
+  ): PlanFeatureCatalogItem {
+    const catalog = this.getPlanFeatureCatalog(true);
+    const now = new Date().toISOString();
+    const sanitizeAlloc = (raw: Partial<PlanFeatureAllocation> | undefined, fallback?: PlanFeatureAllocation): PlanFeatureAllocation => {
+      const enabled = typeof raw?.enabled === 'boolean' ? raw.enabled : Boolean(fallback?.enabled);
+      const limitVal =
+        typeof raw?.limit === 'number' && Number.isFinite(raw.limit)
+          ? Math.max(0, Math.min(10_000_000, Math.round(raw.limit)))
+          : fallback?.limit;
+      const creditsVal =
+        typeof raw?.creditsCost === 'number' && Number.isFinite(raw.creditsCost)
+          ? Math.max(0, Math.min(100_000, Math.round(raw.creditsCost)))
+          : fallback?.creditsCost;
+      const addonVal =
+        typeof raw?.addonPriceUsd === 'number' && Number.isFinite(raw.addonPriceUsd)
+          ? Math.max(0, Math.min(10_000, Number(raw.addonPriceUsd.toFixed(2))))
+          : fallback?.addonPriceUsd;
+      const unlimited = typeof raw?.unlimited === 'boolean' ? raw.unlimited : fallback?.unlimited;
+      const tierValue =
+        typeof raw?.tierValue === 'string'
+          ? raw.tierValue.trim().slice(0, 60) || undefined
+          : fallback?.tierValue;
+      return {
+        enabled,
+        ...(typeof limitVal === 'number' ? { limit: limitVal } : {}),
+        ...(unlimited ? { unlimited: true } : {}),
+        ...(tierValue ? { tierValue } : {}),
+        ...(typeof creditsVal === 'number' && creditsVal > 0 ? { creditsCost: creditsVal } : {}),
+        ...(typeof addonVal === 'number' && addonVal > 0 ? { addonPriceUsd: addonVal } : {}),
+      };
+    };
+
+    const existingIdx = input.id ? catalog.findIndex((c) => c.id === input.id) : -1;
+    if (existingIdx >= 0) {
+      const prev = catalog[existingIdx];
+      const nextAlloc: Record<PlanCode, PlanFeatureAllocation> = {
+        free: sanitizeAlloc(input.allocations?.free, prev.allocations.free),
+        starter: sanitizeAlloc(input.allocations?.starter, prev.allocations.starter),
+        professional: sanitizeAlloc(input.allocations?.professional, prev.allocations.professional),
+        agency: sanitizeAlloc(input.allocations?.agency, prev.allocations.agency),
+      };
+      const updated: PlanFeatureCatalogItem = {
+        ...prev,
+        key: input.key ? sanitizeFeatureKey(input.key) || prev.key : prev.key,
+        category: input.category,
+        type: input.type,
+        labelFr: input.labelFr.trim().slice(0, 120),
+        labelEn: (input.labelEn ?? prev.labelEn).trim().slice(0, 120) || input.labelFr.trim().slice(0, 120),
+        descriptionFr: (input.descriptionFr ?? prev.descriptionFr ?? '').trim().slice(0, 280) || undefined,
+        descriptionEn: (input.descriptionEn ?? prev.descriptionEn ?? '').trim().slice(0, 280) || undefined,
+        unitFr: (input.unitFr ?? prev.unitFr ?? '').trim().slice(0, 32) || undefined,
+        unitEn: (input.unitEn ?? prev.unitEn ?? '').trim().slice(0, 32) || undefined,
+        tierOptionsFr: Array.isArray(input.tierOptionsFr)
+          ? input.tierOptionsFr.map((v) => String(v || '').trim().slice(0, 48)).filter(Boolean).slice(0, 8)
+          : prev.tierOptionsFr,
+        tierOptionsEn: Array.isArray(input.tierOptionsEn)
+          ? input.tierOptionsEn.map((v) => String(v || '').trim().slice(0, 48)).filter(Boolean).slice(0, 8)
+          : prev.tierOptionsEn,
+        badge: input.badge ?? prev.badge ?? 'none',
+        linkedFlagKey: input.linkedFlagKey !== undefined ? (input.linkedFlagKey.trim() || undefined) : prev.linkedFlagKey,
+        estimatedUnitCostUsd:
+          typeof input.estimatedUnitCostUsd === 'number' && Number.isFinite(input.estimatedUnitCostUsd)
+            ? Math.max(0, Math.min(1000, Number(input.estimatedUnitCostUsd.toFixed(2))))
+            : prev.estimatedUnitCostUsd,
+        promoStartsAt: input.promoStartsAt !== undefined ? (input.promoStartsAt.trim() || undefined) : prev.promoStartsAt,
+        promoEndsAt: input.promoEndsAt !== undefined ? (input.promoEndsAt.trim() || undefined) : prev.promoEndsAt,
+        promoLabelFr: input.promoLabelFr !== undefined ? (input.promoLabelFr.trim().slice(0, 60) || undefined) : prev.promoLabelFr,
+        promoLabelEn: input.promoLabelEn !== undefined ? (input.promoLabelEn.trim().slice(0, 60) || undefined) : prev.promoLabelEn,
+        grandfatherExisting:
+          typeof input.grandfatherExisting === 'boolean' ? input.grandfatherExisting : prev.grandfatherExisting,
+        showOnCard: typeof input.showOnCard === 'boolean' ? input.showOnCard : prev.showOnCard,
+        showInComparison: typeof input.showInComparison === 'boolean' ? input.showInComparison : prev.showInComparison,
+        archived: typeof input.archived === 'boolean' ? input.archived : prev.archived,
+        order: typeof input.order === 'number' && Number.isFinite(input.order) ? input.order : prev.order,
+        allocations: nextAlloc,
+        updatedAt: now,
+      };
+      catalog[existingIdx] = updated;
+      this.state.planFeatureCatalog = catalog;
+      this.syncLegacyPlanFieldsFromFeature(updated);
+      this.logAdminAction('plan_feature.updated', 'plan', `${updated.key} (${updated.labelFr.slice(0, 50)})`, actor);
+      this.saveLocal();
+      this.flushSupabaseNow();
+      this.invalidateCache('bootstrap');
+      return updated;
+    }
+
+    const rawKey = sanitizeFeatureKey(input.key || input.labelFr) || `custom_${crypto.randomBytes(3).toString('hex')}`;
+    const existingKeys = new Set(catalog.map((c) => c.key));
+    const uniqueKey = existingKeys.has(rawKey) ? `${rawKey}_${crypto.randomBytes(2).toString('hex')}` : rawKey;
+    const maxOrder = catalog.reduce((m, c) => Math.max(m, c.order), 0);
+    const created: PlanFeatureCatalogItem = {
+      id: `pf_${crypto.randomBytes(5).toString('hex')}`,
+      key: uniqueKey,
+      category: input.category,
+      type: input.type,
+      labelFr: input.labelFr.trim().slice(0, 120),
+      labelEn: (input.labelEn || input.labelFr).trim().slice(0, 120),
+      descriptionFr: (input.descriptionFr || '').trim().slice(0, 280) || undefined,
+      descriptionEn: (input.descriptionEn || '').trim().slice(0, 280) || undefined,
+      unitFr: (input.unitFr || '').trim().slice(0, 32) || undefined,
+      unitEn: (input.unitEn || '').trim().slice(0, 32) || undefined,
+      tierOptionsFr: Array.isArray(input.tierOptionsFr)
+        ? input.tierOptionsFr.map((v) => String(v || '').trim().slice(0, 48)).filter(Boolean).slice(0, 8)
+        : undefined,
+      tierOptionsEn: Array.isArray(input.tierOptionsEn)
+        ? input.tierOptionsEn.map((v) => String(v || '').trim().slice(0, 48)).filter(Boolean).slice(0, 8)
+        : undefined,
+      badge: input.badge || 'new',
+      linkedFlagKey: input.linkedFlagKey?.trim() || undefined,
+      estimatedUnitCostUsd:
+        typeof input.estimatedUnitCostUsd === 'number' && Number.isFinite(input.estimatedUnitCostUsd)
+          ? Math.max(0, Math.min(1000, Number(input.estimatedUnitCostUsd.toFixed(2))))
+          : 0,
+      promoStartsAt: input.promoStartsAt?.trim() || undefined,
+      promoEndsAt: input.promoEndsAt?.trim() || undefined,
+      promoLabelFr: input.promoLabelFr?.trim().slice(0, 60) || undefined,
+      promoLabelEn: input.promoLabelEn?.trim().slice(0, 60) || undefined,
+      grandfatherExisting: input.grandfatherExisting !== false,
+      showOnCard: input.showOnCard !== false,
+      showInComparison: input.showInComparison !== false,
+      archived: Boolean(input.archived),
+      order: typeof input.order === 'number' && Number.isFinite(input.order) ? input.order : maxOrder + 1,
+      source: 'admin',
+      allocations: {
+        free: sanitizeAlloc(input.allocations?.free, { enabled: false }),
+        starter: sanitizeAlloc(input.allocations?.starter, { enabled: false }),
+        professional: sanitizeAlloc(input.allocations?.professional, { enabled: true }),
+        agency: sanitizeAlloc(input.allocations?.agency, { enabled: true }),
+      },
+      createdAt: now,
+      updatedAt: now,
+    };
+    catalog.push(created);
+    this.state.planFeatureCatalog = catalog;
+    this.syncLegacyPlanFieldsFromFeature(created);
+    this.logAdminAction('plan_feature.created', 'plan', `${created.key} (${created.labelFr.slice(0, 50)})`, actor);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return created;
+  }
+
+  public bulkUpdatePlanFeatureMatrix(
+    payload: {
+      updates?: Array<{
+        id: string;
+        order?: number;
+        badge?: PlanFeatureBadge;
+        showOnCard?: boolean;
+        showInComparison?: boolean;
+        archived?: boolean;
+        allocations?: Partial<Record<PlanCode, PlanFeatureAllocation>>;
+      }>;
+      packId?: string;
+    },
+    actor = 'admin@genuis-seo.com'
+  ): PlanFeatureCatalogItem[] {
+    const catalog = this.getPlanFeatureCatalog(true);
+    const now = new Date().toISOString();
+
+    if (payload.packId) {
+      const pack = PLAN_FEATURE_PACKS.find((p) => p.id === payload.packId);
+      if (pack) {
+        for (const p of pack.patch) {
+          const target = catalog.find((c) => c.key === p.key);
+          if (!target) continue;
+          if (p.badge) target.badge = p.badge;
+          for (const code of PLAN_ORDER) {
+            const nextAlloc = p.allocations[code];
+            if (nextAlloc) {
+              target.allocations[code] = { ...target.allocations[code], ...nextAlloc };
+            }
+          }
+          target.updatedAt = now;
+          this.syncLegacyPlanFieldsFromFeature(target);
+        }
+        this.logAdminAction('plan_feature.pack_applied', 'plan', `Pack ${pack.labelFr}`, actor);
+      }
+    }
+
+    if (Array.isArray(payload.updates)) {
+      for (const u of payload.updates) {
+        const target = catalog.find((c) => c.id === u.id);
+        if (!target) continue;
+        if (typeof u.order === 'number' && Number.isFinite(u.order)) target.order = u.order;
+        if (u.badge) target.badge = u.badge;
+        if (typeof u.showOnCard === 'boolean') target.showOnCard = u.showOnCard;
+        if (typeof u.showInComparison === 'boolean') target.showInComparison = u.showInComparison;
+        if (typeof u.archived === 'boolean') target.archived = u.archived;
+        if (u.allocations) {
+          for (const code of PLAN_ORDER) {
+            if (u.allocations[code]) {
+              target.allocations[code] = { ...u.allocations[code]! };
+            }
+          }
+        }
+        target.updatedAt = now;
+        this.syncLegacyPlanFieldsFromFeature(target);
+      }
+      this.logAdminAction('plan_feature.matrix_updated', 'plan', `${payload.updates.length} option(s) mise(s) à jour`, actor);
+    }
+
+    this.state.planFeatureCatalog = catalog;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return this.getPlanFeatureCatalog(true);
+  }
+
+  public deletePlanFeatureItem(id: string, actor = 'admin@genuis-seo.com'): boolean {
+    const catalog = this.getPlanFeatureCatalog(true);
+    const next = catalog.filter((c) => c.id !== id);
+    if (next.length === catalog.length) return false;
+    this.state.planFeatureCatalog = next;
+    const dismissed = new Set(this.state.dismissedPlanFeatureIds || []);
+    dismissed.add(id);
+    this.state.dismissedPlanFeatureIds = Array.from(dismissed);
+    this.logAdminAction('plan_feature.deleted', 'plan', id, actor);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return true;
+  }
+
+  public importPlanFeaturePresets(keys: string[] | undefined, actor = 'admin@genuis-seo.com'): {
+    importedCount: number;
+    catalog: PlanFeatureCatalogItem[];
+  } {
+    const catalog = this.getPlanFeatureCatalog(true);
+    const existingKeys = new Set(catalog.map((c) => c.key));
+    const defaults = buildDefaultPlanFeatureCatalog();
+    const allowSet = keys && keys.length > 0 ? new Set(keys) : null;
+    let maxOrder = catalog.reduce((m, c) => Math.max(m, c.order), 0);
+    let importedCount = 0;
+    const dismissed = new Set(this.state.dismissedPlanFeatureIds || []);
+
+    for (const def of defaults) {
+      if (allowSet && !allowSet.has(def.key)) continue;
+      if (existingKeys.has(def.key)) continue;
+      maxOrder += 1;
+      catalog.push({ ...def, order: maxOrder, updatedAt: new Date().toISOString() });
+      dismissed.delete(def.id);
+      importedCount += 1;
+    }
+
+    if (importedCount > 0) {
+      this.state.planFeatureCatalog = catalog;
+      this.state.dismissedPlanFeatureIds = Array.from(dismissed);
+      this.logAdminAction('plan_feature.presets_imported', 'plan', `${importedCount} option(s) importée(s)`, actor);
+      this.saveLocal();
+      this.flushSupabaseNow();
+      this.invalidateCache('bootstrap');
+    }
+
+    return { importedCount, catalog: this.getPlanFeatureCatalog(true) };
+  }
+
+  public clonePlanFeatureAllocations(
+    sourcePlan: PlanCode,
+    targetPlan: PlanCode,
+    actor = 'admin@genuis-seo.com'
+  ): PlanFeatureCatalogItem[] {
+    const catalog = this.getPlanFeatureCatalog(true);
+    const now = new Date().toISOString();
+    for (const item of catalog) {
+      const src = item.allocations?.[sourcePlan];
+      if (src) {
+        item.allocations[targetPlan] = { ...src };
+        item.updatedAt = now;
+        this.syncLegacyPlanFieldsFromFeature(item);
+      }
+    }
+    this.state.planFeatureCatalog = catalog;
+    this.logAdminAction('plan_feature.cloned', 'plan', `${sourcePlan} -> ${targetPlan}`, actor);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    this.invalidateCache('bootstrap');
+    return this.getPlanFeatureCatalog(true);
   }
 
   public getCreditPacks(): CreditPackConfig[] {
@@ -2353,9 +2931,15 @@ class GeniusSeoStore {
   }
 
   public updateDataNetworkConsent(optIn: boolean, scopes: string[], actor = 'system@genuis-seo.com') {
+    const scopeAliases: Record<string, string> = {
+      sector_traffic_trends: 'aggregated_traffic_trends',
+      keyword_benchmarks: 'keyword_seasonality',
+      cwv_aggregates: 'technical_signals',
+    };
+    const normalizedScopes = [...new Set(scopes.map((s) => scopeAliases[s] || s).filter(Boolean))];
     const wasOptIn = this.state.organization.dataNetworkOptIn;
     this.state.organization.dataNetworkOptIn = optIn;
-    this.state.organization.dataNetworkScopes = optIn ? scopes : [];
+    this.state.organization.dataNetworkScopes = optIn ? normalizedScopes : [];
     this.state.organization.dataNetworkVersion += 1;
     // Give-to-Get Economy: grant +25 credits idempotently once per opt-in activation if never rewarded in current version cycle
     if (optIn && !wasOptIn && !this.state.creditTransactions.some((t) => t.action === 'Give-to-Get Data Network : bonus opt-in initial')) {
@@ -3047,6 +3631,7 @@ class GeniusSeoStore {
     path: string;
     statusCode: number;
     source: string;
+    reason?: string;
   }) {
     const site = this.getSiteByKey(input.siteKey);
     if (!site) return null;
@@ -3070,6 +3655,7 @@ class GeniusSeoStore {
       path: (input.path || '/').slice(0, 240),
       statusCode: input.statusCode,
       source: input.source.slice(0, 40),
+      ...(input.reason ? { reason: input.reason.slice(0, 40) } : {}),
       observedAt: new Date().toISOString(),
     };
     this.state.botHits.unshift(hit);
@@ -4316,17 +4902,17 @@ class GeniusSeoStore {
         ),
         diagnosticHint: !this.isSupabaseConfigured()
           ? !(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL)
-            ? 'Variable SUPABASE_URL manquante — vérifiez vos variables d’environnement et redémarrez le serveur.'
+            ? 'Connexion à la base cloud en attente de configuration serveur.'
             : !process.env.SUPABASE_SERVICE_ROLE_KEY
-              ? 'URL Supabase détectée, mais SUPABASE_SERVICE_ROLE_KEY manque côté serveur.'
-              : 'Configuration Supabase à vérifier (valeur placeholder).'
+              ? 'Adresse de base détectée — clé d’accès serveur en attente.'
+              : 'Configuration de la base cloud à vérifier.'
           : this.getSupabaseProjectMismatchDiagnostic()
             ? this.getSupabaseProjectMismatchDiagnostic()!
             : this.lastSupabaseSyncError
-              ? `Échec synchronisation Supabase : ${this.lastSupabaseSyncError} (exécutez les migrations SQL 001 à 006 si une table manque).`
+              ? `Synchronisation distante interrompue : ${this.lastSupabaseSyncError}`
               : !this.supabaseSynced
-                ? 'Client Supabase configuré, mais la synchronisation initiale n’est pas encore active.'
-                : 'Connecté et synchronisé en temps réel avec Supabase.',
+                ? 'Base cloud prête — synchronisation initiale en attente.'
+                : 'Connecté et synchronisé en temps réel avec la base cloud.',
         estimatedDiskBytes: totalBytes,
         estimatedDiskMb,
         diskBudgetMb,
@@ -4342,26 +4928,22 @@ class GeniusSeoStore {
         estimatedMonthlyEgressMb: Number((this.state.cumulativeEgressBytes / (1024 * 1024)).toFixed(2)),
         egressBudgetGb,
         tableBreakdown: [
-          { table: 'seo_sites & projects', rows: this.state.sites.length + this.state.projects.length, estimatedKb: sitesKb, retentionPolicy: 'Actifs + archives légères (0 base64)' },
-          { table: 'analytics_daily_rollups', rows: this.state.rollups.length, estimatedKb: rollupsKb, retentionPolicy: '180-365 jours (agrégé compact)' },
-          { table: 'tracking_events_buffer', rows: this.state.eventsBuffer.length, estimatedKb: eventsKb, retentionPolicy: `${rawRetentionDays} jours max (auto-purge)` },
-          { table: 'seo_audits, crawl_jobs & issues', rows: this.state.audits.length + this.state.crawlJobs.length, estimatedKb: auditsKb, retentionPolicy: 'HTML brut exclu, PDF compressé sur B2' },
-          { table: 'seo_keywords & serp_obs', rows: this.state.keywords.length + this.state.serpObservations.length, estimatedKb: kwKb, retentionPolicy: '90j obs SERP' },
-          { table: 'b2_media_assets (métadonnées)', rows: this.state.b2Assets.length, estimatedKb: b2MetaKb, retentionPolicy: '0 octet média & 0 base64 en DB' },
-          { table: 'integration_audit_logs & dlq', rows: this.state.auditLogs.length + this.state.dlq.length, estimatedKb: logsKb, retentionPolicy: '30 jours max' },
+          { table: 'Sites & projets connectés', rows: this.state.sites.length + this.state.projects.length, estimatedKb: sitesKb, retentionPolicy: 'Actifs + archives optimisées' },
+          { table: 'Statistiques journalières', rows: this.state.rollups.length, estimatedKb: rollupsKb, retentionPolicy: '180–365 jours (agrégé compact)' },
+          { table: 'Événements de suivi récents', rows: this.state.eventsBuffer.length, estimatedKb: eventsKb, retentionPolicy: `${rawRetentionDays} jours max (purge auto)` },
+          { table: 'Audits, crawls & corrections', rows: this.state.audits.length + this.state.crawlJobs.length, estimatedKb: auditsKb, retentionPolicy: 'Rapports optimisés hors base' },
+          { table: 'Mots-clés & positions SERP', rows: this.state.keywords.length + this.state.serpObservations.length, estimatedKb: kwKb, retentionPolicy: '90j d’observations' },
+          { table: 'Index médias & Studio', rows: this.state.b2Assets.length, estimatedKb: b2MetaKb, retentionPolicy: 'Médias stockés hors base principale' },
+          { table: 'Journaux & file de sécurité', rows: this.state.auditLogs.length + this.state.dlq.length, estimatedKb: logsKb, retentionPolicy: '30 jours max' },
         ],
       },
       backblazeB2: {
         configured: b2Cfg.configured,
         diagnosticHint: b2Cfg.configured
-          ? `Connecté au bucket ${b2Cfg.bucket}.`
-          : !b2Cfg.endpoint
-            ? 'Variable B2_ENDPOINT manquante ou invalide (format attendu : https://s3.us-west-004.backblazeb2.com).'
-            : !b2Cfg.accessKeyId || !b2Cfg.secretAccessKey
-              ? 'Variables B2_KEY_ID ou B2_APPLICATION_KEY manquantes.'
-              : 'Vérifiez B2_BUCKET_NAME et redémarrez le serveur.',
-        bucket: b2Cfg.bucket,
-        endpoint: b2Cfg.endpoint || 'https://s3.us-west-004.backblazeb2.com',
+          ? 'Stockage cloud sécurisé connecté et opérationnel.'
+          : 'Stockage cloud médias en attente d’activation sur le serveur.',
+        bucket: b2Cfg.configured ? 'stockage-medias-securise' : 'en-attente',
+        endpoint: b2Cfg.configured ? 'actif' : 'non-configure',
         totalAssets: this.state.b2Assets.length,
         totalBytes: b2TotalBytes,
         totalMb: Number((b2TotalBytes / (1024 * 1024)).toFixed(2)),
@@ -4656,12 +5238,15 @@ class GeniusSeoStore {
 
   public createPaymentTransaction(input: {
     provider: PaymentProvider;
-    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
+    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: 'monthly' | 'annual';
     serviceId?: string;
+    addonFeatureId?: string;
+    addonFeatureKey?: string;
     creditsAmount?: number;
     amountUsd: number;
+    amountXof?: number;
     currency: PaymentTransactionRecord['currency'];
     walletAddress?: string;
     txHash?: string;
@@ -4688,17 +5273,29 @@ class GeniusSeoStore {
           : input.provider === 'crypto_trustwallet'
             ? 'TWT'
             : 'BNK';
+    const fxCurrency = input.currency === 'XAF' ? 'XAF' : 'XOF';
+    const computedXof =
+      typeof input.amountXof === 'number' && Number.isFinite(input.amountXof) && input.amountXof > 0
+        ? Math.round(input.amountXof)
+        : Math.round(input.amountUsd * getFeexPayFxRate(fxCurrency));
+    const cleanActorEmail =
+      input.actor && input.actor.includes('@') && input.actor !== 'system@genuis-seo.com'
+        ? input.actor.trim().toLowerCase()
+        : undefined;
     const rec: PaymentTransactionRecord = {
       id: `pay_${crypto.randomBytes(5).toString('hex')}`,
       organizationId: this.state.organization.id,
+      actorEmail: cleanActorEmail,
       provider: input.provider,
       kind: input.kind,
       planCode: input.planCode,
       billingCycle: input.billingCycle,
       serviceId: input.serviceId,
+      addonFeatureId: input.addonFeatureId,
+      addonFeatureKey: input.addonFeatureKey,
       creditsAmount: input.creditsAmount,
       amountUsd: Number(input.amountUsd.toFixed(2)),
-      amountXof: Math.round(input.amountUsd * 610),
+      amountXof: computedXof,
       currency: input.currency,
       referenceCode: `${refPrefix}-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
       txHash: input.txHash?.trim().slice(0, 120),
@@ -4769,11 +5366,62 @@ class GeniusSeoStore {
     rec.updatedAt = new Date().toISOString();
 
     if (nextStatus === 'confirmed' && prevStatus !== 'confirmed') {
+      const noteEmailMatch = String(rec.bankProofNote || '').match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+      const payerEmail =
+        rec.actorEmail?.trim().toLowerCase() ||
+        noteEmailMatch?.[0]?.toLowerCase() ||
+        (actor && actor !== 'system@genuis-seo.com' && actor.includes('@') && !actor.startsWith('webhook:') ? actor.trim().toLowerCase() : undefined);
+      const payerUser = payerEmail
+        ? (this.state.managedUsers || []).find((u) => u.email.toLowerCase() === payerEmail)
+        : undefined;
       if (rec.kind === 'subscription' && rec.planCode) {
-        this.setOrganizationPlan(rec.planCode, actor);
-      }
-      if (rec.creditsAmount && rec.creditsAmount > 0) {
-        this.adjustCredits(rec.creditsAmount, `Paiement confirmé ${rec.referenceCode}`, actor);
+        const planCfg = this.state.plans.find((p) => p.code === rec.planCode);
+        const snapshotEntitlements = this.getPlanEntitlements(rec.planCode);
+        const snapshotObj = {
+          planCode: rec.planCode,
+          version: planCfg?.version || 1,
+          entitlements: snapshotEntitlements,
+          capturedAt: new Date().toISOString(),
+        };
+        if (payerUser) {
+          payerUser.planCode = rec.planCode;
+          if (rec.billingCycle) payerUser.billingCycle = rec.billingCycle;
+          payerUser.planSnapshot = snapshotObj;
+          payerUser.updatedAt = new Date().toISOString();
+          this.logAdminAction('user.plan_activated_by_payment', 'user', `${payerUser.email}: ${rec.planCode} (${rec.referenceCode})`, actor);
+        }
+        // Only sync workspace-wide organization plan if no distinct user or payer is owner/admin/primary
+        const isWorkspaceOwner = !payerUser || payerUser.role === 'admin' || payerUser.role === 'owner' || payerUser.id === (this.state.managedUsers || [])[0]?.id;
+        if (isWorkspaceOwner) {
+          this.state.organization.planSnapshot = snapshotObj;
+          this.setOrganizationPlan(rec.planCode, payerEmail || actor);
+        }
+        const creditsToGrant =
+          rec.creditsAmount && rec.creditsAmount > 0
+            ? rec.creditsAmount
+            : planCfg?.creditsIncluded && planCfg.creditsIncluded > 0
+              ? planCfg.creditsIncluded
+              : 0;
+        if (creditsToGrant > 0) {
+          this.adjustCredits(creditsToGrant, `Paiement confirmé ${rec.referenceCode} (${rec.planCode})`, payerEmail || actor);
+        }
+      } else if (rec.kind === 'addon_purchase' && (rec.addonFeatureKey || rec.addonFeatureId)) {
+        const keyToAdd = rec.addonFeatureKey || rec.addonFeatureId!;
+        if (payerUser) {
+          const nextAddons = new Set(payerUser.purchasedAddonKeys || []);
+          nextAddons.add(keyToAdd);
+          payerUser.purchasedAddonKeys = [...nextAddons];
+          payerUser.updatedAt = new Date().toISOString();
+        }
+        const isWorkspaceOwner = !payerUser || payerUser.role === 'admin' || payerUser.role === 'owner' || payerUser.id === (this.state.managedUsers || [])[0]?.id;
+        if (isWorkspaceOwner) {
+          const nextOrgAddons = new Set(this.state.organization.purchasedAddonKeys || []);
+          nextOrgAddons.add(keyToAdd);
+          this.state.organization.purchasedAddonKeys = [...nextOrgAddons];
+        }
+        this.logAdminAction('user.addon_activated_by_payment', 'plan', `${payerEmail || 'org'}: ${keyToAdd} (${rec.referenceCode})`, actor);
+      } else if (rec.creditsAmount && rec.creditsAmount > 0) {
+        this.adjustCredits(rec.creditsAmount, `Paiement confirmé ${rec.referenceCode}`, payerEmail || actor);
       }
     } else if (nextStatus === 'refunded' && prevStatus === 'confirmed' && rec.creditsAmount && rec.creditsAmount > 0) {
       this.adjustCredits(-rec.creditsAmount, `Remboursement idempotent ${rec.referenceCode}`, actor);
@@ -5714,6 +6362,9 @@ class GeniusSeoStore {
     email: string;
     role: AgencyTeamMember['role'];
     assignedClientIds?: string[];
+    salaryMonthlyUsd?: number;
+    commissionRatePct?: number;
+    payoutMethod?: string;
     ownerAgencyEmail?: string;
   }): AgencyTeamMember {
     const rec: AgencyTeamMember = {
@@ -5724,6 +6375,16 @@ class GeniusSeoStore {
       role: input.role,
       assignedClientIds: input.assignedClientIds || [],
       status: 'active',
+      salaryMonthlyUsd:
+        typeof input.salaryMonthlyUsd === 'number' && Number.isFinite(input.salaryMonthlyUsd)
+          ? Math.max(0, Number(input.salaryMonthlyUsd.toFixed(2)))
+          : 0,
+      commissionRatePct:
+        typeof input.commissionRatePct === 'number' && Number.isFinite(input.commissionRatePct)
+          ? Math.max(0, Math.min(100, Number(input.commissionRatePct.toFixed(1))))
+          : 0,
+      payoutMethod: (input.payoutMethod || 'Mobile Money / FeexPay').trim().slice(0, 80),
+      totalPaidOutUsd: 0,
       createdAt: new Date().toISOString(),
     };
     this.state.agencyTeam = [rec, ...(this.state.agencyTeam || [])];
@@ -5746,6 +6407,99 @@ class GeniusSeoStore {
     const next = list.filter((m) => m.id !== id);
     if (next.length === list.length) return false;
     this.state.agencyTeam = next;
+    this.saveLocal();
+    return true;
+  }
+
+  public getAgencyPayouts(actorEmail?: string, isAdmin = true): AgencyPayoutRecord[] {
+    const list = this.state.agencyPayouts || [];
+    if (isAdmin || !actorEmail) return list;
+    return list.filter((p) => this.ownsAgencyRecord(p.ownerAgencyEmail, actorEmail, false));
+  }
+
+  public getAgencyPayoutById(id: string): AgencyPayoutRecord | undefined {
+    return (this.state.agencyPayouts || []).find((p) => p.id === id);
+  }
+
+  public createAgencyPayout(input: {
+    ownerAgencyEmail?: string;
+    memberId: string;
+    periodLabel: string;
+    baseAmountUsd: number;
+    commissionAmountUsd?: number;
+    bonusAmountUsd?: number;
+    currency: string;
+    paymentMethod?: string;
+    status?: 'scheduled' | 'paid';
+    note?: string;
+  }): AgencyPayoutRecord | null {
+    const member = this.getAgencyTeamMemberById(input.memberId);
+    if (!member) return null;
+    const base = Math.max(0, Number(input.baseAmountUsd || 0));
+    const comm = Math.max(0, Number(input.commissionAmountUsd || 0));
+    const bonus = Math.max(0, Number(input.bonusAmountUsd || 0));
+    const total = Number((base + comm + bonus).toFixed(2));
+    const now = new Date().toISOString();
+    const isPaid = input.status === 'paid';
+    const rec: AgencyPayoutRecord = {
+      id: `payr_${crypto.randomBytes(4).toString('hex')}`,
+      ownerAgencyEmail: (input.ownerAgencyEmail || member.ownerAgencyEmail)?.trim().toLowerCase(),
+      memberId: member.id,
+      memberName: member.fullName,
+      memberEmail: member.email,
+      periodLabel: input.periodLabel.trim().slice(0, 60),
+      baseAmountUsd: base,
+      commissionAmountUsd: comm,
+      bonusAmountUsd: bonus,
+      totalAmountUsd: total,
+      currency: (input.currency || 'USD').toUpperCase().slice(0, 6),
+      paymentMethod: (input.paymentMethod || member.payoutMethod || 'Mobile Money / FeexPay').trim().slice(0, 80),
+      status: isPaid ? 'paid' : 'scheduled',
+      paidAt: isPaid ? now : undefined,
+      note: input.note?.trim().slice(0, 240),
+      createdAt: now,
+    };
+    this.state.agencyPayouts = [rec, ...(this.state.agencyPayouts || [])];
+    if (isPaid) {
+      member.totalPaidOutUsd = Number(((member.totalPaidOutUsd || 0) + total).toFixed(2));
+      member.lastPayoutAt = now;
+    }
+    this.saveLocal();
+    return rec;
+  }
+
+  public updateAgencyPayoutStatus(id: string, status: 'scheduled' | 'paid'): AgencyPayoutRecord | null {
+    const list = this.state.agencyPayouts || [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx === -1) return null;
+    const prev = list[idx];
+    if (prev.status === status) return prev;
+    const now = new Date().toISOString();
+    const next: AgencyPayoutRecord = {
+      ...prev,
+      status,
+      paidAt: status === 'paid' ? now : undefined,
+    };
+    list[idx] = next;
+    const member = this.getAgencyTeamMemberById(prev.memberId);
+    if (member) {
+      if (status === 'paid' && prev.status !== 'paid') {
+        member.totalPaidOutUsd = Number(((member.totalPaidOutUsd || 0) + prev.totalAmountUsd).toFixed(2));
+        member.lastPayoutAt = now;
+      } else if (status === 'scheduled' && prev.status === 'paid') {
+        member.totalPaidOutUsd = Math.max(0, Number(((member.totalPaidOutUsd || 0) - prev.totalAmountUsd).toFixed(2)));
+      }
+    }
+    this.state.agencyPayouts = list;
+    this.saveLocal();
+    return next;
+  }
+
+  public deleteAgencyPayout(id: string): boolean {
+    const list = this.state.agencyPayouts || [];
+    const next = list.filter((p) => p.id !== id);
+    if (next.length === list.length) return false;
+    this.state.agencyPayouts = next;
     this.saveLocal();
     return true;
   }
@@ -5973,6 +6727,137 @@ class GeniusSeoStore {
     this.saveLocal();
   }
 
+  public getStoredWhatsAdsToken(orgId: string) {
+    return this.state.whatsadsOAuthTokens?.[orgId];
+  }
+
+  public setStoredWhatsAdsToken(
+    orgId: string,
+    token: NonNullable<StoreState['whatsadsOAuthTokens']>[string]
+  ): void {
+    this.state.whatsadsOAuthTokens = {
+      ...(this.state.whatsadsOAuthTokens || {}),
+      [orgId]: token,
+    };
+    this.saveLocal();
+  }
+
+  public markWhatsAdsNeedsReauth(orgId: string, needsReauth = true): void {
+    const cur = this.state.whatsadsOAuthTokens?.[orgId];
+    if (!cur) return;
+    this.state.whatsadsOAuthTokens = {
+      ...(this.state.whatsadsOAuthTokens || {}),
+      [orgId]: { ...cur, needsReauth },
+    };
+    this.saveLocal();
+  }
+
+  public deleteStoredWhatsAdsToken(orgId: string): void {
+    if (!this.state.whatsadsOAuthTokens || !this.state.whatsadsOAuthTokens[orgId]) return;
+    delete this.state.whatsadsOAuthTokens[orgId];
+    this.saveLocal();
+  }
+
+  private getActiveWhatsAdsPendingPkceMap(): NonNullable<StoreState['whatsadsPendingPkce']> {
+    const now = Date.now();
+    const out: NonNullable<StoreState['whatsadsPendingPkce']> = {};
+    const entries = Object.entries(this.state.whatsadsPendingPkce || {}).filter(([, v]) => v && v.expiresAt > now);
+    entries.sort((a, b) => b[1].expiresAt - a[1].expiresAt);
+    for (const [k, v] of entries.slice(0, 100)) {
+      out[k] = v;
+    }
+    return out;
+  }
+
+  private getActiveWhatsAdsWpPrefillsMap(): NonNullable<StoreState['whatsadsWpPrefills']> {
+    const now = Date.now();
+    const out: NonNullable<StoreState['whatsadsWpPrefills']> = {};
+    const entries = Object.entries(this.state.whatsadsWpPrefills || {}).filter(([, v]) => v && v.expiresAt > now);
+    entries.sort((a, b) => b[1].expiresAt - a[1].expiresAt);
+    for (const [k, v] of entries.slice(0, 200)) {
+      out[k] = v;
+    }
+    return out;
+  }
+
+  public pruneExpiredWhatsAdsSessions(): void {
+    const nextPkce = this.getActiveWhatsAdsPendingPkceMap();
+    const nextPrefills = this.getActiveWhatsAdsWpPrefillsMap();
+    const pkceChanged = Object.keys(nextPkce).length !== Object.keys(this.state.whatsadsPendingPkce || {}).length;
+    const prefillChanged = Object.keys(nextPrefills).length !== Object.keys(this.state.whatsadsWpPrefills || {}).length;
+    if (pkceChanged || prefillChanged) {
+      this.state.whatsadsPendingPkce = nextPkce;
+      this.state.whatsadsWpPrefills = nextPrefills;
+      this.saveLocal();
+    }
+  }
+
+  public setWhatsAdsPendingPkce(
+    state: string,
+    session: NonNullable<StoreState['whatsadsPendingPkce']>[string]
+  ): void {
+    const active = this.getActiveWhatsAdsPendingPkceMap();
+    active[state] = session;
+    this.state.whatsadsPendingPkce = active;
+    this.saveLocal();
+  }
+
+  public consumeWhatsAdsPendingPkce(
+    state: string
+  ): NonNullable<StoreState['whatsadsPendingPkce']>[string] | null {
+    const active = this.getActiveWhatsAdsPendingPkceMap();
+    const found = active[state] || null;
+    if (this.state.whatsadsPendingPkce?.[state]) {
+      delete active[state];
+      this.state.whatsadsPendingPkce = active;
+      this.saveLocal();
+    }
+    return found && found.expiresAt > Date.now() ? found : null;
+  }
+
+  public setWhatsAdsWpPrefill(
+    sid: string,
+    entry: NonNullable<StoreState['whatsadsWpPrefills']>[string]
+  ): void {
+    const active = this.getActiveWhatsAdsWpPrefillsMap();
+    active[sid] = entry;
+    this.state.whatsadsWpPrefills = active;
+    this.saveLocal();
+  }
+
+  public getWhatsAdsWpPrefill(
+    sid: string
+  ): import('../shared/types.js').WhatsAdsContextPrefill | null {
+    const found = this.state.whatsadsWpPrefills?.[sid];
+    if (!found || found.expiresAt <= Date.now()) return null;
+    return found.prefill;
+  }
+
+  public getWhatsAdsDraft(key: string) {
+    return this.state.whatsadsDrafts?.[key] || null;
+  }
+
+  public saveWhatsAdsDraft(key: string, draft: import('../shared/types.js').WhatsAdsCampaignDraft): void {
+    const existing = { ...(this.state.whatsadsDrafts || {}) };
+    const orgPrefix = key.includes(':') ? `${key.split(':')[0]}:` : '';
+    const scopedEntries = Object.entries(existing).filter(([k]) => !orgPrefix || k.startsWith(orgPrefix));
+    if (scopedEntries.length >= 60 && !existing[key]) {
+      scopedEntries.sort((a, b) => (a[1].updatedAt || '').localeCompare(b[1].updatedAt || ''));
+      delete existing[scopedEntries[0][0]];
+    }
+    this.state.whatsadsDrafts = {
+      ...existing,
+      [key]: draft,
+    };
+    this.saveLocal();
+  }
+
+  public deleteWhatsAdsDraft(key: string): void {
+    if (!this.state.whatsadsDrafts || !this.state.whatsadsDrafts[key]) return;
+    delete this.state.whatsadsDrafts[key];
+    this.saveLocal();
+  }
+
   public upsertRegisteredManagedUser(
     user: ManagedUserRecord,
     passwordScryptHash?: string,
@@ -6036,6 +6921,101 @@ class GeniusSeoStore {
     this.state.blockedEmailDomains = Array.from(set);
     this.saveLocal();
     return this.state.blockedEmailDomains;
+  }
+
+  public removeBlockedEmailDomain(domain: string): string[] {
+    const clean = domain.trim().toLowerCase();
+    this.state.blockedEmailDomains = (this.state.blockedEmailDomains || []).filter((d) => d.toLowerCase() !== clean);
+    this.saveLocal();
+    if (this.supabase) {
+      this.supabase
+        .from('blocked_email_domains')
+        .delete()
+        .eq('domain', clean)
+        .then(
+          () => {},
+          () => {}
+        );
+    }
+    return this.state.blockedEmailDomains;
+  }
+
+  public getSecurityPolicy(): SecurityPolicyConfig {
+    const cur = this.state.securityPolicy;
+    return {
+      otpLength: Math.max(4, Math.min(10, Math.floor(cur?.otpLength ?? 6))),
+      otpTtlMinutes: Math.max(1, Math.min(30, Math.floor(cur?.otpTtlMinutes ?? 5))),
+      otpMaxAttempts: Math.max(3, Math.min(10, Math.floor(cur?.otpMaxAttempts ?? 5))),
+      otpLockoutMinutes: Math.max(5, Math.min(120, Math.floor(cur?.otpLockoutMinutes ?? 15))),
+      otpMaxResends: Math.max(1, Math.min(10, Math.floor(cur?.otpMaxResends ?? 3))),
+      otpResendCooldownSec: Math.max(15, Math.min(180, Math.floor(cur?.otpResendCooldownSec ?? 45))),
+      otpAllowSandboxInDev: typeof cur?.otpAllowSandboxInDev === 'boolean' ? cur.otpAllowSandboxInDev : true,
+      minPasswordLength: Math.max(8, Math.min(24, Math.floor(cur?.minPasswordLength ?? 8))),
+      minPasswordClasses: Math.max(2, Math.min(4, Math.floor(cur?.minPasswordClasses ?? 3))),
+      blockCommonWeakPasswords: typeof cur?.blockCommonWeakPasswords === 'boolean' ? cur.blockCommonWeakPasswords : true,
+      blockEmailInPassword: typeof cur?.blockEmailInPassword === 'boolean' ? cur.blockEmailInPassword : true,
+      protectServersEnv: typeof cur?.protectServersEnv === 'boolean' ? cur.protectServersEnv : true,
+      serversRequirePassword: typeof cur?.serversRequirePassword === 'boolean' ? cur.serversRequirePassword : true,
+      serversRequireOtp: typeof cur?.serversRequireOtp === 'boolean' ? cur.serversRequireOtp : true,
+      serversUnlockTtlMinutes: Math.max(5, Math.min(120, Math.floor(cur?.serversUnlockTtlMinutes ?? 20))),
+      serversOtpEmailOverride: cur?.serversOtpEmailOverride ? String(cur.serversOtpEmailOverride).trim().toLowerCase() : undefined,
+      updatedAt: cur?.updatedAt || new Date().toISOString(),
+      updatedBy: cur?.updatedBy,
+    };
+  }
+
+  public updateSecurityPolicy(patch: Partial<SecurityPolicyConfig>, actor = 'admin@genuis-seo.com'): SecurityPolicyConfig {
+    const cur = this.getSecurityPolicy();
+    const next: SecurityPolicyConfig = {
+      ...cur,
+      ...patch,
+      otpLength: Math.max(4, Math.min(10, Math.floor(patch.otpLength ?? cur.otpLength))),
+      otpTtlMinutes: Math.max(1, Math.min(30, Math.floor(patch.otpTtlMinutes ?? cur.otpTtlMinutes))),
+      otpMaxAttempts: Math.max(3, Math.min(10, Math.floor(patch.otpMaxAttempts ?? cur.otpMaxAttempts))),
+      otpLockoutMinutes: Math.max(5, Math.min(120, Math.floor(patch.otpLockoutMinutes ?? cur.otpLockoutMinutes))),
+      otpMaxResends: Math.max(1, Math.min(10, Math.floor(patch.otpMaxResends ?? cur.otpMaxResends))),
+      otpResendCooldownSec: Math.max(15, Math.min(180, Math.floor(patch.otpResendCooldownSec ?? cur.otpResendCooldownSec))),
+      minPasswordLength: Math.max(8, Math.min(24, Math.floor(patch.minPasswordLength ?? cur.minPasswordLength))),
+      minPasswordClasses: Math.max(2, Math.min(4, Math.floor(patch.minPasswordClasses ?? cur.minPasswordClasses))),
+      serversUnlockTtlMinutes: Math.max(5, Math.min(120, Math.floor(patch.serversUnlockTtlMinutes ?? cur.serversUnlockTtlMinutes))),
+      serversOtpEmailOverride:
+        patch.serversOtpEmailOverride !== undefined
+          ? (patch.serversOtpEmailOverride.trim().toLowerCase() || undefined)
+          : cur.serversOtpEmailOverride,
+      updatedAt: new Date().toISOString(),
+      updatedBy: actor,
+    };
+    this.state.securityPolicy = next;
+    this.logAdminAction(
+      'security.policy_updated',
+      'security',
+      `Politique OTP/Sécurité mise à jour (${next.otpLength} chiffres, ${next.otpTtlMinutes} min, verrou Serveurs: ${next.protectServersEnv ? 'ON' : 'OFF'})`,
+      actor
+    );
+    this.saveLocal();
+    return next;
+  }
+
+  public getAdminVaultPasscodeHash(): string | null {
+    return this.state.adminVaultPasscodeHash || null;
+  }
+
+  public setAdminVaultPasscodeHash(hash: string, actor = 'admin@genuis-seo.com'): void {
+    this.state.adminVaultPasscodeHash = hash;
+    this.state.adminVaultEpoch = (this.state.adminVaultEpoch || 1) + 1;
+    this.logAdminAction('security.vault_passcode_updated', 'security', 'Mot de passe coffre Serveurs & Variables mis à jour', actor);
+    this.saveLocal();
+  }
+
+  public getAdminVaultEpoch(): number {
+    return typeof this.state.adminVaultEpoch === 'number' && this.state.adminVaultEpoch >= 1 ? this.state.adminVaultEpoch : 1;
+  }
+
+  public bumpAdminVaultEpoch(): number {
+    const next = this.getAdminVaultEpoch() + 1;
+    this.state.adminVaultEpoch = next;
+    this.saveLocal();
+    return next;
   }
 
   // ============================================================================
@@ -7248,6 +8228,47 @@ class GeniusSeoStore {
     return next;
   }
 
+  public updateSiteTrafficShield(
+    siteId: string,
+    patch: {
+      botThresholdScore?: number;
+      blockAutomatedBots?: boolean;
+      quarantineSpamReferrers?: boolean;
+      whitelistedPaths?: string[];
+    }
+  ): SiteRecord | undefined {
+    const site = this.getSiteById(siteId);
+    if (!site) return undefined;
+    const prev = site.trafficShield || {
+      botThresholdScore: 65,
+      blockAutomatedBots: true,
+      quarantineSpamReferrers: true,
+      whitelistedPaths: ['/api/health', '/sitemap.xml', '/robots.txt'],
+      updatedAt: new Date().toISOString(),
+    };
+    site.trafficShield = {
+      botThresholdScore:
+        typeof patch.botThresholdScore === 'number' && Number.isFinite(patch.botThresholdScore)
+          ? Math.max(10, Math.min(95, Math.round(patch.botThresholdScore)))
+          : prev.botThresholdScore,
+      blockAutomatedBots:
+        typeof patch.blockAutomatedBots === 'boolean' ? patch.blockAutomatedBots : prev.blockAutomatedBots,
+      quarantineSpamReferrers:
+        typeof patch.quarantineSpamReferrers === 'boolean'
+          ? patch.quarantineSpamReferrers
+          : prev.quarantineSpamReferrers,
+      whitelistedPaths: Array.isArray(patch.whitelistedPaths)
+        ? patch.whitelistedPaths.map((p) => String(p || '').trim().slice(0, 120)).filter(Boolean).slice(0, 25)
+        : prev.whitelistedPaths,
+      updatedAt: new Date().toISOString(),
+    };
+    site.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    this.invalidateCache('bootstrap');
+    this.flushSupabaseNow();
+    return site;
+  }
+
   public getSiteHealthReport(siteId: string): SiteHealthReport | undefined {
     return this.state.siteHealthReports?.[siteId];
   }
@@ -7421,6 +8442,29 @@ class GeniusSeoStore {
   public getPlatformFaqs(): PlatformFaqItem[] {
     if (!this.state.platformFaqs || this.state.platformFaqs.length === 0) {
       this.state.platformFaqs = buildDefaultPlatformFaqs();
+    } else {
+      const dismissed = new Set(this.state.dismissedDefaultFaqIds || []);
+      const existingIds = new Set(this.state.platformFaqs.map((f) => f.id));
+      const existingQuestions = new Set(
+        this.state.platformFaqs.map((f) => f.questionFr.trim().toLowerCase())
+      );
+      const defaults = buildDefaultPlatformFaqs();
+      const missingNew = defaults.filter(
+        (d) =>
+          (d.id === 'faq_core_11' || d.id === 'faq_core_12' || d.id === 'faq_core_13') &&
+          !existingIds.has(d.id) &&
+          !dismissed.has(d.id) &&
+          !existingQuestions.has(d.questionFr.trim().toLowerCase())
+      );
+      if (missingNew.length > 0) {
+        const maxOrder = this.state.platformFaqs.reduce((m, f) => Math.max(m, f.order), 0);
+        const toAppend = missingNew.map((item, idx) => ({
+          ...item,
+          order: Math.max(item.order, maxOrder + idx + 1),
+        }));
+        this.state.platformFaqs = [...this.state.platformFaqs, ...toAppend];
+        this.saveLocal();
+      }
     }
     return [...this.state.platformFaqs].sort((a, b) => a.order - b.order);
   }
@@ -7481,6 +8525,11 @@ class GeniusSeoStore {
     const next = list.filter((f) => f.id !== id);
     if (next.length === list.length) return false;
     this.state.platformFaqs = next;
+    if (/^faq_core_\d+$/.test(id)) {
+      const dismissed = new Set(this.state.dismissedDefaultFaqIds || []);
+      dismissed.add(id);
+      this.state.dismissedDefaultFaqIds = Array.from(dismissed);
+    }
     this.logAdminAction('platform_faq.deleted', 'faq', id, actor);
     this.saveLocal();
     this.invalidateCache('bootstrap');

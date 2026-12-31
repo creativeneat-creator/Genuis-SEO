@@ -417,7 +417,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                 {fmtDelta(visitorsDeltaPct)}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {ga4Report ? `${genTotals.visitors - ga4Report.metrics.activeUsers >= 0 ? '+' : ''}${(genTotals.visitors - ga4Report.metrics.activeUsers).toLocaleString('fr-FR')} vs GA4` : 'Genuis : ' + genTotals.visitors.toLocaleString('fr-FR')}
+                {ga4Report ? `${genTotals.visitors - ga4Report.metrics.activeUsers >= 0 ? '+' : ''}${(genTotals.visitors - ga4Report.metrics.activeUsers).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')} vs GA4` : 'Genuis : ' + genTotals.visitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
@@ -426,7 +426,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                 {fmtDelta(sessionsDeltaPct)}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {ga4Report ? `${genTotals.sessions - ga4Report.metrics.sessions >= 0 ? '+' : ''}${(genTotals.sessions - ga4Report.metrics.sessions).toLocaleString('fr-FR')} vs GA4` : 'Genuis : ' + genTotals.sessions.toLocaleString('fr-FR')}
+                {ga4Report ? `${genTotals.sessions - ga4Report.metrics.sessions >= 0 ? '+' : ''}${(genTotals.sessions - ga4Report.metrics.sessions).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')} vs GA4` : 'Genuis : ' + genTotals.sessions.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
@@ -435,7 +435,7 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                 {fmtDelta(pageviewsDeltaPct)}
               </p>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {ga4Report ? `${genTotals.pageviews - ga4Report.metrics.screenPageViews >= 0 ? '+' : ''}${(genTotals.pageviews - ga4Report.metrics.screenPageViews).toLocaleString('fr-FR')} vs GA4` : 'Genuis : ' + genTotals.pageviews.toLocaleString('fr-FR')}
+                {ga4Report ? `${genTotals.pageviews - ga4Report.metrics.screenPageViews >= 0 ? '+' : ''}${(genTotals.pageviews - ga4Report.metrics.screenPageViews).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')} vs GA4` : 'Genuis : ' + genTotals.pageviews.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
               </p>
             </div>
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
@@ -581,13 +581,13 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
                         <tr key={row.label}>
                           <td className="py-3 px-5 font-medium text-slate-900 dark:text-white">{row.label}</td>
                           <td className="py-3 px-3 text-right font-mono font-semibold tabular-nums">
-                            {row.gen.toLocaleString('fr-FR')}
+                            {row.gen.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            {row.ext !== null ? row.ext.toLocaleString('fr-FR') : '—'}
+                            {row.ext !== null ? row.ext.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            {absDiff !== null ? `${absDiff >= 0 ? '+' : ''}${absDiff.toLocaleString('fr-FR')}` : '—'}
+                            {absDiff !== null ? `${absDiff >= 0 ? '+' : ''}${absDiff.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}` : '—'}
                           </td>
                           <td className="py-3 px-5 text-right font-mono font-semibold tabular-nums">
                             <span

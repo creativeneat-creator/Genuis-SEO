@@ -21,6 +21,7 @@ import {
 import type {
   AgencyClient,
   AgencyInvoiceRecord,
+  AgencyPayoutRecord,
   AgencyProfileConfig,
   AgencyQuoteRecord,
   AgencyTeamMember,
@@ -47,6 +48,7 @@ interface SpecialtyAgencyViewProps {
   agencyQuotes?: AgencyQuoteRecord[];
   agencyInvoices?: AgencyInvoiceRecord[];
   agencyTeam?: AgencyTeamMember[];
+  agencyPayouts?: AgencyPayoutRecord[];
   isAdmin?: boolean;
   spotifyConfigured: boolean;
   onRefresh: () => void;
@@ -63,13 +65,6 @@ interface SpecialtyAgencyViewProps {
   isAgency?: boolean;
 }
 
-const ROLE_MATRIX = [
-  { role: 'Propriétaire', desc: 'Tous les droits, facturation, équipe et suppression', view: true, edit: true, publish: true, billing: true },
-  { role: 'Responsable SEO', desc: 'Pilotage audits, stratégie, concurrents et rapports', view: true, edit: true, publish: true, billing: false },
-  { role: 'Rédacteur', desc: 'Création de brouillons, optimisation fiches et médias', view: true, edit: true, publish: false, billing: false },
-  { role: 'Lecteur', desc: 'Consultation des tableaux de bord et exports PDF', view: true, edit: false, publish: false, billing: false },
-];
-
 export function SpecialtyAgencyView({
   lang,
   site,
@@ -79,6 +74,7 @@ export function SpecialtyAgencyView({
   agencyQuotes = [],
   agencyInvoices = [],
   agencyTeam = [],
+  agencyPayouts = [],
   isAdmin = false,
   spotifyConfigured,
   onRefresh,
@@ -282,7 +278,7 @@ export function SpecialtyAgencyView({
 
       {/* TAB 1: SEO LOCAL AUTONOME (Sans obligation Google Business) */}
       {tab === 'local' && site && (
-        <LocalSeoPanel activeSite={site} onNotify={notifyPanel} />
+        <LocalSeoPanel activeSite={site} onNotify={notifyPanel} lang={lang} />
       )}
       {tab === 'local' && !site && (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] p-8 text-center text-xs text-slate-500">
@@ -290,7 +286,7 @@ export function SpecialtyAgencyView({
         </div>
       )}
 
-      {/* TAB 2: E-COMMERCE SEO (§21.1) */}
+      {/* TAB 2: E-COMMERCE SEO */}
       {tab === 'ecommerce' && (
         <div className="space-y-6">
           {/* Catalog Health Strip */}
@@ -367,7 +363,7 @@ export function SpecialtyAgencyView({
                             {row.pos === '—' ? '—' : `#${row.pos}`}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums">
-                            {row.volume !== null ? row.volume.toLocaleString('fr-FR') : '—'}
+                            {row.volume !== null ? row.volume.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                           </td>
                           <td className="py-3 px-3 text-right font-mono tabular-nums">
                             {row.difficulty !== null ? `${row.difficulty}/100` : '—'}
@@ -431,7 +427,9 @@ export function SpecialtyAgencyView({
                   <p className="flex items-center justify-between"><span>Shopify</span><span className="text-emerald-600 dark:text-emerald-400 font-medium">Compatible</span></p>
                   <p className="flex items-center justify-between"><span>PrestaShop</span><span className="text-teal-600 dark:text-teal-400 font-medium">Via script léger</span></p>
                   <p className="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
-                    Coexistence pacifique avec Yoast SEO et Rank Math : aucune fiche produit écrasée sans votre accord.
+                    {lang === 'fr'
+                      ? 'Coexistence douce avec vos extensions SEO existantes : aucune fiche produit écrasée sans votre accord.'
+                      : 'Smooth coexistence with your existing SEO plugins: no product sheet overwritten without your approval.'}
                   </p>
                 </div>
               </div>
@@ -440,7 +438,7 @@ export function SpecialtyAgencyView({
         </div>
       )}
 
-      {/* TAB 3: SEO VIDÉO (§21.3) */}
+      {/* TAB 3: SEO VIDÉO */}
       {tab === 'video' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -543,6 +541,7 @@ export function SpecialtyAgencyView({
           quotes={agencyQuotes}
           invoices={agencyInvoices}
           team={agencyTeam}
+          payouts={agencyPayouts}
           sites={sites}
           isAdmin={isAdmin}
           onRefresh={onRefresh}
@@ -555,7 +554,7 @@ export function SpecialtyAgencyView({
         />
       )}
 
-      {/* TAB 5: VISIBILITÉ AUDIO / SPOTIFY (§24) */}
+      {/* TAB 5: VISIBILITÉ AUDIO / DIFFUSION */}
       {tab === 'spotify' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -611,7 +610,7 @@ export function SpecialtyAgencyView({
                     <div>
                       <p className="font-medium text-slate-900 dark:text-white">{a.name}</p>
                       <p className="text-slate-500">
-                        {a.followers !== null ? `${a.followers.toLocaleString('fr-FR')} abonnés` : 'Abonnés non exposés'}
+                        {a.followers !== null ? `${a.followers.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')} abonnés` : 'Abonnés non exposés'}
                       </p>
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-400" />

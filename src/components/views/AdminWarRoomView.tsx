@@ -793,7 +793,7 @@ export const AdminWarRoomView: React.FC<AdminWarRoomViewProps> = ({
                       : 'text-rose-400',
             },
             {
-              label: isFr ? 'TTFB mesuré' : 'Measured TTFB',
+              label: isFr ? 'Vitesse serveur' : 'Server response',
               value: lastAudit ? `${lastAudit.ttfbMs} ms` : '—',
               tone: getMetricToneMs(lastAudit?.ttfbMs, 800, 1800),
             },
@@ -1374,8 +1374,8 @@ export const AdminWarRoomView: React.FC<AdminWarRoomViewProps> = ({
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 {isFr
-                  ? 'Surveille en direct les balises Title, H1, Schema.org, temps de réponse TTFB et chevauchement sémantique (protection SSRF active).'
-                  : 'Inspects live Title, H1, Schema.org, TTFB and keyword overlap with SSRF protection.'}
+                  ? 'Surveille en direct les titres, sous-titres, données structurées, rapidité de réponse serveur et chevauchement de mots-clés.'
+                  : 'Inspects live titles, headings, structured data, server response speed, and keyword overlap.'}
               </p>
             </div>
 
@@ -1425,7 +1425,7 @@ export const AdminWarRoomView: React.FC<AdminWarRoomViewProps> = ({
                   <thead>
                     <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                       <th className="py-2.5 pr-3 font-semibold">{isFr ? 'Concurrent' : 'Competitor'}</th>
-                      <th className="py-2.5 px-3 font-semibold">HTTP · TTFB</th>
+                      <th className="py-2.5 px-3 font-semibold">{isFr ? 'Statut · Réponse' : 'Status · Speed'}</th>
                       <th className="py-2.5 px-3 font-semibold">Title / H1</th>
                       <th className="py-2.5 px-3 font-semibold text-right">{isFr ? 'Mots' : 'Words'}</th>
                       <th className="py-2.5 px-3 font-semibold text-right">Schema</th>

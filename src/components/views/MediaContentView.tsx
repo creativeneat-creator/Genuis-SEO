@@ -473,6 +473,8 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
         lang === 'fr' ? 'Description pour Google enregistrée.' : 'Search & accessibility description saved.'
       );
       onRefresh();
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : 'Erreur enregistrement description');
     } finally {
       if (fromModal) setSavingAltInModal(false);
     }
@@ -589,6 +591,8 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
     try {
       await api.approveDraft(draftId);
       onRefresh();
+    } catch (err) {
+      setStudioMsg(err instanceof Error ? err.message : 'Erreur validation brouillon');
     } finally {
       setApprovingId(null);
     }

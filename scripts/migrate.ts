@@ -17,16 +17,47 @@ async function main() {
 
   const client = new Client({
     connectionString: dbUrl,
-    ssl: { rejectUnauthorized: false },
+    ssl: {
+      rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false',
+    },
   });
+
+  const force = process.argv.includes('--force');
 
   await client.connect();
   try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS public.schema_migrations (
+        filename TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+
+    const appliedRes = await client.query<{ filename: string }>(
+      `SELECT filename FROM public.schema_migrations;`
+    );
+    const appliedSet = new Set(appliedRes.rows.map((r) => r.filename));
+
     for (const file of files) {
+      if (!force && appliedSet.has(file)) {
+        console.log(`SKIP ${file} (already applied)`);
+        continue;
+      }
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
       console.log(`Applying ${file}...`);
-      await client.query(sql);
-      console.log(`OK ${file}`);
+      await client.query('BEGIN');
+      try {
+        await client.query(sql);
+        await client.query(
+          `INSERT INTO public.schema_migrations (filename) VALUES ($1) ON CONFLICT (filename) DO UPDATE SET applied_at = NOW();`,
+          [file]
+        );
+        await client.query('COMMIT');
+        console.log(`OK ${file}`);
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      }
     }
 
     const rlsRes = await client.query(`

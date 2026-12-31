@@ -136,6 +136,7 @@ export async function generateBrowserExtensionZip(params: {
       'Audit SEO instantané en 1 clic sur n’importe quelle page web, aperçu Google & réseaux, détection de langue et mode Studio Vidéo.',
     permissions: ['activeTab', 'storage', 'scripting'],
     host_permissions: [`${safeAppUrl}/*`],
+    optional_host_permissions: ['https://*/*', 'http://*/*'],
     action: {
       default_popup: 'popup.html',
       default_title: 'Genuis SEO Audit',
@@ -199,13 +200,34 @@ function makeInstanceId() {
   return 'ext_' + Array.from(arr, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function storageGet(keys, cb) {
+  var done = false;
+  var finish = function (res) {
+    if (done) return;
+    done = true;
+    cb(res || {});
+  };
+  try {
+    var maybePromise = api.storage.local.get(keys, finish);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(finish, function () { finish({}); });
+    }
+  } catch (_) {
+    try {
+      Promise.resolve(api.storage.local.get(keys)).then(finish, function () { finish({}); });
+    } catch (__) {
+      finish({});
+    }
+  }
+}
+
 function getOrCreateMeta(cb) {
-  api.storage.local.get(['gseo_instance_id', 'gseo_email'], (res) => {
+  storageGet(['gseo_instance_id', 'gseo_email'], (res) => {
     const instanceId = res.gseo_instance_id || makeInstanceId();
     const browserName = detectBrowserName();
     const linkedEmail = res.gseo_email || ${JSON.stringify(safeEmail)} || '';
     if (!res.gseo_instance_id) {
-      api.storage.local.set({ gseo_instance_id: instanceId, gseo_email: linkedEmail });
+      Promise.resolve(api.storage.local.set({ gseo_instance_id: instanceId, gseo_email: linkedEmail })).catch(() => {});
     }
     cb({ instanceId, browserName, linkedEmail });
   });
@@ -217,7 +239,6 @@ function configureUninstallUrl(meta) {
     u.searchParams.set('extId', meta.instanceId);
     u.searchParams.set('browser', meta.browserName);
     u.searchParams.set('v', GSEO_VERSION);
-    if (meta.linkedEmail) u.searchParams.set('email', meta.linkedEmail);
     if (api.runtime && api.runtime.setUninstallURL) {
       api.runtime.setUninstallURL(u.toString());
     }
@@ -552,49 +573,183 @@ body {
 }`;
 
   const popupJs = `const api = typeof browser !== 'undefined' ? browser : chrome;
-const cfg = window.GSEO_CONFIG || { appUrl: 'http://localhost:3000', version: '1.0.0', targetBuild: 'chromium' };
+const cfg = window.GSEO_CONFIG || { appUrl: 'http://localhost:3000', version: ${JSON.stringify(EXTENSION_VERSION)}, targetBuild: 'chromium' };
 
 const LABELS = {
   fr: {
-    dir: 'ltr', scoreLabel: 'Score SEO Express', time: 'Temps', website: 'Site web', youtube: 'Vidéo YouTube',
+    dir: 'ltr', scoreLabel: 'Score SEO Express', time: 'Temps', words: 'mots', website: 'Site web', youtube: 'Vidéo YouTube',
+    hostSub: 'Analyse en direct', langPrefix: 'Langue',
     title: 'Titre', meta: 'Meta Description', h1: 'Balise H1', canonical: 'Canonical',
     robots: 'Indexation', og: 'OpenGraph', schema: 'Schema JSON-LD', images: 'Images alt',
     ok: 'OK', warn: 'À optimiser', bad: 'Critique', copied: 'JSON copié !',
-    open: 'Ouvrir l’audit complet', copy: 'Copier JSON'
+    present: 'Présente', absent: 'Absente', absentM: 'Absent', incomplete: 'Incomplet',
+    ogBoth: 'Titre + Image', ogTitleOnly: 'Titre seul', ogImageOnly: 'Image seule',
+    open: 'Ouvrir l’audit complet', copy: 'Copier JSON',
+    tabOverview: 'Résumé', tabStructure: 'Structure', tabLinks: 'Liens', tabPreview: 'Aperçu',
+    structBox: 'Données structurées & Social', imgBox: 'Images & accessibilité',
+    internal: 'Internes', external: 'Externes', nofollow: 'Nofollow',
+    totalImg: 'Total images', missingAlt: 'Images sans alt', wordLbl: 'Mots',
+    blockLbl: 'bloc(s)', charLbl: 'car.', tagLbl: 'balise(s)', noAltLbl: 'sans alt',
+    missingTitle: '(Titre manquant)', missingDesc: '(Meta description absente)',
+    ytTitle: 'Studio Vidéo YouTube détecté',
+    ytInfo: 'Cliquez sur « Ouvrir l’audit complet » pour lancer le diagnostic Studio Vidéo avancé sur cette page YouTube.',
+    loading: 'Analyse de la page active…',
+    xrayOn: 'Activer Rayons X sur la page', xrayActive: 'Rayons X actif', xrayOffMsg: 'Calque Rayons X désactivé.',
+    xrayNeedHttp: 'Ouvrez une page http(s) pour activer Rayons X.', xrayNoInject: 'Impossible d’injecter Rayons X sur cet onglet.',
+    xrayCountMsg: 'élément(s) encadré(s) sur la page.', xraySync: 'Sync',
+    xrayCapturing: 'Capture & mesure au pixel près…', xraySent: 'Envoyé', xrayMarks: 'repères',
+    xrayB2: 'stocké B2', xrayNoShot: 'capture indisponible sur ce navigateur', xraySyncFail: 'Échec de synchronisation.',
+    xraySyncAuth: 'Renseignez votre Clé de site (siteKey) ou Jeton API dans les Options de l’extension pour synchroniser.',
+    xraySyncErr: 'Erreur lors de la synchronisation.', xraySyncTitle: 'Capturer l’écran et envoyer les coordonnées vers Genuis SEO',
+    needHttpAudit: 'Ouvrez une page web http(s) pour lancer l’audit.',
+    readFail: 'Impossible de lire la page active.', auditErr: 'Erreur d’analyse.',
+    robotsLbl: 'Robots', ogImgLbl: 'Image OpenGraph',
+    fbTitle: 'Bienvenue ! Pourquoi installez-vous Genuis SEO ?', fbSkip: 'Passer',
+    fbSub: 'Facultatif — nous aide à améliorer l’extension.', fbPlaceholder: 'Précisez si vous le souhaitez (facultatif)…',
+    fbSend: 'Envoyer', refreshTitle: 'Réanalyser'
   },
   en: {
-    dir: 'ltr', scoreLabel: 'Express SEO Score', time: 'Load', website: 'Website', youtube: 'YouTube Video',
+    dir: 'ltr', scoreLabel: 'Express SEO Score', time: 'Load', words: 'words', website: 'Website', youtube: 'YouTube Video',
+    hostSub: 'Live analysis', langPrefix: 'Lang',
     title: 'Title', meta: 'Meta Description', h1: 'H1 Tag', canonical: 'Canonical',
     robots: 'Indexing', og: 'OpenGraph', schema: 'Schema JSON-LD', images: 'Image alt',
     ok: 'OK', warn: 'Optimize', bad: 'Critical', copied: 'JSON copied!',
-    open: 'Open full audit', copy: 'Copy JSON'
+    present: 'Present', absent: 'Missing', absentM: 'Missing', incomplete: 'Incomplete',
+    ogBoth: 'Title + Image', ogTitleOnly: 'Title only', ogImageOnly: 'Image only',
+    open: 'Open full audit', copy: 'Copy JSON',
+    tabOverview: 'Overview', tabStructure: 'Structure', tabLinks: 'Links', tabPreview: 'Preview',
+    structBox: 'Structured Data & Social', imgBox: 'Images & Accessibility',
+    internal: 'Internal', external: 'External', nofollow: 'Nofollow',
+    totalImg: 'Total images', missingAlt: 'Missing alt', wordLbl: 'Words',
+    blockLbl: 'block(s)', charLbl: 'chars', tagLbl: 'tag(s)', noAltLbl: 'no alt',
+    missingTitle: '(Missing title)', missingDesc: '(Missing meta description)',
+    ytTitle: 'YouTube Video Studio detected',
+    ytInfo: 'Click “Open full audit” to run the advanced Video Studio diagnostic on this YouTube page.',
+    loading: 'Analyzing active page…',
+    xrayOn: 'Enable X-Ray on page', xrayActive: 'X-Ray active', xrayOffMsg: 'X-Ray overlay disabled.',
+    xrayNeedHttp: 'Open an http(s) page to enable X-Ray.', xrayNoInject: 'Unable to inject X-Ray on this tab.',
+    xrayCountMsg: 'element(s) highlighted on the page.', xraySync: 'Sync',
+    xrayCapturing: 'Capturing & measuring pixels…', xraySent: 'Sent', xrayMarks: 'markers',
+    xrayB2: 'stored in B2', xrayNoShot: 'screenshot unavailable on this browser', xraySyncFail: 'Sync failed.',
+    xraySyncAuth: 'Set your Site Key (siteKey) or API Token in Extension Options to sync.',
+    xraySyncErr: 'Error during sync.', xraySyncTitle: 'Capture screen and send coordinates to Genuis SEO',
+    needHttpAudit: 'Open an http(s) web page to run the audit.',
+    readFail: 'Unable to read the active page.', auditErr: 'Analysis error.',
+    robotsLbl: 'Robots', ogImgLbl: 'OpenGraph Image',
+    fbTitle: 'Welcome! Why are you installing Genuis SEO?', fbSkip: 'Skip',
+    fbSub: 'Optional — helps us improve the extension.', fbPlaceholder: 'Tell us more (optional)…',
+    fbSend: 'Send', refreshTitle: 'Re-analyze'
   },
   es: {
-    dir: 'ltr', scoreLabel: 'Puntuación SEO', time: 'Carga', website: 'Sitio web', youtube: 'Vídeo YouTube',
+    dir: 'ltr', scoreLabel: 'Puntuación SEO', time: 'Carga', words: 'palabras', website: 'Sitio web', youtube: 'Vídeo YouTube',
+    hostSub: 'Análisis en directo', langPrefix: 'Idioma',
     title: 'Título', meta: 'Meta Descripción', h1: 'Etiqueta H1', canonical: 'Canonical',
     robots: 'Indexación', og: 'OpenGraph', schema: 'Schema JSON-LD', images: 'Imágenes alt',
     ok: 'OK', warn: 'Mejorar', bad: 'Crítico', copied: '¡JSON copiado!',
-    open: 'Abrir auditoría completa', copy: 'Copiar JSON'
+    present: 'Presente', absent: 'Ausente', absentM: 'Ausente', incomplete: 'Incompleto',
+    ogBoth: 'Título + Imagen', ogTitleOnly: 'Solo título', ogImageOnly: 'Solo imagen',
+    open: 'Abrir auditoría completa', copy: 'Copiar JSON',
+    tabOverview: 'Resumen', tabStructure: 'Estructura', tabLinks: 'Enlaces', tabPreview: 'Vista previa',
+    structBox: 'Datos estructurados y Social', imgBox: 'Imágenes y accesibilidad',
+    internal: 'Internos', external: 'Externos', nofollow: 'Nofollow',
+    totalImg: 'Total imágenes', missingAlt: 'Sin alt', wordLbl: 'Palabras',
+    blockLbl: 'bloque(s)', charLbl: 'car.', tagLbl: 'etiqueta(s)', noAltLbl: 'sin alt',
+    missingTitle: '(Sin título)', missingDesc: '(Sin meta descripción)',
+    ytTitle: 'YouTube Video Studio detectado',
+    ytInfo: 'Haz clic en «Abrir auditoría completa» para ejecutar el diagnóstico avanzado.',
+    loading: 'Analizando la página activa…',
+    xrayOn: 'Activar Rayos X en la página', xrayActive: 'Rayos X activo', xrayOffMsg: 'Capa Rayos X desactivada.',
+    xrayNeedHttp: 'Abre una página http(s) para activar Rayos X.', xrayNoInject: 'No se pudo inyectar Rayos X.',
+    xrayCountMsg: 'elemento(s) marcado(s).', xraySync: 'Sync',
+    xrayCapturing: 'Capturando pantalla…', xraySent: 'Enviado', xrayMarks: 'marcas',
+    xrayB2: 'guardado B2', xrayNoShot: 'captura no disponible', xraySyncFail: 'Error de sincronización.',
+    xraySyncAuth: 'Configura tu clave de sitio (siteKey) o token API en Opciones para sincronizar.',
+    xraySyncErr: 'Error al sincronizar.', xraySyncTitle: 'Capturar pantalla y enviar coordenadas a Genuis SEO',
+    needHttpAudit: 'Abre una página http(s) para auditar.',
+    readFail: 'No se pudo leer la página.', auditErr: 'Error de análisis.',
+    robotsLbl: 'Robots', ogImgLbl: 'Imagen OpenGraph',
+    fbTitle: '¡Bienvenido! ¿Por qué instalas Genuis SEO?', fbSkip: 'Omitir',
+    fbSub: 'Opcional.', fbPlaceholder: 'Detalles (opcional)…', fbSend: 'Enviar', refreshTitle: 'Reanalizar'
   },
   pt: {
-    dir: 'ltr', scoreLabel: 'Pontuação SEO', time: 'Tempo', website: 'Site', youtube: 'Vídeo YouTube',
+    dir: 'ltr', scoreLabel: 'Pontuação SEO', time: 'Tempo', words: 'palavras', website: 'Site', youtube: 'Vídeo YouTube',
+    hostSub: 'Análise ao vivo', langPrefix: 'Idioma',
     title: 'Título', meta: 'Meta Descrição', h1: 'Tag H1', canonical: 'Canonical',
     robots: 'Indexação', og: 'OpenGraph', schema: 'Schema JSON-LD', images: 'Imagens alt',
     ok: 'OK', warn: 'Otimizar', bad: 'Crítico', copied: 'JSON copiado!',
-    open: 'Abrir auditoria completa', copy: 'Copiar JSON'
+    present: 'Presente', absent: 'Ausente', absentM: 'Ausente', incomplete: 'Incompleto',
+    ogBoth: 'Título + Imagem', ogTitleOnly: 'Apenas título', ogImageOnly: 'Apenas imagem',
+    open: 'Abrir auditoria completa', copy: 'Copiar JSON',
+    tabOverview: 'Resumo', tabStructure: 'Estrutura', tabLinks: 'Links', tabPreview: 'Prévia',
+    structBox: 'Dados estruturados e Social', imgBox: 'Imagens e acessibilidade',
+    internal: 'Internos', external: 'Externos', nofollow: 'Nofollow',
+    totalImg: 'Total imagens', missingAlt: 'Sem alt', wordLbl: 'Palavras',
+    blockLbl: 'bloco(s)', charLbl: 'car.', tagLbl: 'tag(s)', noAltLbl: 'sem alt',
+    missingTitle: '(Sem título)', missingDesc: '(Sem meta descrição)',
+    ytTitle: 'YouTube Video Studio detectado',
+    ytInfo: 'Clique em “Abrir auditoria completa” para executar o diagnóstico avançado.',
+    loading: 'Analisando a página ativa…',
+    xrayOn: 'Ativar Raio-X na página', xrayActive: 'Raio-X ativo', xrayOffMsg: 'Camada Raio-X desativada.',
+    xrayNeedHttp: 'Abra uma página http(s) para ativar Raio-X.', xrayNoInject: 'Não foi possível injetar Raio-X.',
+    xrayCountMsg: 'elemento(s) destacado(s).', xraySync: 'Sync',
+    xrayCapturing: 'Capturando tela…', xraySent: 'Enviado', xrayMarks: 'marcas',
+    xrayB2: 'salvo B2', xrayNoShot: 'captura indisponível', xraySyncFail: 'Falha na sincronização.',
+    xraySyncAuth: 'Configure sua chave do site (siteKey) ou token API nas Opções para sincronizar.',
+    xraySyncErr: 'Erro ao sincronizar.', xraySyncTitle: 'Capturar tela e enviar coordenadas para Genuis SEO',
+    needHttpAudit: 'Abra uma página http(s) para auditar.',
+    readFail: 'Não foi possível ler a página.', auditErr: 'Erro de análise.',
+    robotsLbl: 'Robots', ogImgLbl: 'Imagem OpenGraph',
+    fbTitle: 'Bem-vindo! Por que você instalou o Genuis SEO?', fbSkip: 'Pular',
+    fbSub: 'Opcional.', fbPlaceholder: 'Detalhes (opcional)…', fbSend: 'Enviar', refreshTitle: 'Reanalisar'
   },
   ar: {
-    dir: 'rtl', scoreLabel: 'نتيجة SEO السريعة', time: 'السرعة', website: 'موقع ويب', youtube: 'فيديو يوتيوب',
+    dir: 'rtl', scoreLabel: 'نتيجة SEO السريعة', time: 'السرعة', words: 'كلمة', website: 'موقع ويب', youtube: 'فيديو يوتيوب',
+    hostSub: 'تحليل مباشر', langPrefix: 'اللغة',
     title: 'العنوان', meta: 'الوصف التعريفي', h1: 'وسم H1', canonical: 'الرابط الأساسي',
     robots: 'الفهرسة', og: 'OpenGraph', schema: 'Schema JSON-LD', images: 'نصوص alt',
     ok: 'جيد', warn: 'تحسين', bad: 'حرج', copied: 'تم نسخ JSON',
-    open: 'فتح التدقيق الكامل', copy: 'نسخ JSON'
+    present: 'موجود', absent: 'مفقود', absentM: 'مفقود', incomplete: 'غير مكتمل',
+    ogBoth: 'عنوان + صورة', ogTitleOnly: 'عنوان فقط', ogImageOnly: 'صورة فقط',
+    open: 'فتح التدقيق الكامل', copy: 'نسخ JSON',
+    tabOverview: 'ملخص', tabStructure: 'الهيكل', tabLinks: 'الروابط', tabPreview: 'معاينة',
+    structBox: 'البيانات المنظمة والتواصل', imgBox: 'الصور وإمكانية الوصول',
+    internal: 'داخلي', external: 'خارجي', nofollow: 'Nofollow',
+    totalImg: 'إجمالي الصور', missingAlt: 'بدون alt', wordLbl: 'كلمات',
+    blockLbl: 'مقطع', charLbl: 'حرف', tagLbl: 'وسم', noAltLbl: 'بدون alt',
+    missingTitle: '(عنوان مفقود)', missingDesc: '(وصف تعريفي مفقود)',
+    ytTitle: 'تم اكتشاف YouTube Video Studio',
+    ytInfo: 'انقر فوق «فتح التدقيق الكامل» لتشغيل التشخيص المتقدم.',
+    loading: 'جارٍ تحليل الصفحة…',
+    xrayOn: 'تفعيل الأشعة السينية', xrayActive: 'الأشعة السينية نشطة', xrayOffMsg: 'تم إيقاف الطبقة.',
+    xrayNeedHttp: 'افتح صفحة http(s) لتفعيل الميزة.', xrayNoInject: 'تعذر الحقن في هذا التبويب.',
+    xrayCountMsg: 'عنصر محدد.', xraySync: 'مزامنة',
+    xrayCapturing: 'جارٍ التقاط الشاشة…', xraySent: 'تم الإرسال', xrayMarks: 'علامة',
+    xrayB2: 'محفوظ B2', xrayNoShot: 'اللقطة غير متاحة في هذا المتصفح', xraySyncFail: 'فشلت المزامنة.',
+    xraySyncAuth: 'أدخل مفتاح الموقع (siteKey) أو رمز API في خيارات الإضافة للمزامنة.',
+    xraySyncErr: 'خطأ في المزامنة.', xraySyncTitle: 'التقاط الشاشة وإرسال الإحداثيات إلى Genuis SEO',
+    needHttpAudit: 'افتح صفحة http(s) لبدء التدقيق.',
+    readFail: 'تعذر قراءة الصفحة.', auditErr: 'خطأ في التحليل.',
+    robotsLbl: 'Robots', ogImgLbl: 'صورة OpenGraph',
+    fbTitle: 'مرحبًا! لماذا تثبت Genuis SEO؟', fbSkip: 'تخطي',
+    fbSub: 'اختياري.', fbPlaceholder: 'تفاصيل إضافية (اختياري)…', fbSend: 'إرسال', refreshTitle: 'إعادة التحليل'
   }
 };
 
 let lastData = null;
+let lastErrorKey = null;
 let currentLang = 'fr';
-let extMeta = { instanceId: 'ext_local', browserName: cfg.targetBuild || 'chrome', linkedEmail: cfg.linkedEmail || '' };
+let extMeta = { instanceId: '', browserName: cfg.targetBuild || 'chrome', linkedEmail: cfg.linkedEmail || '', appUrl: cfg.appUrl, siteKey: '', apiToken: '' };
+
+function normalizeAppUrl(raw) {
+  const cleaned = String(raw || '').trim().replace(/\\/+$/, '');
+  return /^https?:\\/\\//i.test(cleaned) ? cleaned : cfg.appUrl;
+}
+
+function makeInstanceId() {
+  const arr = new Uint8Array(10);
+  crypto.getRandomValues(arr);
+  return 'ext_' + Array.from(arr, b => b.toString(16).padStart(2, '0')).join('');
+}
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -604,13 +759,13 @@ function el(tag, cls, text) {
 }
 
 function sendTelemetry(eventType, extra) {
-  fetch(cfg.appUrl + '/api/telemetry/lifecycle', {
+  fetch(normalizeAppUrl(extMeta.appUrl) + '/api/telemetry/lifecycle', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(Object.assign({
       product: 'browser_extension',
       eventType,
-      instanceId: extMeta.instanceId,
+      instanceId: extMeta.instanceId || makeInstanceId(),
       userEmail: extMeta.linkedEmail || undefined,
       browser: extMeta.browserName,
       pluginVersion: cfg.version,
@@ -619,15 +774,45 @@ function sendTelemetry(eventType, extra) {
   }).catch(() => {});
 }
 
+function storageGet(keys, cb) {
+  var done = false;
+  var finish = function (res) {
+    if (done) return;
+    done = true;
+    cb(res || {});
+  };
+  try {
+    var maybePromise = api.storage.local.get(keys, finish);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(finish, function () { finish({}); });
+    }
+  } catch (_) {
+    try {
+      Promise.resolve(api.storage.local.get(keys)).then(finish, function () { finish({}); });
+    } catch (__) {
+      finish({});
+    }
+  }
+}
+
 function loadMeta() {
   return new Promise((resolve) => {
-    api.storage.local.get(['gseo_instance_id', 'gseo_email', 'gseo_lang', 'gseo_show_activate_feedback'], (res) => {
-      if (res.gseo_instance_id) extMeta.instanceId = res.gseo_instance_id;
+    storageGet(['gseo_instance_id', 'gseo_email', 'gseo_lang', 'gseo_show_activate_feedback', 'gseo_app_url', 'gseo_site_key', 'gseo_api_token'], (res) => {
+      if (res.gseo_instance_id) {
+        extMeta.instanceId = res.gseo_instance_id;
+      } else {
+        extMeta.instanceId = makeInstanceId();
+        Promise.resolve(api.storage.local.set({ gseo_instance_id: extMeta.instanceId })).catch(() => {});
+      }
       if (res.gseo_email) extMeta.linkedEmail = res.gseo_email;
+      extMeta.appUrl = res.gseo_app_url ? normalizeAppUrl(res.gseo_app_url) : cfg.appUrl;
+      extMeta.siteKey = res.gseo_site_key ? String(res.gseo_site_key).trim() : '';
+      extMeta.apiToken = res.gseo_api_token ? String(res.gseo_api_token).trim() : '';
       const ua = navigator.userAgent || '';
       if (/Edg\\//i.test(ua)) extMeta.browserName = 'edge';
       else if (/OPR\\/|Opera/i.test(ua)) extMeta.browserName = 'opera';
       else if (/Firefox\\//i.test(ua)) extMeta.browserName = 'firefox';
+      else if (/Brave/i.test(ua) || (typeof navigator !== 'undefined' && navigator.brave)) extMeta.browserName = 'brave';
       else if (/Chrome\\//i.test(ua)) extMeta.browserName = 'chrome';
       if (res.gseo_lang && LABELS[res.gseo_lang]) {
         currentLang = res.gseo_lang;
@@ -654,7 +839,8 @@ function inspectActiveDom() {
   const h3Count = document.querySelectorAll('h3').length;
   const jsonLdScripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]')).length;
   const imgs = Array.from(document.querySelectorAll('img'));
-  const missingAlt = imgs.filter(i => !i.getAttribute('alt') || !i.getAttribute('alt').trim()).length;
+  // WCAG: only alt === null is a missing alt attribute; alt="" marks a valid decorative image
+  const missingAlt = imgs.filter(i => i.getAttribute('alt') === null).length;
   const links = Array.from(document.querySelectorAll('a[href]'));
   const host = location.hostname;
   let internal = 0, external = 0, nofollow = 0;
@@ -708,33 +894,66 @@ function computeScore(d) {
     checks.push({ label, status, detail, badge: status === 'ok' ? L.ok : status === 'warn' ? L.warn : L.bad });
   };
 
-  push(L.title, !d.title ? 'bad' : d.title.length >= 25 && d.title.length <= 65 ? 'ok' : 'warn', d.title ? d.title.length + ' car.' : 'Absent', 16);
-  push(L.meta, !d.metaDesc ? 'bad' : d.metaDesc.length >= 70 && d.metaDesc.length <= 165 ? 'ok' : 'warn', d.metaDesc ? d.metaDesc.length + ' car.' : 'Absente', 14);
-  push(L.h1, d.h1Count === 1 ? 'ok' : d.h1Count === 0 ? 'bad' : 'warn', d.h1Count + ' balise(s)', 14);
-  push(L.canonical, d.canonical ? 'ok' : 'warn', d.canonical ? 'Présente' : 'Absente', 10);
+  push(L.title, !d.title ? 'bad' : d.title.length >= 25 && d.title.length <= 65 ? 'ok' : 'warn', d.title ? d.title.length + ' ' + L.charLbl : L.absentM, 16);
+  push(L.meta, !d.metaDesc ? 'bad' : d.metaDesc.length >= 70 && d.metaDesc.length <= 165 ? 'ok' : 'warn', d.metaDesc ? d.metaDesc.length + ' ' + L.charLbl : L.absent, 14);
+  push(L.h1, d.h1Count === 1 ? 'ok' : d.h1Count === 0 ? 'bad' : 'warn', d.h1Count + ' ' + L.tagLbl, 14);
+  push(L.canonical, d.canonical ? 'ok' : 'warn', d.canonical ? L.present : L.absent, 10);
   push(L.robots, /noindex/i.test(d.robots) ? 'bad' : 'ok', d.robots || 'index, follow', 15);
-  push(L.og, d.ogTitle && d.ogImage ? 'ok' : d.ogTitle || d.ogImage ? 'warn' : 'bad', d.ogImage ? 'Titre + Image' : 'Incomplet', 10);
-  push(L.schema, d.jsonLdScripts > 0 ? 'ok' : 'warn', d.jsonLdScripts + ' bloc(s)', 10);
-  push(L.images, d.missingAlt === 0 ? 'ok' : d.missingAlt <= 2 ? 'warn' : 'bad', d.missingAlt + '/' + d.totalImages + ' sans alt', 11);
+  push(L.og, d.ogTitle && d.ogImage ? 'ok' : d.ogTitle || d.ogImage ? 'warn' : 'bad', d.ogTitle && d.ogImage ? L.ogBoth : d.ogTitle ? L.ogTitleOnly : d.ogImage ? L.ogImageOnly : L.incomplete, 10);
+  push(L.schema, d.jsonLdScripts > 0 ? 'ok' : 'warn', d.jsonLdScripts + ' ' + L.blockLbl, 10);
+  push(L.images, d.missingAlt === 0 ? 'ok' : d.missingAlt <= 2 ? 'warn' : 'bad', d.missingAlt + '/' + d.totalImages + ' ' + L.noAltLbl, 11);
 
   return { score: Math.max(0, Math.min(100, score)), checks };
 }
 
-function render(d) {
+function applyStaticLabels() {
   const L = LABELS[currentLang] || LABELS.fr;
   document.documentElement.dir = L.dir;
-  document.getElementById('gseo-host').textContent = d.host || 'Page';
+  document.documentElement.lang = currentLang;
+  const tabMap = { overview: L.tabOverview, structure: L.tabStructure, links: L.tabLinks, preview: L.tabPreview };
+  document.querySelectorAll('.gseo-tab').forEach(b => { if (tabMap[b.dataset.tab]) b.textContent = tabMap[b.dataset.tab]; });
+  document.getElementById('gseo-refresh').title = L.refreshTitle;
+  document.getElementById('gseo-loading').textContent = L.loading;
   document.getElementById('gseo-open-saas').textContent = L.open;
   document.getElementById('gseo-copy-json').textContent = L.copy;
+  const syncBtn = document.getElementById('gseo-xray-sync');
+  syncBtn.textContent = L.xraySync;
+  syncBtn.title = L.xraySyncTitle;
+  const xrayBtn = document.getElementById('gseo-xray-toggle');
+  if (!xrayBtn.classList.contains('active')) {
+    document.getElementById('gseo-xray-toggle-label').textContent = L.xrayOn;
+  }
+  const structTitle = document.querySelector('#tab-structure .gseo-box-title');
+  if (structTitle) structTitle.textContent = L.structBox;
+  const imgTitle = document.querySelector('#tab-links .gseo-box-title');
+  if (imgTitle) imgTitle.textContent = L.imgBox;
+  const ytTitle = document.querySelector('#gseo-yt-box .gseo-box-title');
+  if (ytTitle) ytTitle.textContent = L.ytTitle;
+  const fbStrong = document.querySelector('#gseo-activate-card .gseo-fb-head strong');
+  if (fbStrong) fbStrong.textContent = L.fbTitle;
+  const fbSkip = document.getElementById('gseo-fb-skip');
+  if (fbSkip) fbSkip.textContent = L.fbSkip;
+  const fbSub = document.querySelector('#gseo-activate-card > p');
+  if (fbSub) fbSub.textContent = L.fbSub;
+  const fbTxt = document.getElementById('gseo-fb-text');
+  if (fbTxt) fbTxt.placeholder = L.fbPlaceholder;
+  const fbSend = document.getElementById('gseo-fb-send');
+  if (fbSend) fbSend.textContent = L.fbSend;
+}
+
+function render(d) {
+  const L = LABELS[currentLang] || LABELS.fr;
+  applyStaticLabels();
+  document.getElementById('gseo-host').textContent = d.host || L.hostSub;
 
   const { score, checks } = computeScore(d);
   document.getElementById('gseo-score-val').textContent = score;
   const ring = document.getElementById('gseo-score-ring');
   ring.style.borderColor = score >= 80 ? '#059669' : score >= 55 ? '#d97706' : '#e11d48';
   document.getElementById('gseo-score-label').textContent = L.scoreLabel;
-  document.getElementById('gseo-speed-label').textContent = L.time + ' : ' + (d.loadMs ? d.loadMs + ' ms' : 'N/A') + ' · ' + d.wordCount + ' mots';
+  document.getElementById('gseo-speed-label').textContent = L.time + ' : ' + (d.loadMs ? d.loadMs + ' ms' : 'N/A') + ' · ' + d.wordCount + ' ' + L.words;
   document.getElementById('gseo-kind-badge').textContent = d.isYouTube ? L.youtube : L.website;
-  document.getElementById('gseo-page-lang').textContent = 'Langue : ' + d.langAttr;
+  document.getElementById('gseo-page-lang').textContent = L.langPrefix + ' : ' + d.langAttr;
 
   const checksWrap = document.getElementById('gseo-checks');
   checksWrap.innerHTML = '';
@@ -760,11 +979,11 @@ function render(d) {
   const metaBox = document.getElementById('gseo-meta-details');
   metaBox.innerHTML = '';
   [
-    ['Canonical', d.canonical ? 'OK' : 'Absent'],
-    ['Robots', d.robots || 'index, follow'],
-    ['OpenGraph Image', d.ogImage ? 'Présente' : 'Absente'],
-    ['Schema JSON-LD', d.jsonLdScripts + ' bloc(s)'],
-    ['Mots', d.wordCount]
+    [L.canonical, d.canonical ? L.ok : L.absentM],
+    [L.robotsLbl, d.robots || 'index, follow'],
+    [L.ogImgLbl, d.ogImage ? L.present : L.absent],
+    [L.schema, d.jsonLdScripts + ' ' + L.blockLbl],
+    [L.wordLbl, d.wordCount]
   ].forEach(([k, v]) => {
     const r = el('div', 'gseo-detail-row');
     r.appendChild(el('span', '', k));
@@ -774,7 +993,7 @@ function render(d) {
 
   const lGrid = document.getElementById('gseo-links-grid');
   lGrid.innerHTML = '';
-  [['Internes', d.internalLinks], ['Externes', d.externalLinks], ['Nofollow', d.nofollowLinks]].forEach(([lbl, num]) => {
+  [[L.internal, d.internalLinks], [L.external, d.externalLinks], [L.nofollow, d.nofollowLinks]].forEach(([lbl, num]) => {
     const k = el('div', 'gseo-kpi');
     k.appendChild(el('div', 'gseo-kpi-num', num));
     k.appendChild(el('div', 'gseo-kpi-lbl', lbl));
@@ -784,8 +1003,8 @@ function render(d) {
   const iBox = document.getElementById('gseo-images-details');
   iBox.innerHTML = '';
   [
-    ['Total images', d.totalImages],
-    ['Images sans alt', d.missingAlt]
+    [L.totalImg, d.totalImages],
+    [L.missingAlt, d.missingAlt]
   ].forEach(([k, v]) => {
     const r = el('div', 'gseo-detail-row');
     r.appendChild(el('span', '', k));
@@ -794,14 +1013,13 @@ function render(d) {
   });
 
   document.getElementById('gseo-serp-url').textContent = d.url;
-  document.getElementById('gseo-serp-title').textContent = d.title || '(Titre manquant)';
-  document.getElementById('gseo-serp-desc').textContent = d.metaDesc || '(Meta description absente)';
+  document.getElementById('gseo-serp-title').textContent = d.title || L.missingTitle;
+  document.getElementById('gseo-serp-desc').textContent = d.metaDesc || L.missingDesc;
 
   const ytBox = document.getElementById('gseo-yt-box');
   if (d.isYouTube) {
     ytBox.hidden = false;
-    document.getElementById('gseo-yt-info').textContent =
-      'Cliquez sur « Ouvrir l’audit complet » pour lancer le diagnostic Studio Vidéo avancé sur cette page YouTube.';
+    document.getElementById('gseo-yt-info').textContent = L.ytInfo;
   } else {
     ytBox.hidden = true;
   }
@@ -817,6 +1035,8 @@ function showTab(id) {
 }
 
 async function runAudit(trackAction) {
+  const L = LABELS[currentLang] || LABELS.fr;
+  lastErrorKey = null;
   document.getElementById('gseo-loading').hidden = false;
   document.getElementById('gseo-error').hidden = true;
   document.querySelectorAll('.gseo-pane').forEach(p => { p.hidden = true; });
@@ -824,14 +1044,18 @@ async function runAudit(trackAction) {
     const tabs = await api.tabs.query({ active: true, currentWindow: true });
     const tab = tabs[0];
     if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
-      throw new Error('Ouvrez une page web http(s) pour lancer l’audit.');
+      lastErrorKey = 'needHttpAudit';
+      throw new Error(L.needHttpAudit);
     }
     const results = await api.scripting.executeScript({
       target: { tabId: tab.id },
       func: inspectActiveDom
     });
     const data = results && results[0] && results[0].result;
-    if (!data) throw new Error('Impossible de lire la page active.');
+    if (!data) {
+      lastErrorKey = 'readFail';
+      throw new Error(L.readFail);
+    }
     lastData = data;
     render(data);
     if (trackAction) {
@@ -843,10 +1067,11 @@ async function runAudit(trackAction) {
       });
     }
   } catch (err) {
+    const curL = LABELS[currentLang] || LABELS.fr;
     document.getElementById('gseo-loading').hidden = true;
     const e = document.getElementById('gseo-error');
     e.hidden = false;
-    e.textContent = err && err.message ? err.message : 'Erreur d’analyse.';
+    e.textContent = (lastErrorKey && curL[lastErrorKey]) ? curL[lastErrorKey] : (err && err.message ? err.message : curL.auditErr);
   }
 }
 
@@ -854,9 +1079,14 @@ async function runAudit(trackAction) {
 function togglePageXrayOverlay(mode) {
   const ROOT_ID = '__gseo_xray_root__';
   const existing = document.getElementById(ROOT_ID);
+  const wasActive = Boolean(existing);
+  if (mode === 'status') {
+    const count = existing ? Number(existing.getAttribute('data-gseo-count') || '0') : 0;
+    return { active: Boolean(existing), count };
+  }
   if (mode === 'off' || (mode === 'toggle' && existing)) {
     if (existing) existing.remove();
-    return { active: false, count: 0, annotations: [], viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
+    return { active: false, wasActive, count: 0, annotations: [], viewportWidth: window.innerWidth, viewportHeight: window.innerHeight };
   }
   if (existing) existing.remove();
 
@@ -887,6 +1117,8 @@ function togglePageXrayOverlay(mode) {
       viewport: isMobile ? 'mobile' : 'desktop',
       x: Math.round(r.left),
       y: Math.round(r.top),
+      docX: Math.round(r.left + window.scrollX),
+      docY: Math.round(r.top + window.scrollY),
       width: Math.round(r.width),
       height: Math.round(r.height),
       viewportWidth: vw,
@@ -905,23 +1137,36 @@ function togglePageXrayOverlay(mode) {
     if (r.width < 12 || r.height < 12) return;
     if (!img.complete || img.naturalWidth === 0) {
       pushDefect(img, 'image', 'critical', 'Image cassée', 'Ce média ne parvient pas à se charger.', 'Vérifiez l’URL ou remplacez le fichier image.', 'broken');
-    } else if (alt === null || !alt.trim()) {
-      pushDefect(img, 'image', 'warning', 'Image sans alt', 'Attribut alt manquant pour Google et l’accessibilité.', 'Ajoutez un texte alt court et descriptif.', Math.round(r.width) + '×' + Math.round(r.height) + ' px');
+    } else if (alt === null) {
+      pushDefect(img, 'image', 'warning', 'Image sans alt', 'Attribut alt manquant pour Google et l’accessibilité.', 'Ajoutez un texte alt court et descriptif (ou alt="" si décorative).', Math.round(r.width) + '×' + Math.round(r.height) + ' px');
     } else if (/\\.(png|jpe?g)(\\?|$)/i.test(img.currentSrc || img.src || '') && r.width > 300) {
       pushDefect(img, 'image', 'info', 'Format optimisable', 'Cette grande image utilise encore PNG/JPG.', 'Convertissez-la en WebP ou AVIF pour accélérer le chargement.', 'PNG/JPG');
     }
   });
 
-  document.querySelectorAll('a, button').forEach((el) => {
+  document.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="button"]').forEach((el) => {
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) return;
-    if (el.tagName === 'A') {
+    const isLink = el.tagName === 'A';
+    if (isLink) {
       const href = (el.getAttribute('href') || '').trim();
       if (!href || href === '#' || href.toLowerCase().startsWith('javascript:')) {
         pushDefect(el, 'link', 'warning', 'Lien vide / inactif', 'Ce lien ne redirige vers aucune destination valide.', 'Remplacez href="#" par une URL réelle ou utilisez un <button>.', 'href=#');
       }
     }
-    if (r.width < 44 || r.height < 44) {
+    // Avoid flagging inline editorial text links inside paragraphs as undersized tap targets
+    let isTapControl = !isLink || el.getAttribute('role') === 'button';
+    if (isLink && !isTapControl) {
+      const cs = window.getComputedStyle(el);
+      const disp = cs.display || '';
+      const cls = typeof el.className === 'string' ? el.className : '';
+      const inNav = Boolean(el.closest('nav, header'));
+      const buttonLike = /(^|\\s|-)(btn|button|cta)(\\s|-|$)/i.test(cls);
+      const blockish = disp === 'block' || disp === 'inline-block' || disp === 'flex' || disp === 'inline-flex' || disp === 'grid';
+      const hasBox = parseFloat(cs.paddingTop || '0') >= 4 || parseFloat(cs.paddingBottom || '0') >= 4 || parseFloat(cs.borderTopWidth || '0') > 0;
+      isTapControl = buttonLike || (inNav && blockish) || (blockish && hasBox);
+    }
+    if (isTapControl && (r.width < 44 || r.height < 44)) {
       pushDefect(el, 'tap_target', 'warning', 'Bouton trop petit', 'Zone tactile inférieure au seuil recommandé (44×44 px).', 'Augmentez le padding ou min-height à 44 px.', Math.round(r.width) + '×' + Math.round(r.height) + ' px');
     }
   });
@@ -942,12 +1187,13 @@ function togglePageXrayOverlay(mode) {
   });
 
   if (mode === 'scan_only') {
-    return { active: false, count: annotations.length, annotations, viewportWidth: vw, viewportHeight: vh };
+    return { active: false, wasActive, count: annotations.length, annotations, viewportWidth: vw, viewportHeight: vh };
   }
 
   const root = document.createElement('div');
   root.id = ROOT_ID;
-  root.style.cssText = 'position:fixed;inset:0;z-index:2147483646;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
+  root.setAttribute('data-gseo-count', String(annotations.length));
+  root.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;z-index:2147483646;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;';
 
   const colors = {
     critical: '#e11d48',
@@ -957,7 +1203,7 @@ function togglePageXrayOverlay(mode) {
 
   let activeFilter = 'all';
   const boxLayer = document.createElement('div');
-  boxLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;';
+  boxLayer.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;';
   root.appendChild(boxLayer);
 
   const card = document.createElement('div');
@@ -999,8 +1245,10 @@ function togglePageXrayOverlay(mode) {
       if (activeFilter !== 'all' && a.category !== activeFilter) return;
       const col = colors[a.severity] || '#d97706';
       const box = document.createElement('div');
+      const bx = typeof a.docX === 'number' ? a.docX : a.x;
+      const by = typeof a.docY === 'number' ? a.docY : a.y;
       box.style.cssText =
-        'position:fixed;left:' + a.x + 'px;top:' + a.y + 'px;width:' + a.width + 'px;height:' + a.height +
+        'position:absolute;left:' + bx + 'px;top:' + by + 'px;width:' + a.width + 'px;height:' + a.height +
         'px;border:2px dashed ' + col + ';background:' + col + '18;border-radius:4px;pointer-events:auto;cursor:pointer;box-sizing:border-box;';
       const badge = document.createElement('span');
       badge.textContent = a.metric || a.label;
@@ -1060,13 +1308,21 @@ function togglePageXrayOverlay(mode) {
 
 document.addEventListener('DOMContentLoaded', async () => {
   await loadMeta();
+  applyStaticLabels();
   document.querySelectorAll('.gseo-tab').forEach(btn => {
     btn.addEventListener('click', () => showTab(btn.dataset.tab));
   });
   document.getElementById('gseo-lang').addEventListener('change', (e) => {
     currentLang = e.target.value;
     api.storage.local.set({ gseo_lang: currentLang });
-    if (lastData) render(lastData);
+    applyStaticLabels();
+    if (lastData) {
+      render(lastData);
+    } else if (lastErrorKey) {
+      const L = LABELS[currentLang] || LABELS.fr;
+      const errEl = document.getElementById('gseo-error');
+      if (errEl && !errEl.hidden && L[lastErrorKey]) errEl.textContent = L[lastErrorKey];
+    }
   });
   document.getElementById('gseo-refresh').addEventListener('click', () => runAudit(true));
 
@@ -1075,17 +1331,34 @@ document.addEventListener('DOMContentLoaded', async () => {
   const xraySyncBtn = document.getElementById('gseo-xray-sync');
   const xrayStatus = document.getElementById('gseo-xray-status');
 
+  // Sync X-Ray button state if the overlay is already active on the tab
+  (async () => {
+    try {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) return;
+      const res = await api.scripting.executeScript({ target: { tabId: tab.id }, func: togglePageXrayOverlay, args: ['status'] });
+      const out = res && res[0] && res[0].result;
+      if (out && out.active) {
+        const L = LABELS[currentLang] || LABELS.fr;
+        xrayBtn.classList.add('active');
+        xrayLbl.textContent = L.xrayActive + ' (' + out.count + ')';
+      }
+    } catch (_) {}
+  })();
+
   const showXrayMsg = (msg) => {
     xrayStatus.hidden = false;
     xrayStatus.textContent = msg;
   };
 
   xrayBtn.addEventListener('click', async () => {
+    const L = LABELS[currentLang] || LABELS.fr;
     try {
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
       const tab = tabs[0];
       if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
-        showXrayMsg('Ouvrez une page http(s) pour activer Rayons X.');
+        showXrayMsg(L.xrayNeedHttp);
         return;
       }
       const res = await api.scripting.executeScript({
@@ -1096,27 +1369,30 @@ document.addEventListener('DOMContentLoaded', async () => {
       const out = res && res[0] && res[0].result;
       if (out && out.active) {
         xrayBtn.classList.add('active');
-        xrayLbl.textContent = 'Rayons X actif (' + out.count + ' points)';
-        showXrayMsg(out.count + ' élément(s) encadré(s) sur la page.');
+        xrayLbl.textContent = L.xrayActive + ' (' + out.count + ')';
+        showXrayMsg(out.count + ' ' + L.xrayCountMsg);
         sendTelemetry('action', { siteDomain: lastData ? lastData.host : undefined, actionName: 'xray_overlay_on' });
       } else {
         xrayBtn.classList.remove('active');
-        xrayLbl.textContent = 'Activer Rayons X sur la page';
-        showXrayMsg('Calque Rayons X désactivé.');
+        xrayLbl.textContent = L.xrayOn;
+        showXrayMsg(L.xrayOffMsg);
       }
     } catch (_) {
-      showXrayMsg('Impossible d’injecter Rayons X sur cet onglet.');
+      showXrayMsg(L.xrayNoInject);
     }
   });
 
   xraySyncBtn.addEventListener('click', async () => {
+    const L = LABELS[currentLang] || LABELS.fr;
     xraySyncBtn.disabled = true;
-    showXrayMsg('Capture & mesure au pixel près…');
+    showXrayMsg(L.xrayCapturing);
+    let restoreTabId = null;
+    let shouldRestore = false;
     try {
       const tabs = await api.tabs.query({ active: true, currentWindow: true });
       const tab = tabs[0];
       if (!tab || !tab.id || !/^https?:/.test(tab.url || '')) {
-        throw new Error('Page non compatible.');
+        throw new Error(L.xrayNeedHttp);
       }
       // Remove overlay momentarily so the captured screenshot is clean
       const scanRes = await api.scripting.executeScript({
@@ -1125,31 +1401,65 @@ document.addEventListener('DOMContentLoaded', async () => {
         args: ['scan_only']
       });
       const scan = scanRes && scanRes[0] && scanRes[0].result;
+      restoreTabId = tab.id;
+      shouldRestore = Boolean(scan && scan.wasActive);
       let screenshotDataUrl = undefined;
+      let captureNote = '';
       try {
         screenshotDataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 72 });
-      } catch (_) {}
+      } catch (_) {
+        captureNote = ' · ' + L.xrayNoShot;
+      } finally {
+        if (shouldRestore && restoreTabId !== null) {
+          try {
+            const restRes = await api.scripting.executeScript({
+              target: { tabId: restoreTabId },
+              func: togglePageXrayOverlay,
+              args: ['on']
+            });
+            const restOut = restRes && restRes[0] && restRes[0].result;
+            if (restOut && restOut.active) {
+              xrayBtn.classList.add('active');
+              xrayLbl.textContent = L.xrayActive + ' (' + restOut.count + ')';
+            }
+          } catch (_) {}
+          shouldRestore = false;
+        }
+      }
       const payload = {
         url: tab.url,
+        siteKey: extMeta.siteKey || undefined,
         viewport: (scan && scan.viewportWidth <= 768) ? 'mobile' : 'desktop',
         viewportWidth: (scan && scan.viewportWidth) || 1440,
         viewportHeight: (scan && scan.viewportHeight) || 900,
         annotations: (scan && scan.annotations) || [],
         screenshotDataUrl
       };
-      const resp = await fetch(cfg.appUrl + '/api/audit/visual-xray/ingest', {
+      const reqHeaders = { 'Content-Type': 'application/json' };
+      if (extMeta.siteKey) reqHeaders['X-Genuis-Site-Key'] = extMeta.siteKey;
+      if (extMeta.apiToken) reqHeaders['Authorization'] = 'Bearer ' + extMeta.apiToken;
+      const resp = await fetch(normalizeAppUrl(extMeta.appUrl) + '/api/audit/visual-xray/ingest', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: reqHeaders,
+        credentials: 'include',
         body: JSON.stringify(payload)
       });
-      if (!resp.ok) throw new Error('Échec de synchronisation.');
+      if (resp.status === 401 || resp.status === 403) {
+        throw new Error(L.xraySyncAuth);
+      }
+      if (!resp.ok) throw new Error(L.xraySyncFail);
       const data = await resp.json();
       showXrayMsg(
-        'Envoyé (' + payload.annotations.length + ' repères' + (data.storedInB2 ? ' · stocké B2' : '') + ').'
+        L.xraySent + ' (' + payload.annotations.length + ' ' + L.xrayMarks + (data.storedInB2 ? ' · ' + L.xrayB2 : '') + ')' + captureNote + '.'
       );
       sendTelemetry('action', { siteDomain: lastData ? lastData.host : undefined, actionName: 'xray_sync_sent' });
     } catch (err) {
-      showXrayMsg(err && err.message ? err.message : 'Erreur lors de la synchronisation.');
+      if (shouldRestore && restoreTabId !== null) {
+        try {
+          await api.scripting.executeScript({ target: { tabId: restoreTabId }, func: togglePageXrayOverlay, args: ['on'] });
+        } catch (_) {}
+      }
+      showXrayMsg(err && err.message ? err.message : L.xraySyncErr);
     } finally {
       xraySyncBtn.disabled = false;
     }
@@ -1162,7 +1472,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       actionName: 'open_full_audit',
       actionTarget: lastData ? lastData.host : undefined
     });
-    const u = new URL(cfg.appUrl);
+    const u = new URL(normalizeAppUrl(extMeta.appUrl));
     if (targetUrl) u.searchParams.set('auditUrl', targetUrl);
     api.tabs.create({ url: u.toString() });
   });
@@ -1203,33 +1513,167 @@ document.addEventListener('DOMContentLoaded', async () => {
   <meta charset="utf-8" />
   <title>Options — Genuis SEO</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 20px; max-width: 460px; color: #0f172a; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 20px; max-width: 500px; color: #0f172a; }
     label { display: block; font-size: 12px; font-weight: 600; margin-top: 12px; }
-    input { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; margin-top: 4px; box-sizing: border-box; }
-    button { margin-top: 14px; padding: 9px 14px; border: none; border-radius: 8px; background: #0d9488; color: #fff; font-weight: 600; cursor: pointer; }
+    input { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; margin-top: 4px; box-sizing: border-box; font-size: 12.5px; }
+    button { margin-top: 16px; padding: 9px 14px; border: none; border-radius: 8px; background: #0d9488; color: #fff; font-weight: 600; cursor: pointer; }
     p { font-size: 12px; color: #64748b; }
+    .gseo-err { color: #e11d48; font-weight: 600; }
+    .gseo-ok { color: #059669; font-weight: 600; }
+    .gseo-hint { font-size: 11px; color: #64748b; margin: 3px 0 0; }
   </style>
 </head>
 <body>
-  <h2>Genuis SEO — Options de l’extension</h2>
-  <p>Liez optionnellement votre e-mail de compte pour retrouver vos actions dans le tableau de bord.</p>
-  <label for="gseo-opt-email">E-mail de compte (facultatif)</label>
+  <h2 id="gseo-opt-title">Genuis SEO — Options de l’extension</h2>
+  <p id="gseo-opt-desc">Configurez votre serveur Genuis SEO, votre clé de site ou votre jeton API pour synchroniser vos captures Rayons X.</p>
+  <label id="gseo-opt-url-lbl" for="gseo-opt-url">URL du serveur Genuis SEO (facultatif)</label>
+  <input id="gseo-opt-url" type="url" placeholder="https://votre-domaine.com" />
+  <p id="gseo-opt-url-hint" class="gseo-hint">Laissez vide pour utiliser le serveur intégré par défaut.</p>
+  <label id="gseo-opt-sitekey-lbl" for="gseo-opt-sitekey">Clé de site (siteKey) pour Rayons X Sync</label>
+  <input id="gseo-opt-sitekey" type="text" placeholder="gs_..." autocomplete="off" />
+  <label id="gseo-opt-token-lbl" for="gseo-opt-token">Jeton API / Bearer (facultatif)</label>
+  <input id="gseo-opt-token" type="password" placeholder="gusr_v1...." autocomplete="off" />
+  <label id="gseo-opt-lbl" for="gseo-opt-email">E-mail de compte (facultatif)</label>
   <input id="gseo-opt-email" type="email" placeholder="vous@domaine.com" />
   <button id="gseo-opt-save">Enregistrer</button>
   <p id="gseo-opt-status"></p>
+  <script src="config.js"></script>
   <script src="options.js"></script>
 </body>
 </html>`;
 
   const optionsJs = `const api = typeof browser !== 'undefined' ? browser : chrome;
+const cfg = window.GSEO_CONFIG || { appUrl: 'http://localhost:3000' };
+const OPT_I18N = {
+  fr: {
+    title: 'Genuis SEO — Options de l’extension',
+    desc: 'Configurez votre serveur Genuis SEO, votre clé de site ou votre jeton API pour synchroniser vos captures Rayons X.',
+    urlLbl: 'URL du serveur Genuis SEO (facultatif)', urlHint: 'Laissez vide pour utiliser le serveur intégré par défaut.',
+    siteKeyLbl: 'Clé de site (siteKey) pour Rayons X Sync', tokenLbl: 'Jeton API / Bearer (facultatif)',
+    lbl: 'E-mail de compte (facultatif)', save: 'Enregistrer', saved: 'Enregistré.',
+    badEmail: 'Adresse e-mail invalide.', badUrl: 'URL serveur invalide (utilisez https:// ou http://).'
+  },
+  en: {
+    title: 'Genuis SEO — Extension Options',
+    desc: 'Configure your Genuis SEO server URL, site key or API token to sync Visual X-Ray captures.',
+    urlLbl: 'Genuis SEO server URL (optional)', urlHint: 'Leave empty to use the built-in default server.',
+    siteKeyLbl: 'Site key (siteKey) for X-Ray Sync', tokenLbl: 'API / Bearer token (optional)',
+    lbl: 'Account email (optional)', save: 'Save', saved: 'Saved.',
+    badEmail: 'Invalid email address.', badUrl: 'Invalid server URL (use https:// or http://).'
+  },
+  es: {
+    title: 'Genuis SEO — Opciones',
+    desc: 'Configura la URL de tu servidor Genuis SEO, la clave de sitio o el token API para sincronizar Rayos X.',
+    urlLbl: 'URL del servidor Genuis SEO (opcional)', urlHint: 'Déjalo vacío para usar el servidor por defecto.',
+    siteKeyLbl: 'Clave de sitio (siteKey) para Rayos X Sync', tokenLbl: 'Token API / Bearer (opcional)',
+    lbl: 'Correo de cuenta (opcional)', save: 'Guardar', saved: 'Guardado.',
+    badEmail: 'Correo electrónico inválido.', badUrl: 'URL inválida (usa https:// o http://).'
+  },
+  pt: {
+    title: 'Genuis SEO — Opções',
+    desc: 'Configure a URL do servidor Genuis SEO, chave do site ou token API para sincronizar Raio-X.',
+    urlLbl: 'URL do servidor Genuis SEO (opcional)', urlHint: 'Deixe vazio para usar o servidor padrão.',
+    siteKeyLbl: 'Chave do site (siteKey) para Raio-X Sync', tokenLbl: 'Token API / Bearer (opcional)',
+    lbl: 'E-mail da conta (opcional)', save: 'Salvar', saved: 'Salvo.',
+    badEmail: 'Endereço de e-mail inválido.', badUrl: 'URL inválida (use https:// ou http://).'
+  },
+  ar: {
+    title: 'Genuis SEO — خيارات الإضافة',
+    desc: 'اضبط رابط خادم Genuis SEO أو مفتاح الموقع أو رمز API لمزامنة لقطات الأشعة السينية.',
+    urlLbl: 'رابط خادم Genuis SEO (اختياري)', urlHint: 'اتركه فارغًا لاستخدام الخادم الافتراضي.',
+    siteKeyLbl: 'مفتاح الموقع (siteKey) لمزامنة الأشعة السينية', tokenLbl: 'رمز API / Bearer (اختياري)',
+    lbl: 'البريد الإلكتروني (اختياري)', save: 'حفظ', saved: 'تم الحفظ.',
+    badEmail: 'بريد إلكتروني غير صالح.', badUrl: 'رابط خادم غير صالح (استخدم https:// أو http://).'
+  }
+};
+function storageGet(keys, cb) {
+  var done = false;
+  var finish = function (res) {
+    if (done) return;
+    done = true;
+    cb(res || {});
+  };
+  try {
+    var maybePromise = api.storage.local.get(keys, finish);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(finish, function () { finish({}); });
+    }
+  } catch (_) {
+    try {
+      Promise.resolve(api.storage.local.get(keys)).then(finish, function () { finish({}); });
+    } catch (__) {
+      finish({});
+    }
+  }
+}
+function storageSet(obj, cb) {
+  var done = false;
+  var finish = function () {
+    if (done) return;
+    done = true;
+    if (cb) cb();
+  };
+  try {
+    var maybePromise = api.storage.local.set(obj, finish);
+    if (maybePromise && typeof maybePromise.then === 'function') {
+      maybePromise.then(finish, finish);
+    }
+  } catch (_) {
+    try {
+      Promise.resolve(api.storage.local.set(obj)).then(finish, finish);
+    } catch (__) {
+      finish();
+    }
+  }
+}
 document.addEventListener('DOMContentLoaded', () => {
-  api.storage.local.get(['gseo_email'], (res) => {
+  storageGet(['gseo_email', 'gseo_lang', 'gseo_app_url', 'gseo_site_key', 'gseo_api_token'], (res) => {
+    const lang = (res.gseo_lang && OPT_I18N[res.gseo_lang]) ? res.gseo_lang : 'fr';
+    const t = OPT_I18N[lang];
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.getElementById('gseo-opt-title').textContent = t.title;
+    document.getElementById('gseo-opt-desc').textContent = t.desc;
+    document.getElementById('gseo-opt-url-lbl').textContent = t.urlLbl;
+    document.getElementById('gseo-opt-url-hint').textContent = t.urlHint;
+    document.getElementById('gseo-opt-sitekey-lbl').textContent = t.siteKeyLbl;
+    document.getElementById('gseo-opt-token-lbl').textContent = t.tokenLbl;
+    document.getElementById('gseo-opt-lbl').textContent = t.lbl;
+    document.getElementById('gseo-opt-save').textContent = t.save;
+    document.getElementById('gseo-opt-url').value = res.gseo_app_url || '';
+    document.getElementById('gseo-opt-url').placeholder = cfg.appUrl;
+    document.getElementById('gseo-opt-sitekey').value = res.gseo_site_key || '';
+    document.getElementById('gseo-opt-token').value = res.gseo_api_token || '';
     document.getElementById('gseo-opt-email').value = res.gseo_email || '';
-  });
-  document.getElementById('gseo-opt-save').addEventListener('click', () => {
-    const email = document.getElementById('gseo-opt-email').value.trim();
-    api.storage.local.set({ gseo_email: email }, () => {
-      document.getElementById('gseo-opt-status').textContent = 'Enregistré.';
+    const statusEl = document.getElementById('gseo-opt-status');
+    document.getElementById('gseo-opt-save').addEventListener('click', async () => {
+      const email = document.getElementById('gseo-opt-email').value.trim();
+      const rawUrl = document.getElementById('gseo-opt-url').value.trim().replace(/\\/+$/, '');
+      const siteKey = document.getElementById('gseo-opt-sitekey').value.trim();
+      const apiToken = document.getElementById('gseo-opt-token').value.trim();
+      statusEl.className = '';
+      if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+        statusEl.className = 'gseo-err';
+        statusEl.textContent = t.badEmail;
+        return;
+      }
+      if (rawUrl) {
+        try {
+          const parsed = new URL(rawUrl);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('proto');
+          if (api.permissions && api.permissions.request && parsed.origin !== new URL(cfg.appUrl).origin) {
+            await api.permissions.request({ origins: [parsed.origin + '/*'] }).catch(() => false);
+          }
+        } catch (_) {
+          statusEl.className = 'gseo-err';
+          statusEl.textContent = t.badUrl;
+          return;
+        }
+      }
+      storageSet({ gseo_email: email, gseo_app_url: rawUrl, gseo_site_key: siteKey, gseo_api_token: apiToken }, () => {
+        statusEl.className = 'gseo-ok';
+        statusEl.textContent = t.saved;
+      });
     });
   });
 });`;
@@ -1270,10 +1714,24 @@ Aucun historique de navigation privé n’est collecté.
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
+const extensionInfoCache = new Map<string, { expiresAt: number; payload: {
+  version: string;
+  releasedAt: string;
+  browsers: string[];
+  chromium: { filename: string; sizeBytes: number; sha256: string; downloadUrl: string };
+  firefox: { filename: string; sizeBytes: number; sha256: string; downloadUrl: string };
+  features: string[];
+} }>();
+
 export async function getBrowserExtensionInfo(params: { appUrl: string }) {
+  const cacheKey = `${params.appUrl.trim().replace(/\/+$/, '')}|${EXTENSION_VERSION}`;
+  const cached = extensionInfoCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.payload;
+  }
   const chromiumZip = await generateBrowserExtensionZip({ appUrl: params.appUrl, browser: 'chromium' });
   const firefoxZip = await generateBrowserExtensionZip({ appUrl: params.appUrl, browser: 'firefox' });
-  return {
+  const payload = {
     version: EXTENSION_VERSION,
     releasedAt: EXTENSION_RELEASED_AT,
     browsers: ['Chrome', 'Edge', 'Brave', 'Opera', 'Vivaldi', 'Arc', 'Firefox'],
@@ -1291,11 +1749,13 @@ export async function getBrowserExtensionInfo(params: { appUrl: string }) {
     },
     features: [
       'Mode Rayons X en direct sur la page : encadre au pixel près les boutons trop petits (< 44 px), images sans alt/cassées, liens vides et titres H1 multiples',
-      'Capture & synchronisation directe vers Genuis SEO (capture stockée dans Backblaze B2 + coordonnées pixel)',
+      'Capture & synchronisation directe vers Genuis SEO (capture sécurisée + coordonnées pixel)',
       'Audit SEO instantané en 1 clic sur l’onglet actif (Title, Meta, H1–H3, Canonical, Robots, OpenGraph, Schema)',
       'Détection automatique de la langue de la page et rapport multilingue (FR, EN, ES, PT, AR)',
       'Inspecteur de liens internes, externes, nofollow et audit d’accessibilité images',
       'Aperçu Google SERP intégré & mode Studio Vidéo automatique sur YouTube',
     ],
   };
+  extensionInfoCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, payload });
+  return payload;
 }

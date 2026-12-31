@@ -48,7 +48,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
     } catch (err) {
       setFeedback({
         ok: false,
-        text: err instanceof Error ? err.message : 'Impossible de vérifier l’état Supabase.',
+        text: err instanceof Error ? err.message : 'Impossible de vérifier l’état de la base de données.',
       });
     } finally {
       setLoading(false);
@@ -65,7 +65,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
       await navigator.clipboard.writeText(sqlScript);
       setCopiedSql(true);
       setTimeout(() => setCopiedSql(false), 2500);
-      onNotify?.('Script SQL complet (001→006) copié dans le presse-papiers.', true);
+      onNotify?.('Script SQL complet (001→008) copié dans le presse-papiers.', true);
     } catch {
       setShowSql(true);
       onNotify?.('Copie auto bloquée — sélectionnez le script SQL ci-dessous.', false);
@@ -91,7 +91,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
           res.sync?.error ||
           res.migration?.error ||
           res.error ||
-          'Migration impossible — vérifiez DATABASE_URL ou copiez le script SQL ci-dessous.';
+          'Initialisation automatique indisponible — vérifiez la connexion ou copiez le script ci-dessous.';
         setFeedback({ ok: false, text: msg });
         onNotify?.(msg, false);
       }
@@ -101,7 +101,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
       const msg =
         err instanceof Error
           ? err.message
-          : 'Erreur exécution SQL — copiez le script SQL complet dans Supabase SQL Editor.';
+          : 'Erreur d’exécution — copiez le script complet dans votre console cloud.';
       setFeedback({ ok: false, text: msg });
       onNotify?.(msg, false);
     } finally {
@@ -121,14 +121,14 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
       setStatus(res.status);
       if (res.ok && res.sync.synced) {
         const kb = (res.sync.payloadBytes / 1024).toFixed(1);
-        const msg = `Synchronisation complète réussie (${kb} Ko envoyés, 0 média binaire, ${res.sync.base64BlockedTotal ?? 0} base64 bloquée(s)).`;
+        const msg = `Synchronisation complète réussie (${kb} Ko envoyés, médias externes séparés, ${res.sync.base64BlockedTotal ?? 0} image(s) brute(s) filtrée(s)).`;
         setFeedback({ ok: true, text: msg });
         onNotify?.(msg, true);
       } else {
         const msg =
           res.sync.error ||
           res.migration?.error ||
-          'Synchronisation Supabase incomplète — vérifiez les tables SQL manquantes ci-dessous.';
+          'Synchronisation cloud incomplète — vérifiez les tables manquantes ci-dessous.';
         setFeedback({ ok: false, text: msg });
         onNotify?.(msg, false);
       }
@@ -156,19 +156,19 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
             <Database className="w-4 h-4" />
             <span>
               {lang === 'fr'
-                ? 'Gestion Supabase · Schéma SQL & Synchronisation Totale'
-                : 'Supabase Manager · SQL Schema & Full Sync'}
+                ? 'Base de données Cloud · Structure & Synchronisation Totale'
+                : 'Cloud Database · Schema & Full Sync'}
             </span>
           </div>
           <h2 className="text-lg sm:text-xl font-bold text-slate-950 dark:text-white">
             {lang === 'fr'
-              ? 'Déployer les tables & synchroniser toutes les données (hors médias et base64)'
-              : 'Deploy tables & sync all app data (excluding media & base64)'}
+              ? 'Déployer les tables & synchroniser toutes les données (médias séparés)'
+              : 'Deploy tables & sync all app data (media stored separately)'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl">
             {lang === 'fr'
-              ? 'Déployez le schéma SQL 001→006 et poussez instantanément toutes vos configurations (identité, paramètres, pages, forfaits, packs, services, utilisateurs, sites, SEO & facturation) vers Supabase, avec blocage strict des fichiers médias et base64 (stockés exclusivement sur Backblaze B2).'
-              : 'Deploy SQL schema 001→006 and push all configurations and SEO data to Supabase while strictly stripping binary media and base64.'}
+              ? 'Déployez la structure de base et poussez instantanément toutes vos configurations (identité, paramètres, pages, forfaits, packs, services, utilisateurs, sites, SEO & facturation) vers le cloud, tout en gardant les fichiers médias dans le stockage dédié.'
+              : 'Deploy database structure and push all configurations and SEO data to the cloud while keeping media files in dedicated storage.'}
           </p>
         </div>
 
@@ -193,7 +193,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
             <span>
               {syncing
                 ? 'Synchronisation en cours…'
-                : 'Synchroniser script & données (hors médias/base64)'}
+                : 'Synchroniser les données cloud'}
             </span>
           </button>
         </div>
@@ -220,7 +220,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
       {/* Diagnostics Strip */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 space-y-1.5">
-          <p className="text-[11px] font-medium text-slate-500">Projet Supabase actif</p>
+          <p className="text-[11px] font-medium text-slate-500">Espace cloud actif</p>
           <p className="font-mono text-sm font-bold text-slate-900 dark:text-white truncate">
             {status?.projectRef || 'Non configuré'}
           </p>
@@ -242,12 +242,12 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
         </div>
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 space-y-1.5">
-          <p className="text-[11px] font-medium text-slate-500">Tables SQL prêtes</p>
+          <p className="text-[11px] font-medium text-slate-500">Tables prêtes</p>
           <p className="font-mono text-xl font-bold text-slate-900 dark:text-white">
             {readyTablesCount} / {tables.length || 14}
           </p>
           <p className="text-[11px] text-slate-500">
-            DATABASE_URL : {status?.databaseUrlConfigured ? 'Configurée (Auto-SQL actif)' : 'Absente (Script SQL manuel)'}
+            Connexion directe : {status?.databaseUrlConfigured ? 'Configurée (Auto-init actif)' : 'Absente (Script manuel)'}
           </p>
         </div>
 
@@ -257,18 +257,18 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
             {inv ? `${(inv.approxPayloadBytes / 1024).toFixed(1)} Ko` : `${infra.supabase.estimatedDiskMb} Mo`}
           </p>
           <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-            Budget 500 Mo · 0 média binaire
+            Optimisé · 0 média lourd intégré
           </p>
         </div>
 
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 space-y-1.5">
-          <p className="text-[11px] font-medium text-slate-500">Protection Base64 & Médias</p>
+          <p className="text-[11px] font-medium text-slate-500">Protection médias intégrés</p>
           <p className="font-mono text-xl font-bold text-teal-600 dark:text-teal-400">
             {inv?.base64BlockedCount ?? infra.supabase.base64BlockedCount ?? 0} bloqué(s)
           </p>
           <p className="text-[11px] text-slate-500">
             {status?.lastSyncAt
-              ? `Dernière sync : ${new Date(status.lastSyncAt).toLocaleString('fr-FR')}`
+              ? `Dernière sync : ${new Date(status.lastSyncAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}`
               : 'Jamais synchronisé'}
           </p>
         </div>
@@ -279,11 +279,11 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
         <div className="rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-1 text-xs text-amber-900 dark:text-amber-200">
           <p className="font-semibold flex items-center gap-1.5">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>Diagnostic Supabase</span>
+            <span>Diagnostic Base de données</span>
           </p>
           {status?.mismatchDiagnostic && <p>{status.mismatchDiagnostic}</p>}
           {status?.lastSyncError && <p>{status.lastSyncError}</p>}
-          {status?.lastMigrationError && <p>Migration SQL : {status.lastMigrationError}</p>}
+          {status?.lastMigrationError && <p>Initialisation : {status.lastMigrationError}</p>}
         </div>
       )}
 
@@ -296,7 +296,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
               <span>Synchronisation des données applicatives</span>
             </h3>
             <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-teal-500/10 text-teal-700 dark:text-teal-300">
-              Anti-Base64 Actif
+              Optimisation Active
             </span>
           </div>
 
@@ -332,10 +332,10 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
               />
               <div>
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  Exclure les médias &amp; bloquer tout base64 (Recommandé)
+                  Séparer les fichiers médias volumineux (Recommandé)
                 </span>
                 <p className="text-[11px] text-slate-500">
-                  {inv?.b2MediaAssetsExcluded ?? 0} fichier(s) média restent exclusivement sur Backblaze B2 ; aucune donnée binaire ou base64 n’est envoyée vers Supabase.
+                  {inv?.b2MediaAssetsExcluded ?? 0} fichier(s) média restent dans le stockage dédié ; aucune image lourde n’encombre la base principale.
                 </p>
               </div>
             </label>
@@ -349,10 +349,10 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
               />
               <div>
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  Appliquer les scripts SQL manquants avant l’envoi (si DATABASE_URL active)
+                  Vérifier et créer les tables manquantes avant l’envoi
                 </span>
                 <p className="text-[11px] text-slate-500">
-                  Crée automatiquement les tables 001→006 et recharge le cache PostgREST avant de pousser les données.
+                  Prépare automatiquement les tables nécessaires et rafraîchit le schéma avant de pousser les données.
                 </p>
               </div>
             </label>
@@ -366,7 +366,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
               className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
             >
               <UploadCloud className="w-4 h-4" />
-              <span>{syncing ? 'Synchronisation…' : 'Synchroniser maintenant vers Supabase'}</span>
+              <span>{syncing ? 'Synchronisation…' : 'Synchroniser vers le cloud'}</span>
             </button>
             <button
               type="button"
@@ -375,7 +375,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
               className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
             >
               <Database className="w-3.5 h-3.5" />
-              <span>{migrating ? 'Exécution SQL…' : 'Créer les tables SQL (via DATABASE_URL)'}</span>
+              <span>{migrating ? 'Préparation…' : 'Initialiser les tables'}</span>
             </button>
           </div>
         </div>
@@ -384,7 +384,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-950 dark:text-white">
-              Vérification des tables dans Supabase
+              Vérification des tables cloud
             </h3>
             <span className="text-[11px] font-mono text-slate-500">
               {readyTablesCount}/{tables.length} actives
@@ -423,10 +423,10 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-950 dark:text-white flex items-center gap-2">
               <Code2 className="w-4 h-4 text-indigo-500" />
-              <span>Script SQL complet Supabase (001 → 006 + RLS + Rechargement schéma)</span>
+              <span>Script complet d’initialisation de la base de données</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              À exécuter dans Supabase → SQL Editor si vous ne renseignez pas DATABASE_URL côté serveur.
+              À utiliser manuellement dans votre console cloud si l’initialisation automatique est désactivée.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -442,7 +442,7 @@ export const AdminSupabaseView: React.FC<AdminSupabaseViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_006.sql', 'all_migrations_001_006.sql')
+                api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_008.sql', 'all_migrations_001_008.sql')
               }
               className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
             >

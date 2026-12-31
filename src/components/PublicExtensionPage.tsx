@@ -53,9 +53,8 @@ export const PublicExtensionPage: React.FC<PublicExtensionPageProps> = ({
   }, []);
 
   const brandName = identity?.siteName || 'Genuis SEO';
-  const emailParam = userEmail ? `&email=${encodeURIComponent(userEmail)}` : '';
-  const chromiumUrl = `/api/extension/download?browser=chromium${emailParam}`;
-  const firefoxUrl = `/api/extension/download?browser=firefox${emailParam}`;
+  const chromiumUrl = '/api/extension/download?browser=chromium';
+  const firefoxUrl = '/api/extension/download?browser=firefox';
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">

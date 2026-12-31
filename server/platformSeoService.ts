@@ -152,6 +152,33 @@ export function buildDefaultPlatformFaqs(): PlatformFaqItem[] {
       answerEn:
         'Tracking prioritizes data minimization without intrusive ad cookies, masks IP addresses in analytics views, and keeps only short rolling windows for raw interaction signals.',
     },
+    {
+      category: 'start',
+      questionFr: 'Puis-je booster mes ventes, mes vues et améliorer ma notoriété ainsi que mon image de marque avec Genuis SEO ?',
+      questionEn: 'Can I boost my sales, views, brand awareness, and image with Genuis SEO?',
+      answerFr:
+        'Oui. Grâce aux partenaires du Groupe Genuis Box, vous accédez directement à WhatsAds et Geniis en un seul clic depuis Genuis SEO. WhatsAds vous permet d’accroître vos ventes et votre visibilité, tandis que Geniis vous permet de recruter des agents IA performants pour vous accompagner dans la croissance de votre activité et l’atteinte de vos objectifs.',
+      answerEn:
+        'Yes. Through Groupe Genuis Box partners, you get one-click access to WhatsAds and Geniis directly inside Genuis SEO. WhatsAds helps you grow your sales and visibility, while Geniis lets you hire high-performing AI agents to support your business growth and help you reach your goals.',
+    },
+    {
+      category: 'start',
+      questionFr: 'C’est quoi WhatsAds ?',
+      questionEn: 'What is WhatsAds?',
+      answerFr:
+        'WhatsAds transforme chaque conversation et chaque vitrine locale en ventes vérifiées. Du petit commerçant de quartier aux grandes marques internationales, créateurs et agences collaborent en toute confiance avec des tarifs transparents (dès 2,5 FCFA/vue), un séquestre garanti et des règlements sous 24h maximum.',
+      answerEn:
+        'WhatsAds turns every conversation and local storefront into verified sales. From neighborhood shops to global brands, creators and agencies collaborate with confidence through transparent pricing (starting at 2.5 FCFA/view), guaranteed escrow, and payouts within 24 hours max.',
+    },
+    {
+      category: 'start',
+      questionFr: 'C’est quoi Geniis ?',
+      questionEn: 'What is Geniis?',
+      answerFr:
+        'Geniis vous permet d’automatiser et de renforcer vos fonctions grâce à des employés IA adaptés à tous les métiers. Créez vos agents et attribuez-leur un rôle, des qualifications, des horaires et des droits vérifiables. De la direction d’entreprise à l’accompagnement scolaire, chaque action sensible reste soumise à votre validation.',
+      answerEn:
+        'Geniis lets you automate and strengthen your operations with AI employees tailored to every profession. Create your agents and assign them a role, qualifications, working hours, and verifiable permissions. From executive management to academic tutoring, every sensitive action remains subject to your approval.',
+    },
   ];
   return base.map((item, idx) => ({
     id: `faq_core_${idx + 1}`,

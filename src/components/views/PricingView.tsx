@@ -7,7 +7,25 @@ import {
   Smartphone,
   Zap,
 } from 'lucide-react';
-import type { CreditPackConfig, Lang, Organization, PaidServiceConfig, PlanCode, PlanConfig } from '../../../shared/types';
+import type {
+  CreditPackConfig,
+  Lang,
+  Organization,
+  PaidServiceConfig,
+  PlanCode,
+  PlanConfig,
+  PlanFeatureCatalogItem,
+  PlanFeatureCategory,
+  PlanFeatureEntitlement,
+} from '../../../shared/types';
+import {
+  PLAN_FEATURE_CATEGORIES,
+  formatFeatureAllocation,
+  getCardHighlightsForPlan,
+  getFeatureBadgeLabel,
+  getFeatureCategoryLabel,
+  isFeaturePromoActive,
+} from '../../../shared/planFeatures';
 import {
   DEFAULT_CREDIT_PACKS,
   getEffectivePlanPricing,
@@ -16,10 +34,14 @@ import {
 } from '../../../shared/pricing';
 import { formatMoneyConverted } from '../../../shared/worldData';
 import { useLocale } from '../../lib/locale';
+import { api } from '../../lib/api';
 
 export interface PricingViewProps {
   lang: Lang;
   plans: PlanConfig[];
+  featureCatalog?: PlanFeatureCatalogItem[];
+  entitlements?: PlanFeatureEntitlement[];
+  featureFlags?: Record<string, boolean>;
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
   organization: Organization;
@@ -28,11 +50,12 @@ export interface PricingViewProps {
   selectedBillingCycle?: BillingCycle;
   onSelectPlanChange?: (planCode: PlanCode, billingCycle: BillingCycle) => void;
   onOpenFeexPay: (opts: {
-    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: BillingCycle;
     creditsAmount?: number;
     serviceId?: string;
+    addonFeatureId?: string;
     mission?: { id: string; title: string; priceUsd: number };
   }) => void;
 }
@@ -40,6 +63,9 @@ export interface PricingViewProps {
 export const PricingView: React.FC<PricingViewProps> = ({
   lang,
   plans,
+  featureCatalog: featureCatalogProp,
+  entitlements = [],
+  featureFlags = {},
   creditPacks,
   paidServices = [],
   organization,
@@ -49,6 +75,29 @@ export const PricingView: React.FC<PricingViewProps> = ({
   onSelectPlanChange,
   onOpenFeexPay,
 }) => {
+  const [fetchedCatalog, setFetchedCatalog] = useState<PlanFeatureCatalogItem[]>([]);
+  const [comparisonCat, setComparisonCat] = useState<'all' | PlanFeatureCategory>('all');
+  useEffect(() => {
+    if (featureCatalogProp && featureCatalogProp.length > 0) return;
+    api
+      .getPublicPlans()
+      .then((res) => {
+        if (res.featureCatalog) setFetchedCatalog(res.featureCatalog);
+      })
+      .catch(() => {});
+  }, [featureCatalogProp]);
+  const activeCatalog = useMemo(
+    () => (featureCatalogProp && featureCatalogProp.length > 0 ? featureCatalogProp : fetchedCatalog).filter((f) => !f.archived),
+    [featureCatalogProp, fetchedCatalog]
+  );
+  const activeComparisonRows = useMemo(
+    () =>
+      activeCatalog
+        .filter((f) => f.showInComparison)
+        .filter((f) => (comparisonCat === 'all' ? true : f.category === comparisonCat))
+        .sort((a, b) => a.order - b.order),
+    [activeCatalog, comparisonCat]
+  );
   const activePacks = useMemo(
     () => (creditPacks?.length ? creditPacks : DEFAULT_CREDIT_PACKS).filter((p) => p.enabled),
     [creditPacks]
@@ -111,9 +160,21 @@ export const PricingView: React.FC<PricingViewProps> = ({
     [focusedPlan, billingCycle]
   );
 
-  const focusedFeatures = useMemo(
-    () => (focusedPlan ? getPlanFeatures(focusedPlan, lang) : []),
-    [focusedPlan, lang]
+  const focusedFeatures = useMemo<Array<{ id: string; text: string; badgeLabel?: string; promoLabel?: string }>>(() => {
+    if (!focusedPlan) return [];
+    const dyn = getCardHighlightsForPlan(activeCatalog, focusedPlan.code, lang, 8);
+    if (dyn.length > 0) return dyn;
+    return getPlanFeatures(focusedPlan, lang).map((text, idx) => ({ id: `legacy-${idx}`, text }));
+  }, [focusedPlan, activeCatalog, lang]);
+
+  const activeAddons = useMemo(
+    () => activeCatalog.filter((f) => typeof f.addonPriceUsd === 'number' && f.addonPriceUsd > 0),
+    [activeCatalog]
+  );
+
+  const comparisonKeys = useMemo(
+    () => new Set(activeComparisonRows.map((r) => r.key)),
+    [activeComparisonRows]
   );
 
   const handleCycleChange = (next: BillingCycle) => {
@@ -226,13 +287,25 @@ export const PricingView: React.FC<PricingViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
-                {focusedFeatures.map((feat, idx) => (
+                {focusedFeatures.map((feat) => (
                   <div
-                    key={`${focusedPlan.code}-feat-${idx}`}
+                    key={`${focusedPlan.code}-feat-${feat.id}`}
                     className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300"
                   >
                     <CheckCircle2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                    <span className="leading-snug">{feat}</span>
+                    <span className="leading-snug">
+                      {feat.text}
+                      {feat.badgeLabel && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-teal-700 dark:text-teal-400">
+                          · {feat.badgeLabel}
+                        </span>
+                      )}
+                      {feat.promoLabel && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                          · {feat.promoLabel}
+                        </span>
+                      )}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -432,12 +505,35 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   </div>
 
                   <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                    {features.slice(0, 5).map((feat, idx) => (
-                      <li key={`${p.code}-f-${idx}`} className="flex items-start gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
-                        <span className="leading-snug">{feat}</span>
-                      </li>
-                    ))}
+                    {(() => {
+                      const dyn = getCardHighlightsForPlan(activeCatalog, p.code, lang, 6);
+                      if (dyn.length > 0) {
+                        return dyn.map((item) => (
+                          <li key={`${p.code}-${item.id}`} className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                            <span className="leading-snug">
+                              {item.text}
+                              {item.badgeLabel && (
+                                <span className="ml-1.5 text-[10px] font-semibold text-teal-700 dark:text-teal-400">
+                                  · {item.badgeLabel}
+                                </span>
+                              )}
+                              {item.promoLabel && (
+                                <span className="ml-1.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                                  · {item.promoLabel}
+                                </span>
+                              )}
+                            </span>
+                          </li>
+                        ));
+                      }
+                      return features.slice(0, 5).map((feat, idx) => (
+                        <li key={`${p.code}-f-${idx}`} className="flex items-start gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{feat}</span>
+                        </li>
+                      ));
+                    })()}
                   </ul>
                 </div>
 
@@ -476,10 +572,46 @@ export const PricingView: React.FC<PricingViewProps> = ({
 
       {/* Comparison Matrix Table */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
-          <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
-            {isFr ? 'Tableau comparatif des limites' : 'Plan limits comparison'}
-          </h2>
+        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
+              {isFr ? 'Tableau comparatif complet des options & limites' : 'Full features & plan limits comparison'}
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {isFr
+                ? 'Synchronisé dynamiquement avec le catalogue administrateur.'
+                : 'Dynamically synced with the admin feature catalog.'}
+            </p>
+          </div>
+          {activeCatalog.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setComparisonCat('all')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                  comparisonCat === 'all'
+                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600 dark:border-teal-600'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isFr ? 'Toutes' : 'All'}
+              </button>
+              {PLAN_FEATURE_CATEGORIES.filter((cat) => activeCatalog.some((f) => f.showInComparison && f.category === cat.id)).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setComparisonCat(cat.id)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                    comparisonCat === cat.id
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-teal-600 dark:border-teal-600'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {isFr ? cat.labelFr : cat.labelEn}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs min-w-[620px]">
@@ -523,30 +655,34 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   </td>
                 ))}
               </tr>
-              <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
-                <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300 font-medium">
-                  {isFr ? 'Concurrents suivis' : 'Tracked competitors'}
-                </td>
-                {plans.map((p) => (
-                  <td key={`dk-${p.code}`} className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                    {p.competitorsLimit ?? 3}
+              {!comparisonKeys.has('competitors_tracked') && (
+                <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                  <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300 font-medium">
+                    {isFr ? 'Concurrents suivis' : 'Tracked competitors'}
                   </td>
-                ))}
-              </tr>
-              <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
-                <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300 font-medium">
-                  {isFr ? 'Auto-correction / mois' : 'Auto-fixes / month'}
-                </td>
-                {plans.map((p) => (
-                  <td key={`da-${p.code}`} className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                    {p.autoSemanticInjectionEnabled
-                      ? p.autoInjectionMonthlyLimit && p.autoInjectionMonthlyLimit > 0
-                        ? p.autoInjectionMonthlyLimit
-                        : isFr ? 'Incluse' : 'Included'
-                      : '—'}
+                  {plans.map((p) => (
+                    <td key={`dk-${p.code}`} className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                      {p.competitorsLimit ?? 3}
+                    </td>
+                  ))}
+                </tr>
+              )}
+              {!comparisonKeys.has('auto_semantic_injection') && (
+                <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                  <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300 font-medium">
+                    {isFr ? 'Auto-correction / mois' : 'Auto-fixes / month'}
                   </td>
-                ))}
-              </tr>
+                  {plans.map((p) => (
+                    <td key={`da-${p.code}`} className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                      {p.autoSemanticInjectionEnabled
+                        ? p.autoInjectionMonthlyLimit && p.autoInjectionMonthlyLimit > 0
+                          ? p.autoInjectionMonthlyLimit
+                          : isFr ? 'Incluse' : 'Included'
+                        : '—'}
+                    </td>
+                  ))}
+                </tr>
+              )}
               <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
                 <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300 font-medium">
                   {isFr ? 'Remise annuelle' : 'Annual discount'}
@@ -564,6 +700,62 @@ export const PricingView: React.FC<PricingViewProps> = ({
                   );
                 })}
               </tr>
+              {activeComparisonRows.map((item) => {
+                const badgeText = getFeatureBadgeLabel(item.badge, lang);
+                const promoActive = isFeaturePromoActive(item);
+                const flagPaused = Boolean(item.linkedFlagKey && featureFlags[item.linkedFlagKey] === false);
+                return (
+                  <tr key={`dyn-${item.id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                    <td className="py-3 pl-6 pr-4 text-slate-700 dark:text-slate-300">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium">{isFr ? item.labelFr : item.labelEn || item.labelFr}</span>
+                        {badgeText && (
+                          <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-400">
+                            · {badgeText}
+                          </span>
+                        )}
+                        {promoActive && (
+                          <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                            · {isFr ? item.promoLabelFr || 'Promo' : item.promoLabelEn || item.promoLabelFr || 'Promo'}
+                          </span>
+                        )}
+                        {flagPaused && (
+                          <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                            · {isFr ? 'Maintenance' : 'Maintenance'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 mt-0.5">
+                        {getFeatureCategoryLabel(item.category, lang)}
+                        {(isFr ? item.descriptionFr : item.descriptionEn || item.descriptionFr)
+                          ? ` — ${isFr ? item.descriptionFr : item.descriptionEn || item.descriptionFr}`
+                          : ''}
+                      </p>
+                    </td>
+                    {plans.map((p) => {
+                      const f = formatFeatureAllocation(item, item.allocations?.[p.code], lang);
+                      return (
+                        <td
+                          key={`dyn-${item.id}-${p.code}`}
+                          className={`py-3 px-4 text-right font-mono tabular-nums ${
+                            f.muted
+                              ? 'text-slate-400'
+                              : f.accent === 'teal'
+                                ? 'text-teal-700 dark:text-teal-400 font-semibold'
+                                : f.accent === 'indigo'
+                                  ? 'text-indigo-700 dark:text-indigo-400 font-medium'
+                                  : f.accent === 'amber'
+                                    ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                    : 'text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          {flagPaused ? (isFr ? 'En pause' : 'Paused') : f.text}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -680,6 +872,82 @@ export const PricingView: React.FC<PricingViewProps> = ({
                 </div>
               </div>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Purchasable Plan Add-ons (dynamically configured from Feature Studio) */}
+      {activeAddons.length > 0 && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+            <h2 className="font-display text-base font-bold text-slate-950 dark:text-white">
+              {isFr ? 'Options à la carte (déblocage immédiat)' : 'On-demand plan add-ons'}
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {isFr
+                ? 'Activez une fonctionnalité spécifique sur votre compte sans changer de forfait.'
+                : 'Unlock individual capabilities on your account without switching plans.'}
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
+            {activeAddons.map((addon) => {
+              const promo = isFeaturePromoActive(addon);
+              const basePrice = addon.addonPriceUsd || 0;
+              const finalPrice = promo ? Math.max(1, Number((basePrice * 0.5).toFixed(2))) : basePrice;
+              const ent = entitlements.find((e) => e.id === addon.id || e.key === addon.key);
+              const alreadyUnlocked = Boolean(ent?.allowed && !ent.canUnlockWithCredits);
+              return (
+                <div
+                  key={`addon-${addon.id}`}
+                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors"
+                >
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
+                        {isFr ? addon.labelFr : addon.labelEn || addon.labelFr}
+                      </h3>
+                      {promo && (
+                        <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                          {isFr ? addon.promoLabelFr || 'Promo -50%' : addon.promoLabelEn || addon.promoLabelFr || 'Promo -50%'}
+                        </span>
+                      )}
+                    </div>
+                    {(addon.descriptionFr || addon.descriptionEn) && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {isFr ? addon.descriptionFr : addon.descriptionEn || addon.descriptionFr}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                    <div className="text-right">
+                      <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                        {formatMoneyConverted(finalPrice, 'USD', localeCurrency, lang)}
+                      </span>
+                      {promo && (
+                        <span className="block font-mono text-[11px] line-through text-slate-400 tabular-nums">
+                          {formatMoneyConverted(basePrice, 'USD', localeCurrency, lang)}
+                        </span>
+                      )}
+                    </div>
+                    {alreadyUnlocked ? (
+                      <span className="min-h-[40px] px-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{isFr ? 'Déjà active' : 'Already active'}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFeexPay({ kind: 'addon_purchase', addonFeatureId: addon.id })}
+                        className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Smartphone className="w-3.5 h-3.5" />
+                        <span>{isFr ? 'Activer l’option via FeexPay' : 'Unlock via FeexPay'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
       )}

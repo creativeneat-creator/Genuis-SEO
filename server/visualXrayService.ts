@@ -54,13 +54,14 @@ export function getVisualXrayEngineStatus(): VisualXrayEngineStatus {
   return { cloudConfigured: false, provider: 'pagespeed_fallback', b2Configured, extensionVersion: VISUAL_XRAY_EXT_VERSION };
 }
 
-function normalizeCacheKey(rawUrl: string): string {
+function normalizeCacheKey(rawUrl: string, organizationId = 'org_public', siteId = 'default'): string {
   try {
     const u = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
     u.hash = '';
-    return u.toString().replace(/\/+$/, '') || u.toString();
+    const canonicalUrl = u.toString().replace(/\/+$/, '') || u.toString();
+    return `${organizationId}:${siteId || 'default'}:${canonicalUrl}`;
   } catch {
-    return rawUrl.trim().toLowerCase();
+    return `${organizationId}:${siteId || 'default'}:${rawUrl.trim().toLowerCase()}`;
   }
 }
 
@@ -471,8 +472,12 @@ export function sanitizeAnnotations(
   return clean;
 }
 
-export function getCachedVisualXray(rawUrl: string): CachedVisualXrayResult | null {
-  const key = normalizeCacheKey(rawUrl);
+export function getCachedVisualXray(
+  rawUrl: string,
+  organizationId = 'org_public',
+  siteId = 'default'
+): CachedVisualXrayResult | null {
+  const key = normalizeCacheKey(rawUrl, organizationId, siteId);
   const hit = xrayCache.get(key);
   if (!hit || hit.expiresAt <= Date.now()) return null;
   return hit;
@@ -492,8 +497,10 @@ export async function ingestExtensionVisualXray(params: {
   if (!safe.ok || !safe.normalizedUrl) {
     throw new Error('URL invalide pour la capture Rayons X.');
   }
-  const key = normalizeCacheKey(safe.normalizedUrl);
-  const existing = getCachedVisualXray(key);
+  const orgId = params.organizationId || 'org_public';
+  const scopedSiteId = params.siteId || 'default';
+  const key = normalizeCacheKey(safe.normalizedUrl, orgId, scopedSiteId);
+  const existing = getCachedVisualXray(safe.normalizedUrl, orgId, scopedSiteId);
   const cleanAnn = sanitizeAnnotations(params.annotations || [], params.viewport, 'extension_dom', {
     width: params.viewportWidth,
     height: params.viewportHeight,
@@ -576,8 +583,10 @@ export async function runVisualXrayScan(params: {
     };
   }
 
-  const key = normalizeCacheKey(safe.normalizedUrl);
-  const existing = !params.forceRefresh ? getCachedVisualXray(key) : null;
+  const orgId = params.organizationId || 'org_public';
+  const scopedSiteId = params.siteId || 'default';
+  const key = normalizeCacheKey(safe.normalizedUrl, orgId, scopedSiteId);
+  const existing = !params.forceRefresh ? getCachedVisualXray(safe.normalizedUrl, orgId, scopedSiteId) : null;
   if (existing && (existing.source === 'extension_dom' || existing.source === 'cloud_browser')) {
     return existing;
   }

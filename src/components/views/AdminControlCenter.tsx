@@ -8,6 +8,7 @@ import {
   FileText,
   Globe,
   Image as ImageIcon,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Palette,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Trash2,
@@ -41,6 +43,7 @@ import type {
   PaymentTransactionRecord,
   PlanCode,
   PlanConfig,
+  PlanFeatureCatalogItem,
   DynamicPricingMatrixConfig,
   PublicPageRecord,
   PublicPageSection,
@@ -57,8 +60,10 @@ import { AdminInfraView } from './AdminInfraView';
 import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
 import { AdminSupabaseView } from '../admin/AdminSupabaseView';
+import { AdminServersEnvView } from '../admin/AdminServersEnvView';
+import { AdminSecurityOtpView } from '../admin/AdminSecurityOtpView';
 
-type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'supabase' | 'wp_plugin' | 'browser_ext';
+type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'supabase' | 'servers' | 'security' | 'wp_plugin' | 'browser_ext';
 
 const VALID_ADMIN_TABS: AdminTab[] = [
   'overview',
@@ -69,6 +74,8 @@ const VALID_ADMIN_TABS: AdminTab[] = [
   'sites',
   'billing',
   'supabase',
+  'servers',
+  'security',
   'wp_plugin',
   'browser_ext',
 ];
@@ -96,6 +103,7 @@ interface AdminControlCenterProps {
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
   pricingMatrix?: DynamicPricingMatrixConfig;
+  planFeatureCatalog?: PlanFeatureCatalogItem[];
   featureFlags: Record<string, boolean>;
   creditTransactions: CreditTransaction[];
   paymentTransactions: PaymentTransactionRecord[];
@@ -162,6 +170,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   creditPacks,
   paidServices,
   pricingMatrix,
+  planFeatureCatalog,
   featureFlags,
   creditTransactions,
   paymentTransactions,
@@ -348,7 +357,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         setUsers((prev) => prev.map((u) => (u.id === res.user.id ? res.user : u)));
         flash(
           res.syncWarning
-            ? `Profil mis à jour localement, mais sync Supabase : ${res.syncWarning}`
+            ? `Profil mis à jour localement (${res.syncWarning}).`
             : 'Profil utilisateur mis à jour avec succès.',
           !res.syncWarning
         );
@@ -367,7 +376,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         setUsers((prev) => [res.user, ...prev]);
         flash(
           res.syncWarning
-            ? `Utilisateur créé localement, mais sync Supabase : ${res.syncWarning}`
+            ? `Utilisateur créé localement (${res.syncWarning}).`
             : 'Nouvel utilisateur créé.',
           !res.syncWarning
         );
@@ -387,7 +396,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setUsers((prev) => prev.filter((u) => u.id !== id));
       flash(
         res.syncWarning
-          ? `Utilisateur supprimé localement, mais sync Supabase : ${res.syncWarning}`
+          ? `Utilisateur supprimé localement (${res.syncWarning}).`
           : 'Utilisateur supprimé.',
         !res.syncWarning
       );
@@ -433,11 +442,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setAssetSavings((prev) => ({ ...prev, [purpose]: summary }));
 
       if (uploaded.storedIn === 'backblaze_b2') {
-        const msg = `${label} compressé (${summary}), envoyé dans Backblaze B2 et appliqué en direct !`;
+        const msg = `${label} compressé (${summary}), enregistré dans le stockage cloud et appliqué en direct !`;
         setIdentitySaveMsg({ ok: true, text: msg });
         flash(msg, true);
       } else if (uploaded.b2Error) {
-        const msg = `${label} appliqué via le coffre de secours local (${summary}), mais NON envoyé sur Backblaze B2 : ${uploaded.b2Error}`;
+        const msg = `${label} appliqué via le stockage local (${summary}) : ${uploaded.b2Error}`;
         setIdentitySaveMsg({ ok: false, text: msg });
         flash(msg, false);
       } else {
@@ -447,7 +456,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       }
       onRefresh();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erreur compression / envoi vers Backblaze B2';
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la compression et de l’envoi vers le stockage cloud';
       setIdentitySaveMsg({ ok: false, text: msg });
       flash(msg, false);
     } finally {
@@ -464,12 +473,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setB2RecoveryBucket(res.bucket || '');
       setB2RecoveryObjects(res.objects || []);
       if (!res.configured) {
-        setB2RecoveryError('Backblaze B2 non configuré sur le serveur.');
+        setB2RecoveryError('Stockage médias cloud non configuré sur le serveur.');
       } else if (res.error) {
         setB2RecoveryError(res.error);
       }
     } catch (err) {
-      setB2RecoveryError(err instanceof Error ? err.message : 'Impossible de lister Backblaze B2');
+      setB2RecoveryError(err instanceof Error ? err.message : 'Impossible de lister le stockage cloud');
     } finally {
       setB2RecoveryLoading(false);
     }
@@ -499,12 +508,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setIdentityDraft(res.identity);
       onIdentityUpdated(res.identity);
       const label = field === 'faviconUrl' ? 'Favicon' : field === 'logoDarkUrl' ? 'Logo sombre' : 'Logo clair';
-      const msg = `${label} rattaché depuis Backblaze B2 (${obj.filename}) et synchronisé.`;
+      const msg = `${label} rattaché depuis le stockage cloud (${obj.filename}) et synchronisé.`;
       setIdentitySaveMsg({ ok: true, text: msg });
       flash(msg, true);
       onRefresh();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Impossible de rattacher ce fichier B2';
+      const msg = err instanceof Error ? err.message : 'Impossible de rattacher ce média cloud';
       setIdentitySaveMsg({ ok: false, text: msg });
       flash(msg, false);
     } finally {
@@ -514,7 +523,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
 
   const handleBrandingUrlChange = (field: 'logoLightUrl' | 'logoDarkUrl' | 'faviconUrl', value: string) => {
     if (isForbiddenBase64Url(value)) {
-      flash('Les URL base64 (data:image/...) sont strictement interdites : importez votre image pour l’envoyer compressée sur Backblaze B2.', false);
+      flash('Les URLs d’images intégrées ne sont pas autorisées : importez votre image pour l’optimiser vers le stockage cloud.', false);
       return;
     }
     setIdentityDraft((d) => (d ? { ...d, [field]: value } : d));
@@ -528,7 +537,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       isForbiddenBase64Url(identityDraft.logoDarkUrl) ||
       isForbiddenBase64Url(identityDraft.faviconUrl)
     ) {
-      flash('Base64 interdit dans les URL de logos/favicon. Importez l’image via Backblaze B2.', false);
+      flash('Images intégrées non autorisées dans les champs URL. Utilisez le bouton d’import.', false);
       return;
     }
     setSavingIdentity(true);
@@ -539,7 +548,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       setIdentityDraft(res.identity);
       onIdentityUpdated(res.identity);
       const okText = res.syncWarning
-        ? `Identité enregistrée localement, mais synchronisation Supabase en erreur : ${res.syncWarning}`
+        ? `Identité enregistrée localement (${res.syncWarning}).`
         : 'Identité du site, logos, favicon et contacts enregistrés avec succès !';
       setIdentitySaveMsg({ ok: !res.syncWarning, text: okText });
       flash(okText, !res.syncWarning);
@@ -574,7 +583,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         text_only: 'Mode activé : Texte seul (le logo est masqué).',
         logo_and_text: 'Mode activé : Logo + Texte.',
       };
-      const text = res.syncWarning ? `${labels[nextMode]} (Sync Supabase : ${res.syncWarning})` : labels[nextMode];
+      const text = res.syncWarning ? `${labels[nextMode]} (${res.syncWarning})` : labels[nextMode];
       setIdentitySaveMsg({ ok: !res.syncWarning, text });
       flash(text, !res.syncWarning);
       await Promise.resolve(onRefresh());
@@ -606,9 +615,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         setLocaleCurrency(res.settings.currency);
       }
       if (res.syncWarning) {
-        flash(`Paramètres enregistrés localement, mais synchronisation Supabase en erreur : ${res.syncWarning}`, false);
+        flash(`Paramètres enregistrés localement (${res.syncWarning}).`, false);
       } else {
-        flash('Paramètres généraux enregistrés et synchronisés avec Supabase.');
+        flash('Paramètres généraux enregistrés et synchronisés.');
       }
       await Promise.resolve(onRefresh());
     } catch (err) {
@@ -629,7 +638,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       const nextPages = publicPages.map((p) => (p.slug === res.page.slug ? res.page : p));
       onPagesUpdated(nextPages);
       if (res.syncWarning) {
-        flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée localement, mais sync Supabase : ${res.syncWarning}`, false);
+        flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée localement (${res.syncWarning}).`, false);
       } else {
         flash(`Page « ${PAGE_LABELS[res.page.slug]} » enregistrée et publiée.`);
       }
@@ -654,7 +663,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
         setPageDraft(JSON.parse(json) as PublicPageRecord);
       }
       if (res.syncWarning) {
-        flash(`Page réinitialisée localement, mais sync Supabase : ${res.syncWarning}`, false);
+        flash(`Page réinitialisée localement (${res.syncWarning}).`, false);
       } else {
         flash(`Page « ${PAGE_LABELS[pageDraft.slug]} » réinitialisée aux modèles dynamiques Groupe Genuis Box.`);
       }
@@ -702,7 +711,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
     { id: 'wp_plugin', label: 'Plugin WordPress', icon: Plug },
     { id: 'browser_ext', label: 'Extension Navigateur', icon: Puzzle },
     { id: 'billing', label: 'Forfaits, Paiements & Système', icon: CreditCard },
-    { id: 'supabase', label: 'Gestion Supabase', icon: Database },
+    { id: 'supabase', label: 'Base de données & Sync', icon: Database },
+    { id: 'servers', label: lang === 'fr' ? 'Serveurs & Variables' : 'Servers & Env Vars', icon: Server },
+    { id: 'security', label: lang === 'fr' ? 'Sécurité & OTP' : 'Security & OTP', icon: KeyRound },
   ];
 
   const activeUsersCount = users.filter((u) => u.status === 'active').length;
@@ -866,7 +877,9 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               { id: 'wp_plugin' as AdminTab, title: 'Suivi Plugin WordPress', desc: 'Téléchargements, activations, actions, désactivations, suppressions et motifs facultatifs.' },
               { id: 'browser_ext' as AdminTab, title: 'Suivi Extension Navigateur', desc: 'Installations par navigateur, audits lancés, désinstallations et commentaires utilisateurs.' },
               { id: 'billing' as AdminTab, title: 'Forfaits & Paiements', desc: 'Configurer les offres, crédits, règles d’injection, paiements et journaux d’audit.' },
-              { id: 'supabase' as AdminTab, title: 'Gestion Supabase', desc: 'Déployer les scripts SQL et synchroniser toutes les données (hors médias et base64).' },
+              { id: 'supabase' as AdminTab, title: 'Base de données & Sync', desc: 'Initialiser les tables et synchroniser toutes les données applicatives.' },
+              { id: 'servers' as AdminTab, title: 'Serveurs & Variables', desc: 'Centraliser URLs de callback, webhooks, origines WhatsAds/Geniis et statut des variables serveur (protégé par mot de passe + OTP).' },
+              { id: 'security' as AdminTab, title: 'Sécurité & OTP', desc: 'Configurer le nombre de chiffres OTP, la durée de validité, le verrouillage, les mots de passe et le coffre.' },
             ].map((card) => (
               <button
                 key={card.id}
@@ -914,10 +927,10 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${b2RecoveryLoading ? 'animate-spin' : ''}`} />
-                  Récupérer depuis Backblaze B2
+                  Récupérer depuis le coffre cloud
                 </button>
                 <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                  Bucket B2 + accès public permanent
+                  Stockage cloud + accès public permanent
                 </span>
               </div>
             </div>
@@ -925,7 +938,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               <div className="rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/50 dark:bg-indigo-950/20 p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                    Fichiers trouvés dans Backblaze B2 {b2RecoveryBucket ? `(${b2RecoveryBucket})` : ''}
+                    Fichiers trouvés dans le coffre médias cloud {b2RecoveryBucket ? `(${b2RecoveryBucket})` : ''}
                   </p>
                   <button
                     type="button"
@@ -1010,7 +1023,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 />
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 hover:underline cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingAsset === 'logo_light' ? 'Compression & envoi B2…' : 'Compresser & envoyer vers B2'}</span>
+                  <span>{uploadingAsset === 'logo_light' ? 'Compression & envoi…' : 'Compresser & envoyer'}</span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
@@ -1055,7 +1068,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 />
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-400 hover:underline cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingAsset === 'logo_dark' ? 'Compression & envoi B2…' : 'Compresser & envoyer vers B2'}</span>
+                  <span>{uploadingAsset === 'logo_dark' ? 'Compression & envoi…' : 'Compresser & envoyer'}</span>
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/gif"
@@ -1117,7 +1130,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 />
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{uploadingAsset === 'favicon' ? 'Compression & envoi B2…' : 'Compresser & envoyer vers B2'}</span>
+                  <span>{uploadingAsset === 'favicon' ? 'Compression & envoi…' : 'Compresser & envoyer'}</span>
                   <input
                     type="file"
                     accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp,.ico"
@@ -1727,6 +1740,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           creditPacks={creditPacks}
           paidServices={paidServices}
           pricingMatrix={pricingMatrix}
+          planFeatureCatalog={planFeatureCatalog}
           featureFlags={featureFlags}
           creditTransactions={creditTransactions}
           paymentTransactions={paymentTransactions}
@@ -1760,6 +1774,24 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           infra={infra}
           onRefresh={onRefresh}
           onNotify={flash}
+        />
+      )}
+
+      {/* TAB 11: SERVERS, BRIDGES & ENV VARS */}
+      {tab === 'servers' && (
+        <AdminServersEnvView
+          lang={lang}
+          onNotify={flash}
+          onOpenSecurity={() => setTab('security')}
+        />
+      )}
+
+      {/* TAB 12: SECURITY & OTP POLICY */}
+      {tab === 'security' && (
+        <AdminSecurityOtpView
+          lang={lang}
+          onNotify={flash}
+          onOpenServers={() => setTab('servers')}
         />
       )}
     </div>

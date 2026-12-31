@@ -62,21 +62,66 @@ export function getOrCreateRuntimeSecret(envVarNames: string[], purposeKey: stri
   return generated;
 }
 
+export function getGeniisAppUrl(): string {
+  return (process.env.GENIIS_APP_URL || process.env.GENIIS_URL || '').trim().replace(/\/+$/, '');
+}
+
+export function getGeniisBridgeKeyId(): string {
+  return (process.env.GENIIS_BRIDGE_KEY_ID || process.env.GENUIS_BRIDGE_KEY_ID || 'genuis-seo-v1').trim();
+}
+
 export function getGeniisBridgeSecret(): string {
-  return process.env.GENUIS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || '';
+  return (
+    process.env.GENIIS_BRIDGE_SECRET ||
+    process.env.GENUIS_BRIDGE_SECRET ||
+    process.env.GENIUS_BRIDGE_SECRET ||
+    ''
+  ).trim();
+}
+
+export function getGeniisWebhookSecret(): string {
+  return (process.env.GENIIS_WEBHOOK_SECRET || process.env.GENUIS_WEBHOOK_SECRET || getGeniisBridgeSecret()).trim();
 }
 
 export function getGenuisWebhookUrl(): string {
-  return (process.env.GENUIS_WEBHOOK_URL || process.env.GENIIS_WEBHOOK_URL || '').replace(/\/$/, '');
+  return (process.env.GENIIS_WEBHOOK_URL || process.env.GENUIS_WEBHOOK_URL || '').trim().replace(/\/+$/, '');
+}
+
+export function getGeniisSsoTtlSeconds(): number {
+  const raw = Number(process.env.GENIIS_SSO_TTL_SECONDS || 60);
+  if (!Number.isFinite(raw)) return 60;
+  return Math.max(30, Math.min(120, Math.round(raw)));
+}
+
+export function getGeniisAllowedOrigins(): string[] {
+  const origins = new Set<string>();
+  const add = (candidate: string) => {
+    const clean = candidate.trim();
+    if (!clean) return;
+    try {
+      const u = new URL(clean);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        origins.add(u.origin);
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  };
+  const appUrl = getGeniisAppUrl();
+  if (appUrl) add(appUrl);
+  for (const part of String(process.env.GENIIS_ALLOWED_ORIGIN || '').split(',')) {
+    add(part);
+  }
+  return Array.from(origins);
 }
 
 export function getWhatsAdsBridgeSecret(): string {
-  return process.env.WHATSADS_BRIDGE_SECRET || process.env.GENUIS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || '';
+  return process.env.WHATSADS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || process.env.GENUIS_BRIDGE_SECRET || process.env.GENIUS_BRIDGE_SECRET || '';
 }
 
 export function getSessionSecret(): string {
   return getOrCreateRuntimeSecret(
-    ['SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+    ['SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
     'session_signing'
   );
 }
@@ -191,7 +236,12 @@ export function verifyBridgeV1Signature(options: {
   if (!keyIdHeader || !keyIdHeader.trim()) {
     return { ok: false, reason: 'missing_key_id' };
   }
-  const expectedKeyId = (explicitKeyId || process.env.GENUIS_BRIDGE_KEY_ID || '').trim();
+  const expectedKeyId = (
+    explicitKeyId ||
+    process.env.GENIIS_BRIDGE_KEY_ID ||
+    process.env.GENUIS_BRIDGE_KEY_ID ||
+    ''
+  ).trim();
   if (expectedKeyId && keyIdHeader.trim() !== expectedKeyId) {
     return { ok: false, reason: 'unknown_bridge_key_id' };
   }
@@ -225,10 +275,9 @@ export function verifyBridgeV1Signature(options: {
     return { ok: false, reason: 'invalid_signature_format' };
   }
 
-  // Verify against canonical timestamp.nonce.rawBody or timestamp.rawBody
-  const sigA = computeHmacHex(secret, `${timestampHeader}.${nonce}.${rawBody}`);
-  const sigB = computeHmacHex(secret, `${timestampHeader}.${rawBody}`);
-  if (!safeCompareHex(signatureHeader, sigA) && !safeCompareHex(signatureHeader, sigB)) {
+  // Strictly bind HMAC signature to timestamp, nonce, and rawBody to guarantee replay protection integrity
+  const expectedSig = computeHmacHex(secret, `${timestampHeader}.${nonce}.${rawBody}`);
+  if (!safeCompareHex(signatureHeader, expectedSig)) {
     return { ok: false, reason: 'invalid_hmac_signature' };
   }
 
@@ -236,13 +285,20 @@ export function verifyBridgeV1Signature(options: {
   return { ok: true };
 }
 
-export function signSsoSessionCookie(payload: { siteId: string; source: string; exp: number }): string {
+export function signSsoSessionCookie(payload: {
+  siteId: string;
+  source: string;
+  exp: number;
+  role?: 'viewer' | 'analyst' | 'editor';
+}): string {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = computeHmacHex(getSessionSecret(), encoded);
   return `${encoded}.${sig}`;
 }
 
-export function verifySsoSessionCookie(rawValue?: string): { siteId: string; source: string; exp: number } | null {
+export function verifySsoSessionCookie(
+  rawValue?: string
+): { siteId: string; source: string; exp: number; role: 'viewer' | 'analyst' | 'editor' } | null {
   if (!rawValue) return null;
   const parts = rawValue.split('.');
   if (parts.length !== 2) return null;
@@ -254,9 +310,12 @@ export function verifySsoSessionCookie(rawValue?: string): { siteId: string; sou
       siteId?: string;
       source?: string;
       exp?: number;
+      role?: string;
     };
     if (!parsed.siteId || !parsed.exp || parsed.exp < Date.now()) return null;
-    return { siteId: parsed.siteId, source: parsed.source || 'geniis', exp: parsed.exp };
+    const role: 'viewer' | 'analyst' | 'editor' =
+      parsed.role === 'editor' || parsed.role === 'analyst' || parsed.role === 'viewer' ? parsed.role : 'viewer';
+    return { siteId: parsed.siteId, source: parsed.source || 'geniis', exp: parsed.exp, role };
   } catch {
     return null;
   }
@@ -351,7 +410,7 @@ export async function validateSafePublicUrl(
         }
       }
     } catch {
-      // Allow domain validation to succeed offline/sandbox; crawler itself will handle fetch failure
+      return { ok: false, reason: 'dns_resolution_failed' };
     }
   }
 
@@ -430,9 +489,33 @@ export function isProductionSeedBlocked(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.DISABLE_DEMO_SEED === 'true';
 }
 
+export function isAllowedRedirectUrl(
+  rawUrl: unknown,
+  allowedOrigins: string[],
+  options: { requireHttps?: boolean } = {}
+): { ok: boolean; url?: string; origin?: string } {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return { ok: false };
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (options.requireHttps) {
+      if (parsed.protocol !== 'https:') return { ok: false };
+    } else if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return { ok: false };
+    }
+    if (parsed.username || parsed.password) return { ok: false };
+    // Fail-closed: require at least one explicitly allowed origin
+    if (!Array.isArray(allowedOrigins) || allowedOrigins.length === 0 || !allowedOrigins.includes(parsed.origin)) {
+      return { ok: false };
+    }
+    return { ok: true, url: parsed.toString(), origin: parsed.origin };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function getVaultCipherKey(): Buffer {
   const secret = getOrCreateRuntimeSecret(
-    ['EXPERT_VAULT_SECRET', 'SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET'],
+    ['EXPERT_VAULT_SECRET', 'SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
     'expert_access_vault'
   );
   return crypto.createHash('sha256').update(secret, 'utf8').digest();

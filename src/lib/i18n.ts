@@ -26,6 +26,8 @@ export type ViewId =
   | 'adminExtensions'
   | 'adminSettings'
   | 'adminSupabase'
+  | 'adminServers'
+  | 'adminSecurity'
   | 'adminWarRoom'
   | 'adminConfig'
   | 'profile'
@@ -71,7 +73,9 @@ export const DICT = {
       adminPages: 'Pages légales & À propos',
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'Paramètres généraux',
-      adminSupabase: 'Gestion Supabase',
+      adminSupabase: 'Base de données & Sync',
+      adminServers: 'Serveurs & Variables',
+      adminSecurity: 'Sécurité & OTP',
       adminWarRoom: 'Genuis SEO War Room',
       adminConfig: 'Configuration',
       profile: 'Mon Profil',
@@ -107,7 +111,7 @@ export const DICT = {
       visitors: 'Visiteurs / mois',
       keywords: 'Mots-clés classés',
       alerts: 'Alertes critiques',
-      speed: 'Vitesse TTFB',
+      speed: 'Vitesse serveur',
       indexed: 'Pages indexées',
       credits: 'Crédits Genuis',
       supabaseDisk: 'Espace de données',
@@ -154,7 +158,9 @@ export const DICT = {
       adminPages: 'Legal & About Pages',
       adminExtensions: 'Plugins & Extensions',
       adminSettings: 'General Settings',
-      adminSupabase: 'Supabase Manager',
+      adminSupabase: 'Database & Sync',
+      adminServers: 'Servers & Env Vars',
+      adminSecurity: 'Security & OTP',
       adminWarRoom: 'Genuis SEO War Room',
       adminConfig: 'Configuration',
       profile: 'My Profile',
@@ -190,7 +196,7 @@ export const DICT = {
       visitors: 'Visitors / mo',
       keywords: 'Ranked Keywords',
       alerts: 'Critical Alerts',
-      speed: 'TTFB Speed',
+      speed: 'Server speed',
       indexed: 'Indexed Pages',
       credits: 'Genuis Credits',
       supabaseDisk: 'Data Storage',

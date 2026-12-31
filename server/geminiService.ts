@@ -351,3 +351,198 @@ Produis 3 variantes prêtes à publier + une recommandation visuelle complète (
   };
 }
 
+export async function translatePluginCatalog(params: {
+  targetLocale: string;
+  targetLanguageName: string;
+  strings: string[];
+}): Promise<{ translations: Record<string, string>; source: 'gemini' | 'passthrough' }> {
+  const cleanStrings = params.strings
+    .map((s) => String(s || '').trim())
+    .filter((s) => s.length > 0 && s.length <= 500)
+    .slice(0, 1000);
+
+  if (cleanStrings.length === 0) {
+    return { translations: {}, source: 'passthrough' };
+  }
+
+  const ai = getAiClient();
+  if (!ai) {
+    const out: Record<string, string> = {};
+    for (const s of cleanStrings) out[s] = s;
+    return { translations: out, source: 'passthrough' };
+  }
+
+  const resultMap: Record<string, string> = {};
+  const batchSize = 90;
+
+  for (let i = 0; i < cleanStrings.length; i += batchSize) {
+    const chunk = cleanStrings.slice(i, i + batchSize);
+    try {
+      const interaction = await ai.interactions.create({
+        model: DEFAULT_MODEL,
+        system_instruction: `You are a native professional WordPress SEO plugin localizer translating French UI strings into "${params.targetLanguageName}" (WordPress locale: ${params.targetLocale}).
+Rules:
+1. Return STRICT JSON matching the schema with an array of { "source": string, "translated": string }.
+2. Translate naturally, accurately, and idiomatically without grammatical errors.
+3. Preserve ALL printf placeholders (%s, %d, %1$s), HTML tags, shortcodes ([genuis_sitemap], [genuis_track_link], etc.), and brand names ("Genuis SEO", "WhatsAds", "Geniis IA", "IndexNow", "WordPress", "WooCommerce", "Elementor", "Divi", "Bricks", "Oxygen", "WPBakery", "Beaver Builder", "Schema", "JSON-LD", "HMAC", "GTIN", "MPN", "EAN").
+4. Keep UI button/tab labels concise.`,
+        input: JSON.stringify(chunk),
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              items: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    source: { type: 'string' },
+                    translated: { type: 'string' },
+                  },
+                  required: ['source', 'translated'],
+                },
+              },
+            },
+            required: ['items'],
+          },
+        },
+      });
+      const raw = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(raw) as { items?: Array<{ source?: string; translated?: string }> };
+      const items = Array.isArray(parsed.items) ? parsed.items : [];
+      for (const item of items) {
+        if (item && typeof item.source === 'string' && typeof item.translated === 'string' && item.source.trim()) {
+          resultMap[item.source] = item.translated.trim() || item.source;
+        }
+      }
+    } catch (err) {
+      console.warn('[translatePluginCatalog] batch fallback:', err instanceof Error ? err.message : String(err));
+    }
+    for (const s of chunk) {
+      if (!resultMap[s]) resultMap[s] = s;
+    }
+  }
+
+  return { translations: resultMap, source: 'gemini' };
+}
+
+export async function runWordPressGeniisAction(params: {
+  action: 'optimize_seo' | 'faq_schema' | 'content_brief' | 'product_copy' | 'chat';
+  siteName: string;
+  domain: string;
+  postTitle: string;
+  postContent: string;
+  focusKeywords: string[];
+  question?: string;
+  lang?: string;
+  postType?: string;
+}) {
+  const safeTitle = sanitizeForPrompt(params.postTitle || params.siteName, 180);
+  const safeBody = sanitizeForPrompt(params.postContent || '', 3000);
+  const safeQ = sanitizeForPrompt(params.question || '', 1000);
+  const safeKws = params.focusKeywords.slice(0, 6).map((k) => sanitizeForPrompt(k, 60));
+  const outLang = (params.lang || 'fr').slice(0, 24);
+
+  const ai = getAiClient();
+  if (!ai) {
+    const baseTopic = safeTitle || params.domain;
+    return {
+      source: 'local_deterministic',
+      titles: [
+        `${baseTopic} : guide complet et conseils d’expert`,
+        `${baseTopic} — Comparatif, tarifs et réponses clés`,
+        `Tout savoir sur ${baseTopic.toLowerCase()} | ${params.siteName}`,
+      ],
+      metaDescription: `Découvrez l’essentiel sur ${baseTopic} sur ${params.siteName} : points clés, guide pratique, FAQ détaillée et conseils actionnables.`,
+      focusKeywords: safeKws.length ? safeKws : [baseTopic.toLowerCase()],
+      h2Plan: [
+        `Comprendre ${baseTopic} en quelques minutes`,
+        `Étapes pratiques et bonnes pratiques`,
+        `Questions fréquentes sur ${baseTopic}`,
+      ],
+      faqs: [
+        {
+          q: `Comment choisir ou réussir ${baseTopic.toLowerCase()} ?`,
+          a: `Identifiez vos objectifs principaux, vérifiez les critères techniques essentiels et appuyez-vous sur les recommandations officielles publiées sur ${params.siteName}.`,
+        },
+        {
+          q: `Quels sont les points essentiels à retenir sur ${baseTopic} ?`,
+          a: `La cohérence éditoriale, la clarté des informations structurées et une réponse directe aux attentes de vos visiteurs font la différence.`,
+        },
+      ],
+      recommendedSchema: params.postType === 'product' ? 'Product' : 'Article',
+      draftBody: `<h2>${baseTopic} : vue d’ensemble</h2>\n<p>Présentation structurée et optimisée pour ${baseTopic}.</p>\n<h2>Points clés et mise en œuvre</h2>\n<p>Détaillez ici vos étapes, preuves concrètes et bénéfices mesurables.</p>`,
+      chatAnswer:
+        params.action === 'chat'
+          ? `Analyse locale pour « ${baseTopic} » (${params.domain}) : pensez à inclure votre mot-clé principal dès les 100 premiers mots, ajoutez au moins 2 sous-titres H2 structurés et reliez 2 articles internes complémentaires.`
+          : '',
+    };
+  }
+
+  const interaction = await ai.interactions.create({
+    model: DEFAULT_MODEL,
+    system_instruction: `Tu es Geniis IA, copilote SEO intégré directement dans WordPress.
+Réponds en langue "${outLang}". Respecte strictement Google Search Central : zéro promesse de classement garanti, titres ~55 caractères, méta-description ~145 caractères, FAQ utiles et factuelles. Retourne STRICTEMENT du JSON valide.`,
+    input: `Action demandée : ${params.action}
+Site : ${params.siteName} (${params.domain})
+Type WP : ${params.postType || 'post'}
+Titre actuel : ${safeTitle}
+Mots-clés cibles : ${safeKws.join(', ') || 'non définis'}
+Question utilisateur (si chat) : ${safeQ || 'aucune'}
+Extrait contenu : ${safeBody || '(vide)'}`,
+    store: false,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          titles: { type: 'array', items: { type: 'string' } },
+          metaDescription: { type: 'string' },
+          focusKeywords: { type: 'array', items: { type: 'string' } },
+          h2Plan: { type: 'array', items: { type: 'string' } },
+          faqs: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: { q: { type: 'string' }, a: { type: 'string' } },
+              required: ['q', 'a'],
+            },
+          },
+          recommendedSchema: { type: 'string' },
+          draftBody: { type: 'string' },
+          chatAnswer: { type: 'string' },
+        },
+        required: ['titles', 'metaDescription', 'focusKeywords', 'h2Plan', 'faqs', 'recommendedSchema', 'draftBody', 'chatAnswer'],
+      },
+    },
+  });
+
+  const raw = interaction.output_text?.trim() || '{}';
+  const parsed = JSON.parse(raw) as {
+    titles?: string[];
+    metaDescription?: string;
+    focusKeywords?: string[];
+    h2Plan?: string[];
+    faqs?: Array<{ q: string; a: string }>;
+    recommendedSchema?: string;
+    draftBody?: string;
+    chatAnswer?: string;
+  };
+  return {
+    source: 'gemini',
+    titles: (parsed.titles || []).slice(0, 4),
+    metaDescription: parsed.metaDescription || '',
+    focusKeywords: (parsed.focusKeywords || []).slice(0, 6),
+    h2Plan: (parsed.h2Plan || []).slice(0, 6),
+    faqs: (parsed.faqs || []).slice(0, 5),
+    recommendedSchema: parsed.recommendedSchema || 'Article',
+    draftBody: parsed.draftBody || '',
+    chatAnswer: parsed.chatAnswer || '',
+  };
+}
+
+

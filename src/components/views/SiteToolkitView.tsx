@@ -331,8 +331,8 @@ export const SiteToolkitView: React.FC<SiteToolkitViewProps> = ({ lang, site, on
           desc: isFr
             ? 'Affiche à vos clients la disponibilité et la sécurité SSL en temps réel.'
             : 'Public trust page showing real-time uptime, SSL, and email protection.',
-          url: links.hostedUrls?.status || links.statusUrl,
-          siteUrl: links.siteUrls ? `${links.siteOrigin}/status` : '',
+          url: isSiteMode && links.siteOrigin ? `${links.siteOrigin}/status` : (links.hostedUrls?.status || links.statusUrl),
+          siteUrl: links.siteOrigin ? `${links.siteOrigin}/status` : '',
           hostedUrl: links.hostedUrls?.status || links.statusUrl,
         },
       ]

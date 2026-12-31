@@ -39,13 +39,21 @@ services:
         sync: false
       - key: B2_PUBLIC_CDN_URL
         sync: false
+      - key: GENIIS_APP_URL
+        sync: false
       - key: GENIIS_BRIDGE_SECRET
         generateValue: true
-      - key: GENUIS_BRIDGE_KEY_ID
-        value: genuis_bridge_k1
-      - key: GENUIS_WEBHOOK_URL
+      - key: GENIIS_BRIDGE_KEY_ID
+        value: genuis-seo-v1
+      - key: GENIIS_WEBHOOK_SECRET
+        sync: false
+      - key: GENIIS_WEBHOOK_URL
         sync: false
       - key: GENIIS_ALLOWED_ORIGIN
+        sync: false
+      - key: GENIIS_SSO_TTL_SECONDS
+        value: "60"
+      - key: WHATSADS_URL
         sync: false
       - key: WHATSADS_API_URL
         sync: false
@@ -55,6 +63,50 @@ services:
         value: geniis_native_bridge
       - key: WHATSADS_OAUTH_SECRET
         sync: false
+      - key: WHATSADS_WORKSPACE_EMBED
+        value: "false"
+      - key: WHATSADS_SSO_TICKET_ENABLED
+        value: "false"
+      - key: OTP_MASTER_SECRET
+        generateValue: true
+      - key: ADMIN_SERVERS_PASSCODE
+        sync: false
+      - key: TRACKER_HASH_SALT
+        generateValue: true
+      - key: ALLOW_FIRST_USER_OWNER
+        value: "true"
+      - key: ALLOW_OTP_SANDBOX
+        value: "false"
+      - key: ALLOW_TEST_ACCOUNTS
+        value: "false"
+      - key: RESEND_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_SECURE
+        value: "false"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: FEEXPAY_SHOP_ID
+        sync: false
+      - key: FEEXPAY_API_KEY
+        sync: false
+      - key: FEEXPAY_WEBHOOK_SECRET
+        sync: false
+      - key: FEEXPAY_MODE
+        value: live
+      - key: B2_BUCKET_VISIBILITY
+        value: public
+      - key: B2_PUBLIC_CDN_SIGNS_PRIVATE
+        value: "false"
       - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
       - key: GOOGLE_OAUTH_CLIENT_SECRET
@@ -62,10 +114,6 @@ services:
       - key: BING_WEBMASTER_API_KEY
         sync: false
       - key: YANDEX_WEBMASTER_TOKEN
-        sync: false
-      - key: SPOTIFY_CLIENT_ID
-        sync: false
-      - key: SPOTIFY_CLIENT_SECRET
         sync: false
       - key: SESSION_SIGNING_SECRET
         generateValue: true

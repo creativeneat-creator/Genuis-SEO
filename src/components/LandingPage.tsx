@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
@@ -50,6 +50,7 @@ import type {
   GeneralSettingsConfig,
   Lang,
   PlanConfig,
+  PlanFeatureCatalogItem,
   PlatformFaqItem,
   PlatformPublicSeoHead,
   PublicPageSlug,
@@ -59,6 +60,12 @@ import type {
 } from '../../shared/types';
 import { AdvantagesAndFaqSections } from './landing/AdvantagesAndFaqSections';
 import { api } from '../lib/api';
+import {
+  formatFeatureAllocation,
+  getCardHighlightsForPlan,
+  getFeatureBadgeLabel,
+  isFeaturePromoActive,
+} from '../../shared/planFeatures';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import type { ViewId } from '../lib/i18n';
 import { useLocale } from '../lib/locale';
@@ -118,6 +125,7 @@ interface LandingPageProps {
   testAccountsEnabled?: boolean;
   faqs?: PlatformFaqItem[];
   seoHead?: PlatformPublicSeoHead;
+  initialAuditUrl?: string;
 }
 
 type LocalBusinessKey = 'bakery' | 'restaurant' | 'dentist' | 'artisan' | 'boutique';
@@ -590,6 +598,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   isAuthenticated = false,
   testAccountsEnabled = false,
   faqs = [],
+  initialAuditUrl = '',
 }) => {
   const { countryCode, currency: localeCurrency, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
@@ -601,8 +610,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     identity?.updatedAt
   );
   const [plans, setPlans] = useState<PlanConfig[]>([]);
+  const [featureCatalog, setFeatureCatalog] = useState<PlanFeatureCatalogItem[]>([]);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
-  const [auditUrl, setAuditUrl] = useState('');
+  const [auditUrl, setAuditUrl] = useState(initialAuditUrl || '');
   const [auditing, setAuditing] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditResult, setAuditResult] = useState<{
@@ -688,7 +698,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   useEffect(() => {
     api
       .getPublicPlans()
-      .then((res) => setPlans(res.plans || []))
+      .then((res) => {
+        setPlans(res.plans || []);
+        if (Array.isArray(res.featureCatalog)) {
+          setFeatureCatalog(res.featureCatalog);
+        }
+      })
       .catch(() => {});
   }, []);
 
@@ -757,9 +772,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     };
   }, [countryCode]);
 
-  const handleExpressAudit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = auditUrl.trim();
+  const autoAuditedUrlRef = useRef('');
+
+  const runExpressAudit = async (targetRaw: string) => {
+    const raw = targetRaw.trim();
     if (!raw || auditing) return;
     const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     setAuditUrl(normalized);
@@ -801,6 +817,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     } finally {
       setAuditing(false);
     }
+  };
+
+  useEffect(() => {
+    const incoming = (initialAuditUrl || '').trim();
+    if (!incoming || autoAuditedUrlRef.current === incoming) return;
+    autoAuditedUrlRef.current = incoming;
+    setAuditUrl(incoming);
+    void runExpressAudit(incoming);
+  }, [initialAuditUrl]);
+
+  const handleExpressAudit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runExpressAudit(auditUrl);
   };
 
   const handleOpenAuditedInStudio = () => {
@@ -2970,10 +2999,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Installation sans code en 2 minutes
               </span>
               <h3 className="font-display font-bold text-xl sm:text-2xl text-slate-950 dark:text-white">
-                Plugin WordPress Genuis SEO V1.0
+                Plugin WordPress Genuis SEO V1.1
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-xl">
-                Téléchargement gratuit sans compte. Compatible avec Yoast et Rank Math. Active le suivi de vos liens et la réparation en un clic dès son installation.
+                Téléchargement gratuit sans compte. Coexistence fluide avec vos extensions existantes. Active le suivi de vos liens et la réparation en un clic dès son installation.
               </p>
             </div>
           </div>
@@ -2982,7 +3011,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               type="button"
               onClick={() => {
                 api
-                  .downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.0.0.zip')
+                  .downloadVerifiedZip('/api/wordpress/download', 'genuis-seo-connector-1.1.0.zip')
                   .catch((err) => {
                     window.dispatchEvent(
                       new CustomEvent('gseo:toast', {
@@ -3180,16 +3209,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                               isHighlighted ? 'text-slate-200' : 'text-slate-600 dark:text-slate-300'
                             }`}
                           >
-                            {features.slice(0, 6).map((feat, idx) => (
-                              <li key={`${p.code}-lp-${idx}`} className="flex items-start gap-2.5">
-                                <CheckCircle2
-                                  className={`w-4 h-4 shrink-0 mt-0.5 ${
-                                    isHighlighted ? 'text-teal-400' : 'text-teal-600 dark:text-teal-400'
-                                  }`}
-                                />
-                                <span className="leading-snug">{feat}</span>
-                              </li>
-                            ))}
+                            {(() => {
+                              const dyn = getCardHighlightsForPlan(featureCatalog, p.code, lang, 6);
+                              if (dyn.length > 0) {
+                                return dyn.map((item) => (
+                                  <li key={`${p.code}-d-${item.id}`} className="flex items-start gap-2.5">
+                                    <CheckCircle2
+                                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                        isHighlighted ? 'text-teal-400' : 'text-teal-600 dark:text-teal-400'
+                                      }`}
+                                    />
+                                    <span className="leading-snug">
+                                      {item.text}
+                                      {item.badgeLabel && (
+                                        <span className={`ml-1.5 text-[10px] font-semibold ${isHighlighted ? 'text-teal-300' : 'text-teal-700 dark:text-teal-400'}`}>
+                                          · {item.badgeLabel}
+                                        </span>
+                                      )}
+                                      {item.promoLabel && (
+                                        <span className="ml-1.5 text-[10px] font-semibold text-rose-400">
+                                          · {item.promoLabel}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </li>
+                                ));
+                              }
+                              return features.slice(0, 6).map((feat, idx) => (
+                                <li key={`${p.code}-lp-${idx}`} className="flex items-start gap-2.5">
+                                  <CheckCircle2
+                                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                      isHighlighted ? 'text-teal-400' : 'text-teal-600 dark:text-teal-400'
+                                    }`}
+                                  />
+                                  <span className="leading-snug">{feat}</span>
+                                </li>
+                              ));
+                            })()}
                           </ul>
                         </div>
 
@@ -3307,66 +3363,74 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             </td>
                           ))}
                         </tr>
-                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
-                            {isFr ? 'Concurrents surveillés' : 'Tracked competitors'}
-                          </td>
-                          {plans.map((p) => (
-                            <td
-                              key={`cmp-${p.code}`}
-                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
-                            >
-                              {p.competitorsLimit ?? 3}
+                        {!featureCatalog.some((f) => !f.archived && f.showInComparison && f.key === 'competitors_tracked') && (
+                          <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                            <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                              {isFr ? 'Concurrents surveillés' : 'Tracked competitors'}
                             </td>
-                          ))}
-                        </tr>
-                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
-                            {isFr ? 'Veille concurrentielle active' : 'Competitive watch'}
-                          </td>
-                          {plans.map((p) => (
-                            <td
-                              key={`cw-${p.code}`}
-                              className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
-                            >
-                              {p.competitiveWatchEnabled !== false
-                                ? isFr ? 'Incluse' : 'Included'
-                                : '—'}
+                            {plans.map((p) => (
+                              <td
+                                key={`cmp-${p.code}`}
+                                className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                              >
+                                {p.competitorsLimit ?? 3}
+                              </td>
+                            ))}
+                          </tr>
+                        )}
+                        {!featureCatalog.some((f) => !f.archived && f.showInComparison && f.key === 'competitive_watch') && (
+                          <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                            <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                              {isFr ? 'Veille concurrentielle active' : 'Competitive watch'}
                             </td>
-                          ))}
-                        </tr>
-                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
-                            {isFr ? 'Correction sémantique manuelle (1 clic)' : 'One-click semantic fixes'}
-                          </td>
-                          {plans.map((p) => (
-                            <td
-                              key={`mi-${p.code}`}
-                              className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
-                            >
-                              {p.manualSemanticInjectionEnabled !== false
-                                ? isFr ? 'Incluse' : 'Included'
-                                : '—'}
+                            {plans.map((p) => (
+                              <td
+                                key={`cw-${p.code}`}
+                                className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
+                              >
+                                {p.competitiveWatchEnabled !== false
+                                  ? isFr ? 'Incluse' : 'Included'
+                                  : '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        )}
+                        {!featureCatalog.some((f) => !f.archived && f.showInComparison && f.key === 'manual_semantic_injection') && (
+                          <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                            <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                              {isFr ? 'Correction sémantique manuelle (1 clic)' : 'One-click semantic fixes'}
                             </td>
-                          ))}
-                        </tr>
-                        <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
-                          <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
-                            {isFr ? 'Auto-correction sécurisée / mois' : 'Safe auto-fixes / month'}
-                          </td>
-                          {plans.map((p) => (
-                            <td
-                              key={`ai-${p.code}`}
-                              className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
-                            >
-                              {p.autoSemanticInjectionEnabled
-                                ? p.autoInjectionMonthlyLimit && p.autoInjectionMonthlyLimit > 0
-                                  ? p.autoInjectionMonthlyLimit
-                                  : isFr ? 'Incluse' : 'Included'
-                                : '—'}
+                            {plans.map((p) => (
+                              <td
+                                key={`mi-${p.code}`}
+                                className="py-3.5 px-4 text-right text-slate-700 dark:text-slate-300"
+                              >
+                                {p.manualSemanticInjectionEnabled !== false
+                                  ? isFr ? 'Incluse' : 'Included'
+                                  : '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        )}
+                        {!featureCatalog.some((f) => !f.archived && f.showInComparison && f.key === 'auto_semantic_injection') && (
+                          <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                            <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                              {isFr ? 'Auto-correction sécurisée / mois' : 'Safe auto-fixes / month'}
                             </td>
-                          ))}
-                        </tr>
+                            {plans.map((p) => (
+                              <td
+                                key={`ai-${p.code}`}
+                                className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300"
+                              >
+                                {p.autoSemanticInjectionEnabled
+                                  ? p.autoInjectionMonthlyLimit && p.autoInjectionMonthlyLimit > 0
+                                    ? p.autoInjectionMonthlyLimit
+                                    : isFr ? 'Incluse' : 'Included'
+                                  : '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        )}
                         <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
                           <td className="py-3.5 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
                             {isFr ? 'Remise facturation annuelle' : 'Annual billing discount'}
@@ -3387,6 +3451,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             );
                           })}
                         </tr>
+                        {featureCatalog
+                          .filter((f) => !f.archived && f.showInComparison)
+                          .sort((a, b) => a.order - b.order)
+                          .map((item) => {
+                            const badgeText = getFeatureBadgeLabel(item.badge, lang);
+                            const promoActive = isFeaturePromoActive(item);
+                            return (
+                              <tr key={`lpdf-${item.id}`} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40 transition-colors">
+                                <td className="py-3 pl-6 pr-4 font-medium text-slate-700 dark:text-slate-300">
+                                  <span>{isFr ? item.labelFr : item.labelEn || item.labelFr}</span>
+                                  {badgeText && (
+                                    <span className="ml-1.5 text-[10px] font-semibold text-teal-700 dark:text-teal-400">
+                                      · {badgeText}
+                                    </span>
+                                  )}
+                                  {promoActive && (
+                                    <span className="ml-1.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                                      · {isFr ? item.promoLabelFr || 'Promo' : item.promoLabelEn || item.promoLabelFr || 'Promo'}
+                                    </span>
+                                  )}
+                                </td>
+                                {plans.map((p) => {
+                                  const f = formatFeatureAllocation(item, item.allocations?.[p.code], lang);
+                                  return (
+                                    <td
+                                      key={`lpdf-${item.id}-${p.code}`}
+                                      className={`py-3 px-4 text-right font-mono tabular-nums ${
+                                        f.muted
+                                          ? 'text-slate-400'
+                                          : f.accent === 'teal'
+                                            ? 'text-teal-700 dark:text-teal-400 font-semibold'
+                                            : f.accent === 'indigo'
+                                              ? 'text-indigo-700 dark:text-indigo-400 font-medium'
+                                              : f.accent === 'amber'
+                                                ? 'text-amber-700 dark:text-amber-400 font-medium'
+                                                : 'text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {f.text}
+                                    </td>
+                                  );
+                                })}
+                              </tr>
+                            );
+                          })}
                       </tbody>
                     </table>
                   </div>

@@ -18,7 +18,9 @@ ALTER TABLE public.genius_copilot_threads ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS genius_copilot_threads_service_all ON public.genius_copilot_threads;
 CREATE POLICY genius_copilot_threads_service_all ON public.genius_copilot_threads
-  FOR ALL USING (true) WITH CHECK (true);
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+REVOKE ALL ON TABLE public.genius_copilot_threads FROM anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.prune_copilot_split_threads()
 RETURNS INTEGER

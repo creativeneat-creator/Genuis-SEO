@@ -20,9 +20,9 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
- * Compresses images in-browser via HTMLCanvasElement BEFORE binary upload to Backblaze B2.
- * Videos, audio, PDFs, and ZIPs pass through untouched to the server ffmpeg/Ghostscript compressor.
- * NEVER uses FileReader.readAsDataURL or produces base64 strings.
+ * Compresses images in-browser via HTMLCanvasElement BEFORE binary upload to high-performance cloud storage.
+ * Videos, audio, PDFs, and ZIPs pass through untouched to the server compressor.
+ * NEVER produces data URL strings for large files.
  */
 export async function compressImageInBrowser(
   file: File,

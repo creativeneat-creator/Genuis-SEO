@@ -119,6 +119,7 @@ function VeracityTag({
 const DATA_VIEWS_NEEDING_SITE = new Set([
   'analytics',
   'searchControl',
+  'comparator',
   'comparateur',
   'audit',
   'keywords',

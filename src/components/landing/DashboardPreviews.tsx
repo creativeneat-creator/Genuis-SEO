@@ -382,8 +382,8 @@ function getCockpitChromeMeta(section: CockpitNavKey, lang: Lang): {
       };
     case 'wordpress':
       return {
-        sectionLabel: isFr ? 'Plugin WordPress V1.0' : 'WordPress Plugin V1.0',
-        urlLabel: 'maboutique.example/wp-admin · HMAC OK',
+        sectionLabel: isFr ? 'Plugin WordPress V1.1' : 'WordPress Plugin V1.1',
+        urlLabel: 'maboutique.example/wp-admin · Connecté',
         accent: 'indigo',
       };
     case 'local':
@@ -2150,7 +2150,7 @@ function WordPressConnectorInnerCanvas({
           </p>
         </div>
         <div className="rounded-lg border border-emerald-200/80 dark:border-emerald-900/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-2">
-          <p className="text-emerald-800 dark:text-emerald-300 truncate">{isFr ? 'Liaison HMAC' : 'HMAC Link'}</p>
+          <p className="text-emerald-800 dark:text-emerald-300 truncate">{isFr ? 'Liaison sécurisée' : 'Secure Link'}</p>
           <p className="font-mono tabular-nums text-sm font-bold text-emerald-700 dark:text-emerald-400 mt-0.5">
             {isFr ? 'Connecté' : 'Connected'}
           </p>

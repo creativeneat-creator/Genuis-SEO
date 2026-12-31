@@ -27,6 +27,8 @@ interface PublicWordPressPageProps {
   isAuthenticated?: boolean;
   onBackHome: () => void;
   onEnterWorkspace: () => void;
+  onOpenWhatsAds?: () => void;
+  onOpenGeniis?: () => void;
 }
 
 type FeatureKey = 'copilot' | 'shield' | 'timemachine' | 'migration' | 'watch';
@@ -38,6 +40,8 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
   isAuthenticated = false,
   onBackHome,
   onEnterWorkspace,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const { showLogo, showText } = getBrandDisplayFlags(identity);
   const activeLogo = resolveBrandAssetUrl(
@@ -110,11 +114,11 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
     },
     migration: {
       label: 'Migration sans risque',
-      title: 'Coexistence & simulation avant toute migration Yoast / Rank Math',
+      title: 'Coexistence & simulation avant toute reprise d’extension SEO',
       summary:
         'Simulez l’import de vos réglages SEO existants pour vérifier exactement ce qui sera repris — sans rien désactiver ni écraser.',
       points: [
-        'Mode « test à blanc » pour compter vos fiches Yoast, Rank Math et AIOSEO.',
+        'Mode « test à blanc » pour inventorier vos fiches et réglages SEO existants.',
         'Export de sauvegarde avant toute copie de données.',
         'Aucun double balisage : votre extension actuelle reste respectée.',
       ],
@@ -262,7 +266,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             {[
               { step: '01', title: 'Télécharger l’extension', desc: 'Cliquez sur le bouton ci-dessus pour récupérer le fichier officiel prêt à l’emploi, sans création de compte.' },
               { step: '02', title: 'Activer dans WordPress', desc: 'Dans votre espace WordPress, ouvrez Extensions → Ajouter → Téléverser une extension puis activez-la.' },
-              { step: '03', title: 'Relier sans mot de passe (HMAC)', desc: 'Collez votre Site Key, Key ID et secret HMAC généré dans Intégrations → WordPress pour activer audits, veille et injection signée.' },
+              { step: '03', title: 'Relier sans mot de passe (clé dédiée)', desc: 'Collez votre Site Key, Key ID et clé secrète générée dans Intégrations → WordPress pour activer audits, veille et mises à jour sécurisées.' },
             ].map((s) => (
               <div key={s.step} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
                 <span className="font-mono text-xs font-bold text-teal-600 dark:text-teal-400">{s.step}</span>
@@ -272,7 +276,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             ))}
           </div>
           <div className="rounded-2xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/20 p-4 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-            <strong className="text-teal-800 dark:text-teal-300">Inclus nativement (niveau Rank Math Pro+ sans surcoût) :</strong>{' '}
+            <strong className="text-teal-800 dark:text-teal-300">Inclus nativement (suite SEO avancée sans surcoût) :</strong>{' '}
             Score SEO 0–100 en direct (jusqu’à 5 mots-clés), garde Anti-Cannibalisation locale, Sitemaps XML &amp; HTML, <code className="font-mono">/llms.txt</code> &amp; <code className="font-mono">robots.txt</code>, Schema Graph &amp; Breadcrumbs, OpenGraph &amp; Twitter Cards, Redirections Regex/410/auto-slug &amp; import CSV, IndexNow instantané, Image SEO (auto alt/title &amp; CLS), WooCommerce Product Schema, <code className="font-mono">hreflang</code> Polylang/WPML, Liens internes &amp; pages orphelines, Détection Content Decay et liens suivis WhatsApp/Téléphone/QR.
           </div>
         </section>
@@ -341,7 +345,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-2">
             <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400 text-xs font-semibold">
               <Layers className="w-4 h-4" />
-              <span>Coexistence Yoast / Rank Math</span>
+              <span>Coexistence douce avec vos extensions SEO</span>
             </div>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
               Détection douce sans désactivation forcée ni balises en double. Vous gardez toujours le contrôle total sur votre configuration.
@@ -409,15 +413,14 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                 Développez votre audience locale ou monétisez votre site uniquement si vous choisissez d’activer cette passerelle.
               </p>
             </div>
-            <a
-              href="https://whatsads.onrender.com"
-              target="_blank"
-              rel="noreferrer"
-              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600"
-              aria-label="Découvrir WhatsAds"
+            <button
+              type="button"
+              onClick={() => (onOpenWhatsAds ? onOpenWhatsAds() : onEnterWorkspace())}
+              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600 cursor-pointer"
+              aria-label="Ouvrir WhatsAds Campaign Cockpit"
             >
               <ExternalLink className="w-4 h-4" />
-            </a>
+            </button>
           </div>
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex items-start justify-between gap-4">
             <div className="space-y-1">
@@ -427,15 +430,14 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                 Déléguez vos tâches récurrentes à des employés virtuels connectés en un clic et toujours sous votre validation.
               </p>
             </div>
-            <a
-              href="https://geniis.onrender.com"
-              target="_blank"
-              rel="noreferrer"
-              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600"
-              aria-label="Découvrir Geniis"
+            <button
+              type="button"
+              onClick={() => (onOpenGeniis ? onOpenGeniis() : onEnterWorkspace())}
+              className="shrink-0 p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-teal-600 cursor-pointer"
+              aria-label="Ouvrir GENIIS — Assistants métiers"
             >
               <ExternalLink className="w-4 h-4" />
-            </a>
+            </button>
           </div>
         </section>
       </main>

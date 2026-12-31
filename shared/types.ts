@@ -21,6 +21,13 @@ export interface Organization {
   name: string;
   planCode: PlanCode;
   creditsBalance: number;
+  purchasedAddonKeys?: string[];
+  planSnapshot?: {
+    planCode: PlanCode;
+    version: number;
+    entitlements: PlanFeatureEntitlement[];
+    capturedAt: string;
+  };
   dataNetworkOptIn: boolean;
   dataNetworkScopes: string[];
   dataNetworkVersion: number;
@@ -89,6 +96,13 @@ export interface SiteRecord {
   wpBridgeKeyId?: string;
   wpBridgeSecretConfigured?: boolean;
   publicSlug?: string;
+  trafficShield?: {
+    botThresholdScore: number;
+    blockAutomatedBots: boolean;
+    quarantineSpamReferrers: boolean;
+    whitelistedPaths: string[];
+    updatedAt: string;
+  };
   lastAuditAt?: string;
   updatedAt: string;
   createdAt: string;
@@ -924,6 +938,90 @@ export interface PlanConfig {
   autoInjectionMonthlyLimit?: number;
 }
 
+export type PlanFeatureCategory =
+  | 'audit'
+  | 'analytics'
+  | 'content'
+  | 'watch'
+  | 'integrations'
+  | 'agency'
+  | 'ecosystem'
+  | 'support';
+
+export type PlanFeatureType = 'boolean' | 'quota' | 'tier' | 'credits' | 'teaser';
+
+export type PlanFeatureBadge = 'none' | 'new' | 'popular' | 'exclusive' | 'beta' | 'partner' | 'soon';
+
+export interface PlanFeatureAllocation {
+  enabled: boolean;
+  /** Numeric quota for 'quota' / 'teaser' or credit cost for 'credits'. */
+  limit?: number;
+  /** When true, displays 'Illimité' / 'Unlimited' for quota features. */
+  unlimited?: boolean;
+  /** Selected tier label for 'tier' features (e.g. 'Standard', 'Avancé', 'Dédié'). */
+  tierValue?: string;
+  /** Optional monthly credit unlock cost when enabled=false or type='credits'. */
+  creditsCost?: number;
+  /** Optional add-on monthly price in USD if sold separately. */
+  addonPriceUsd?: number;
+}
+
+export interface PlanFeatureCatalogItem {
+  id: string;
+  key: string;
+  category: PlanFeatureCategory;
+  type: PlanFeatureType;
+  labelFr: string;
+  labelEn: string;
+  descriptionFr?: string;
+  descriptionEn?: string;
+  unitFr?: string;
+  unitEn?: string;
+  tierOptionsFr?: string[];
+  tierOptionsEn?: string[];
+  badge?: PlanFeatureBadge;
+  /** Optional link to an existing global featureFlag key. */
+  linkedFlagKey?: string;
+  /** Optional internal estimated monthly unit cost in USD (for admin margin simulator). */
+  estimatedUnitCostUsd?: number;
+  /** Optional promotional window (ISO date strings YYYY-MM-DD or full ISO). */
+  promoStartsAt?: string;
+  promoEndsAt?: string;
+  promoLabelFr?: string;
+  promoLabelEn?: string;
+  /** Keep access for existing subscribers when toggled off on a plan. */
+  grandfatherExisting?: boolean;
+  showOnCard: boolean;
+  showInComparison: boolean;
+  archived?: boolean;
+  order: number;
+  source?: 'system' | 'admin';
+  /** Optional overall add-on price in USD */
+  addonPriceUsd?: number;
+  allocations: Record<PlanCode, PlanFeatureAllocation>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlanFeatureEntitlement {
+  id: string;
+  key: string;
+  category: PlanFeatureCategory;
+  type: PlanFeatureType;
+  allowed: boolean;
+  globallyPaused: boolean;
+  promoActive: boolean;
+  canUnlockWithCredits?: boolean;
+  reason?: 'included' | 'teaser' | 'credits_unlock' | 'addon' | 'plan_locked' | 'flag_paused';
+  reasonFr?: string;
+  limit?: number;
+  unlimited?: boolean;
+  tierValue?: string;
+  creditsCost?: number;
+  addonPriceUsd?: number;
+  upgradePlanCode?: PlanCode;
+}
+
 export interface CreditPackConfig {
   id: string;
   credits: number;
@@ -1081,11 +1179,14 @@ export type PaymentStatus = 'confirmed' | 'pending' | 'failed' | 'expired' | 'du
 export interface PaymentTransactionRecord {
   id: string;
   organizationId: string;
+  actorEmail?: string;
   provider: PaymentProvider;
-  kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
+  kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase' | 'addon_purchase';
   planCode?: PlanCode;
   billingCycle?: 'monthly' | 'annual';
   serviceId?: string;
+  addonFeatureId?: string;
+  addonFeatureKey?: string;
   creditsAmount?: number;
   amountUsd: number;
   amountXof: number;
@@ -1232,6 +1333,13 @@ export interface ManagedUserRecord {
   preferredLanguage?: string;
   preferredCurrency?: string;
   creditsBalance?: number;
+  purchasedAddonKeys?: string[];
+  planSnapshot?: {
+    planCode: PlanCode;
+    version: number;
+    entitlements: PlanFeatureEntitlement[];
+    capturedAt: string;
+  };
   maxSitesQuota?: number;
   monthlyAuditQuota?: number;
   storageQuotaMb?: number;
@@ -1306,6 +1414,48 @@ export interface GeneralSettingsConfig {
   defaultNewUserRole?: ManagedUserRole;
   defaultRolePermissions?: Partial<Record<ManagedUserRole, UserModulePermissions>>;
   updatedAt: string;
+}
+
+export interface SecurityPolicyConfig {
+  otpLength: number; // 4 to 10 digits
+  otpTtlMinutes: number; // 1 to 30 minutes
+  otpMaxAttempts: number; // 3 to 10 attempts
+  otpLockoutMinutes: number; // 5 to 120 minutes
+  otpMaxResends: number; // 1 to 10 resends
+  otpResendCooldownSec: number; // 15 to 180 seconds (exponential base)
+  otpAllowSandboxInDev: boolean; // strictly ignored when NODE_ENV === 'production'
+  minPasswordLength: number; // 8 to 24 chars
+  minPasswordClasses: number; // 2 to 4 classes (lower/upper/digit/symbol)
+  blockCommonWeakPasswords: boolean;
+  blockEmailInPassword: boolean;
+  protectServersEnv: boolean;
+  serversRequirePassword: boolean;
+  serversRequireOtp: boolean;
+  serversUnlockTtlMinutes: number; // 5 to 120 minutes
+  serversOtpEmailOverride?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface AdminServersVaultStatus {
+  protectionEnabled: boolean;
+  requirePassword: boolean;
+  requireOtp: boolean;
+  unlockTtlMinutes: number;
+  otpLength: number;
+  otpTtlMinutes: number;
+  passcodeConfigured: boolean;
+  passcodeSource: 'env' | 'vault' | 'none';
+  canClaimInitialPasscode: boolean;
+  otpTargetMasked: string;
+  emailProvider: {
+    configured: boolean;
+    provider: 'resend' | 'brevo' | 'smtp' | 'none';
+    fromAddress: string;
+    sandboxAllowed: boolean;
+  };
+  unlocked: boolean;
+  unlockedUntil?: string;
 }
 
 export type PublicPageSlug = 'privacy' | 'legal' | 'about' | 'terms';
@@ -1550,6 +1700,30 @@ export interface AgencyTeamMember {
   role: 'manager' | 'seo_lead' | 'editor' | 'analyst' | 'viewer';
   assignedClientIds: string[];
   status: 'active' | 'invited' | 'suspended';
+  salaryMonthlyUsd?: number;
+  commissionRatePct?: number;
+  payoutMethod?: string;
+  totalPaidOutUsd?: number;
+  lastPayoutAt?: string;
+  createdAt: string;
+}
+
+export interface AgencyPayoutRecord {
+  id: string;
+  ownerAgencyEmail?: string;
+  memberId: string;
+  memberName: string;
+  memberEmail: string;
+  periodLabel: string;
+  baseAmountUsd: number;
+  commissionAmountUsd: number;
+  bonusAmountUsd: number;
+  totalAmountUsd: number;
+  currency: string;
+  paymentMethod: string;
+  status: 'scheduled' | 'paid';
+  paidAt?: string;
+  note?: string;
   createdAt: string;
 }
 
@@ -2539,4 +2713,190 @@ export interface UserProfileViewPayload {
   hasPasswordAuth: boolean;
   notifications: UserNotificationPrefs;
   updatedAt?: string;
+}
+
+export type WhatsAdsCampaignSource =
+  | 'whatsapp_status'
+  | 'whatsapp_channel'
+  | 'tiktok'
+  | 'youtube'
+  | 'facebook'
+  | 'instagram'
+  | 'telegram'
+  | 'web';
+
+export type WhatsAdsCampaignObjective =
+  | 'traffic'
+  | 'whatsapp_leads'
+  | 'conversions'
+  | 'awareness';
+
+export interface WhatsAdsContextPrefill {
+  sourceType?: 'site' | 'audit' | 'keyword' | 'page' | 'wp_post' | 'woo_product';
+  siteId?: string;
+  siteName?: string;
+  sourceUrl?: string;
+  title?: string;
+  excerpt?: string;
+  featuredImage?: string;
+  productPrice?: string;
+  currency?: string;
+  seoScore?: number;
+  focusKeyword?: string;
+  postId?: number;
+  postType?: string;
+  loadSpeedMs?: number;
+  hasOgImage?: boolean;
+  trackerActive?: boolean;
+}
+
+export interface WhatsAdsWalletInfo {
+  balance: number;
+  currency: string;
+  escrowBalance?: number;
+  worthCredits?: number;
+  organizationName?: string;
+}
+
+export interface WhatsAdsWorthPrediction {
+  estimatedViews: number;
+  estimatedVerifiedWorthViews: number;
+  estimatedClicks: number;
+  estimatedLeads: number;
+  estimatedCostPerVerifiedView: number;
+  confidenceScore: number;
+  recommendedBudget?: number;
+  currency?: string;
+}
+
+export interface WhatsAdsStudioMediaVariant {
+  id: string;
+  url: string;
+  thumbnailUrl?: string;
+  aspectRatio: '1:1' | '4:5' | '9:16' | '16:9';
+  caption?: string;
+  headline?: string;
+  source?: string;
+}
+
+export interface WhatsAdsCampaignDraft {
+  contextKey: string;
+  title: string;
+  destinationUrl: string;
+  sources: WhatsAdsCampaignSource[];
+  objective: WhatsAdsCampaignObjective;
+  hookText: string;
+  ctaLabel: string;
+  targetCountries: string;
+  targetInterests: string;
+  targetLanguage: string;
+  budgetAmount: number;
+  budgetCurrency: string;
+  durationDays: number;
+  primaryMediaUrl: string;
+  storyMediaUrl: string;
+  bannerMediaUrl: string;
+  updatedAt: string;
+}
+
+export interface WhatsAdsCampaignRecord {
+  id: string;
+  title: string;
+  status: 'draft' | 'moderation' | 'active' | 'paused' | 'completed' | string;
+  sources: WhatsAdsCampaignSource[];
+  objective?: string;
+  destinationUrl?: string;
+  budgetAmount?: number;
+  budgetCurrency?: string;
+  spentAmount: number;
+  impressions: number;
+  worthVerifiedViews: number;
+  clicks: number;
+  leads: number;
+  createdAt?: string;
+  updatedAt?: string;
+  timeline?: Array<{
+    date: string;
+    impressions: number;
+    worthViews: number;
+    clicks: number;
+    leads: number;
+    spend: number;
+  }>;
+}
+
+export interface WhatsAdsAutopilotProposal {
+  id: string;
+  campaignId?: string;
+  campaignTitle?: string;
+  title: string;
+  rationale: string;
+  expectedImpact?: string;
+  priority?: 'high' | 'medium' | 'low';
+  status: 'pending' | 'approved' | 'rejected' | 'applied';
+  createdAt?: string;
+}
+
+export interface WhatsAdsCockpitStatus {
+  connected: boolean;
+  needsReauth?: boolean;
+  authMode: 'oauth_pkce' | 'not_connected';
+  oauthConfigured: boolean;
+  bridgeConfigured: boolean;
+  hasClientSecret: boolean;
+  whatsadsApiUrl: string;
+  whatsadsWebUrl: string;
+  whatsadsOrigin: string;
+  clientId: string;
+  accountLabel?: string;
+  whatsadsOrganizationId?: string;
+  whatsadsOrganizationName?: string;
+  scopes: string[];
+  expiresAt?: number;
+  workspaceEmbedEnabled: boolean;
+  ssoTicketEnabled: boolean;
+  wallet?: WhatsAdsWalletInfo | null;
+}
+
+export type GeniisEmbedTab = 'campaigns' | 'agents' | 'chat' | 'stats';
+
+export interface GeniisEmbedContext {
+  source?: 'overview' | 'dashboard' | 'audit' | 'keyword' | 'analytics' | 'intelligence' | 'integrations' | 'public_wp' | 'wp_post' | 'woo_product' | 'site';
+  siteId?: string;
+  siteName?: string;
+  siteUrl?: string;
+  seoScore?: number;
+  criticalIssuesCount?: number;
+  topIssues?: Array<{ title: string; severity: string; pageUrl?: string }>;
+  keyword?: string;
+  targetUrl?: string;
+  postId?: number;
+  postType?: string;
+  postTitle?: string;
+  postExcerpt?: string;
+  postUrl?: string;
+  lang?: string;
+}
+
+export interface GeniisEmbedSessionResponse {
+  ok: boolean;
+  status?: 'ok' | 'unconfigured' | 'auth_required' | 'unreachable';
+  embedUrl?: string;
+  ticket?: string;
+  allowedOrigin?: string;
+  expiresAt?: string;
+  expiresInSeconds?: number;
+  launchUrl?: string;
+  connectUrl?: string;
+  missingVars?: string[];
+  message?: string;
+}
+
+export interface GeniisFullLaunchResponse {
+  ok: boolean;
+  status?: 'ok' | 'unconfigured' | 'unreachable';
+  launchUrl?: string;
+  expiresInSeconds?: number;
+  expiresAt?: string;
+  message?: string;
 }

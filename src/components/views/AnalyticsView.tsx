@@ -35,9 +35,12 @@ import {
 import type {
   BotHitRecord,
   DailyRollup,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   Lang,
   SiteRecord,
   TrackingEventBuffer,
+  WhatsAdsContextPrefill,
   ZeroPartyIntentSignal,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
@@ -62,6 +65,8 @@ interface AnalyticsViewProps {
   appUrl: string;
   onRefresh: () => void;
   onOpenScriptModal?: () => void;
+  onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
@@ -87,6 +92,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   appUrl,
   onRefresh,
   onOpenScriptModal,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const { currency } = useLocale();
   const isAuthorized = isSiteTrackingAuthorized(site);
@@ -435,12 +442,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         window.location.assign(res.authUrl);
         return;
       }
-      setMissingEnvVars(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']);
+      setMissingEnvVars(res.requiredEnvVars?.length ? res.requiredEnvVars : ['oauth']);
       setGa4Error(
         res.error ||
           (lang === 'fr'
-            ? 'Variables OAuth Google non configurées côté serveur.'
-            : 'Google OAuth environment variables are not configured on the server.')
+            ? 'La connexion Google Analytics 4 nécessite une activation administrateur.'
+            : 'Google Analytics 4 connection requires administrator activation.')
       );
       await loadConnectors();
     } catch (err) {
@@ -519,7 +526,31 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </p>
         </div>
 
-        <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenGeniis && site && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenGeniis({
+                  siteId: site.id,
+                  targetTab: 'stats',
+                  context: {
+                    source: 'analytics',
+                    siteId: site.id,
+                    siteName: site.siteName,
+                    siteUrl: site.siteUrl,
+                    seoScore: site.seoScore,
+                  },
+                })
+              }
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Bot className="w-3.5 h-3.5 text-teal-600" />
+              <span>{lang === 'fr' ? 'GENIIS Stats' : 'GENIIS Stats'}</span>
+            </button>
+          )}
+          <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+        </div>
       </div>
 
       {selectedPeriod.tense === 'future' && (
@@ -744,7 +775,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   Évolution quotidienne Visiteurs & Sessions ({period})
                 </h2>
               </div>
-              <span className="text-[11px] font-mono text-slate-500">source: observed_tracker</span>
+              <span className="text-[11px] text-slate-500">{lang === 'fr' ? 'Mesure directe' : 'Direct measurement'}</span>
             </div>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
@@ -861,7 +892,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Matrice Campagnes UTM</h2>
-                <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+                <span className="text-xs text-slate-500">{lang === 'fr' ? 'Mesure directe' : 'Direct measurement'}</span>
               </div>
               <div className="overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
@@ -906,7 +937,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Pages populaires, entrée/sortie, scroll & taux de conversion
               </h2>
-              <span className="text-xs font-mono text-slate-500">source: observed_tracker</span>
+              <span className="text-xs text-slate-500">{lang === 'fr' ? 'Mesure directe' : 'Direct measurement'}</span>
             </div>
             <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
@@ -917,6 +948,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                     <th className="py-2.5 px-4 font-medium text-right">Scroll moy.</th>
                     <th className="py-2.5 px-4 font-medium text-right">Durée moy.</th>
                     <th className="py-2.5 px-5 font-medium text-right">Conversions (tx)</th>
+                    {onOpenWhatsAds && <th className="py-2.5 px-4 font-medium text-right">Action</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -933,11 +965,33 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                       <td className="py-2.5 px-5 text-right font-mono tabular-nums text-teal-700 dark:text-teal-400">
                         {p.conversions} ({p.convRatePct}%)
                       </td>
+                      {onOpenWhatsAds && site && (
+                        <td className="py-2.5 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const fullUrl = `${site.siteUrl.replace(/\/+$/, '')}/${p.path.replace(/^\/+/, '')}`;
+                              onOpenWhatsAds({
+                                sourceType: 'page',
+                                siteId: site.id,
+                                siteName: site.siteName,
+                                sourceUrl: fullUrl,
+                                title: `${site.siteName} — ${p.path}`,
+                                seoScore: site.seoScore,
+                                trackerActive: site.trackingStatus === 'tracking_active',
+                              });
+                            }}
+                            className="min-h-[28px] px-2.5 rounded-lg border border-teal-600/40 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 whitespace-nowrap"
+                          >
+                            {lang === 'fr' ? 'Propulser' : 'Boost'}
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {topPages.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-500">Aucune page observée sur cette période.</td>
+                      <td colSpan={onOpenWhatsAds ? 6 : 5} className="py-8 text-center text-slate-500">Aucune page observée sur cette période.</td>
                     </tr>
                   )}
                 </tbody>
@@ -1135,9 +1189,9 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               {aiReply && (
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-4 space-y-2 text-xs">
                   <p className="text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">{aiReply.answer}</p>
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-slate-500">
-                    <span>Preuve : {aiReply.sqlSummary}</span>
-                    <span>{aiReply.dataSource} · {aiReply.model}</span>
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-wrap justify-between gap-2 text-[11px] text-slate-500">
+                    <span>{lang === 'fr' ? 'Source : trafic réel mesuré sur votre site' : 'Source: live traffic measured on your site'}</span>
+                    <span>{lang === 'fr' ? 'Assistant analytique' : 'Analytics assistant'}</span>
                   </div>
                 </div>
               )}

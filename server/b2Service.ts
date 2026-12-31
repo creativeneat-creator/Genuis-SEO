@@ -701,13 +701,19 @@ export async function listB2BrandingObjects(
 }
 
 export function getB2CorsTemplate(appUrl?: string) {
-  const origins = new Set<string>(['https://genius-seo.onrender.com', 'http://localhost:3000']);
-  if (appUrl && /^https?:\/\//i.test(appUrl)) {
+  const origins = new Set<string>();
+  const addOrigin = (candidate?: string) => {
+    if (!candidate || !/^https?:\/\//i.test(candidate)) return;
     try {
-      origins.add(new URL(appUrl).origin);
+      origins.add(new URL(candidate).origin);
     } catch {
-      // ignore invalid appUrl
+      // ignore invalid URL
     }
+  };
+  addOrigin(appUrl);
+  addOrigin(process.env.APP_URL);
+  if (process.env.NODE_ENV !== 'production' || origins.size === 0) {
+    origins.add('http://localhost:3000');
   }
   return [
     {

@@ -1,13 +1,16 @@
 import type {
   AdminAuditEntry,
+  AdminServersVaultStatus,
   AgencyClient,
   AgencyCopilotConfig,
   AgencyDocumentLine,
   AgencyInvoiceRecord,
+  AgencyPayoutRecord,
   AgencyProfileConfig,
   AgencyQuoteRecord,
   AgencyTeamMember,
   AgentPermission,
+  SecurityPolicyConfig,
   AiTaskLog,
   AuditReport,
   CopilotBriefingPayload,
@@ -30,6 +33,10 @@ import type {
   DataNetworkBenchmarkSummary,
   DlqItem,
   DynamicPricingMatrixConfig,
+  GeniisEmbedContext,
+  GeniisEmbedSessionResponse,
+  GeniisEmbedTab,
+  GeniisFullLaunchResponse,
   GeoMentionRecord,
   IdeaAnalysis,
   SignupRoleChoice,
@@ -107,6 +114,12 @@ import type {
   PlatformWarRoomDecision,
   PlatformWarRoomKeyword,
   PlatformWarRoomState,
+  PlanFeatureAllocation,
+  PlanFeatureBadge,
+  PlanFeatureCatalogItem,
+  PlanFeatureCategory,
+  PlanFeatureEntitlement,
+  PlanFeatureType,
   UserNotificationPrefs,
   UserProfileViewPayload,
   SiteToolkitLinks,
@@ -114,6 +127,14 @@ import type {
   TitleExperimentRecord,
   UniversalDeployPack,
   YouTubeAuditResult,
+  WhatsAdsAutopilotProposal,
+  WhatsAdsCampaignDraft,
+  WhatsAdsCampaignRecord,
+  WhatsAdsCockpitStatus,
+  WhatsAdsContextPrefill,
+  WhatsAdsStudioMediaVariant,
+  WhatsAdsWalletInfo,
+  WhatsAdsWorthPrediction,
 } from '../../shared/types';
 import { getInMemoryAccessToken } from './supabaseClient';
 
@@ -144,6 +165,7 @@ export interface BootstrapPayload {
   agencyQuotes?: AgencyQuoteRecord[];
   agencyInvoices?: AgencyInvoiceRecord[];
   agencyTeam?: AgencyTeamMember[];
+  agencyPayouts?: AgencyPayoutRecord[];
   agencyKeywords?: KeywordRecord[];
   agencyAudits?: AuditReport[];
   agencyPortalTokens?: Record<string, string>;
@@ -165,6 +187,8 @@ export interface BootstrapPayload {
   wordpressPackage: WordPressPackageInfo | null;
   featureFlags: Record<string, boolean>;
   plans: PlanConfig[];
+  planFeatureCatalog?: PlanFeatureCatalogItem[];
+  entitlements?: PlanFeatureEntitlement[];
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
   pricingMatrix?: DynamicPricingMatrixConfig;
@@ -178,7 +202,9 @@ export interface BootstrapPayload {
     clientId: string;
     authorizeEndpoint: string;
     tokenEndpoint: string;
+    revokeEndpoint?: string;
     pkceRequired: boolean;
+    codeChallengeMethod?: string;
     scopes: string[];
   };
   adaptersStatus: {
@@ -227,9 +253,105 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `HTTP ${res.status}`);
+    const errPayload = data as { error?: string; message?: string };
+    throw new Error(errPayload.message || errPayload.error || `HTTP ${res.status}`);
   }
   return data as T;
+}
+
+export interface ServerEnvOverviewResponse {
+  ok: boolean;
+  effectiveAppUrl: string;
+  devOrigin: string;
+  sharedOrigin: string;
+  nodeEnv: string;
+  region: string;
+  whatsadsConnectedFlag: boolean;
+  whatsadsWorkspaceEmbedEnabled: boolean;
+  whatsadsSsoTicketEnabled: boolean;
+  geniisConfigured: boolean;
+  publicEndpoints: {
+    whatsadsWebUrl: string;
+    whatsadsApiUrl: string;
+    oauthAuthorize: string;
+    oauthToken: string;
+    oauthRevoke: string;
+    oauthCallback: string;
+    whatsadsWebhookUrl: string;
+    wpEmbedEndpoint: string;
+    geniisEmbedEndpoint?: string;
+    geniisWpEmbedEndpoint?: string;
+    scopes: string[];
+  };
+  whatsadsRemoteVars: Array<{
+    name: string;
+    required: boolean;
+    isSecret: boolean;
+    valueToCopy?: string;
+    mirrorOf?: string;
+    hintFr: string;
+    hintEn: string;
+  }>;
+  geniisRemoteVars?: Array<{
+    name: string;
+    required: boolean;
+    isSecret: boolean;
+    valueToCopy?: string;
+    mirrorOf?: string;
+    hintFr: string;
+    hintEn: string;
+  }>;
+  geniisEmbedContract?: Record<string, unknown>;
+  envGroups: Array<{
+    id: string;
+    titleFr: string;
+    titleEn: string;
+    descriptionFr?: string;
+    descriptionEn?: string;
+    vars: Array<{
+      name: string;
+      required: boolean;
+      isSecret: boolean;
+      configured: boolean;
+      mirrorOf?: string;
+      hintFr: string;
+      hintEn: string;
+    }>;
+  }>;
+  envBlockTemplate: string;
+}
+
+export interface AdminSecurityPolicyResponse {
+  ok: boolean;
+  policy: SecurityPolicyConfig;
+  blockedEmailDomains: string[];
+  emailProvider: {
+    configured: boolean;
+    provider: 'resend' | 'brevo' | 'smtp' | 'none';
+    fromAddress: string;
+    sandboxAllowed: boolean;
+  };
+  secretsHealth: {
+    otpMasterSecretConfigured: boolean;
+    sessionSecretConfigured: boolean;
+    envPasscodeConfigured: boolean;
+    vaultPasscodeConfigured: boolean;
+    nodeEnv: string;
+  };
+  vaultStatus: AdminServersVaultStatus;
+}
+
+let inMemoryAdminVaultToken: string | null = null;
+export function setInMemoryAdminVaultToken(token: string | null) {
+  inMemoryAdminVaultToken = token;
+}
+export function getInMemoryAdminVaultToken(): string | null {
+  return inMemoryAdminVaultToken;
+}
+
+function getVaultHeaders(overrideToken?: string | null): Record<string, string> {
+  const tok = overrideToken !== undefined ? overrideToken : inMemoryAdminVaultToken;
+  return tok ? { 'X-Admin-Vault-Token': tok } : {};
 }
 
 export const api = {
@@ -237,6 +359,7 @@ export const api = {
     apiJson<{
       ok: boolean;
       plans: PlanConfig[];
+      featureCatalog?: PlanFeatureCatalogItem[];
       creditPacks?: CreditPackConfig[];
       paidServices?: PaidServiceConfig[];
     }>('/api/public/plans'),
@@ -270,6 +393,13 @@ export const api = {
       testAccounts?: {
         enabled: boolean;
         requirePasswords: { user: boolean; agency: boolean; admin: boolean };
+      };
+      otpPolicy?: {
+        otpLength: number;
+        otpTtlMinutes: number;
+        otpMaxAttempts: number;
+        minPasswordLength: number;
+        minPasswordClasses: number;
       };
     }>('/api/auth/config'),
 
@@ -318,6 +448,8 @@ export const api = {
       challengeId?: string;
       expiresInSec?: number;
       resendCooldownSec?: number;
+      otpLength?: number;
+      maxAttempts?: number;
       maskedEmail?: string;
       provider?: string;
       sandboxCode?: string;
@@ -357,6 +489,7 @@ export const api = {
       ok: boolean;
       expiresInSec?: number;
       resendCooldownSec?: number;
+      otpLength?: number;
       sandboxCode?: string;
       error?: string;
       message?: string;
@@ -394,6 +527,8 @@ export const api = {
       challengeId?: string;
       expiresInSec?: number;
       resendCooldownSec?: number;
+      otpLength?: number;
+      maxAttempts?: number;
       maskedEmail?: string;
       sandboxCode?: string;
       error?: string;
@@ -1291,6 +1426,111 @@ export const api = {
       sqlScript: string;
     }>('/api/admin/supabase/status'),
 
+  adminGetServerEnvOverview: (vaultToken?: string | null) =>
+    apiJson<ServerEnvOverviewResponse>('/api/admin/server-env-overview', {
+      headers: getVaultHeaders(vaultToken),
+    }),
+
+  adminGetSecurityPolicy: () =>
+    apiJson<AdminSecurityPolicyResponse>('/api/admin/security-policy', {
+      headers: getVaultHeaders(),
+    }),
+
+  adminUpdateSecurityPolicy: (patch: Partial<SecurityPolicyConfig>) =>
+    apiJson<{ ok: boolean; policy: SecurityPolicyConfig; vaultStatus: AdminServersVaultStatus }>(
+      '/api/admin/security-policy',
+      {
+        method: 'PATCH',
+        headers: getVaultHeaders(),
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  adminAddBlockedEmailDomain: (domain: string) =>
+    apiJson<{ ok: boolean; blockedEmailDomains: string[] }>('/api/admin/security-policy/blocked-domains', {
+      method: 'POST',
+      body: JSON.stringify({ domain }),
+    }),
+
+  adminRemoveBlockedEmailDomain: (domain: string) =>
+    apiJson<{ ok: boolean; blockedEmailDomains: string[] }>(
+      `/api/admin/security-policy/blocked-domains/${encodeURIComponent(domain)}`,
+      { method: 'DELETE' }
+    ),
+
+  adminSendTestOtp: (payload: { email?: string; lang: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      challengeId: string;
+      otpLength: number;
+      expiresInSec: number;
+      maskedEmail: string;
+      provider: string;
+      sandboxCode?: string;
+    }>('/api/admin/security-policy/test-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminGetServersVaultStatus: (vaultToken?: string | null) =>
+    apiJson<{ ok: boolean; status: AdminServersVaultStatus }>('/api/admin/servers-vault/status', {
+      headers: getVaultHeaders(vaultToken),
+    }),
+
+  adminClaimServersVaultPassword: (newPassword: string) =>
+    apiJson<{ ok: boolean; status: AdminServersVaultStatus }>('/api/admin/servers-vault/claim-password', {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
+    }),
+
+  adminChangeServersVaultPassword: (payload: { currentPassword?: string; newPassword: string }) =>
+    apiJson<{ ok: boolean; status: AdminServersVaultStatus }>('/api/admin/servers-vault/change-password', {
+      method: 'POST',
+      headers: getVaultHeaders(),
+      body: JSON.stringify(payload),
+    }),
+
+  adminRequestServersVaultUnlock: (payload: { password?: string; lang: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      step: 'unlocked' | 'otp_required';
+      token?: string;
+      expiresAtIso?: string;
+      challengeId?: string;
+      otpLength?: number;
+      expiresInSec?: number;
+      resendCooldownSec?: number;
+      maskedEmail?: string;
+      provider?: string;
+      sandboxCode?: string;
+    }>('/api/admin/servers-vault/request-unlock', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminResendServersVaultOtp: (payload: { challengeId: string; lang: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      expiresInSec: number;
+      resendCooldownSec: number;
+      otpLength: number;
+      sandboxCode?: string;
+    }>('/api/admin/servers-vault/resend-unlock-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminVerifyServersVaultOtp: (payload: { challengeId: string; code: string; lang: Lang }) =>
+    apiJson<{ ok: boolean; token: string; expiresAtIso: string }>('/api/admin/servers-vault/verify-unlock', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminLockServersVault: () =>
+    apiJson<{ ok: boolean; status: AdminServersVaultStatus }>('/api/admin/servers-vault/lock', {
+      method: 'POST',
+    }),
+
   syncAllToSupabase: (opts?: { excludeMedia?: boolean; runMigrations?: boolean }) =>
     apiJson<{
       ok: boolean;
@@ -1367,6 +1607,115 @@ export const api = {
     apiJson<{ ok: boolean; plan: PlanConfig; plans: PlanConfig[]; syncWarning?: string }>(`/api/admin/plans/${encodeURIComponent(code)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
+    }),
+
+  getBillingEntitlements: () =>
+    apiJson<{
+      ok: boolean;
+      planCode: PlanCode;
+      entitlements: PlanFeatureEntitlement[];
+      featureCatalog: PlanFeatureCatalogItem[];
+    }>('/api/billing/entitlements'),
+
+  getAdminPlanFeatures: () =>
+    apiJson<{
+      ok: boolean;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      featureFlags: Record<string, boolean>;
+    }>('/api/admin/plan-features'),
+
+  saveAdminPlanFeature: (payload: {
+    id?: string;
+    key?: string;
+    category: PlanFeatureCategory;
+    type: PlanFeatureType;
+    labelFr: string;
+    labelEn?: string;
+    descriptionFr?: string;
+    descriptionEn?: string;
+    unitFr?: string;
+    unitEn?: string;
+    tierOptionsFr?: string[];
+    tierOptionsEn?: string[];
+    badge?: PlanFeatureBadge;
+    linkedFlagKey?: string;
+    estimatedUnitCostUsd?: number;
+    promoStartsAt?: string;
+    promoEndsAt?: string;
+    promoLabelFr?: string;
+    promoLabelEn?: string;
+    grandfatherExisting?: boolean;
+    showOnCard?: boolean;
+    showInComparison?: boolean;
+    archived?: boolean;
+    order?: number;
+    allocations?: Partial<Record<PlanCode, Partial<PlanFeatureAllocation>>>;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      item: PlanFeatureCatalogItem;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      syncWarning?: string;
+    }>(payload.id ? `/api/admin/plan-features/${encodeURIComponent(payload.id)}` : '/api/admin/plan-features', {
+      method: payload.id ? 'PATCH' : 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  bulkUpdatePlanFeatureMatrix: (payload: {
+    packId?: string;
+    updates?: Array<{
+      id: string;
+      order?: number;
+      badge?: PlanFeatureBadge;
+      showOnCard?: boolean;
+      showInComparison?: boolean;
+      archived?: boolean;
+      allocations?: Partial<Record<PlanCode, PlanFeatureAllocation>>;
+    }>;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      syncWarning?: string;
+    }>('/api/admin/plan-features/matrix/bulk', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteAdminPlanFeature: (id: string) =>
+    apiJson<{
+      ok: boolean;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      syncWarning?: string;
+    }>(`/api/admin/plan-features/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  importAdminPlanFeaturePresets: (keys?: string[]) =>
+    apiJson<{
+      ok: boolean;
+      importedCount: number;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      syncWarning?: string;
+    }>('/api/admin/plan-features/import-presets', {
+      method: 'POST',
+      body: JSON.stringify({ keys }),
+    }),
+
+  cloneAdminPlanFeatures: (sourcePlan: PlanCode, targetPlan: PlanCode) =>
+    apiJson<{
+      ok: boolean;
+      featureCatalog: PlanFeatureCatalogItem[];
+      plans: PlanConfig[];
+      syncWarning?: string;
+    }>('/api/admin/plan-features/clone-plan', {
+      method: 'POST',
+      body: JSON.stringify({ sourcePlan, targetPlan }),
     }),
 
   updateCreditPacks: (packs: CreditPackConfig[]) =>
@@ -1478,12 +1827,13 @@ export const api = {
     }>('/api/payments/feexpay/config'),
 
   initiateFeexPayPayment: (payload: {
-    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
+    kind: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: 'monthly' | 'annual';
     creditsAmount?: number;
     missionId?: string;
     serviceId?: string;
+    addonFeatureId?: string;
     operatorId: string;
     phoneNumber?: string;
     idempotencyKey?: string;
@@ -1522,10 +1872,11 @@ export const api = {
 
   createPaymentCheckout: (payload: {
     provider: PaymentProvider;
-    kind?: 'subscription' | 'credits_pack' | 'service_purchase';
+    kind?: 'subscription' | 'credits_pack' | 'service_purchase' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: 'monthly' | 'annual';
     serviceId?: string;
+    addonFeatureId?: string;
     creditsAmount?: number;
     amountUsd: number;
     currency?: PaymentTransactionRecord['currency'];
@@ -1702,6 +2053,9 @@ export const api = {
     email: string;
     role: AgencyTeamMember['role'];
     assignedClientIds: string[];
+    salaryMonthlyUsd?: number;
+    commissionRatePct?: number;
+    payoutMethod?: string;
   }) =>
     apiJson<{ ok: boolean; member: AgencyTeamMember }>('/api/agency/team', {
       method: 'POST',
@@ -1716,6 +2070,32 @@ export const api = {
 
   deleteAgencyTeamMember: (id: string) =>
     apiJson<{ ok: boolean }>(`/api/agency/team/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  getAgencyPayouts: () => apiJson<{ ok: boolean; payouts: AgencyPayoutRecord[] }>('/api/agency/payouts'),
+
+  createAgencyPayout: (payload: {
+    memberId: string;
+    periodLabel: string;
+    baseSalaryUsd?: number;
+    commissionUsd?: number;
+    bonusUsd?: number;
+    currency?: string;
+    status?: 'scheduled' | 'paid' | 'cancelled';
+    notes?: string;
+  }) =>
+    apiJson<{ ok: boolean; payout: AgencyPayoutRecord }>('/api/agency/payouts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAgencyPayoutStatus: (id: string, status: 'scheduled' | 'paid' | 'cancelled') =>
+    apiJson<{ ok: boolean; payout: AgencyPayoutRecord }>(`/api/agency/payouts/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+
+  deleteAgencyPayout: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/agency/payouts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   // --- Autonomous Local SEO Suite (Zero Google Business Dependency) ---
   getLocalSuite: (siteId: string) =>
@@ -2615,6 +2995,20 @@ export const api = {
       method: 'POST',
     }),
 
+  updateSiteTrafficShield: (
+    siteId: string,
+    patch: {
+      botThresholdScore: number;
+      blockAutomatedBots: boolean;
+      quarantineSpamReferrers: boolean;
+      whitelistedPaths: string[];
+    }
+  ) =>
+    apiJson<{ ok: boolean; trafficShield: NonNullable<SiteRecord['trafficShield']> }>(
+      `/api/sites/${encodeURIComponent(siteId)}/traffic-shield`,
+      { method: 'PUT', body: JSON.stringify(patch) }
+    ),
+
   // --- Platform Self-SEO Configuration, Dynamic FAQs & War Room (100% Real) ---
   getAdminPlatformSeo: () =>
     apiJson<{
@@ -2802,5 +3196,252 @@ export const api = {
   applyProfileToToolkits: () =>
     apiJson<{ ok: boolean; updatedCount: number }>('/api/profile/me/apply-to-toolkits', {
       method: 'POST',
+    }),
+
+  // --- WhatsAds Campaign Cockpit (OAuth PKCE S256 + REST Bridge + Studio Créa + Checkout) ---
+  whatsadsCockpit: {
+    _headers: (wpEmbedToken?: string): Record<string, string> =>
+      wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : {},
+
+    getEmbedBootstrap: (wpEmbedToken?: string) =>
+      apiJson<{
+        ok: boolean;
+        organization: { id: string; name: string; planCode: string };
+        site: { id: string; siteName: string; siteUrl: string; seoScore: number; countryCode: string } | null;
+        prefill: WhatsAdsContextPrefill;
+        status: WhatsAdsCockpitStatus;
+      }>('/api/whatsads/embed-bootstrap', {
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    getStatus: (wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; status: WhatsAdsCockpitStatus }>('/api/whatsads/status', {
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    startOAuth: (promptConsent = false, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; authorizeUrl: string; state: string; whatsadsOrigin: string; redirectUri: string }>(
+        '/api/whatsads/oauth/start',
+        {
+          method: 'POST',
+          headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+          body: JSON.stringify({ promptConsent }),
+        }
+      ),
+
+    revokeOAuth: (wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean }>('/api/whatsads/oauth/revoke', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    getWallet: (wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; wallet: WhatsAdsWalletInfo }>('/api/whatsads/wallet', {
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    listCampaigns: (wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; campaigns: WhatsAdsCampaignRecord[] }>('/api/whatsads/campaigns', {
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    getCampaignStats: (campaignId: string, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; stats: Record<string, unknown> }>(
+        `/api/whatsads/campaigns/${encodeURIComponent(campaignId)}/stats`,
+        { headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined }
+      ),
+
+    predictWorth: (
+      payload: {
+        sources: string[];
+        objective: string;
+        budgetAmount: number;
+        budgetCurrency: string;
+        durationDays: number;
+        targetCountries?: string;
+      },
+      wpEmbedToken?: string
+    ) =>
+      apiJson<{ ok: boolean; prediction: WhatsAdsWorthPrediction }>('/api/whatsads/predict-worth', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(payload),
+      }),
+
+    generateStudioMedia: (
+      payload: {
+        prompt: string;
+        aspectRatio: '1:1' | '4:5' | '9:16' | '16:9';
+        style?: string;
+        title?: string;
+        destinationUrl?: string;
+        focusKeyword?: string;
+        productPrice?: string;
+        variantsCount?: number;
+      },
+      wpEmbedToken?: string
+    ) =>
+      apiJson<{ ok: boolean; variants: WhatsAdsStudioMediaVariant[] }>('/api/whatsads/studio/generate', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(payload),
+      }),
+
+    uploadMedia: async (file: File, wpEmbedToken?: string) => {
+      const token = getInMemoryAccessToken();
+      const headers: Record<string, string> = {
+        'Content-Type': file.type || 'application/octet-stream',
+        'X-Media-Mime': file.type || 'application/octet-stream',
+        'X-Media-Filename': encodeURIComponent(file.name || 'whatsads-creative'),
+        'X-Requested-With': 'fetch',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : {}),
+      };
+      const res = await fetch('/api/whatsads/media/upload', {
+        method: 'POST',
+        headers,
+        body: file,
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        publicUrl?: string;
+        configured?: boolean;
+        storedIn?: string;
+        savedPct?: number;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.publicUrl) {
+        throw new Error(data.message || data.error || `HTTP ${res.status}`);
+      }
+      return data as {
+        ok: true;
+        publicUrl: string;
+        configured?: boolean;
+        storedIn?: string;
+        savedPct?: number;
+      };
+    },
+
+    prepareCampaign: (
+      payload: {
+        intentType?: 'campaign' | 'storefront';
+        title: string;
+        destinationUrl: string;
+        sources: string[];
+        objective: string;
+        hookText?: string;
+        ctaLabel?: string;
+        targetCountries?: string;
+        targetInterests?: string;
+        targetLanguage?: string;
+        budgetAmount: number;
+        budgetCurrency: string;
+        durationDays: number;
+        mediaAssets?: Array<{ slot: string; url: string }>;
+      },
+      wpEmbedToken?: string
+    ) =>
+      apiJson<{
+        ok: boolean;
+        intentId: string;
+        kind: 'checkout' | 'storefront';
+        checkoutUrl: string;
+        whatsadsOrigin: string;
+        summary?: Record<string, unknown> | null;
+      }>('/api/whatsads/prepare-campaign', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(payload),
+      }),
+
+    retargetFromSeo: (payload: Record<string, unknown>, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; suggestion: Record<string, unknown> }>('/api/whatsads/retarget-from-seo', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(payload),
+      }),
+
+    listAutopilotProposals: (wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; proposals: WhatsAdsAutopilotProposal[] }>('/api/whatsads/autopilot/proposals', {
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+      }),
+
+    decideAutopilotProposal: (
+      proposalId: string,
+      decision: 'approve' | 'reject',
+      note?: string,
+      wpEmbedToken?: string
+    ) =>
+      apiJson<{ ok: boolean; result: Record<string, unknown> }>(
+        `/api/whatsads/autopilot/proposals/${encodeURIComponent(proposalId)}/decide`,
+        {
+          method: 'POST',
+          headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+          body: JSON.stringify({ decision, ...(note ? { note } : {}) }),
+        }
+      ),
+
+    runAutopilotCheck: (campaignId?: string, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; result: Record<string, unknown> }>('/api/whatsads/autopilot-check', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(campaignId ? { campaignId } : {}),
+      }),
+
+    createSsoTicket: (targetPath = '/dashboard', wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; mode: 'sso_ticket' | 'fallback'; url: string }>('/api/whatsads/sso-ticket', {
+        method: 'POST',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify({ targetPath }),
+      }),
+
+    getWorkspaceUrl: (context?: WhatsAdsContextPrefill, wpEmbedToken?: string) => {
+      const qs = new URLSearchParams();
+      if (context?.sourceUrl) qs.set('sourceUrl', context.sourceUrl);
+      if (context?.title) qs.set('title', context.title);
+      if (context?.focusKeyword) qs.set('focusKeyword', context.focusKeyword);
+      if (context?.productPrice) qs.set('productPrice', context.productPrice);
+      if (typeof context?.seoScore === 'number') qs.set('seoScore', String(context.seoScore));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      return apiJson<{ ok: boolean; active: boolean; workspaceUrl?: string; whatsadsOrigin: string }>(
+        `/api/whatsads/workspace-url${suffix}`,
+        { headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined }
+      );
+    },
+
+    getDraft: (contextKey: string, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean; draft: WhatsAdsCampaignDraft | null }>(
+        `/api/whatsads/draft?contextKey=${encodeURIComponent(contextKey)}`,
+        { headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined }
+      ),
+
+    saveDraft: (draft: WhatsAdsCampaignDraft, wpEmbedToken?: string) =>
+      apiJson<{ ok: boolean }>('/api/whatsads/draft', {
+        method: 'PUT',
+        headers: wpEmbedToken ? { 'X-Genuis-Wp-Embed': wpEmbedToken } : undefined,
+        body: JSON.stringify(draft),
+      }),
+  },
+
+  geniisEmbedSession: (payload: {
+    siteId?: string;
+    targetTab?: GeniisEmbedTab;
+    parentOrigin: string;
+    context?: GeniisEmbedContext;
+  }) =>
+    apiJson<GeniisEmbedSessionResponse>('/api/geniis/embed-session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  geniisFullLaunchUrl: (payload: {
+    siteId?: string;
+    targetTab?: GeniisEmbedTab;
+    context?: GeniisEmbedContext;
+  }) =>
+    apiJson<GeniisFullLaunchResponse>('/api/geniis/full-launch-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };

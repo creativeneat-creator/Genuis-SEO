@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
@@ -21,6 +21,7 @@ import type {
   SiteRecord,
   TrackingEventBuffer,
 } from '../../../../shared/types';
+import { api } from '../../../lib/api';
 
 interface TrafficQualityShieldProps {
   lang: Lang;
@@ -74,8 +75,29 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
   botHits,
 }) => {
   const [innerTab, setInnerTab] = useState<'shield' | 'quarantine' | 'breakdown'>('shield');
-  const [alertThreshold, setAlertThreshold] = useState<number>(15);
+  const [alertThreshold, setAlertThreshold] = useState<number>(site?.trafficShield?.botThresholdScore ?? 15);
   const [reviewedIds, setReviewedIds] = useState<Record<string, 'kept' | 'blocked'>>({});
+
+  useEffect(() => {
+    if (site?.trafficShield?.botThresholdScore) {
+      setAlertThreshold(site.trafficShield.botThresholdScore);
+    }
+  }, [site?.trafficShield?.botThresholdScore]);
+
+  const handleThresholdChange = async (val: number) => {
+    setAlertThreshold(val);
+    if (!site?.id) return;
+    try {
+      await api.updateSiteTrafficShield(site.id, {
+        botThresholdScore: val,
+        blockAutomatedBots: site.trafficShield?.blockAutomatedBots ?? true,
+        quarantineSpamReferrers: site.trafficShield?.quarantineSpamReferrers ?? true,
+        whitelistedPaths: site.trafficShield?.whitelistedPaths ?? [],
+      });
+    } catch {
+      // optimistic fallback
+    }
+  };
 
   const analysis = useMemo(() => {
     const totalEvents = eventsBuffer.length;
@@ -555,7 +577,7 @@ export const TrafficQualityShield: React.FC<TrafficQualityShieldProps> = ({
             max={40}
             step={5}
             value={alertThreshold}
-            onChange={(e) => setAlertThreshold(Number(e.target.value))}
+            onChange={(e) => void handleThresholdChange(Number(e.target.value))}
             className="w-20 accent-teal-600"
           />
           <span className="font-mono font-semibold text-slate-900 dark:text-white w-8">{alertThreshold}%</span>

@@ -11,6 +11,7 @@ import {
   Globe,
   HardDrive,
   Home,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Link2,
@@ -22,6 +23,7 @@ import {
   Radar,
   RefreshCw,
   Search,
+  Server,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -36,6 +38,8 @@ import {
 } from 'lucide-react';
 import type {
   GeneralSettingsConfig,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   Lang,
   PlanCode,
   PublicPageRecord,
@@ -44,10 +48,11 @@ import type {
   SiteIdentityConfig,
   SiteRecord,
   UserModulePermissions,
+  WhatsAdsContextPrefill,
 } from '../shared/types';
 import type { BillingCycle } from '../shared/pricing';
 import { WORLD_CURRENCIES } from '../shared/worldData';
-import { api, type BootstrapPayload } from './lib/api';
+import { api, setInMemoryAdminVaultToken, type BootstrapPayload } from './lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from './lib/branding';
 import { getDict, type ViewId } from './lib/i18n';
 import { useLocale } from './lib/locale';
@@ -67,6 +72,7 @@ import { ExtensionFeedbackPage, PublicExtensionPage } from './components/PublicE
 import { PublicInfoPage } from './components/PublicInfoPage';
 import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
 import { FeexPayModal } from './components/FeexPayModal';
+import { WhatsAdsStudioModal } from './components/WhatsAdsStudioModal';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
 import { AnalyticsView } from './components/views/AnalyticsView';
@@ -128,6 +134,8 @@ const VALID_VIEWS: ViewId[] = [
   'adminExtensions',
   'adminSettings',
   'adminSupabase',
+  'adminServers',
+  'adminSecurity',
   'adminWarRoom',
   'adminConfig',
   'profile',
@@ -159,6 +167,8 @@ const ADMIN_GLOBAL_VIEWS: ViewId[] = [
   'adminExtensions',
   'adminSettings',
   'adminSupabase',
+  'adminServers',
+  'adminSecurity',
   'adminWarRoom',
   'adminConfig',
 ];
@@ -242,6 +252,24 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [auditing, setAuditing] = useState(false);
   const [error, setError] = useState('');
+  const [incomingAuditUrl, setIncomingAuditUrl] = useState<string>(() => {
+    const raw = new URLSearchParams(window.location.search).get('auditUrl');
+    if (!raw) return '';
+    try {
+      const parsed = new URL(raw.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        try {
+          sessionStorage.setItem('gseo_pending_audit_url', parsed.href);
+        } catch {
+          // ignore storage errors
+        }
+        return parsed.href;
+      }
+    } catch {
+      // ignore invalid auditUrl
+    }
+    return '';
+  });
   const [toast, setToast] = useState('');
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -254,12 +282,142 @@ export default function App() {
   const [oauthAgencyRange, setOauthAgencyRange] = useState('1-5');
   const [oauthAgencySaving, setOauthAgencySaving] = useState(false);
   const [feexPayModalOpen, setFeexPayModalOpen] = useState(false);
+  const [whatsadsModalOpen, setWhatsadsModalOpen] = useState(false);
+  const [whatsadsContext, setWhatsadsContext] = useState<WhatsAdsContextPrefill | null>(null);
+  const [wpEmbedToken] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('embed') === 'whatsads') {
+        const wt = params.get('wt') || '';
+        return wt.trim() || null;
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  });
+  const [wpEmbedLang] = useState<Lang | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('embed') === 'whatsads') {
+        const raw = (params.get('lang') || '').toLowerCase();
+        if (raw.startsWith('fr')) return 'fr';
+        if (raw.startsWith('en')) return 'en';
+      }
+    } catch {
+      // ignore invalid URL
+    }
+    return null;
+  });
+  const openWhatsAdsModal = useCallback((ctx?: WhatsAdsContextPrefill) => {
+    setWhatsadsContext(ctx || null);
+    setWhatsadsModalOpen(true);
+  }, []);
+  const ensureGeniisEmbedLoaded = useCallback(async (): Promise<boolean> => {
+    if (typeof window === 'undefined') return false;
+    if (window.GeniisModal && typeof window.GeniisModal.open === 'function') {
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
+      const existing = document.querySelector<HTMLScriptElement>('script[data-geniis-sdk="1"], script[src*="/geniis-embed.js"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(Boolean(window.GeniisModal?.open)), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+        window.setTimeout(() => resolve(Boolean(window.GeniisModal?.open)), 1200);
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = '/geniis-embed.js';
+      script.async = true;
+      script.dataset.geniisSdk = '1';
+      script.onload = () => resolve(Boolean(window.GeniisModal?.open));
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+    });
+  }, []);
+  const openGeniisModal = useCallback(
+    async (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => {
+      const targetSite =
+        (opts?.siteId ? data?.sites.find((s) => s.id === opts.siteId) : undefined) ||
+        data?.sites.find((s) => s.id === activeSiteId) ||
+        data?.sites[0];
+      const latestAuditForSite = targetSite
+        ? data?.audits.find((a) => a.siteId === targetSite.id) || data?.audits[0]
+        : data?.audits[0];
+      const mergedContext: GeniisEmbedContext = {
+        source: opts?.context?.source || 'dashboard',
+        siteId: targetSite?.id || opts?.context?.siteId,
+        siteName: opts?.context?.siteName || targetSite?.siteName,
+        siteUrl: opts?.context?.siteUrl || targetSite?.siteUrl,
+        seoScore: opts?.context?.seoScore ?? targetSite?.seoScore ?? latestAuditForSite?.seoScore,
+        criticalIssuesCount: opts?.context?.criticalIssuesCount ?? latestAuditForSite?.criticalCount,
+        topIssues:
+          opts?.context?.topIssues ||
+          (latestAuditForSite?.issues || []).slice(0, 5).map((issue) => ({
+            title: issue.title,
+            severity: issue.severity,
+            pageUrl: issue.targetUrl,
+          })),
+        ...opts?.context,
+      };
+      const ready = await ensureGeniisEmbedLoaded();
+      if (!ready || !window.GeniisModal?.open) {
+        showToast(
+          lang === 'fr'
+            ? 'Module GENIIS indisponible pour le moment. Accédez aux intégrations.'
+            : 'GENIIS embed module unavailable right now. Opening integrations.'
+        );
+        go('integrations');
+        return;
+      }
+      window.GeniisModal.open({
+        siteId: targetSite?.id || opts?.siteId,
+        targetTab: opts?.targetTab || 'campaigns',
+        lang,
+        context: mergedContext,
+        sessionProvider: (pl) =>
+          api.geniisEmbedSession({
+            siteId: typeof pl.siteId === 'string' && pl.siteId ? pl.siteId : targetSite?.id,
+            targetTab: (pl.targetTab as GeniisEmbedTab) || 'campaigns',
+            parentOrigin: window.location.origin,
+            context: (pl.context as GeniisEmbedContext) || mergedContext,
+          }),
+        fullLaunchProvider: (pl) =>
+          api.geniisFullLaunchUrl({
+            siteId: typeof pl.siteId === 'string' && pl.siteId ? pl.siteId : targetSite?.id,
+            targetTab: (pl.targetTab as GeniisEmbedTab) || 'stats',
+            context: (pl.context as GeniisEmbedContext) || mergedContext,
+          }),
+        onConfigureBridge: () => {
+          go('integrations');
+        },
+        onAction: () => {
+          if (activeSiteId) {
+            void loadBootstrap(activeSiteId, { silent: true });
+          }
+        },
+        onInsertContent: (_payload) => {
+          showToast(
+            lang === 'fr'
+              ? 'Contenu/Recommandation GENIIS reçu avec succès ✓'
+              : 'GENIIS suggestion received successfully ✓'
+          );
+          if (activeSiteId) {
+            void loadBootstrap(activeSiteId, { silent: true });
+          }
+          return true;
+        },
+      });
+    },
+    [activeSiteId, data?.audits, data?.sites, ensureGeniisEmbedLoaded, lang]
+  );
   const [feexPayDefaults, setFeexPayDefaults] = useState<{
-    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: BillingCycle;
     creditsAmount?: number;
     serviceId?: string;
+    addonFeatureId?: string;
     mission?: { id: string; title: string; priceUsd: number };
   }>({ kind: 'credits_pack', creditsAmount: 1500 });
   const [selectedPricingPlan, setSelectedPricingPlan] = useState<PlanCode | null>(() => {
@@ -630,6 +788,43 @@ export default function App() {
     }
   }, [loadBootstrap, showToast]);
 
+  useEffect(() => {
+    if (!incomingAuditUrl || !data?.actor?.authenticated) return;
+    let host = '';
+    try {
+      host = new URL(incomingAuditUrl).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      setIncomingAuditUrl('');
+      return;
+    }
+    const matched = (data.sites || []).find((s) => {
+      try {
+        return new URL(s.siteUrl).hostname.toLowerCase().replace(/^www\./, '') === host;
+      } catch {
+        return false;
+      }
+    });
+    if (matched) {
+      setActiveSiteId(matched.id);
+      setView('audit');
+      setSurface('workspace');
+      showToast(
+        lang === 'fr'
+          ? `Site détecté pour l’audit : ${matched.siteName}`
+          : `Matched site for audit: ${matched.siteName}`
+      );
+    } else {
+      setView('audit');
+      setSurface('workspace');
+      showToast(
+        lang === 'fr'
+          ? `URL reçue depuis l’extension : ${incomingAuditUrl}`
+          : `URL received from extension: ${incomingAuditUrl}`
+      );
+    }
+    setIncomingAuditUrl('');
+  }, [incomingAuditUrl, data, lang, showToast]);
+
   // Load workspace data when user enters workspace or restores an authenticated session
   useEffect(() => {
     if (surface === 'workspace' && !data && !loading && !error) {
@@ -751,11 +946,12 @@ export default function App() {
   };
 
   const handleOpenFeexPay = (opts: {
-    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: BillingCycle;
     creditsAmount?: number;
     serviceId?: string;
+    addonFeatureId?: string;
     mission?: { id: string; title: string; priceUsd: number };
   }) => {
     setFeexPayDefaults(opts);
@@ -1007,6 +1203,7 @@ export default function App() {
     const supabase = await getSupabaseBrowserClient();
     if (supabase) await supabase.auth.signOut().catch(() => {});
     setInMemoryAccessToken(null);
+    setInMemoryAdminVaultToken(null);
     setAuthUser(null);
     setData(null);
     setActiveSiteId(undefined);
@@ -1059,6 +1256,31 @@ export default function App() {
     </div>
   ) : null;
 
+  if (wpEmbedToken) {
+    return (
+      <>
+        <WhatsAdsStudioModal
+          open
+          embeddedMode
+          lang={wpEmbedLang || lang}
+          wpEmbedToken={wpEmbedToken}
+          onClose={() => {
+            if (window.parent && window.parent !== window) {
+              let targetOrigin = '*';
+              try {
+                if (document.referrer) targetOrigin = new URL(document.referrer).origin;
+              } catch {
+                targetOrigin = '*';
+              }
+              window.parent.postMessage({ type: 'GSEO_WP_MODAL_CLOSE' }, targetOrigin);
+            }
+          }}
+        />
+        {toastNode}
+      </>
+    );
+  }
+
   if (surface === 'landing') {
     return (
       <>
@@ -1087,6 +1309,7 @@ export default function App() {
           testAccountsEnabled={effectiveTestAccountsEnabled}
           faqs={publicConfig?.faqs || []}
           seoHead={publicConfig?.seoHead}
+          initialAuditUrl={incomingAuditUrl}
         />
         {toastNode}
         <OfflineIndicator lang={lang} />
@@ -1198,6 +1421,12 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onEnterWorkspace={() => handleEnterWorkspace('integrations')}
+          onOpenWhatsAds={() => (authUser ? openWhatsAdsModal() : handleEnterWorkspace('integrations'))}
+          onOpenGeniis={() =>
+            authUser
+              ? void openGeniisModal({ targetTab: 'campaigns', context: { source: 'public_wp' } })
+              : handleEnterWorkspace('integrations')
+          }
         />
         {toastNode}
         <OfflineIndicator lang={lang} />
@@ -1389,6 +1618,8 @@ export default function App() {
     { id: 'adminPages', label: t.nav.adminPages, icon: FileText },
     { id: 'adminExtensions', label: t.nav.adminExtensions, icon: Plug },
     { id: 'adminSupabase', label: t.nav.adminSupabase, icon: Database },
+    { id: 'adminServers', label: t.nav.adminServers, icon: Server },
+    { id: 'adminSecurity', label: t.nav.adminSecurity, icon: KeyRound },
     { id: 'adminConfig', label: t.nav.adminConfig, icon: Settings },
     { id: 'adminSettings', label: t.nav.adminSettings, icon: Settings },
   ];
@@ -1520,7 +1751,8 @@ export default function App() {
         if (targetSiteId && targetSiteId !== activeSiteId) {
           handleSelectSite(targetSiteId);
         }
-        const safeView = VALID_VIEWS.includes(targetView as ViewId) ? (targetView as ViewId) : 'overview';
+        const normalizedView = targetView === 'comparateur' ? 'comparator' : targetView;
+        const safeView = VALID_VIEWS.includes(normalizedView as ViewId) ? (normalizedView as ViewId) : 'overview';
         go(safeView);
       }}
       onDataChanged={() => {
@@ -2115,7 +2347,9 @@ export default function App() {
               view === 'adminPages' ||
               view === 'adminExtensions' ||
               view === 'adminSettings' ||
-              view === 'adminSupabase') && (
+              view === 'adminSupabase' ||
+              view === 'adminServers' ||
+              view === 'adminSecurity') && (
               <AdminControlCenter
                 lang={lang}
                 sites={data.sites}
@@ -2126,6 +2360,7 @@ export default function App() {
                 creditPacks={data.creditPacks}
                 paidServices={data.paidServices}
                 pricingMatrix={data.pricingMatrix}
+                planFeatureCatalog={data.planFeatureCatalog}
                 featureFlags={data.featureFlags}
                 creditTransactions={data.creditTransactions}
                 paymentTransactions={data.paymentTransactions || []}
@@ -2150,7 +2385,11 @@ export default function App() {
                               ? 'extensions'
                               : view === 'adminSupabase'
                                 ? 'supabase'
-                                : 'settings'
+                                : view === 'adminServers'
+                                  ? 'servers'
+                                  : view === 'adminSecurity'
+                                    ? 'security'
+                                    : 'settings'
                 }
                 autoOpenNewUserToken={adminNewAccountToken}
                 onOpenAccountCockpit={handleSelectAdminAccount}
@@ -2246,6 +2485,7 @@ export default function App() {
                 quotes={data.agencyQuotes || []}
                 invoices={data.agencyInvoices || []}
                 team={data.agencyTeam || []}
+                payouts={data.agencyPayouts || []}
                 sites={data.sites}
                 keywords={data.agencyKeywords || data.keywords}
                 audits={data.agencyAudits || data.audits}
@@ -2316,7 +2556,72 @@ export default function App() {
               }}
               onExitToAgency={handleExitAgencyClient}
             />
-          ) : (
+          ) : (() => {
+            const VIEW_FEATURE_MAP: Partial<Record<ViewId, string>> = {
+              analytics: 'analytics_cookieless',
+              searchControl: 'search_control_multi',
+              comparator: 'audience_comparator',
+              siteToolkit: 'web_kit_auto',
+              surveillance: 'competitive_watch',
+            };
+            const requiredFeatureKey = VIEW_FEATURE_MAP[view];
+            const viewEntitlement =
+              !isAdminRole && requiredFeatureKey && data.entitlements?.length
+                ? data.entitlements.find((e) => e.key === requiredFeatureKey)
+                : undefined;
+            if (viewEntitlement && !viewEntitlement.allowed && viewEntitlement.reason !== 'credits_unlock') {
+              const catalogItem = data.planFeatureCatalog?.find(
+                (f) => f.id === viewEntitlement.id || f.key === viewEntitlement.key
+              );
+              const featTitle = catalogItem
+                ? lang === 'fr'
+                  ? catalogItem.labelFr
+                  : catalogItem.labelEn || catalogItem.labelFr
+                : viewEntitlement.key;
+              return (
+                <div className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-white dark:bg-[#0F1623] p-6 sm:p-8 max-w-2xl mx-auto my-6 text-center space-y-4">
+                  <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 mx-auto">
+                    <ShieldCheck className="w-6 h-6" />
+                  </div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">{featTitle}</h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {viewEntitlement.globallyPaused
+                      ? lang === 'fr'
+                        ? 'Cette fonctionnalité est temporairement suspendue par l’administrateur pour maintenance.'
+                        : 'This feature is temporarily paused by the administrator for maintenance.'
+                      : lang === 'fr'
+                        ? 'Cette fonctionnalité n’est pas incluse dans votre forfait actuel. Passez à un forfait supérieur ou activez-la à la carte.'
+                        : 'This feature is not included in your current plan. Upgrade your plan or activate it as an add-on.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                    {!viewEntitlement.globallyPaused &&
+                      viewEntitlement.addonPriceUsd &&
+                      viewEntitlement.addonPriceUsd > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleOpenFeexPay({
+                              kind: 'addon_purchase',
+                              addonFeatureId: viewEntitlement.id,
+                            })
+                          }
+                          className="rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 text-xs font-semibold shadow-sm"
+                        >
+                          {lang === 'fr' ? 'Activer l’option à la carte' : 'Activate add-on option'}
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => go('pricing')}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700"
+                    >
+                      {lang === 'fr' ? 'Voir les forfaits & options' : 'View plans & options'}
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            return (
             <>
           {view === 'overview' && (
             <OverviewView
@@ -2338,6 +2643,8 @@ export default function App() {
               onCreateSite={handleCreateSite}
               onArchiveSite={handleArchiveSite}
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'analytics' && (
@@ -2351,6 +2658,8 @@ export default function App() {
               appUrl={data.appUrl}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'searchControl' && (
@@ -2439,6 +2748,8 @@ export default function App() {
               onRunAudit={handleRunAudit}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
               onOpenFeexPay={handleOpenFeexPay}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'keywords' && (
@@ -2454,6 +2765,8 @@ export default function App() {
               plans={data.plans}
               featureFlags={data.featureFlags}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'media' && (
@@ -2481,6 +2794,7 @@ export default function App() {
               creditsBalance={data.actorCreditsBalance ?? data.organization.creditsBalance}
               geminiConfigured={data.infrastructure.gemini.configured}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'specialty' && (
@@ -2493,6 +2807,7 @@ export default function App() {
               agencyQuotes={data.agencyQuotes || []}
               agencyInvoices={data.agencyInvoices || []}
               agencyTeam={data.agencyTeam || []}
+              agencyPayouts={data.agencyPayouts || []}
               isAdmin={data.actor?.role === 'admin' || data.actor?.role === 'owner'}
               isAgency={isAgencyRole}
               spotifyConfigured={data.infrastructure.bridges.spotifyConfigured}
@@ -2524,12 +2839,17 @@ export default function App() {
               infra={data.infrastructure}
               appUrl={data.appUrl}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onOpenGeniis={(opts) => void openGeniisModal(opts)}
             />
           )}
           {view === 'pricing' && (
             <PricingView
               lang={lang}
               plans={data.plans || []}
+              featureCatalog={data.planFeatureCatalog}
+              entitlements={data.entitlements}
+              featureFlags={data.featureFlags}
               creditPacks={data.creditPacks}
               paidServices={data.paidServices}
               organization={data.organization}
@@ -2550,7 +2870,8 @@ export default function App() {
             />
           )}
             </>
-          )}
+            );
+          })()}
         </main>
       </div>
 
@@ -2884,6 +3205,7 @@ export default function App() {
         onClose={() => setFeexPayModalOpen(false)}
         lang={lang}
         plans={data.plans || []}
+        featureCatalog={data.planFeatureCatalog}
         creditPacks={data.creditPacks}
         paidServices={data.paidServices}
         defaultKind={feexPayDefaults.kind}
@@ -2891,6 +3213,7 @@ export default function App() {
         defaultBillingCycle={feexPayDefaults.billingCycle}
         defaultCreditsAmount={feexPayDefaults.creditsAmount}
         defaultServiceId={feexPayDefaults.serviceId}
+        defaultAddonFeatureId={feexPayDefaults.addonFeatureId}
         mission={feexPayDefaults.mission}
         customerEmail={authUser?.email}
         onSuccess={(tx) => {
@@ -2901,6 +3224,13 @@ export default function App() {
           );
           loadBootstrap(activeSiteId, { silent: true });
         }}
+      />
+
+      <WhatsAdsStudioModal
+        open={whatsadsModalOpen}
+        lang={lang}
+        context={whatsadsContext}
+        onClose={() => setWhatsadsModalOpen(false)}
       />
 
       {agencySetupModalOpen && (

@@ -3,6 +3,8 @@ import { BarChart3, Check, Copy, Download, Link2, LogOut, MapPin, Plus, RefreshC
 import type {
   CompetitorRecord,
   DataStatus,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   InjectionPlacement,
   KeywordRecord,
   Lang,
@@ -12,6 +14,7 @@ import type {
   SerpObservation,
   SiteRecord,
   SocialCommentInsight,
+  WhatsAdsContextPrefill,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { InjectionPlacementModal } from '../InjectionPlacementModal';
@@ -30,6 +33,8 @@ interface SearchKeywordsViewProps {
   plans?: PlanConfig[];
   featureFlags?: Record<string, boolean>;
   onRefresh: () => void;
+  onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 type ConnectorsStatus = Awaited<ReturnType<typeof api.getConnectorsStatus>>;
@@ -59,6 +64,8 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
   plans = [],
   featureFlags = {},
   onRefresh,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
@@ -492,8 +499,8 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               Couverture IndexNow & statistiques officielles Bing Webmaster.
             </p>
             {!bingConfigured && (
-              <p className="text-[11px] font-mono text-amber-600 dark:text-amber-400 mt-2">
-                Env : BING_WEBMASTER_API_KEY
+              <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-2">
+                {lang === 'fr' ? 'Clé d’accès Bing à activer côté administration.' : 'Bing access key to enable in administration.'}
               </p>
             )}
           </div>
@@ -539,12 +546,12 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${yandexBusy ? 'animate-spin' : ''}`} />
               <span>Vérifier hôtes Yandex</span>
             </button>
-            <p className="text-[11px] font-mono text-slate-500">
+            <p className="text-[11px] text-slate-500">
               {yandexHostsCount !== null
                 ? `${yandexHostsCount} site(s) vérifié(s) côté Yandex.`
                 : yandexConfigured
-                  ? 'Jeton Yandex détecté côté serveur.'
-                  : 'Env optionnelle : YANDEX_WEBMASTER_TOKEN'}
+                  ? (lang === 'fr' ? 'Accès Yandex actif.' : 'Yandex access active.')
+                  : (lang === 'fr' ? 'Accès Yandex optionnel à configurer.' : 'Optional Yandex access not yet enabled.')}
             </p>
             {yandexError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{yandexError}</p>}
           </div>
@@ -805,7 +812,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                     )}
                   </td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                    {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString('fr-FR') : '—'}
+                    {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                   </td>
                   <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {kw.difficulty > 0 ? kw.difficulty : '—'}
@@ -831,6 +838,57 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                         <MapPin className="w-3 h-3" />
                         <span>{lang === 'fr' ? 'Injecter' : 'Inject'}</span>
                       </button>
+                      {onOpenWhatsAds && site && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rawTarget = kw.targetUrl || '/';
+                            const fullUrl = /^https?:\/\//i.test(rawTarget)
+                              ? rawTarget
+                              : `${site.siteUrl.replace(/\/+$/, '')}/${rawTarget.replace(/^\/+/, '')}`;
+                            onOpenWhatsAds({
+                              sourceType: 'keyword',
+                              siteId: site.id,
+                              siteName: site.siteName,
+                              sourceUrl: fullUrl,
+                              title: kw.term,
+                              focusKeyword: kw.term,
+                              seoScore: site.seoScore,
+                              trackerActive: site.trackingStatus === 'tracking_active',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border border-teal-600/40 text-[11px] font-medium text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30"
+                        >
+                          <span>WhatsAds</span>
+                        </button>
+                      )}
+                      {onOpenGeniis && site && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const rawTarget = kw.targetUrl || '/';
+                            const fullUrl = /^https?:\/\//i.test(rawTarget)
+                              ? rawTarget
+                              : `${site.siteUrl.replace(/\/+$/, '')}/${rawTarget.replace(/^\/+/, '')}`;
+                            onOpenGeniis({
+                              siteId: site.id,
+                              targetTab: 'campaigns',
+                              context: {
+                                source: 'keyword',
+                                siteId: site.id,
+                                siteName: site.siteName,
+                                siteUrl: site.siteUrl,
+                                keyword: kw.term,
+                                targetUrl: fullUrl,
+                                seoScore: site.seoScore,
+                              },
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 min-h-[32px] px-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <span>GENIIS</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -969,7 +1027,7 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
                       {obs.position ? `#${obs.position}` : '—'}
                     </td>
                     <td className="py-2.5 px-5 text-right font-mono text-slate-400">
-                      {new Date(obs.observedAt).toLocaleDateString('fr-FR')}
+                      {new Date(obs.observedAt).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                     </td>
                   </tr>
                 ))

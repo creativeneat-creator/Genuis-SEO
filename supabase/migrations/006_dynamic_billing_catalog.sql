@@ -61,3 +61,8 @@ CREATE POLICY billing_credit_packs_read ON public.billing_credit_packs
 DROP POLICY IF EXISTS billing_paid_services_read ON public.billing_paid_services;
 CREATE POLICY billing_paid_services_read ON public.billing_paid_services
   FOR SELECT USING (true);
+
+REVOKE ALL ON TABLE public.payment_transactions FROM anon, authenticated;
+DROP POLICY IF EXISTS payment_transactions_service_only ON public.payment_transactions;
+CREATE POLICY payment_transactions_service_only ON public.payment_transactions
+  FOR ALL TO service_role USING (true) WITH CHECK (true);

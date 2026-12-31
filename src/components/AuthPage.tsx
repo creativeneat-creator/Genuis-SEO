@@ -90,15 +90,38 @@ function FacebookIcon() {
   );
 }
 
-function evaluatePasswordScore(password: string): { score: number; hasUpper: boolean; hasLower: boolean; hasDigit: boolean; hasSymbol: boolean } {
+const OTP_GRID_CLASS: Record<number, string> = {
+  4: 'grid-cols-4',
+  5: 'grid-cols-5',
+  6: 'grid-cols-6',
+  7: 'grid-cols-4 sm:grid-cols-7',
+  8: 'grid-cols-4 sm:grid-cols-8',
+  9: 'grid-cols-5 sm:grid-cols-9',
+  10: 'grid-cols-5 sm:grid-cols-10',
+};
+
+function clampOtpLength(n: unknown, fallback = 6): number {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return fallback;
+  return Math.max(4, Math.min(10, Math.round(v)));
+}
+
+function emptyOtpArray(len: number): string[] {
+  return Array.from({ length: clampOtpLength(len) }, () => '');
+}
+
+function evaluatePasswordScore(
+  password: string,
+  minLength = 8
+): { score: number; classes: number; hasUpper: boolean; hasLower: boolean; hasDigit: boolean; hasSymbol: boolean } {
   const hasUpper = /[A-Z]/.test(password);
   const hasLower = /[a-z]/.test(password);
   const hasDigit = /\d/.test(password);
   const hasSymbol = /[^a-zA-Z0-9]/.test(password);
   const classes = [hasUpper, hasLower, hasDigit, hasSymbol].filter(Boolean).length;
-  const lenBonus = password.length >= 12 ? 1 : 0;
-  const score = password.length === 0 ? 0 : Math.min(4, Math.max(1, classes + lenBonus - (password.length < 8 ? 1 : 0)));
-  return { score, hasUpper, hasLower, hasDigit, hasSymbol };
+  const lenBonus = password.length >= Math.max(12, minLength + 2) ? 1 : 0;
+  const score = password.length === 0 ? 0 : Math.min(4, Math.max(1, classes + lenBonus - (password.length < minLength ? 1 : 0)));
+  return { score, classes, hasUpper, hasLower, hasDigit, hasSymbol };
 }
 
 export function AuthPage({
@@ -182,14 +205,49 @@ export function AuthPage({
     mxValid?: boolean;
   } | null>(null);
 
-  // 6-digit OTP Challenge State
+  // Dynamic OTP & Password Policy State (synced from /api/auth/config & OTP responses)
+  const [otpLength, setOtpLength] = useState(6);
+  const [otpTtlMinutes, setOtpTtlMinutes] = useState(5);
+  const [otpMaxAttempts, setOtpMaxAttempts] = useState(5);
+  const [minPwdLen, setMinPwdLen] = useState(8);
+  const [minPwdClasses, setMinPwdClasses] = useState(4);
   const [challengeId, setChallengeId] = useState('');
   const [maskedEmail, setMaskedEmail] = useState('');
-  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const [otpDigits, setOtpDigits] = useState<string[]>(() => emptyOtpArray(6));
   const [expiresSec, setExpiresSec] = useState(0);
   const [resendCooldownSec, setResendCooldownSec] = useState(0);
   const [remainingAttempts, setRemainingAttempts] = useState<number | null>(null);
   const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getAuthConfig()
+      .then((cfg) => {
+        if (cancelled || !cfg?.otpPolicy) return;
+        const nextLen = clampOtpLength(cfg.otpPolicy.otpLength, 6);
+        setOtpLength(nextLen);
+        setOtpDigits((prev) => (prev.length === nextLen || prev.some(Boolean) ? prev : emptyOtpArray(nextLen)));
+        if (Number.isFinite(cfg.otpPolicy.otpTtlMinutes)) {
+          setOtpTtlMinutes(Math.max(1, Math.round(cfg.otpPolicy.otpTtlMinutes)));
+        }
+        if (Number.isFinite(cfg.otpPolicy.otpMaxAttempts)) {
+          setOtpMaxAttempts(Math.max(1, Math.round(cfg.otpPolicy.otpMaxAttempts)));
+        }
+        if (Number.isFinite(cfg.otpPolicy.minPasswordLength)) {
+          setMinPwdLen(Math.max(6, Math.round(cfg.otpPolicy.minPasswordLength)));
+        }
+        if (Number.isFinite(cfg.otpPolicy.minPasswordClasses)) {
+          setMinPwdClasses(Math.max(1, Math.min(4, Math.round(cfg.otpPolicy.minPasswordClasses))));
+        }
+      })
+      .catch(() => {
+        // Fallback defaults remain active if config fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Test password state if TEST_*_PASSWORD env is set
   const [testPassword, setTestPassword] = useState('');
@@ -258,7 +316,7 @@ export function AuthPage({
   const brandName = identity?.siteName || 'Genuis SEO';
   const { showLogo, showText } = getBrandDisplayFlags(identity);
 
-  const pwdStats = evaluatePasswordScore(mode === 'otp_reset' ? newPassword : password);
+  const pwdStats = evaluatePasswordScore(mode === 'otp_reset' ? newPassword : password, minPwdLen);
   const otpString = otpDigits.join('');
 
   const triggerOtpShake = () => {
@@ -269,42 +327,46 @@ export function AuthPage({
 
   const handleOtpInput = (idx: number, raw: string) => {
     const clean = raw.replace(/\D/g, '');
+    const lastIdx = otpLength - 1;
     if (clean.length > 1) {
-      const next = [...otpDigits];
-      for (let i = 0; i < 6 && idx + i < 6; i++) {
+      const next = emptyOtpArray(otpLength);
+      for (let i = 0; i < otpLength; i++) next[i] = otpDigits[i] || '';
+      for (let i = 0; i < otpLength && idx + i < otpLength; i++) {
         next[idx + i] = clean[i] || '';
       }
       setOtpDigits(next);
-      const focusIdx = Math.min(5, idx + clean.length);
+      const focusIdx = Math.min(lastIdx, idx + clean.length);
       otpRefs.current[focusIdx]?.focus();
       return;
     }
-    const next = [...otpDigits];
+    const next = emptyOtpArray(otpLength);
+    for (let i = 0; i < otpLength; i++) next[i] = otpDigits[i] || '';
     next[idx] = clean;
     setOtpDigits(next);
-    if (clean && idx < 5) {
+    if (clean && idx < lastIdx) {
       otpRefs.current[idx + 1]?.focus();
     }
   };
 
   const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    const lastIdx = otpLength - 1;
     if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
       otpRefs.current[idx - 1]?.focus();
     } else if (e.key === 'ArrowLeft' && idx > 0) {
       otpRefs.current[idx - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && idx < 5) {
+    } else if (e.key === 'ArrowRight' && idx < lastIdx) {
       otpRefs.current[idx + 1]?.focus();
     }
   };
 
   const handleOtpPaste = (e: React.ClipboardEvent) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, otpLength);
     if (pasted.length > 0) {
       e.preventDefault();
-      const next = ['', '', '', '', '', ''];
+      const next = emptyOtpArray(otpLength);
       for (let i = 0; i < pasted.length; i++) next[i] = pasted[i];
       setOtpDigits(next);
-      otpRefs.current[Math.min(5, pasted.length - 1)]?.focus();
+      otpRefs.current[Math.min(otpLength - 1, pasted.length - 1)]?.focus();
     }
   };
 
@@ -382,11 +444,11 @@ export function AuthPage({
     e.preventDefault();
     setError('');
     setNotice('');
-    if (!(pwdStats.hasUpper && pwdStats.hasLower && pwdStats.hasDigit && pwdStats.hasSymbol && password.length >= 8)) {
+    if (!(password.length >= minPwdLen && pwdStats.classes >= minPwdClasses)) {
       setError(
         isFr
-          ? 'Utilisez au moins 8 caractères avec une majuscule, une minuscule, un chiffre et un caractère spécial.'
-          : 'Use at least 8 characters with uppercase, lowercase, a digit, and a symbol.'
+          ? `Utilisez au moins ${minPwdLen} caractères avec au moins ${minPwdClasses} type(s) parmi : majuscule, minuscule, chiffre et symbole.`
+          : `Use at least ${minPwdLen} characters including at least ${minPwdClasses} of: uppercase, lowercase, digit, symbol.`
       );
       return;
     }
@@ -421,21 +483,24 @@ export function AuthPage({
         }
         throw new Error(res.message || res.error || (isFr ? 'Impossible d’envoyer le code.' : 'Unable to send code.'));
       }
+      const nextLen = clampOtpLength(res.otpLength ?? res.sandboxCode?.length ?? otpLength, otpLength);
+      setOtpLength(nextLen);
       setChallengeId(res.challengeId);
       setMaskedEmail(res.maskedEmail || email.trim());
-      setExpiresSec(res.expiresInSec || 300);
+      setExpiresSec(res.expiresInSec || otpTtlMinutes * 60);
       setResendCooldownSec(res.resendCooldownSec || 45);
-      setRemainingAttempts(5);
+      setRemainingAttempts(res.maxAttempts ?? otpMaxAttempts);
       if (res.sandboxCode) {
-        const digits = res.sandboxCode.split('').slice(0, 6);
-        setOtpDigits(digits);
+        const padded = emptyOtpArray(nextLen);
+        res.sandboxCode.slice(0, nextLen).split('').forEach((d, i) => { padded[i] = d; });
+        setOtpDigits(padded);
         setNotice(
           isFr
             ? `Code de vérification (mode aperçu) : ${res.sandboxCode}`
             : `Verification code (preview mode): ${res.sandboxCode}`
         );
       } else {
-        setOtpDigits(['', '', '', '', '', '']);
+        setOtpDigits(emptyOtpArray(nextLen));
       }
       setMode('otp_signup');
       setTimeout(() => otpRefs.current[0]?.focus(), 100);
@@ -448,9 +513,13 @@ export function AuthPage({
 
   const handleVerifySignupOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (otpString.length !== 6) {
+    if (otpString.length !== otpLength) {
       triggerOtpShake();
-      setError(isFr ? 'Saisissez les 6 chiffres du code de vérification.' : 'Enter all 6 digits of your code.');
+      setError(
+        isFr
+          ? `Saisissez les ${otpLength} chiffres du code de vérification.`
+          : `Enter all ${otpLength} digits of your code.`
+      );
       return;
     }
     setError('');
@@ -496,19 +565,24 @@ export function AuthPage({
       if (!res.ok || !res.challengeId) {
         throw new Error(res.message || res.error || 'Erreur');
       }
+      const nextLen = clampOtpLength(res.otpLength ?? res.sandboxCode?.length ?? otpLength, otpLength);
+      setOtpLength(nextLen);
       setChallengeId(res.challengeId);
       setMaskedEmail(res.maskedEmail || email.trim());
-      setExpiresSec(res.expiresInSec || 300);
+      setExpiresSec(res.expiresInSec || otpTtlMinutes * 60);
       setResendCooldownSec(res.resendCooldownSec || 45);
+      setRemainingAttempts(res.maxAttempts ?? otpMaxAttempts);
       if (res.sandboxCode) {
-        setOtpDigits(res.sandboxCode.split('').slice(0, 6));
+        const padded = emptyOtpArray(nextLen);
+        res.sandboxCode.slice(0, nextLen).split('').forEach((d, i) => { padded[i] = d; });
+        setOtpDigits(padded);
         setNotice(
           isFr
             ? `Code de réinitialisation (mode aperçu) : ${res.sandboxCode}`
             : `Reset code (preview mode): ${res.sandboxCode}`
         );
       } else {
-        setOtpDigits(['', '', '', '', '', '']);
+        setOtpDigits(emptyOtpArray(nextLen));
       }
       setNewPassword('');
       setMode('otp_reset');
@@ -522,9 +596,9 @@ export function AuthPage({
 
   const handleConfirmResetOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (otpString.length !== 6) {
+    if (otpString.length !== otpLength) {
       triggerOtpShake();
-      setError(isFr ? 'Code à 6 chiffres requis.' : '6-digit code required.');
+      setError(isFr ? `Code à ${otpLength} chiffres requis.` : `${otpLength}-digit code required.`);
       return;
     }
     setError('');
@@ -565,18 +639,26 @@ export function AuthPage({
         if (res.retryAfterSec) setResendCooldownSec(res.retryAfterSec);
         throw new Error(res.message || res.error || 'Renvoi impossible');
       }
-      setExpiresSec(res.expiresInSec || 300);
+      const nextLen = clampOtpLength(res.otpLength ?? res.sandboxCode?.length ?? otpLength, otpLength);
+      setOtpLength(nextLen);
+      setExpiresSec(res.expiresInSec || otpTtlMinutes * 60);
       setResendCooldownSec(res.resendCooldownSec || 90);
       if (res.sandboxCode) {
-        setOtpDigits(res.sandboxCode.split('').slice(0, 6));
+        const padded = emptyOtpArray(nextLen);
+        res.sandboxCode.slice(0, nextLen).split('').forEach((d, i) => { padded[i] = d; });
+        setOtpDigits(padded);
         setNotice(
           isFr
             ? `Nouveau code (mode aperçu) : ${res.sandboxCode}`
             : `New code (preview mode): ${res.sandboxCode}`
         );
       } else {
-        setOtpDigits(['', '', '', '', '', '']);
-        setNotice(isFr ? 'Un nouveau code à 6 chiffres vient d’être envoyé.' : 'A new 6-digit code has been sent.');
+        setOtpDigits(emptyOtpArray(nextLen));
+        setNotice(
+          isFr
+            ? `Un nouveau code à ${nextLen} chiffres vient d’être envoyé.`
+            : `A new ${nextLen}-digit code has been sent.`
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors du renvoi du code de vérification');
@@ -718,12 +800,12 @@ export function AuthPage({
                   </div>
                   <div>
                     <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      {isFr ? 'Confirmation par code à 6 chiffres' : '6-digit email confirmation'}
+                      {isFr ? `Confirmation par code à ${otpLength} chiffres` : `${otpLength}-digit email confirmation`}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
                       {isFr
-                        ? 'Un code unique valable 5 minutes confirme votre inscription ou la récupération de votre mot de passe.'
-                        : 'A single-use 5-minute code confirms your sign-up or password recovery safely.'}
+                        ? `Un code unique valable ${otpTtlMinutes} minute${otpTtlMinutes > 1 ? 's' : ''} confirme votre inscription ou la récupération de votre mot de passe.`
+                        : `A single-use ${otpTtlMinutes}-minute code confirms your sign-up or password recovery safely.`}
                     </p>
                   </div>
                 </div>
@@ -1216,14 +1298,14 @@ export function AuthPage({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                      {isFr ? 'Mot de passe (8 caractères minimum)' : 'Password (8 characters minimum)'}
+                      {isFr ? `Mot de passe (${minPwdLen} caractères minimum)` : `Password (${minPwdLen} characters minimum)`}
                     </label>
                     <div className="relative">
                       <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type={showPwd ? 'text' : 'password'}
                         required
-                        minLength={8}
+                        minLength={minPwdLen}
                         autoComplete="new-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
@@ -1259,8 +1341,8 @@ export function AuthPage({
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {isFr
-                          ? 'Requis : majuscule, minuscule, chiffre et caractère spécial.'
-                          : 'Required: uppercase, lowercase, digit, and special symbol.'}
+                          ? `Requis : au moins ${minPwdClasses} type(s) parmi majuscule, minuscule, chiffre et caractère spécial.`
+                          : `Required: at least ${minPwdClasses} of uppercase, lowercase, digit, and special symbol.`}
                       </p>
                     </div>
                   </div>
@@ -1271,7 +1353,7 @@ export function AuthPage({
                     className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
                   >
                     {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                    <span>{isFr ? 'Recevoir mon code à 6 chiffres' : 'Send 6-digit verification code'}</span>
+                    <span>{isFr ? `Recevoir mon code à ${otpLength} chiffres` : `Send ${otpLength}-digit verification code`}</span>
                   </button>
                 </form>
               )}
@@ -1285,8 +1367,8 @@ export function AuthPage({
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {isFr
-                        ? 'Entrez votre adresse e-mail vérifiée pour recevoir un code à 6 chiffres sécurisé.'
-                        : 'Enter your verified email address to receive a secure 6-digit reset code.'}
+                        ? `Entrez votre adresse e-mail vérifiée pour recevoir un code à ${otpLength} chiffres sécurisé.`
+                        : `Enter your verified email address to receive a secure ${otpLength}-digit reset code.`}
                     </p>
                   </div>
                   <div>
@@ -1309,7 +1391,7 @@ export function AuthPage({
                       className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
                     >
                       {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                      <span>{isFr ? 'Envoyer le code à 6 chiffres' : 'Send 6-digit code'}</span>
+                      <span>{isFr ? `Envoyer le code à ${otpLength} chiffres` : `Send ${otpLength}-digit code`}</span>
                     </button>
                     <button
                       type="button"
@@ -1325,7 +1407,7 @@ export function AuthPage({
                 </form>
               )}
 
-              {/* MODE 4 & 5: 6-DIGIT OTP VERIFICATION (SIGNUP OR PASSWORD RESET) */}
+              {/* MODE 4 & 5: DYNAMIC OTP VERIFICATION (SIGNUP OR PASSWORD RESET) */}
               {(mode === 'otp_signup' || mode === 'otp_reset') && (
                 <form
                   key={`step-${mode}`}
@@ -1346,7 +1428,7 @@ export function AuthPage({
                       <span>{isFr ? 'Modifier l’adresse e-mail' : 'Change email address'}</span>
                     </button>
                     <h2 className="font-display font-bold text-xl text-slate-950 dark:text-white">
-                      {isFr ? 'Vérification par code à 6 chiffres' : '6-digit verification code'}
+                      {isFr ? `Vérification par code à ${otpLength} chiffres` : `${otpLength}-digit verification code`}
                     </h2>
                     <p className="text-xs text-slate-600 dark:text-slate-400">
                       {isFr ? 'Code envoyé à' : 'Code sent to'}{' '}
@@ -1357,9 +1439,9 @@ export function AuthPage({
                     </p>
                   </div>
 
-                  {/* 6-Digit Animated OTP Inputs */}
+                  {/* Dynamic-Length Animated OTP Inputs */}
                   <div
-                    className={`grid grid-cols-6 gap-2 sm:gap-3 ${shakeOtp ? 'gseo-auth-shake' : ''}`}
+                    className={`grid ${OTP_GRID_CLASS[otpLength] || 'grid-cols-6'} gap-2 sm:gap-2.5 ${shakeOtp ? 'gseo-auth-shake' : ''}`}
                     onPaste={handleOtpPaste}
                   >
                     {otpDigits.map((digit, idx) => (
@@ -1393,11 +1475,16 @@ export function AuthPage({
                       <input
                         type={showPwd ? 'text' : 'password'}
                         required
-                        minLength={8}
+                        minLength={minPwdLen}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
                         className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
                       />
+                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                        {isFr
+                          ? `Minimum ${minPwdLen} caractères et ${minPwdClasses} type(s) (majuscule, minuscule, chiffre, symbole).`
+                          : `Minimum ${minPwdLen} characters and ${minPwdClasses} character type(s).`}
+                      </p>
                     </div>
                   )}
 
@@ -1408,8 +1495,8 @@ export function AuthPage({
                           ? `Tentatives restantes : ${remainingAttempts}`
                           : `Attempts left: ${remainingAttempts}`
                         : isFr
-                          ? 'Code à usage unique valable 5 minutes'
-                          : 'Single-use code valid for 5 minutes'}
+                          ? `Code à usage unique valable ${otpTtlMinutes} minute${otpTtlMinutes > 1 ? 's' : ''}`
+                          : `Single-use code valid for ${otpTtlMinutes} minute${otpTtlMinutes > 1 ? 's' : ''}`}
                     </span>
                     <button
                       type="button"
@@ -1429,7 +1516,7 @@ export function AuthPage({
 
                   <button
                     type="submit"
-                    disabled={busy || otpString.length !== 6}
+                    disabled={busy || otpString.length !== otpLength}
                     className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
                   >
                     {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}

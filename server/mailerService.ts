@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { Lang } from '../shared/types.js';
 import type { OtpPurpose } from './otpAuthService.js';
@@ -38,6 +39,7 @@ function buildOtpEmailContent(params: {
   expiresMinutes: number;
 }): { subject: string; html: string; text: string } {
   const isFr = params.lang === 'fr';
+  const digits = params.code.length;
   const purposeLabel =
     params.purpose === 'signup'
       ? isFr
@@ -47,19 +49,28 @@ function buildOtpEmailContent(params: {
         ? isFr
           ? 'Réinitialisation de votre mot de passe'
           : 'Reset your password'
-        : isFr
-          ? 'Vérification de connexion sécurisée'
-          : 'Secure sign-in verification';
+        : params.purpose === 'admin_servers_unlock'
+          ? isFr
+            ? 'Déverrouillage Serveurs & Variables'
+            : 'Unlock Servers & Env Vars'
+          : params.purpose === 'admin_security_test'
+            ? isFr
+              ? 'Test de vérification OTP administrateur'
+              : 'Admin OTP delivery test'
+            : isFr
+              ? 'Vérification de connexion sécurisée'
+              : 'Secure sign-in verification';
 
   const subject = isFr
     ? `[${params.brandName}] Code de vérification : ${params.code}`
     : `[${params.brandName}] Verification code: ${params.code}`;
 
   const text = isFr
-    ? `${purposeLabel}\n\nVotre code à usage unique à 6 chiffres : ${params.code}\n\nCe code expire dans ${params.expiresMinutes} minutes et est strictement personnel. Ne le partagez jamais.`
-    : `${purposeLabel}\n\nYour 6-digit one-time verification code: ${params.code}\n\nThis code expires in ${params.expiresMinutes} minutes. Never share it with anyone.`;
+    ? `${purposeLabel}\n\nVotre code à usage unique à ${digits} chiffres : ${params.code}\n\nCe code expire dans ${params.expiresMinutes} minutes et est strictement personnel. Ne le partagez jamais.`
+    : `${purposeLabel}\n\nYour ${digits}-digit one-time verification code: ${params.code}\n\nThis code expires in ${params.expiresMinutes} minutes. Never share it with anyone.`;
 
   const escapedBrand = params.brandName.replace(/[<>&"']/g, '');
+  const escapedCode = params.code.replace(/[^0-9]/g, '');
   const html = `<!doctype html>
 <html>
 <body style="margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
@@ -74,11 +85,11 @@ function buildOtpEmailContent(params: {
       <td style="padding:24px 28px;">
         <p style="margin:0 0 18px;font-size:14px;line-height:1.6;color:#475569;">
           ${isFr
-            ? 'Saisissez ce code de sécurité à 6 chiffres pour valider votre demande. Il expirera automatiquement dans quelques minutes.'
-            : 'Enter this 6-digit security code to verify your request. It will expire automatically in a few minutes.'}
+            ? `Saisissez ce code de sécurité à ${digits} chiffres pour valider votre demande. Il expirera automatiquement dans quelques minutes.`
+            : `Enter this ${digits}-digit security code to verify your request. It will expire automatically in a few minutes.`}
         </p>
         <div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:12px;padding:18px;text-align:center;margin:0 0 20px;">
-          <span style="font-family:'JetBrains Mono',ui-monospace,monospace;font-size:32px;font-weight:700;letter-spacing:10px;color:#0f172a;">${params.code}</span>
+          <span style="font-family:'JetBrains Mono',ui-monospace,monospace;font-size:32px;font-weight:700;letter-spacing:${digits > 6 ? '6px' : '10px'};color:#0f172a;">${escapedCode}</span>
         </div>
         <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
           ${isFr
@@ -94,7 +105,8 @@ function buildOtpEmailContent(params: {
   return { subject, html, text };
 }
 
-export function isOtpSandboxAllowed(): boolean {
+export function isOtpSandboxAllowed(policyAllowsSandboxInDev = true): boolean {
+  if (!policyAllowsSandboxInDev) return false;
   return process.env.NODE_ENV !== 'production' && String(process.env.ALLOW_OTP_SANDBOX || '').toLowerCase() !== 'false';
 }
 
@@ -105,15 +117,16 @@ export async function sendOtpEmail(params: {
   lang?: Lang;
   brandName?: string;
   expiresMinutes?: number;
+  allowSandboxInDev?: boolean;
 }): Promise<{ ok: true; provider: string; sandboxCode?: string } | { ok: false; error: string }> {
   const status = getEmailProviderStatus();
   if (!status.configured) {
-    if (!isOtpSandboxAllowed()) {
+    if (!isOtpSandboxAllowed(params.allowSandboxInDev !== false)) {
       return { ok: false, error: 'email_provider_not_configured' };
     }
-    // Non-production preview mode only: lets testers complete the 6-digit OTP flow without SMTP/Resend
+    // Non-production preview mode only: lets testers complete the OTP flow without SMTP/Resend
     console.log(
-      `[GENIUS SEO OTP PREVIEW] Verification code for ${params.to} (${params.purpose}, expires in ${params.expiresMinutes || 5} min)`
+      `[GENIUS SEO OTP PREVIEW] Verification code for ${params.to} (${params.purpose}, ${params.code.length} digits, expires in ${params.expiresMinutes || 5} min)`
     );
     return { ok: true, provider: 'sandbox_simulation', sandboxCode: params.code };
   }
@@ -126,88 +139,110 @@ export async function sendOtpEmail(params: {
     expiresMinutes: params.expiresMinutes || 5,
   });
 
-  if (status.provider === 'resend') {
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
+  const providers: Array<'resend' | 'brevo' | 'smtp'> = [];
+  if (String(process.env.RESEND_API_KEY || '').trim()) providers.push('resend');
+  if (String(process.env.BREVO_API_KEY || '').trim()) providers.push('brevo');
+  if (
+    String(process.env.SMTP_HOST || '').trim() &&
+    String(process.env.SMTP_USER || '').trim() &&
+    String(process.env.SMTP_PASS || '').trim()
+  ) {
+    providers.push('smtp');
+  }
+
+  let lastError = 'email_provider_not_configured';
+
+  for (const provider of providers) {
+    if (provider === 'resend') {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: status.fromAddress,
+            to: [params.to],
+            subject: content.subject,
+            html: content.html,
+            text: content.text,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) return { ok: true, provider: 'resend' };
+        const errText = await res.text().catch(() => 'resend_error');
+        lastError = `email_delivery_failed:${res.status}:${errText.slice(0, 120)}`;
+      } catch (err) {
+        lastError = `resend_network_failed:${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`;
+      }
+      continue;
+    }
+
+    if (provider === 'brevo') {
+      const brevoSenderEmail = status.fromAddress.trim().replace(/^.*<([^>]+)>$/, '$1').trim();
+      try {
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': String(process.env.BREVO_API_KEY || '').trim(),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: params.brandName || 'Genuis SEO', email: brevoSenderEmail },
+            to: [{ email: params.to }],
+            subject: content.subject,
+            htmlContent: content.html,
+            textContent: content.text,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (res.ok) return { ok: true, provider: 'brevo' };
+        const errText = await res.text().catch(() => 'brevo_error');
+        lastError = `email_delivery_failed:${res.status}:${errText.slice(0, 120)}`;
+      } catch (err) {
+        lastError = `brevo_network_failed:${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`;
+      }
+      continue;
+    }
+
+    // Standard SMTP via pooled Nodemailer transporter
+    const host = String(process.env.SMTP_HOST || '').trim();
+    const port = Number(process.env.SMTP_PORT || 587);
+    const secure = process.env.SMTP_SECURE === 'true' || port === 465;
+    const user = String(process.env.SMTP_USER || '').trim();
+    const pass = String(process.env.SMTP_PASS || '').trim();
+    const passHash = crypto.createHash('sha256').update(pass).digest('hex').slice(0, 12);
+    const cacheKey = `${host}:${port}:${secure}:${user}:${passHash}`;
+    if (!cachedSmtp || cachedSmtp.key !== cacheKey) {
+      cachedSmtp = {
+        key: cacheKey,
+        transporter: nodemailer.createTransport({
+          pool: true,
+          maxConnections: 3,
+          host,
+          port,
+          secure,
+          auth: { user, pass },
+          connectionTimeout: 10_000,
+          greetingTimeout: 10_000,
+        }),
+      };
+    }
+
+    try {
+      await cachedSmtp.transporter.sendMail({
         from: status.fromAddress,
-        to: [params.to],
+        to: params.to,
         subject: content.subject,
-        html: content.html,
         text: content.text,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => 'resend_error');
-      return { ok: false, error: `email_delivery_failed:${res.status}:${errText.slice(0, 120)}` };
+        html: content.html,
+      });
+      return { ok: true, provider: 'smtp' };
+    } catch (err) {
+      lastError = `smtp_send_failed:${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`;
     }
-    return { ok: true, provider: 'resend' };
   }
 
-  if (status.provider === 'brevo') {
-    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-      method: 'POST',
-      headers: {
-        'api-key': String(process.env.BREVO_API_KEY || ''),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        sender: { name: params.brandName || 'Genuis SEO', email: status.fromAddress.replace(/^.*<([^>]+)>$/, '$1') },
-        to: [{ email: params.to }],
-        subject: content.subject,
-        htmlContent: content.html,
-        textContent: content.text,
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) {
-      const errText = await res.text().catch(() => 'brevo_error');
-      return { ok: false, error: `email_delivery_failed:${res.status}:${errText.slice(0, 120)}` };
-    }
-    return { ok: true, provider: 'brevo' };
-  }
-
-  // Standard SMTP via pooled Nodemailer transporter
-  const host = String(process.env.SMTP_HOST || '').trim();
-  const port = Number(process.env.SMTP_PORT || 587);
-  const secure = process.env.SMTP_SECURE === 'true' || port === 465;
-  const user = String(process.env.SMTP_USER || '').trim();
-  const pass = String(process.env.SMTP_PASS || '').trim();
-  const cacheKey = `${host}:${port}:${secure}:${user}`;
-  if (!cachedSmtp || cachedSmtp.key !== cacheKey) {
-    cachedSmtp = {
-      key: cacheKey,
-      transporter: nodemailer.createTransport({
-        pool: true,
-        maxConnections: 3,
-        host,
-        port,
-        secure,
-        auth: { user, pass },
-        connectionTimeout: 10_000,
-        greetingTimeout: 10_000,
-      }),
-    };
-  }
-
-  try {
-    await cachedSmtp.transporter.sendMail({
-      from: status.fromAddress,
-      to: params.to,
-      subject: content.subject,
-      text: content.text,
-      html: content.html,
-    });
-    return { ok: true, provider: 'smtp' };
-  } catch (err) {
-    return {
-      ok: false,
-      error: `smtp_send_failed:${err instanceof Error ? err.message.slice(0, 120) : 'unknown'}`,
-    };
-  }
+  return { ok: false, error: lastError };
 }

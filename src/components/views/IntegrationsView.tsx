@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  Bot,
   Check,
   CheckCircle2,
   Copy,
@@ -19,11 +20,14 @@ import {
 } from 'lucide-react';
 import type {
   DlqItem,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   InfrastructureMetrics,
   IntegrationAuditLog,
   IntegrationOutboxItem,
   Lang,
   SiteRecord,
+  WhatsAdsContextPrefill,
   WordPressLiveStatusPayload,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
@@ -43,12 +47,16 @@ interface IntegrationsViewProps {
     clientId: string;
     authorizeEndpoint: string;
     tokenEndpoint: string;
+    revokeEndpoint?: string;
     pkceRequired: boolean;
+    codeChallengeMethod?: string;
     scopes: string[];
   };
   infra: InfrastructureMetrics;
   appUrl: string;
   onRefresh: () => void;
+  onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 const WP_STATUS_META: Record<
@@ -92,7 +100,7 @@ const WP_ACTION_LABELS: Record<string, string> = {
   plugin_deactivated: 'Plugin désactivé',
   wp_heartbeat: 'Signal de vie (Heartbeat WP)',
   wp_plugin_download: 'Téléchargement du plugin ZIP',
-  hmac_test_ok: 'Test liaison HMAC réussi',
+  hmac_test_ok: 'Test de connexion sécurisée réussi',
   live_ping_verified: 'Sonde directe : script & connecteur détectés',
   live_ping_checked: 'Sonde directe : site WordPress vérifié',
   activate_feedback: 'Motif d’activation enregistré',
@@ -130,6 +138,8 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   infra,
   appUrl,
   onRefresh,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const [sandboxOut, setSandboxOut] = useState<string>('');
   const [pullMsg, setPullMsg] = useState<string>('');
@@ -217,7 +227,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       setSandboxOut(JSON.stringify(res, null, 2));
       onRefresh();
     } catch (err) {
-      setSandboxOut(err instanceof Error ? err.message : 'Erreur test HMAC');
+      setSandboxOut(err instanceof Error ? err.message : 'Erreur lors du test de connexion sécurisée');
     } finally {
       setBusy(false);
     }
@@ -275,8 +285,12 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   };
 
   const handleReplayDlq = async (id: string) => {
-    await api.replayDlqItem(id);
-    onRefresh();
+    try {
+      await api.replayDlqItem(id);
+      onRefresh();
+    } catch {
+      // ignore transient error
+    }
   };
 
   return (
@@ -495,7 +509,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
                           </span>
                           {row.wpBridgeSecretConfigured && (
                             <span className="ml-2 font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
-                              HMAC ✓
+                              Clé vérifiée ✓
                             </span>
                           )}
                         </td>
@@ -578,18 +592,68 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {onOpenGeniis && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenGeniis({
+                      siteId: site?.id,
+                      targetTab: 'campaigns',
+                      context: site
+                        ? {
+                            source: 'integrations',
+                            siteId: site.id,
+                            siteName: site.siteName,
+                            siteUrl: site.siteUrl,
+                            seoScore: site.seoScore,
+                          }
+                        : { source: 'integrations' },
+                    })
+                  }
+                  className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span>{lang === 'fr' ? 'Ouvrir le Modal GENIIS' : 'Open GENIIS Modal'}</span>
+                </button>
+                {(['agents', 'chat', 'stats'] as const).map((tabKey) => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    onClick={() =>
+                      onOpenGeniis({
+                        siteId: site?.id,
+                        targetTab: tabKey,
+                        context: site
+                          ? {
+                              source: 'integrations',
+                              siteId: site.id,
+                              siteName: site.siteName,
+                              siteUrl: site.siteUrl,
+                              seoScore: site.seoScore,
+                            }
+                          : { source: 'integrations' },
+                      })
+                    }
+                    className="inline-flex items-center justify-center min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    {tabKey === 'agents' ? 'Agents' : tabKey === 'chat' ? 'Chat' : lang === 'fr' ? 'Statistiques' : 'Stats'}
+                  </button>
+                ))}
+              </>
+            )}
             <a
               href="/api/bridge/v1/openapi.json"
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
-              <span>OpenAPI JSON</span>
+              <span>Documentation technique</span>
             </a>
             <button
               onClick={runGeniisTest}
               disabled={busy}
-              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-teal-600/40 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 text-xs font-medium whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
               <span>Tester la liaison sécurisée</span>
@@ -599,8 +663,11 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           {[
+            { m: 'POST', p: '/api/geniis/embed-session', d: 'Ouverture SSO embarquée du Grand Modal GENIIS (Campagnes, Agents, Chat, Stats)' },
+            { m: 'POST', p: '/api/geniis/full-launch-url', d: 'Lien SSO à usage unique (60s) « Ouvrir dans GENIIS ↗ » sans reconnexion' },
+            { m: 'POST', p: '/api/integrations/wordpress/geniis-embed-session', d: 'Relais sécurisé pour l’espace Geniis intégré directement dans WordPress' },
+            { m: 'POST', p: '/api/integrations/wordpress/geniis-full-launch', d: 'Lien SSO GENIIS complet 60s pour le plugin WordPress ↗' },
             { m: 'POST', p: '/api/bridge/v1/sync-site', d: 'Synchronisation idempotente upsert/disconnect + Audit Express asynchrone' },
-            { m: 'POST', p: '/api/bridge/v1/sync-batch', d: 'Rattrapage batch jusqu’à 100 sites + POST /sites-summaries anti-N+1' },
             { m: 'POST', p: '/api/bridge/v1/launch-token', d: 'Code SSO 60s → GET /auth/geniis-sso?code=… (cookie HttpOnly signé)' },
             { m: 'GET', p: '/t.js · POST /v1/collect', d: 'Traceur universel < 4 Ko cookie-less + CWV + webhook tracking.verified' },
           ].map((ep) => (
@@ -634,7 +701,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <Wrench className="w-4 h-4 text-teal-500" />
-            <span>Passerelle des 10 outils structurés Geniis AI (§14.3)</span>
+            <span>Passerelle des 10 outils structurés Geniis AI</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Aucun accès DB direct accordé aux agents. L’outil <code className="font-mono">apply_approved_seo_fix</code> renvoie HTTP 403 sans validation humaine explicite.
@@ -686,6 +753,31 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {onOpenWhatsAds && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenWhatsAds(
+                    site
+                      ? {
+                          sourceType: 'site',
+                          siteId: site.id,
+                          siteName: site.siteName,
+                          sourceUrl: site.siteUrl,
+                          title: site.siteName,
+                          seoScore: site.seoScore,
+                          loadSpeedMs: site.loadSpeedMs,
+                          trackerActive: site.trackingStatus === 'tracking_active',
+                        }
+                      : undefined
+                  )
+                }
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>{lang === 'fr' ? 'Ouvrir WhatsAds Campaign Cockpit' : 'Open WhatsAds Campaign Cockpit'}</span>
+              </button>
+            )}
             <button
               onClick={runWhatsAdsPull}
               disabled={busy}
@@ -780,15 +872,15 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-start justify-between gap-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress Rank Math Pro+ (.ZIP)</h2>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Plugin WordPress Genuis SEO (.ZIP)</h2>
               {site?.wpBridgeSecretConfigured && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> HMAC actif
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Signature active
                 </span>
               )}
             </div>
             <p className="text-xs text-slate-500">
-              Suite SEO complète : Sitemaps XML, <code className="font-mono">/llms.txt</code>, Score 0–100 & Anti-Cannibalisation, Schema Graph, Breadcrumbs, OpenGraph, Redirections Regex/404, IndexNow, WooCommerce, Rôles & hreflang. Traceur <code className="font-mono">/t.js</code> préconfiguré pour{' '}
+              Suite SEO complète : Sitemaps XML, <code className="font-mono">/llms.txt</code>, Score 0–100 & Anti-Cannibalisation, Schema Graph, Fil d’Ariane, OpenGraph, Redirections 301/404, IndexNow, WooCommerce, Rôles & multilingue. Traceur léger préconfiguré pour{' '}
               <span className="font-mono">{site?.genuisSiteKey || 'votre site'}</span>.
             </p>
             {site && (
@@ -801,7 +893,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
               api
                 .downloadVerifiedZip(
                   `/api/wordpress/download?siteKey=${encodeURIComponent(site?.genuisSiteKey || '')}`,
-                  'genuis-seo-connector-1.0.0.zip'
+                  'genuis-seo-connector-1.1.0.zip'
                 )
                 .catch((err) => {
                   const box = document.getElementById('gseo-wp-int-err');
@@ -820,7 +912,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">Package Laravel / Composer SDK V1.0 (.ZIP)</h2>
             <p className="text-xs text-slate-500 mt-1">
-              Client PHP 8.1+ (<code className="font-mono">GeniusSeoClient</code>, signature HMAC-SHA256 Bridge V1, middleware <code className="font-mono">TrackAiBots</code> vers <code className="font-mono">/v1/collect/bot</code>).
+              Client PHP 8.1+ (<code className="font-mono">GeniusSeoClient</code>, connexion signée sécurisée et suivi des visites robots).
             </p>
           </div>
           <button
@@ -917,7 +1009,7 @@ const WpBridgeCredentialsBox: React.FC<{ site: SiteRecord; lang: Lang; onRefresh
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
           <KeyRound className="w-3.5 h-3.5 text-teal-600" />
-          {lang === 'fr' ? 'Identifiants Bridge V1 HMAC (par site)' : 'Bridge V1 HMAC credentials (per site)'}
+          {lang === 'fr' ? 'Clés de connexion WordPress sécurisées (par site)' : 'Secure WordPress site credentials (per site)'}
         </span>
         {site.wpBridgeKeyId && (
           <span className="font-mono text-[11px] text-slate-500">Key ID : {site.wpBridgeKeyId}</span>
@@ -925,8 +1017,8 @@ const WpBridgeCredentialsBox: React.FC<{ site: SiteRecord; lang: Lang; onRefresh
       </div>
       <p className="text-[11px] text-slate-600 dark:text-slate-400">
         {lang === 'fr'
-          ? '1) Installez le ZIP dans WordPress · 2) Générez un secret HMAC dédié ici · 3) Collez Site Key, Key ID et Secret dans Genuis SEO → Réglages & Test HMAC.'
-          : '1) Upload ZIP to WordPress · 2) Generate a per-site HMAC secret here · 3) Paste Site Key, Key ID, and Secret in Genuis SEO → Settings & HMAC Test.'}
+          ? '1) Installez le ZIP dans WordPress · 2) Générez une clé secrète dédiée ici · 3) Collez Site Key, Key ID et Secret dans Genuis SEO → Réglages & Test connexion.'
+          : '1) Upload ZIP to WordPress · 2) Generate a dedicated secret key here · 3) Paste Site Key, Key ID, and Secret in Genuis SEO → Settings & Connection Test.'}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <button
@@ -936,7 +1028,7 @@ const WpBridgeCredentialsBox: React.FC<{ site: SiteRecord; lang: Lang; onRefresh
           className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold disabled:opacity-50"
         >
           <KeyRound className="w-3 h-3" />
-          <span>{site.wpBridgeSecretConfigured ? 'Renouveler le secret HMAC' : 'Générer un secret HMAC'}</span>
+          <span>{site.wpBridgeSecretConfigured ? 'Renouveler la clé secrète' : 'Générer une clé secrète'}</span>
         </button>
         {site.wpBridgeSecretConfigured && (
           <button
@@ -954,12 +1046,12 @@ const WpBridgeCredentialsBox: React.FC<{ site: SiteRecord; lang: Lang; onRefresh
       {revealed && (
         <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
           <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
-            Copiez ces valeurs maintenant — le secret HMAC ne sera plus réaffiché.
+            Copiez ces valeurs maintenant — la clé secrète ne sera plus réaffichée.
           </p>
           {[
             ['Site Key', revealed.siteKey],
             ['Key ID', revealed.keyId],
-            ['Secret HMAC', revealed.secret],
+            ['Clé secrète', revealed.secret],
           ].map(([label, val]) => (
             <div key={label} className="flex items-center justify-between gap-2 bg-white dark:bg-slate-900 rounded-md px-2.5 py-1.5 border border-amber-200/70 dark:border-amber-800/50">
               <div className="min-w-0">

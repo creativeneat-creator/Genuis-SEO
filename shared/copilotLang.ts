@@ -299,12 +299,13 @@ export const VIEW_LABELS_8L: Record<string, Record<CopilotLang, string>> = {
   overview: { fr: 'Vue d’ensemble', en: 'Overview', es: 'Resumen', de: 'Übersicht', pt: 'Visão geral', it: 'Panoramica', ar: 'نظرة عامة', nl: 'Overzicht' },
   analytics: { fr: 'Genuis Analytics', en: 'Genuis Analytics', es: 'Genuis Analytics', de: 'Genuis Analytics', pt: 'Genuis Analytics', it: 'Genuis Analytics', ar: 'تحليلات Genuis', nl: 'Genuis Analytics' },
   searchControl: { fr: 'Search Control', en: 'Search Control', es: 'Search Control', de: 'Search Control', pt: 'Search Control', it: 'Search Control', ar: 'مراقبة البحث', nl: 'Search Control' },
+  comparator: { fr: 'Comparateur Multi-Sources', en: 'Multi-Source Comparator', es: 'Comparador Multifuentes', de: 'Multi-Quellen-Vergleich', pt: 'Comparador Multifontes', it: 'Comparatore Multi-Sorgente', ar: 'المقارن متعدد المصادر', nl: 'Multi-source vergelijker' },
   comparateur: { fr: 'Comparateur Multi-Sources', en: 'Multi-Source Comparator', es: 'Comparador Multifuentes', de: 'Multi-Quellen-Vergleich', pt: 'Comparador Multifontes', it: 'Comparatore Multi-Sorgente', ar: 'المقارن متعدد المصادر', nl: 'Multi-source vergelijker' },
   audit: { fr: 'Audit, Crawl & Réparations', en: 'Audit, Crawl & Repairs', es: 'Auditoría y Reparaciones', de: 'Audit, Crawl & Fixes', pt: 'Auditoria e Correções', it: 'Audit e Correzioni', ar: 'التدقيق والإصلاحات', nl: 'Audit, Crawl & Fixes' },
   keywords: { fr: 'Genuis Keyword', en: 'Genuis Keyword', es: 'Palabras clave', de: 'Keywords', pt: 'Palavras-chave', it: 'Parole chiave', ar: 'الكلمات المفتاحية', nl: 'Zoekwoorden' },
   competitors: { fr: 'Sites Concurrents', en: 'Competitors', es: 'Competidores', de: 'Wettbewerber', pt: 'Concorrentes', it: 'Concorrenti', ar: 'المنافسون', nl: 'Concurrenten' },
   surveillance: { fr: 'Surveillance Sémantique', en: 'Semantic Surveillance', es: 'Vigilancia Semántica', de: 'Semantische Überwachung', pt: 'Monitoramento Semântico', it: 'Monitoraggio Semantico', ar: 'المراقبة الدلالية', nl: 'Semantische bewaking' },
-  media: { fr: 'Médias B2 & Studio', en: 'B2 Media & Studio', es: 'Medios B2 y Studio', de: 'B2 Medien & Studio', pt: 'Mídia B2 e Studio', it: 'Media B2 e Studio', ar: 'وسائط B2 والاستوديو', nl: 'B2 Media & Studio' },
+  media: { fr: 'Médias & Studio', en: 'Media & Studio', es: 'Medios y Studio', de: 'Medien & Studio', pt: 'Mídia e Studio', it: 'Media e Studio', ar: 'الوسائط والاستوديو', nl: 'Media & Studio' },
   innovations: { fr: 'Suite SEO & GEO', en: 'SEO & GEO Suite', es: 'Suite SEO y GEO', de: 'SEO & GEO Suite', pt: 'Suíte SEO e GEO', it: 'Suite SEO e GEO', ar: 'باقة SEO و GEO', nl: 'SEO & GEO Suite' },
   intelligence: { fr: 'Copilot, Veille & Recovery', en: 'Copilot, Watch & Recovery', es: 'Copilot y Recovery', de: 'Copilot & Recovery', pt: 'Copilot e Recovery', it: 'Copilot e Recovery', ar: 'الاسترداد والمراقبة', nl: 'Copilot & Recovery' },
   specialty: { fr: 'Local & Spécialisé', en: 'Local & Specialty', es: 'SEO Local', de: 'Lokales SEO', pt: 'SEO Local', it: 'SEO Locale', ar: 'SEO المحلي', nl: 'Lokale SEO' },
@@ -968,8 +969,8 @@ export const COPILOT_SLASH_COMMANDS: CopilotSlashCommand[] = [
   },
   {
     cmd: '/media',
-    label: { fr: 'Médias B2 & alt manquants', en: 'B2 Media & missing alt', es: 'Medios B2 y alt', de: 'B2 Medien & Alt-Text', pt: 'Mídia B2 e alt', it: 'Media B2 e alt', ar: 'الوسائط والنص البديل', nl: 'B2 Media & alt-tekst' },
-    query: { fr: 'Vérifie mes médias B2 et alt manquants', en: 'Check my B2 media and missing alt', es: 'Revisa mis medios B2 e imágenes sin alt', de: 'Prüfe meine B2 Medien und Bilder ohne Alt', pt: 'Verifique minha mídia B2 e alt', it: 'Controlla media B2 e alt mancanti', ar: 'تحقق من الوسائط والصور بدون نص بديل', nl: 'Controleer B2 media en alt' },
+    label: { fr: 'Médias & alt manquants', en: 'Media & missing alt', es: 'Medios y alt', de: 'Medien & Alt-Text', pt: 'Mídia e alt', it: 'Media e alt', ar: 'الوسائط والنص البديل', nl: 'Media & alt-tekst' },
+    query: { fr: 'Vérifie mes médias et alt manquants', en: 'Check my media and missing alt', es: 'Revisa mis medios e imágenes sin alt', de: 'Prüfe meine Medien und Bilder ohne Alt', pt: 'Verifique minha mídia e alt', it: 'Controlla media e alt mancanti', ar: 'تحقق من الوسائط والصور بدون نص بديل', nl: 'Controleer media en alt' },
   },
 ];
 

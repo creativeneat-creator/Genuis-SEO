@@ -1,7 +1,24 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import JSZip from 'jszip';
 import type { WordPressPackageInfo } from '../shared/types.js';
 import { buildRankMathProModules } from './wordpressPluginModules.js';
+import {
+  buildAdminCssAsset,
+  buildAutoTranslatorPhp,
+  buildCookieBannerJsAsset,
+  buildGutenbergJsAsset,
+  buildModalsJsAsset,
+  buildModalsPhp,
+} from './wordpressPluginExtras.js';
+import {
+  BUNDLED_LOCALES,
+  buildGettextMo,
+  buildGettextPo,
+  buildGettextPot,
+  buildJedJson,
+} from './wordpressPluginI18n.js';
 
 export const WORDPRESS_COMPATIBILITY = [
   'WordPress 5.8 – 6.7+',
@@ -19,14 +36,14 @@ export const WORDPRESS_COMPATIBILITY = [
 
 export const WORDPRESS_CHANGELOG = [
   {
-    version: '1.0.0',
-    date: '2026-12-29',
+    version: '1.1.0',
+    date: '2026-12-31',
     highlights: [
-      'Suite complète niveau Rank Math Pro+ : Sitemaps XML paginés & alias /sitemap.xml (wp-sitemap.xml désactivé automatiquement), plan de site HTML ([genuis_sitemap]), robots.txt & /llms.txt IA, OpenGraph/Twitter, Fil d’Ariane ([genuis_breadcrumbs]) & Schema Graph complet.',
+      'Suite SEO tout-en-un complète : Sitemaps XML paginés & alias /sitemap.xml (wp-sitemap.xml désactivé automatiquement), plan de site HTML ([genuis_sitemap]), robots.txt & /llms.txt IA, OpenGraph/Twitter, Fil d’Ariane ([genuis_breadcrumbs]) & Schema Graph complet.',
       'Score SEO On-Page 0–100 compatible Gutenberg & Classic Editor + Garde Anti-Cannibalisation locale + vérificateur de liens internes cassés sans faux positifs.',
       '100 % Dynamique au changement de domaine : URL SaaS configurable + auto-découverte HTTPS, URLs internes relatives (logo, OG, politique RGPD, redirections), réécriture auto des canonicals et champs compatibles chemins relatifs.',
-      'Redirections Pro (auto-301 slug, Regex anti-ReDoS, 410/451, CSV), IndexNow avec vérification HTTP, Bouclier bots actif (anti-doublon, IP fiable proxy optionnel, rate-limit, blocage 403), alertes 404 email, noindex staging auto, rôles SEO granulaires.',
-      'Bandeau cookies RGPD granulaire avec bouton « Gérer mes cookies » (retrait à tout moment), blocage différé des scripts & Google Consent Mode v2, Mises à jour auto vérifiées SHA-256, Time Machine SQL & désinstallation complète préparée.',
+      'Redirections avancées (auto-301 slug, motifs protégés, 410/451, CSV), IndexNow avec vérification HTTP, Bouclier bots actif (anti-doublon, IP fiable proxy optionnel, limitation de débit, blocage 403), alertes 404 email, noindex staging auto, rôles SEO granulaires.',
+      'Bandeau cookies RGPD granulaire avec bouton « Gérer mes cookies » (retrait à tout moment), blocage différé des scripts & Google Consent Mode v2, Mises à jour auto vérifiées, restauration Time Machine & liaison sécurisée.',
     ],
   },
 ];
@@ -45,7 +62,25 @@ function sanitizeOriginUrl(raw: string | undefined, fallback: string): string {
   return fallback;
 }
 
-const WP_ZIP_CACHE_TTL_MS = 60_000;
+function loadGeniisEmbedSdkAsset(): string {
+  const candidates = [
+    path.resolve(process.cwd(), 'public', 'geniis-embed.js'),
+    path.resolve(path.dirname(new URL(import.meta.url).pathname), '../public', 'geniis-embed.js'),
+  ];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        return fs.readFileSync(p, 'utf8');
+      }
+    } catch {
+      // try next path
+    }
+  }
+  return '/* geniis-embed.js fallback */(function(w){if(!w.GeniisModal)w.GeniisModal={open:function(){}};})(window);';
+}
+
+const WP_ZIP_CACHE_TTL_MS = 300_000;
+const FIXED_ZIP_DATE = new Date('2026-12-29T00:00:00.000Z');
 const wpPackageCache = new Map<string, { buffer: Buffer; sha256Checksum: string; expiresAt: number }>();
 
 function getCacheKey(params: { siteKey?: string; appUrl: string; whatsadsUrl?: string; geniisUrl?: string }): string {
@@ -120,7 +155,7 @@ class Genuis_SEO_DB_Schema {
       referrer VARCHAR(255) DEFAULT '',
       hits INT UNSIGNED NOT NULL DEFAULT 1,
       last_seen DATETIME NOT NULL,
-      PRIMARY KEY (id),
+      PRIMARY KEY  (id),
       UNIQUE KEY path_idx (request_path)
     ) $charset;";
 
@@ -132,7 +167,7 @@ class Genuis_SEO_DB_Schema {
       request_path VARCHAR(255) DEFAULT '/',
       status_code SMALLINT UNSIGNED DEFAULT 200,
       observed_at DATETIME NOT NULL,
-      PRIMARY KEY (id),
+      PRIMARY KEY  (id),
       KEY bot_idx (bot_family, observed_at),
       KEY kind_idx (bot_kind, observed_at)
     ) $charset;";
@@ -146,7 +181,7 @@ class Genuis_SEO_DB_Schema {
       meta_before LONGTEXT NULL,
       created_at DATETIME NOT NULL,
       rolled_back TINYINT(1) DEFAULT 0,
-      PRIMARY KEY (id),
+      PRIMARY KEY  (id),
       UNIQUE KEY uid_idx (snapshot_uid),
       KEY post_idx (post_id)
     ) $charset;";
@@ -163,7 +198,7 @@ class Genuis_SEO_DB_Schema {
       expires_at DATETIME NULL,
       hits INT UNSIGNED NOT NULL DEFAULT 0,
       created_at DATETIME NOT NULL,
-      PRIMARY KEY (id),
+      PRIMARY KEY  (id),
       UNIQUE KEY source_idx (source_path),
       KEY cat_idx (category),
       KEY active_idx (is_active)
@@ -174,7 +209,7 @@ class Genuis_SEO_DB_Schema {
       bucket INT UNSIGNED NOT NULL,
       hits SMALLINT UNSIGNED NOT NULL DEFAULT 1,
       expires_at DATETIME NOT NULL,
-      PRIMARY KEY (ip_hash, bucket),
+      PRIMARY KEY  (ip_hash, bucket),
       KEY exp_idx (expires_at)
     ) $charset;";
 
@@ -185,7 +220,7 @@ class Genuis_SEO_DB_Schema {
       analytics TINYINT(1) NOT NULL DEFAULT 0,
       marketing TINYINT(1) NOT NULL DEFAULT 0,
       recorded_at DATETIME NOT NULL,
-      PRIMARY KEY (id),
+      PRIMARY KEY  (id),
       KEY rec_idx (recorded_at)
     ) $charset;";
 
@@ -238,7 +273,7 @@ class Genuis_SEO_DB_Schema {
       'reason' => sanitize_text_field($reason),
       'content_before' => $content,
       'meta_before' => wp_json_encode(is_array($meta_array) ? $meta_array : []),
-      'created_at' => current_time('mysql'),
+      'created_at' => current_time('mysql', true),
       'rolled_back' => 0,
     ]);
     return $uid;
@@ -318,7 +353,7 @@ class Genuis_SEO_Local_Engine {
       <td><input type="text" id="genuis_seo_term_og_image" name="genuis_seo_term_og_image" value="<?php echo esc_attr($t_og_img); ?>" placeholder="/wp-content/uploads/categorie.jpg" class="regular-text" /></td>
     </tr>
     <tr class="form-field">
-      <th scope="row"><label for="genuis_seo_term_noindex">Genuis SEO — Robots</label></th>
+      <th scope="row"><label for="genuis_seo_term_noindex"><?php echo esc_html__('Genuis SEO — Robots', 'genuis-seo'); ?></label></th>
       <td><label><input type="checkbox" id="genuis_seo_term_noindex" name="genuis_seo_term_noindex" value="1" <?php checked($t_noindex, '1'); ?> /> <?php echo esc_html__('Noindex (exclure cette archive des moteurs & du sitemap)', 'genuis-seo'); ?></label></td>
     </tr>
     <?php
@@ -507,9 +542,9 @@ class Genuis_SEO_Local_Engine {
     <details style="margin-bottom:10px;border:1px solid #e2e8f0;border-radius:6px;padding:8px 10px;">
       <summary style="cursor:pointer;font-weight:600;"><?php echo esc_html__('Réseaux Sociaux (OpenGraph & Twitter — surcharges facultatives)', 'genuis-seo'); ?></summary>
       <div style="margin-top:8px;">
-        <p><label><?php echo esc_html__('Titre OpenGraph / X', 'genuis-seo'); ?></label><br /><input type="text" name="genuis_seo_og_title" value="<?php echo esc_attr($og_title); ?>" class="large-text" maxlength="95" placeholder="Laisser vide pour réutiliser le Titre SEO" /></p>
-        <p><label><?php echo esc_html__('Description OpenGraph / X', 'genuis-seo'); ?></label><br /><textarea name="genuis_seo_og_desc" rows="2" class="large-text" maxlength="200" placeholder="Laisser vide pour réutiliser la Meta description"><?php echo esc_textarea($og_desc); ?></textarea></p>
-        <p><label><?php echo esc_html__('Image OpenGraph personnalisée (chemin relatif ou URL)', 'genuis-seo'); ?></label><br /><input type="text" name="genuis_seo_og_image" value="<?php echo esc_attr($og_image); ?>" class="large-text" placeholder="/wp-content/uploads/partage.jpg ou https://..." /></p>
+        <p><label><?php echo esc_html__('Titre OpenGraph / X', 'genuis-seo'); ?></label><br /><input type="text" name="genuis_seo_og_title" value="<?php echo esc_attr($og_title); ?>" class="large-text" maxlength="95" placeholder="<?php esc_attr_e('Laisser vide pour réutiliser le Titre SEO', 'genuis-seo'); ?>" /></p>
+        <p><label><?php echo esc_html__('Description OpenGraph / X', 'genuis-seo'); ?></label><br /><textarea name="genuis_seo_og_desc" rows="2" class="large-text" maxlength="200" placeholder="<?php esc_attr_e('Laisser vide pour réutiliser la Meta description', 'genuis-seo'); ?>"><?php echo esc_textarea($og_desc); ?></textarea></p>
+        <p><label><?php echo esc_html__('Image OpenGraph personnalisée (chemin relatif ou URL)', 'genuis-seo'); ?></label><br /><input type="text" name="genuis_seo_og_image" value="<?php echo esc_attr($og_image); ?>" class="large-text" placeholder="/wp-content/uploads/partage.jpg | https://..." /></p>
       </div>
     </details>
     <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px;border-radius:6px;margin-top:8px;">
@@ -528,11 +563,12 @@ class Genuis_SEO_Local_Engine {
       var sd = document.getElementById('gseo-serp-desc');
       var defTitle = <?php echo wp_json_encode($preview_title); ?>;
       var defDesc = <?php echo wp_json_encode($preview_desc); ?>;
+      var charUnit = <?php echo wp_json_encode(__('car.', 'genuis-seo')); ?>;
       function refreshSerp() {
         var tv = ti ? ti.value.trim() : '';
         var dv = di ? di.value.trim() : '';
-        if (tc) tc.textContent = tv.length + '/65 car.';
-        if (dc) dc.textContent = dv.length + '/165 car.';
+        if (tc) tc.textContent = tv.length + '/65 ' + charUnit;
+        if (dc) dc.textContent = dv.length + '/165 ' + charUnit;
         var pageTitle = document.getElementById('title')?.value || defTitle;
         if (st) st.textContent = tv || pageTitle;
         var editorBody = document.getElementById('content')?.value || '';
@@ -785,7 +821,7 @@ class Genuis_SEO_Local_Engine {
 
     if (is_404() && !$this->is_ignored_404_path($uri)) {
       $ref = isset($_SERVER['HTTP_REFERER']) && is_string($_SERVER['HTTP_REFERER']) ? substr(esc_url_raw(wp_unslash($_SERVER['HTTP_REFERER'])), 0, 255) : '';
-      $now = current_time('mysql');
+      $now = current_time('mysql', true);
       $log_table = $wpdb->prefix . 'genuis_404_log';
       $wpdb->query($wpdb->prepare(
         "INSERT INTO {$log_table} (request_path, referrer, hits, last_seen) VALUES (%s, %s, 1, %s)
@@ -801,8 +837,10 @@ class Genuis_SEO_Local_Engine {
             set_transient($alert_key, '1', DAY_IN_SECONDS);
             @wp_mail(
               $admin_email,
-              '[Genuis SEO] Alerte 404 fréquente : ' . $uri,
-              "Une erreur 404 a atteint {$hits} hits sur " . home_url($uri) . "\\nRéférent : {$ref}\\nCréez une redirection 301 dans WP Admin → Genuis SEO → Technique & 404."
+              '[Genuis SEO] ' . sprintf(__('Alerte 404 fréquente : %s', 'genuis-seo'), $uri),
+              sprintf(__('Une erreur 404 a atteint %d hits sur %s', 'genuis-seo'), $hits, home_url($uri)) . "\\n"
+                . sprintf(__('Référent : %s', 'genuis-seo'), $ref) . "\\n"
+                . __('Créez une redirection 301 dans WP Admin → Genuis SEO → Technique & 404.', 'genuis-seo')
             );
           }
         }
@@ -953,7 +991,7 @@ class Genuis_SEO_Migration_Helper {
     if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $rm_table)) === $rm_table) {
       $rm_rows = $wpdb->get_results("SELECT sources, url_to, header_code, status FROM {$rm_table} WHERE status = 'active'", ARRAY_A) ?: [];
       foreach ($rm_rows as $r) {
-        $srcs = @unserialize($r['sources']);
+        $srcs = @unserialize((string) $r['sources'], ['allowed_classes' => false]);
         if (!is_array($srcs)) $srcs = json_decode((string) $r['sources'], true);
         if (!is_array($srcs)) continue;
         $code = in_array(intval($r['header_code']), [301, 302, 307, 410, 451], true) ? intval($r['header_code']) : 301;
@@ -971,7 +1009,7 @@ class Genuis_SEO_Migration_Helper {
             'status_code' => $code,
             'is_regex' => $is_rx,
             'hits' => 0,
-            'created_at' => current_time('mysql'),
+            'created_at' => current_time('mysql', true),
           ]);
           $imported++;
         }
@@ -995,7 +1033,7 @@ class Genuis_SEO_Migration_Helper {
           'status_code' => $code,
           'is_regex' => $is_rx,
           'hits' => 0,
-          'created_at' => current_time('mysql'),
+          'created_at' => current_time('mysql', true),
         ]);
         $imported++;
       }
@@ -1174,6 +1212,12 @@ class Genuis_SEO_Time_Machine {
     return $data;
   }
 
+  public static function create_snapshot($post_id, $reason = 'manual_inject') {
+    $post = get_post(intval($post_id));
+    if (!$post || !class_exists('Genuis_SEO_DB_Schema')) return '';
+    return Genuis_SEO_DB_Schema::save_snapshot($post_id, (string) $post->post_content, self::capture_meta($post_id), $reason);
+  }
+
   public static function list_recent_snapshots($limit = 20) {
     global $wpdb;
     $table = $wpdb->prefix . 'genuis_snapshots';
@@ -1198,14 +1242,14 @@ class Genuis_SEO_Time_Machine {
     if (!get_post($post_id)) return false;
     $upd = wp_update_post([
       'ID' => $post_id,
-      'post_content' => $row->content_before,
+      'post_content' => wp_slash((string) $row->content_before),
     ], true);
     if (is_wp_error($upd)) return false;
     $meta = json_decode($row->meta_before ?: '{}', true);
     if (is_array($meta)) {
       foreach (self::meta_keys() as $k) {
         if (array_key_exists($k, $meta)) {
-          if ($meta[$k] !== '' && $meta[$k] !== null && $meta[$k] !== []) update_post_meta($post_id, $k, $meta[$k]);
+          if ($meta[$k] !== '' && $meta[$k] !== null && $meta[$k] !== []) update_post_meta($post_id, $k, wp_slash($meta[$k]));
           else delete_post_meta($post_id, $k);
         }
       }
@@ -1290,13 +1334,13 @@ class Genuis_SEO_Competitive_Watch {
     }
     $configured_site_key = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::get_site_key() : trim((string) get_option('genuis_seo_site_key', ''));
     $header_site_key = trim((string) $request->get_header('x-genuis-site-key'));
-    if ($configured_site_key && $header_site_key && !hash_equals($configured_site_key, $header_site_key)) {
-      return new WP_Error('genuis_invalid_site_key', 'Clé de site invalide.', ['status' => 403]);
+    if ($configured_site_key && ($header_site_key === '' || !hash_equals($configured_site_key, $header_site_key))) {
+      return new WP_Error('genuis_invalid_site_key', 'Clé de site manquante ou invalide.', ['status' => 403]);
     }
     $configured_key_id = trim((string) get_option('genuis_seo_key_id', ''));
     $header_key_id = trim((string) $request->get_header('x-genuis-key-id'));
-    if ($configured_key_id && $header_key_id && !hash_equals($configured_key_id, $header_key_id)) {
-      return new WP_Error('genuis_invalid_key_id', 'Key ID invalide.', ['status' => 403]);
+    if ($configured_key_id && ($header_key_id === '' || !hash_equals($configured_key_id, $header_key_id))) {
+      return new WP_Error('genuis_invalid_key_id', 'Key ID manquant ou invalide.', ['status' => 403]);
     }
 
     $sig = trim((string) $request->get_header('x-genuis-signature'));
@@ -1331,11 +1375,30 @@ class Genuis_SEO_Competitive_Watch {
     if ($post_id > 0) return get_post($post_id);
     $path = wp_parse_url($target_url, PHP_URL_PATH);
     if ($path && $path !== '/') {
-      $slug = sanitize_title(basename(untrailingslashit($path)));
+      $rel_path = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::strip_base_path($path) : $path;
+      $full_rel = trim(untrailingslashit((string) $rel_path), '/');
       $types = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
       if (empty($types)) $types = ['post', 'page', 'product'];
-      $found = get_page_by_path($slug, OBJECT, $types);
-      if ($found) return $found;
+      if ($full_rel !== '') {
+        $segs = array_values(array_filter(array_map('sanitize_title', explode('/', $full_rel))));
+        if (!empty($segs)) {
+          $found_full = get_page_by_path(implode('/', $segs), OBJECT, $types);
+          if ($found_full) return $found_full;
+        }
+      }
+      $slug = sanitize_title(basename(untrailingslashit($path)));
+      if ($slug !== '') {
+        $matches = get_posts([
+          'name' => $slug,
+          'post_type' => $types,
+          'post_status' => 'publish',
+          'posts_per_page' => 2,
+          'suppress_filters' => true,
+        ]);
+        if (count($matches) === 1) return $matches[0];
+        $found = get_page_by_path($slug, OBJECT, $types);
+        if ($found && count($matches) === 0) return $found;
+      }
     }
     return null;
   }
@@ -1357,15 +1420,16 @@ class Genuis_SEO_Competitive_Watch {
 
   public function handle_semantic_inject($request) {
     $params = $request->get_json_params();
-    $target_url = sanitize_text_field($params['targetUrl'] ?? '');
-    $h2 = sanitize_text_field($params['h2'] ?? '');
-    $paragraph = wp_kses_post($params['paragraph'] ?? '');
-    $faq_question = sanitize_text_field($params['faqQuestion'] ?? '');
-    $faq_answer = sanitize_textarea_field($params['faqAnswer'] ?? '');
+    if (!is_array($params)) $params = [];
+    $target_url = sanitize_text_field(is_string($params['targetUrl'] ?? null) ? $params['targetUrl'] : '');
+    $h2 = sanitize_text_field(is_string($params['h2'] ?? null) ? $params['h2'] : '');
+    $paragraph = wp_kses_post(is_string($params['paragraph'] ?? null) ? $params['paragraph'] : '');
+    $faq_question = sanitize_text_field(is_string($params['faqQuestion'] ?? null) ? $params['faqQuestion'] : '');
+    $faq_answer = sanitize_textarea_field(is_string($params['faqAnswer'] ?? null) ? $params['faqAnswer'] : '');
     $faq_jsonld = $params['faqJsonLd'] ?? '';
-    $mode = sanitize_text_field($params['mode'] ?? 'manual');
-    $placement = sanitize_key($params['placement'] ?? 'h2_section');
-    $diff_guard_id = sanitize_text_field($params['diffGuardId'] ?? '');
+    $mode = sanitize_text_field(is_string($params['mode'] ?? null) ? $params['mode'] : 'manual');
+    $placement = sanitize_key(is_string($params['placement'] ?? null) ? $params['placement'] : 'h2_section');
+    $diff_guard_id = sanitize_text_field(is_string($params['diffGuardId'] ?? null) ? $params['diffGuardId'] : '');
 
     $parsed_faq_items = $this->extract_faq_items_from_jsonld($faq_jsonld);
     if (empty($parsed_faq_items) && $faq_question && $faq_answer) {
@@ -1380,9 +1444,24 @@ class Genuis_SEO_Competitive_Watch {
       return new WP_Error('genuis_post_not_found', 'Page cible introuvable dans WordPress.', ['status' => 404]);
     }
 
-    $marker_seed = $h2 ?: ($parsed_faq_items[0]['q'] ?? wp_json_encode($parsed_faq_items));
-    $marker = '<!-- genuis-inj:' . substr(md5((string) $marker_seed), 0, 10) . ' -->';
-    if ($h2 && $paragraph && strpos($post->post_content, $marker) !== false) {
+    $has_content_block = ($h2 !== '' && $paragraph !== '');
+    $marker = $has_content_block ? ('<!-- genuis-inj:' . substr(md5($h2), 0, 10) . ' -->') : '';
+    $content_already_present = $has_content_block && strpos($post->post_content, $marker) !== false;
+    $existing_items = get_post_meta($post->ID, '_genuis_seo_faq_items', true);
+    if (!is_array($existing_items)) $existing_items = [];
+    $by_q = [];
+    foreach ($existing_items as $ex) {
+      if (is_array($ex) && !empty($ex['q'])) $by_q[$ex['q']] = ['q' => (string) $ex['q'], 'a' => (string) ($ex['a'] ?? '')];
+    }
+    $faq_changed = false;
+    foreach ($parsed_faq_items as $it) {
+      if (!isset($by_q[$it['q']]) || $by_q[$it['q']]['a'] !== $it['a']) {
+        $by_q[$it['q']] = $it;
+        $faq_changed = true;
+      }
+    }
+    $need_content_write = $has_content_block && !$content_already_present;
+    if (!$need_content_write && !$faq_changed) {
       return rest_ensure_response(['ok' => true, 'deduplicated' => true, 'postId' => $post->ID]);
     }
 
@@ -1397,30 +1476,21 @@ class Genuis_SEO_Competitive_Watch {
         ];
     $snapshot_id = Genuis_SEO_DB_Schema::save_snapshot($post->ID, $post->post_content, $snap_meta, $mode);
 
-    if ($h2 && $paragraph) {
+    if ($need_content_write) {
       $block_html = has_blocks($post->post_content)
         ? "\\n\\n" . $marker . "\\n<!-- wp:heading -->\\n<h2>" . esc_html($h2) . "</h2>\\n<!-- /wp:heading -->\\n"
           . "<!-- wp:paragraph -->\\n<p>" . $paragraph . "</p>\\n<!-- /wp:paragraph -->\\n"
         : "\\n\\n" . $marker . "\\n<h2>" . esc_html($h2) . "</h2>\\n<p>" . $paragraph . "</p>\\n";
 
       $new_content = ($placement === 'intro') ? ($block_html . "\\n" . $post->post_content) : ($post->post_content . $block_html);
-      wp_update_post(['ID' => $post->ID, 'post_content' => $new_content]);
+      wp_update_post(['ID' => $post->ID, 'post_content' => wp_slash($new_content)]);
     }
 
-    if (!empty($parsed_faq_items)) {
-      $existing_items = get_post_meta($post->ID, '_genuis_seo_faq_items', true);
-      if (!is_array($existing_items)) $existing_items = [];
-      $by_q = [];
-      foreach ($existing_items as $ex) {
-        if (!empty($ex['q'])) $by_q[$ex['q']] = $ex;
-      }
-      foreach ($parsed_faq_items as $it) {
-        $by_q[$it['q']] = $it;
-      }
+    if ($faq_changed) {
       $merged_items = array_values($by_q);
-      update_post_meta($post->ID, '_genuis_seo_faq_items', $merged_items);
-      update_post_meta($post->ID, '_genuis_seo_faq_q', $merged_items[0]['q']);
-      update_post_meta($post->ID, '_genuis_seo_faq_a', $merged_items[0]['a']);
+      update_post_meta($post->ID, '_genuis_seo_faq_items', wp_slash($merged_items));
+      update_post_meta($post->ID, '_genuis_seo_faq_q', wp_slash($merged_items[0]['q']));
+      update_post_meta($post->ID, '_genuis_seo_faq_a', wp_slash($merged_items[0]['a']));
       $main_entities = array_map(function ($it) {
         return [
           '@type' => 'Question',
@@ -1428,11 +1498,11 @@ class Genuis_SEO_Competitive_Watch {
           'acceptedAnswer' => ['@type' => 'Answer', 'text' => $it['a']],
         ];
       }, $merged_items);
-      update_post_meta($post->ID, '_genuis_seo_faq_schema', wp_json_encode([
+      update_post_meta($post->ID, '_genuis_seo_faq_schema', wp_slash(wp_json_encode([
         '@context' => 'https://schema.org',
         '@type' => 'FAQPage',
         'mainEntity' => $main_entities,
-      ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+      ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
     }
 
     if (class_exists('Genuis_SEO_Internal_Links')) {
@@ -1446,7 +1516,7 @@ class Genuis_SEO_Competitive_Watch {
       'postId' => $post->ID,
       'mode' => $mode,
       'placement' => $placement,
-      'appliedAt' => current_time('c'),
+      'appliedAt' => gmdate('c'),
     ]);
   }
 
@@ -1483,16 +1553,18 @@ class Genuis_SEO_Competitive_Watch {
 
   public function handle_rollback($request) {
     $params = $request->get_json_params();
-    $snapshot_id = sanitize_text_field($params['snapshotId'] ?? ($params['diffGuardId'] ?? ''));
+    if (!is_array($params)) $params = [];
+    $snapshot_id = sanitize_text_field(is_string($params['snapshotId'] ?? null) ? $params['snapshotId'] : (is_string($params['diffGuardId'] ?? null) ? $params['diffGuardId'] : ''));
     $restored_uid = Genuis_SEO_Time_Machine::restore_snapshot($snapshot_id);
     if (!$restored_uid) {
       return new WP_Error('genuis_snapshot_missing', 'Snapshot introuvable.', ['status' => 404]);
     }
-    return rest_ensure_response(['ok' => true, 'snapshotId' => $restored_uid, 'restoredAt' => current_time('c')]);
+    return rest_ensure_response(['ok' => true, 'snapshotId' => $restored_uid, 'restoredAt' => gmdate('c')]);
   }
 
   public function handle_auto_pages($request) {
     $params = $request->get_json_params();
+    if (!is_array($params)) $params = [];
     $pages = is_array($params['pages'] ?? null) ? $params['pages'] : [];
     if (empty($pages)) {
       return new WP_Error('genuis_invalid_pages', 'Aucune page fournie.', ['status' => 400]);
@@ -1508,7 +1580,7 @@ class Genuis_SEO_Competitive_Watch {
       if ($existing) {
         $snap_meta = class_exists('Genuis_SEO_Time_Machine') ? Genuis_SEO_Time_Machine::capture_meta($existing->ID) : [];
         Genuis_SEO_DB_Schema::save_snapshot($existing->ID, $existing->post_content, $snap_meta, 'auto_pages_update');
-        wp_update_post(['ID' => $existing->ID, 'post_title' => $title, 'post_content' => $content, 'post_status' => 'publish']);
+        wp_update_post(['ID' => $existing->ID, 'post_title' => wp_slash($title), 'post_content' => wp_slash($content), 'post_status' => 'publish']);
         $post_id = $existing->ID;
         $action = 'updated';
       } else {
@@ -1516,8 +1588,8 @@ class Genuis_SEO_Competitive_Watch {
           'post_type' => 'page',
           'post_status' => 'publish',
           'post_name' => $slug,
-          'post_title' => $title,
-          'post_content' => $content,
+          'post_title' => wp_slash($title),
+          'post_content' => wp_slash($content),
         ]);
         $action = 'created';
       }
@@ -1537,9 +1609,47 @@ class Genuis_SEO_Competitive_Watch {
     global $post;
     if (!$post) return;
     if (get_post_meta($post->ID, '_genuis_seo_schema_type', true) === 'FAQPage') return;
-    $raw = get_post_meta($post->ID, '_genuis_seo_faq_schema', true);
-    if (!$raw) return;
-    $decoded = json_decode($raw, true);
+    $decoded = null;
+    $items = get_post_meta($post->ID, '_genuis_seo_faq_items', true);
+    $entities = [];
+    if (is_array($items)) {
+      foreach ($items as $it) {
+        if (is_array($it) && !empty($it['q']) && !empty($it['a'])) {
+          $entities[] = [
+            '@type' => 'Question',
+            'name' => sanitize_text_field($it['q']),
+            'acceptedAnswer' => ['@type' => 'Answer', 'text' => wp_strip_all_tags($it['a'])],
+          ];
+        }
+      }
+    }
+    if (!empty($entities)) {
+      $decoded = [
+        '@context' => 'https://schema.org',
+        '@type' => 'FAQPage',
+        'mainEntity' => $entities,
+      ];
+    } else {
+      $fq = trim((string) get_post_meta($post->ID, '_genuis_seo_faq_q', true));
+      $fa = trim((string) get_post_meta($post->ID, '_genuis_seo_faq_a', true));
+      if ($fq !== '' && $fa !== '') {
+        $decoded = [
+          '@context' => 'https://schema.org',
+          '@type' => 'FAQPage',
+          'mainEntity' => [[
+            '@type' => 'Question',
+            'name' => sanitize_text_field($fq),
+            'acceptedAnswer' => ['@type' => 'Answer', 'text' => wp_strip_all_tags($fa)],
+          ]],
+        ];
+      } else {
+        $raw = get_post_meta($post->ID, '_genuis_seo_faq_schema', true);
+        if ($raw) {
+          $tmp = json_decode($raw, true);
+          if (is_array($tmp)) $decoded = $tmp;
+        }
+      }
+    }
     if (!is_array($decoded)) return;
     $safe_json = wp_json_encode($decoded, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if ($safe_json) {
@@ -1550,7 +1660,7 @@ class Genuis_SEO_Competitive_Watch {
   public function add_competitive_sidebar_box() {
     $screens = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
     foreach ($screens as $screen) {
-      add_meta_box('genuis_seo_watch_box', 'Genuis SEO — Veille Concurrentielle', [$this, 'render_sidebar_box'], $screen, 'side', 'high');
+      add_meta_box('genuis_seo_watch_box', __('Genuis SEO — Veille Concurrentielle', 'genuis-seo'), [$this, 'render_sidebar_box'], $screen, 'side', 'high');
     }
   }
 
@@ -1563,23 +1673,26 @@ class Genuis_SEO_Competitive_Watch {
     }
     $words = class_exists('Genuis_SEO_Internal_Links') ? Genuis_SEO_Internal_Links::count_words_unicode($full_text) : str_word_count(wp_strip_all_tags($full_text));
     $coverage = min(100, max(12, intval(round(($words / 900) * 100))));
-    $has_faq = (bool) get_post_meta($post->ID, '_genuis_seo_faq_schema', true);
+    $faq_items = get_post_meta($post->ID, '_genuis_seo_faq_items', true);
+    $has_faq = (is_array($faq_items) && !empty($faq_items))
+      || (bool) get_post_meta($post->ID, '_genuis_seo_faq_schema', true)
+      || (trim((string) get_post_meta($post->ID, '_genuis_seo_faq_q', true)) !== '' && trim((string) get_post_meta($post->ID, '_genuis_seo_faq_a', true)) !== '');
     $post_snaps = intval($wpdb->get_var($wpdb->prepare(
       "SELECT COUNT(*) FROM {$wpdb->prefix}genuis_snapshots WHERE post_id = %d",
       intval($post->ID)
     )));
     ?>
     <div style="font-size:12px;line-height:1.5;">
-      <p><strong>Couverture vs concurrents :</strong> <?php echo intval($coverage); ?>%</p>
+      <p><strong><?php echo esc_html__('Couverture vs concurrents :', 'genuis-seo'); ?></strong> <?php echo intval($coverage); ?>%</p>
       <div style="background:#e2e8f0;height:6px;border-radius:99px;overflow:hidden;margin:6px 0 10px;">
         <div style="background:<?php echo $coverage >= 70 ? '#0d9488' : '#f59e0b'; ?>;width:<?php echo intval($coverage); ?>%;height:100%;"></div>
       </div>
-      <p>Mots actuels : <strong><?php echo intval($words); ?></strong> / 900 recommandés</p>
-      <p>Schema FAQ JSON-LD : <strong><?php echo $has_faq ? 'Actif' : 'Manquant'; ?></strong></p>
-      <p>Snapshots Rollback (SQL) : <strong><?php echo intval($post_snaps); ?></strong></p>
+      <p><?php echo esc_html__('Mots actuels :', 'genuis-seo'); ?> <strong><?php echo intval($words); ?></strong> / 900 <?php echo esc_html__('recommandés', 'genuis-seo'); ?></p>
+      <p><?php echo esc_html__('Schema FAQ JSON-LD :', 'genuis-seo'); ?> <strong><?php echo $has_faq ? esc_html__('Actif', 'genuis-seo') : esc_html__('Manquant', 'genuis-seo'); ?></strong></p>
+      <p><?php echo esc_html__('Snapshots Rollback (SQL) :', 'genuis-seo'); ?> <strong><?php echo intval($post_snaps); ?></strong></p>
       <?php if ($words < 450): ?>
         <p style="color:#b45309;background:#fef3c7;padding:6px 8px;border-radius:6px;">
-          Alerte auto-défense : contenu court face aux leaders SERP. Utilisez l’Assistant Genuis SEO pour injecter une section H2 + FAQ.
+          <?php echo esc_html__('Alerte auto-défense : contenu court face aux leaders SERP. Utilisez l’Assistant Genuis SEO pour injecter une section H2 + FAQ.', 'genuis-seo'); ?>
         </p>
       <?php endif; ?>
     </div>
@@ -1592,9 +1705,9 @@ class Genuis_SEO_Competitive_Watch {
     global $wpdb;
     $count_404 = intval($wpdb->get_var("SELECT COUNT(*) FROM {$wpdb->prefix}genuis_404_log"));
     if ($count_404 >= 3) {
-      echo '<div class="notice notice-warning"><p><strong>Auto-défense Genuis SEO :</strong> '
-        . intval($count_404)
-        . ' URL en 404 enregistrées dans SQL. Créez des redirections 301 depuis l’onglet 404 &amp; Redirections.</p></div>';
+      echo '<div class="notice notice-warning"><p><strong>' . esc_html__('Auto-défense Genuis SEO :', 'genuis-seo') . '</strong> '
+        . sprintf(esc_html__('%d URL en 404 enregistrées dans SQL. Créez des redirections 301 depuis l’onglet 404 & Redirections.', 'genuis-seo'), intval($count_404))
+        . '</p></div>';
     }
   }
 }
@@ -1738,7 +1851,6 @@ class Genuis_SEO_Bot_Shield_404 {
         'userAgent' => $clean_ua,
         'path' => substr($path, 0, 240),
         'statusCode' => intval($status_code),
-        'ip' => $ip,
         'reason' => $reason,
         'source' => 'wordpress_plugin',
       ]),
@@ -1789,7 +1901,7 @@ class Genuis_SEO_Bot_Shield_404 {
           'user_agent' => substr(sanitize_text_field($ua ?: 'Unknown/RateLimited'), 0, 255),
           'request_path' => $path,
           'status_code' => $status,
-          'observed_at' => current_time('mysql'),
+          'observed_at' => current_time('mysql', true),
         ]);
       }
     }
@@ -1837,7 +1949,7 @@ class Genuis_SEO_Bot_Shield_404 {
       'user_agent' => substr(sanitize_text_field($raw_ua), 0, 255),
       'request_path' => $path,
       'status_code' => $status,
-      'observed_at' => current_time('mysql'),
+      'observed_at' => current_time('mysql', true),
     ]);
     $this->maybe_forward_bot_event($raw_ua, $path, $status, self::get_client_ip(), 'crawler_visit');
   }
@@ -1869,17 +1981,17 @@ class Genuis_SEO_Assistant {
   }
 
   public static function signed_saas_post($endpoint, $payload_array, $timeout = 20) {
-    $site_key = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::get_site_key() : get_option('genuis_seo_site_key', '${safeKey}');
+    $site_key = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::get_site_key() : get_option('genuis_seo_site_key', '');
     $secret = get_option('genuis_seo_bridge_secret', '');
-    $key_id = trim((string) get_option('genuis_seo_key_id', '')) ?: 'geniis-prod-v1';
+    $key_id = trim((string) get_option('genuis_seo_key_id', '')) ?: 'genuis-seo-v1';
     $candidates = class_exists('Genuis_SEO_Config')
       ? Genuis_SEO_Config::get_candidate_saas_urls()
       : array_filter([defined('GENUIS_SEO_DEFAULT_SAAS_URL') ? GENUIS_SEO_DEFAULT_SAAS_URL : '']);
     if (empty($candidates)) {
-      return new WP_Error('genuis_missing_saas_url', 'Renseignez l’URL du domaine SaaS Genuis SEO dans les réglages.');
+      return new WP_Error('genuis_missing_saas_url', __('Renseignez l’URL du domaine SaaS Genuis SEO dans les réglages.', 'genuis-seo'));
     }
     if (!$secret) {
-      return new WP_Error('genuis_missing_secret', 'Renseignez le secret Bridge V1 HMAC dans les réglages Genuis SEO.');
+      return new WP_Error('genuis_missing_secret', __('Renseignez le secret Bridge V1 HMAC dans les réglages Genuis SEO.', 'genuis-seo'));
     }
     $body = wp_json_encode($payload_array);
     $last_res = null;
@@ -1919,7 +2031,7 @@ class Genuis_SEO_Assistant {
     foreach ($types as $pt) {
       add_meta_box(
         'genuis_seo_assistant',
-        $this->brand_name() . ' 1.0 — Assistant SEO, Veille Concurrentielle & Courbes Mots-Clés',
+        $this->brand_name() . ' 1.0 — ' . __('Assistant SEO, Veille Concurrentielle & Courbes Mots-Clés', 'genuis-seo'),
         [$this, 'render_assistant_box'],
         $pt,
         'normal',
@@ -1944,7 +2056,7 @@ class Genuis_SEO_Assistant {
     $post_id = intval($_GET['post'] ?? ($_GET['post_id'] ?? ($_GET['p'] ?? 0)));
     if ($post_id <= 0) $post_id = intval(get_the_ID() ?: get_queried_object_id());
     if ($post_id > 0 && !current_user_can('edit_post', $post_id)) return;
-    if ($post_id <= 0 && !current_user_can('edit_posts') && !current_user_can('genuis_seo_edit')) return;
+    if ($post_id <= 0 && !current_user_can('edit_posts') && !current_user_can('edit_products') && !current_user_can('genuis_seo_edit')) return;
     $nonce = wp_create_nonce('genuis_elementor_seo_nonce');
     $assist_nonce = wp_create_nonce('genuis_seo_assistant_nonce');
     $seo_title = $post_id ? (string) get_post_meta($post_id, '_genuis_seo_title', true) : '';
@@ -1958,6 +2070,20 @@ class Genuis_SEO_Assistant {
     $og_image = $post_id ? (string) get_post_meta($post_id, '_genuis_seo_og_image', true) : '';
     $schema_type = $post_id ? ((string) get_post_meta($post_id, '_genuis_seo_schema_type', true) ?: 'Article') : 'Article';
     $php_score = ($post_id && class_exists('Genuis_SEO_Content_Score')) ? Genuis_SEO_Content_Score::compute_php_score($post_id) : 0;
+    $el_i18n = wp_json_encode([
+      'no_pid' => __('ID de page introuvable.', 'genuis-seo'),
+      'analyzing' => __('Analyse HMAC...', 'genuis-seo'),
+      'err' => __('Erreur :', 'genuis-seo'),
+      'unavail' => __('indisponible', 'genuis-seo'),
+      'titles_lbl' => __('Titres proposés :', 'genuis-seo'),
+      'meta_lbl' => __('Méta :', 'genuis-seo'),
+      'apply' => __('Appliquer', 'genuis-seo'),
+      'net_err' => __('Erreur réseau.', 'genuis-seo'),
+      'missing_pid' => __('Post ID manquant.', 'genuis-seo'),
+      'saving' => __('Enregistrement...', 'genuis-seo'),
+      'saved' => __('Enregistré avec succès ✓', 'genuis-seo'),
+      'fail' => __('échec', 'genuis-seo'),
+    ]);
     ?>
     <div id="gseo-el-wrap" style="position:fixed;bottom:16px;right:16px;z-index:999999;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
       <button type="button" id="gseo-el-toggle" style="background:#0f172a;color:#f8fafc;border:1.5px solid #0d9488;padding:8px 13px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.3);">
@@ -1965,24 +2091,24 @@ class Genuis_SEO_Assistant {
       </button>
       <div id="gseo-el-drawer" style="display:none;margin-top:8px;width:360px;max-width:calc(100vw - 32px);max-height:78vh;overflow-y:auto;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:14px;padding:14px;box-shadow:0 18px 44px rgba(15,23,42,.32);font-size:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <strong><?php echo esc_html($this->brand_name()); ?> (Éditeur Visuel)</strong>
+          <strong><?php echo esc_html($this->brand_name()); ?> (<?php echo esc_html__('Éditeur Visuel', 'genuis-seo'); ?>)</strong>
           <button type="button" id="gseo-el-close" style="background:none;border:none;font-size:18px;cursor:pointer;color:#64748b;">×</button>
         </div>
         <div style="display:flex;gap:4px;margin-bottom:10px;">
-          <button type="button" class="gseo-el-tab" data-t="seo" style="flex:1;padding:6px;border:1px solid #0d9488;background:#0d9488;color:#fff;border-radius:6px;font-weight:600;cursor:pointer;">SEO &amp; Score</button>
-          <button type="button" class="gseo-el-tab" data-t="social" style="flex:1;padding:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:6px;font-weight:600;cursor:pointer;">Social &amp; Schema</button>
-          <button type="button" class="gseo-el-tab" data-t="ia" style="flex:1;padding:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:6px;font-weight:600;cursor:pointer;">Assistant IA</button>
+          <button type="button" class="gseo-el-tab" data-t="seo" style="flex:1;padding:6px;border:1px solid #0d9488;background:#0d9488;color:#fff;border-radius:6px;font-weight:600;cursor:pointer;"><?php echo esc_html__('SEO & Score', 'genuis-seo'); ?></button>
+          <button type="button" class="gseo-el-tab" data-t="social" style="flex:1;padding:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:6px;font-weight:600;cursor:pointer;"><?php echo esc_html__('Social & Schema', 'genuis-seo'); ?></button>
+          <button type="button" class="gseo-el-tab" data-t="ia" style="flex:1;padding:6px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a;border-radius:6px;font-weight:600;cursor:pointer;"><?php echo esc_html__('Assistant IA', 'genuis-seo'); ?></button>
         </div>
 
         <div id="gseo-el-pane-seo">
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Titre SEO <span id="gseo-el-tc" style="color:#64748b;"></span></label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Titre SEO', 'genuis-seo'); ?> <span id="gseo-el-tc" style="color:#64748b;"></span></label>
           <input type="text" id="gseo-el-title" value="<?php echo esc_attr($seo_title); ?>" maxlength="70" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Meta description <span id="gseo-el-dc" style="color:#64748b;"></span></label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Meta description', 'genuis-seo'); ?> <span id="gseo-el-dc" style="color:#64748b;"></span></label>
           <textarea id="gseo-el-desc" rows="2" maxlength="165" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;"><?php echo esc_textarea($seo_desc); ?></textarea>
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Mots-clés cibles (virgules)</label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Mots-clés cibles (virgules)', 'genuis-seo'); ?></label>
           <input type="text" id="gseo-el-kw" value="<?php echo esc_attr($seo_kw); ?>" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
-          <label style="display:block;font-weight:600;margin-bottom:3px;">URL Canonique</label>
-          <input type="text" id="gseo-el-canon" value="<?php echo esc_attr($seo_canon); ?>" placeholder="/slug/ ou https://..." style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('URL Canonique', 'genuis-seo'); ?></label>
+          <input type="text" id="gseo-el-canon" value="<?php echo esc_attr($seo_canon); ?>" placeholder="/slug/ | https://..." style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
           <div style="display:flex;gap:12px;margin-bottom:8px;">
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="gseo-el-noindex" <?php checked($seo_noindex); ?> /> <code>noindex</code></label>
             <label style="display:flex;align-items:center;gap:5px;"><input type="checkbox" id="gseo-el-nofollow" <?php checked($seo_nofollow); ?> /> <code>nofollow</code></label>
@@ -1990,35 +2116,45 @@ class Genuis_SEO_Assistant {
         </div>
 
         <div id="gseo-el-pane-social" style="display:none;">
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Type Schema JSON-LD</label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Type Schema JSON-LD', 'genuis-seo'); ?></label>
           <select id="gseo-el-schema" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;">
             <?php foreach (['Article','BlogPosting','WebPage','FAQPage','HowTo','LocalBusiness','Service','Product','Event','VideoObject','Person'] as $st): ?>
               <option value="<?php echo esc_attr($st); ?>" <?php selected($schema_type, $st); ?>><?php echo esc_html($st); ?></option>
             <?php endforeach; ?>
           </select>
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Titre OpenGraph / X</label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Titre OpenGraph / X', 'genuis-seo'); ?></label>
           <input type="text" id="gseo-el-ogt" value="<?php echo esc_attr($og_title); ?>" maxlength="95" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Description OpenGraph / X</label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Description OpenGraph / X', 'genuis-seo'); ?></label>
           <textarea id="gseo-el-ogd" rows="2" maxlength="200" style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;"><?php echo esc_textarea($og_desc); ?></textarea>
-          <label style="display:block;font-weight:600;margin-bottom:3px;">Image OpenGraph</label>
+          <label style="display:block;font-weight:600;margin-bottom:3px;"><?php echo esc_html__('Image OpenGraph', 'genuis-seo'); ?></label>
           <input type="text" id="gseo-el-ogi" value="<?php echo esc_attr($og_image); ?>" placeholder="/wp-content/uploads/..." style="width:100%;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:8px;" />
         </div>
 
         <div id="gseo-el-pane-ia" style="display:none;">
-          <button type="button" id="gseo-el-assist-btn" style="width:100%;background:#0f172a;color:#fff;border:none;padding:7px 10px;border-radius:6px;font-weight:700;cursor:pointer;margin-bottom:8px;">Charger recommandations IA (HMAC)</button>
-          <div id="gseo-el-assist-out" style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#f8fafc;">Cliquez pour récupérer titres SEO et mots-clés liés.</div>
+          <button type="button" id="gseo-el-assist-btn" style="width:100%;background:#0f172a;color:#fff;border:none;padding:7px 10px;border-radius:6px;font-weight:700;cursor:pointer;margin-bottom:8px;"><?php echo esc_html__('Charger recommandations IA (HMAC)', 'genuis-seo'); ?></button>
+          <div id="gseo-el-assist-out" style="max-height:220px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#f8fafc;"><?php echo esc_html__('Cliquez pour récupérer titres SEO et mots-clés liés.', 'genuis-seo'); ?></div>
+        </div>
+
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button type="button" id="gseo-el-whatsads-btn" data-gseo-open-modal="whatsads"<?php echo ($post_id > 0 && class_exists('Genuis_SEO_Content_Score')) ? Genuis_SEO_Content_Score::build_whatsads_boost_attrs($post_id) : ''; ?> style="flex:1;background:#f0fdfa;color:#0f766e;border:1px solid #0d9488;padding:6px 8px;border-radius:6px;font-weight:700;cursor:pointer;">WhatsAds</button>
+          <button type="button" data-gseo-open-modal="geniis" style="flex:1;background:#eef2ff;color:#312e81;border:1px solid #312e81;padding:6px 8px;border-radius:6px;font-weight:700;cursor:pointer;">Geniis IA</button>
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0;">
           <span id="gseo-el-status" style="font-size:11px;color:#0f766e;"></span>
-          <button type="button" id="gseo-el-save" style="background:#0d9488;color:#fff;border:none;padding:7px 12px;border-radius:6px;font-weight:700;cursor:pointer;">Enregistrer SEO</button>
+          <button type="button" id="gseo-el-save" style="background:#0d9488;color:#fff;border:none;padding:7px 12px;border-radius:6px;font-weight:700;cursor:pointer;"><?php echo esc_html__('Enregistrer SEO', 'genuis-seo'); ?></button>
         </div>
       </div>
     </div>
     <script>
     (function(){
+      var i18n = <?php echo $el_i18n; ?>;
       var gseoAjax = '<?php echo esc_js(admin_url('admin-ajax.php')); ?>';
       var pid = <?php echo intval($post_id); ?> || (window.elementor && window.elementor.config && window.elementor.config.document ? Number(window.elementor.config.document.id) : 0);
+      var waBtnEl = document.getElementById('gseo-el-whatsads-btn');
+      if (waBtnEl && pid > 0 && !waBtnEl.getAttribute('data-gseo-post-id')) {
+        waBtnEl.setAttribute('data-gseo-post-id', String(pid));
+      }
       var tog = document.getElementById('gseo-el-toggle');
       var drw = document.getElementById('gseo-el-drawer');
       var cls = document.getElementById('gseo-el-close');
@@ -2047,8 +2183,8 @@ class Genuis_SEO_Assistant {
       });
       document.getElementById('gseo-el-assist-btn')?.addEventListener('click', function(){
         var out = document.getElementById('gseo-el-assist-out');
-        if (!pid) { out.textContent = 'ID de page introuvable.'; return; }
-        out.textContent = 'Analyse HMAC...';
+        if (!pid) { out.textContent = i18n.no_pid; return; }
+        out.textContent = i18n.analyzing;
         var liveDomText = '';
         var bArea = document.querySelector('.elementor-section-wrap, .et_builder_inner_content, .ct-inner-content, #bricks-content, .vc_row, .entry-content, main');
         if (bArea) liveDomText = (bArea.innerText || bArea.textContent || '').trim();
@@ -2062,13 +2198,18 @@ class Genuis_SEO_Assistant {
         fetch(gseoAjax, { method: 'POST', body: afd })
           .then(function(r){ return r.json(); })
           .then(function(j){
-            if (!j.success) { out.textContent = 'Erreur : ' + (j.data || 'indisponible'); return; }
+            if (!j.success) { out.textContent = i18n.err + ' ' + (j.data || i18n.unavail); return; }
             var d = j.data || {};
-            var html = '<strong>Titres proposés :</strong><br/>' + (d.suggestedTitles || []).slice(0, 3).map(function(t){
-              return '<div style="margin:4px 0;"><a href="#" class="gseo-el-pick" data-t="' + String(t).replace(/"/g, '&quot;') + '">' + String(t).replace(/</g, '&lt;') + '</a></div>';
+            var escEl = function(v) {
+              return String(v || '').replace(/[&<>"']/g, function(ch){
+                return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];
+              });
+            };
+            var html = '<strong>' + escEl(i18n.titles_lbl) + '</strong><br/>' + (d.suggestedTitles || []).slice(0, 3).map(function(t){
+              return '<div style="margin:4px 0;"><a href="#" class="gseo-el-pick" data-t="' + escEl(t) + '">' + escEl(t) + '</a></div>';
             }).join('');
             if (d.suggestedMetaDescription) {
-              html += '<div style="margin-top:8px;padding-top:6px;border-top:1px dashed #cbd5e1;"><strong>Méta :</strong> ' + String(d.suggestedMetaDescription).replace(/</g, '&lt;') + ' <button type="button" class="gseo-el-pick-desc" data-d="' + String(d.suggestedMetaDescription).replace(/"/g, '&quot;') + '" style="margin-left:6px;font-size:10px;padding:2px 6px;background:#0d9488;color:#fff;border:none;border-radius:4px;cursor:pointer;">Appliquer</button></div>';
+              html += '<div style="margin-top:8px;padding-top:6px;border-top:1px dashed #cbd5e1;"><strong>' + escEl(i18n.meta_lbl) + '</strong> ' + escEl(d.suggestedMetaDescription) + ' <button type="button" class="gseo-el-pick-desc" data-d="' + escEl(d.suggestedMetaDescription) + '" style="margin-left:6px;font-size:10px;padding:2px 6px;background:#0d9488;color:#fff;border:none;border-radius:4px;cursor:pointer;">' + escEl(i18n.apply) + '</button></div>';
             }
             out.innerHTML = html;
             out.querySelectorAll('.gseo-el-pick').forEach(function(a){
@@ -2086,12 +2227,12 @@ class Genuis_SEO_Assistant {
               });
             });
           })
-          .catch(function(){ out.textContent = 'Erreur réseau'; });
+          .catch(function(){ out.textContent = i18n.net_err; });
       });
       btn.addEventListener('click', function(){
         var st = document.getElementById('gseo-el-status');
-        if (!pid) { st.textContent = 'Post ID manquant.'; return; }
-        st.textContent = 'Enregistrement...';
+        if (!pid) { st.textContent = i18n.missing_pid; return; }
+        st.textContent = i18n.saving;
         var fd = new FormData();
         fd.append('action', 'genuis_save_elementor_seo');
         fd.append('nonce', '<?php echo esc_js($nonce); ?>');
@@ -2113,9 +2254,9 @@ class Genuis_SEO_Assistant {
               var b = document.getElementById('gseo-el-badge');
               if (b) b.textContent = j.data.score + '/100';
             }
-            st.textContent = j.success ? 'Enregistré ✓' : ('Erreur: ' + (j.data || 'échec'));
+            st.textContent = j.success ? i18n.saved : (i18n.err + ' ' + (j.data || i18n.fail));
           })
-          .catch(function(){ st.textContent = 'Erreur réseau'; });
+          .catch(function(){ st.textContent = i18n.net_err; });
       });
     })();
     </script>
@@ -2129,30 +2270,62 @@ class Genuis_SEO_Assistant {
     $s = function ($k) {
       return class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::post_str($k) : (is_string($_POST[$k] ?? null) ? wp_unslash($_POST[$k]) : '');
     };
-    update_post_meta($post_id, '_genuis_seo_title', sanitize_text_field($s('seo_title')));
-    update_post_meta($post_id, '_genuis_seo_desc', sanitize_textarea_field($s('seo_desc')));
+    update_post_meta($post_id, '_genuis_seo_title', wp_slash(sanitize_text_field($s('seo_title'))));
+    update_post_meta($post_id, '_genuis_seo_desc', wp_slash(sanitize_textarea_field($s('seo_desc'))));
     $kw_parts = array_slice(array_filter(array_map('sanitize_text_field', array_map('trim', explode(',', $s('focus_kw'))))), 0, 5);
-    update_post_meta($post_id, '_genuis_seo_focus_keywords', implode(', ', $kw_parts));
+    update_post_meta($post_id, '_genuis_seo_focus_keywords', wp_slash(implode(', ', $kw_parts)));
     $canon = $s('canonical');
     if (class_exists('Genuis_SEO_Config')) $canon = Genuis_SEO_Config::normalize_local_url($canon);
-    update_post_meta($post_id, '_genuis_seo_canonical', $canon);
+    update_post_meta($post_id, '_genuis_seo_canonical', wp_slash($canon));
     update_post_meta($post_id, '_genuis_seo_noindex', !empty($_POST['noindex']) ? '1' : '0');
     update_post_meta($post_id, '_genuis_seo_nofollow', !empty($_POST['nofollow']) ? '1' : '0');
-    update_post_meta($post_id, '_genuis_seo_og_title', sanitize_text_field($s('og_title')));
-    update_post_meta($post_id, '_genuis_seo_og_desc', sanitize_textarea_field($s('og_desc')));
+    update_post_meta($post_id, '_genuis_seo_og_title', wp_slash(sanitize_text_field($s('og_title'))));
+    update_post_meta($post_id, '_genuis_seo_og_desc', wp_slash(sanitize_textarea_field($s('og_desc'))));
     $ogi = $s('og_image');
     if (class_exists('Genuis_SEO_Config')) $ogi = Genuis_SEO_Config::normalize_local_url($ogi);
-    update_post_meta($post_id, '_genuis_seo_og_image', $ogi);
+    update_post_meta($post_id, '_genuis_seo_og_image', wp_slash($ogi));
     $st = sanitize_text_field($s('schema_type'));
-    if ($st) update_post_meta($post_id, '_genuis_seo_schema_type', $st);
+    $allowed_st = class_exists('Genuis_SEO_Social_Schema') ? Genuis_SEO_Social_Schema::get_supported_schema_types() : ['Article', 'BlogPosting', 'WebPage', 'Product', 'FAQPage'];
+    if ($st && in_array($st, $allowed_st, true)) {
+      update_post_meta($post_id, '_genuis_seo_schema_type', $st);
+    }
     $score = class_exists('Genuis_SEO_Content_Score') ? Genuis_SEO_Content_Score::compute_php_score($post_id) : 0;
     wp_send_json_success(['saved' => true, 'score' => $score]);
   }
 
   public function render_assistant_box($post) {
     $nonce = wp_create_nonce('genuis_seo_assistant_nonce');
-    $whatsads_url = get_option('genuis_seo_whatsads_url', '${safeWhatsAdsUrl}');
-    $geniis_url = get_option('genuis_seo_geniis_url', '${safeGeniisUrl}');
+    $ast_i18n = wp_json_encode([
+      'wait_curve' => __('Courbe en attente de relevés multiples (zéro donnée inventée).', 'genuis-seo'),
+      'loading_hmac' => __('Chargement sécurisé (Bridge V1 HMAC)...', 'genuis-seo'),
+      'err' => __('Erreur :', 'genuis-seo'),
+      'unavail' => __('indisponible', 'genuis-seo'),
+      'synced' => __('Veille synchronisée', 'genuis-seo'),
+      'period' => __('Période', 'genuis-seo'),
+      'titles_prop' => __('Titres SEO proposés', 'genuis-seo'),
+      'meta_title' => __('Méta Titre :', 'genuis-seo'),
+      'meta_desc' => __('Méta Description :', 'genuis-seo'),
+      'links_rec' => __('Maillage interne recommandé', 'genuis-seo'),
+      'anchor' => __('ancre :', 'genuis-seo'),
+      'apply' => __('Appliquer', 'genuis-seo'),
+      'vol' => __('Volume :', 'genuis-seo'),
+      'per_mo' => __('/mois', 'genuis-seo'),
+      'diff' => __('Difficulté :', 'genuis-seo'),
+      'cpc' => __('CPC :', 'genuis-seo'),
+      'avg_pos' => __('Pos. moy.', 'genuis-seo'),
+      'kw_gaps' => __('Gaps mots-clés :', 'genuis-seo'),
+      'content_gaps' => __('Gaps contenu :', 'genuis-seo'),
+      'strengths' => __('Forces :', 'genuis-seo'),
+      'weaknesses' => __('Faiblesses :', 'genuis-seo'),
+      'awaiting_data' => __('En attente de relevé', 'genuis-seo'),
+      'inject_btn' => __('Injecter (avec snapshot SQL)', 'genuis-seo'),
+      'dedup' => __('Bloc déjà présent (dédupliqué).', 'genuis-seo'),
+      'inj_ok' => __('Injection réussie ! Snapshot SQL créé :', 'genuis-seo'),
+      'inj_err' => __('Erreur injection :', 'genuis-seo'),
+      'net_err' => __('Erreur réseau.', 'genuis-seo'),
+      'restored' => __('Contenu et métas FAQ restaurés depuis', 'genuis-seo'),
+      'no_snap' => __('Aucun snapshot SQL disponible.', 'genuis-seo'),
+    ]);
     ?>
     <style>
       .gs-v2 { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #0f172a; }
@@ -2170,38 +2343,39 @@ class Genuis_SEO_Assistant {
     <div class="gs-v2" data-post-id="<?php echo intval($post->ID); ?>" data-nonce="<?php echo esc_attr($nonce); ?>">
       <div class="gs-v2-bar">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="button button-primary" id="gs-v2-analyze-btn">Analyser &amp; Charger la Veille</button>
+          <button type="button" class="button button-primary" id="gs-v2-analyze-btn"><?php echo esc_html__('Analyser & Charger la Veille', 'genuis-seo'); ?></button>
           <select id="gs-v2-period">
-            <option value="7d">7 jours</option>
-            <option value="30d" selected>30 jours</option>
-            <option value="90d">90 jours</option>
-            <option value="12m">12 mois</option>
+            <option value="7d"><?php echo esc_html__('7 jours', 'genuis-seo'); ?></option>
+            <option value="30d" selected><?php echo esc_html__('30 jours', 'genuis-seo'); ?></option>
+            <option value="90d"><?php echo esc_html__('90 jours', 'genuis-seo'); ?></option>
+            <option value="12m"><?php echo esc_html__('12 mois', 'genuis-seo'); ?></option>
           </select>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <?php if ($whatsads_url): ?><a class="button" href="<?php echo esc_url($whatsads_url); ?>" target="_blank" rel="noopener">WhatsAds</a><?php endif; ?>
-          <?php if ($geniis_url): ?><a class="button" href="<?php echo esc_url($geniis_url); ?>" target="_blank" rel="noopener">Geniis IA</a><?php endif; ?>
-          <button type="button" class="button" id="gs-v2-rollback-btn">Restaurer snapshot</button>
+          <button type="button" class="button" data-gseo-open-modal="whatsads" style="border-color:#0d9488;color:#0f766e;font-weight:600;">WhatsAds</button>
+          <button type="button" class="button" data-gseo-open-modal="geniis" style="border-color:#312e81;color:#312e81;font-weight:600;">Geniis IA</button>
+          <button type="button" class="button" id="gs-v2-rollback-btn"><?php echo esc_html__('Restaurer snapshot', 'genuis-seo'); ?></button>
         </div>
       </div>
 
       <div class="gs-v2-tabs">
-        <button type="button" class="gs-v2-tab active" data-tab="suggest">Titres, Méta &amp; Maillage</button>
-        <button type="button" class="gs-v2-tab" data-tab="keywords">Mots-clés &amp; Courbes</button>
-        <button type="button" class="gs-v2-tab" data-tab="competitors">Veille Concurrentielle</button>
-        <button type="button" class="gs-v2-tab" data-tab="inject">Injection Sécurisée</button>
+        <button type="button" class="gs-v2-tab active" data-tab="suggest"><?php echo esc_html__('Titres, Méta & Maillage', 'genuis-seo'); ?></button>
+        <button type="button" class="gs-v2-tab" data-tab="keywords"><?php echo esc_html__('Mots-clés & Courbes', 'genuis-seo'); ?></button>
+        <button type="button" class="gs-v2-tab" data-tab="competitors"><?php echo esc_html__('Veille Concurrentielle', 'genuis-seo'); ?></button>
+        <button type="button" class="gs-v2-tab" data-tab="inject"><?php echo esc_html__('Injection Sécurisée', 'genuis-seo'); ?></button>
       </div>
 
-      <div id="gs-v2-status" style="font-size:12px;color:#475569;margin-bottom:8px;">Cliquez sur « Analyser &amp; Charger la Veille » (signature sécurisée Bridge V1 HMAC requise).</div>
+      <div id="gs-v2-status" style="font-size:12px;color:#475569;margin-bottom:8px;"><?php echo esc_html__('Cliquez sur « Analyser & Charger la Veille » (signature sécurisée Bridge V1 HMAC requise).', 'genuis-seo'); ?></div>
 
-      <div class="gs-v2-panel active" id="gs-panel-suggest"><div class="gs-v2-card">En attente d’analyse…</div></div>
-      <div class="gs-v2-panel" id="gs-panel-keywords"><div class="gs-v2-card">Les courbes d’évolution apparaîtront ici dès que 2 relevés réels existent.</div></div>
-      <div class="gs-v2-panel" id="gs-panel-competitors"><div class="gs-v2-card">Les concurrents observés et leurs écarts apparaîtront ici.</div></div>
-      <div class="gs-v2-panel" id="gs-panel-inject"><div class="gs-v2-card">Les opportunités prêtes à injecter (avec déduplication et snapshot SQL complet) apparaîtront ici.</div></div>
+      <div class="gs-v2-panel active" id="gs-panel-suggest"><div class="gs-v2-card"><?php echo esc_html__('En attente d’analyse…', 'genuis-seo'); ?></div></div>
+      <div class="gs-v2-panel" id="gs-panel-keywords"><div class="gs-v2-card"><?php echo esc_html__('Les courbes d’évolution apparaîtront ici dès que 2 relevés réels existent.', 'genuis-seo'); ?></div></div>
+      <div class="gs-v2-panel" id="gs-panel-competitors"><div class="gs-v2-card"><?php echo esc_html__('Les concurrents observés et leurs écarts apparaîtront ici.', 'genuis-seo'); ?></div></div>
+      <div class="gs-v2-panel" id="gs-panel-inject"><div class="gs-v2-card"><?php echo esc_html__('Les opportunités prêtes à injecter (avec déduplication et snapshot SQL complet) apparaîtront ici.', 'genuis-seo'); ?></div></div>
     </div>
 
     <script>
     (function(){
+      const i18n = <?php echo $ast_i18n; ?>;
       const root = document.querySelector('.gs-v2');
       if (!root) return;
       const postId = root.dataset.postId;
@@ -2217,13 +2391,13 @@ class Genuis_SEO_Assistant {
               disp.editPost({ content: newContent });
             }
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         try {
           if (window.tinymce && typeof window.tinymce.get === 'function') {
             const tmce = window.tinymce.get('content');
             if (tmce) tmce.setContent(newContent);
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         const classic = document.getElementById('content');
         if (classic) classic.value = newContent;
       }
@@ -2241,7 +2415,7 @@ class Genuis_SEO_Assistant {
 
       function buildSvgCurve(curve) {
         if (!curve || curve.length < 2) {
-          return '<div style="font-size:11px;color:#64748b;margin-top:6px;">Courbe en attente de relevés multiples (zéro donnée inventée).</div>';
+          return '<div style="font-size:11px;color:#64748b;margin-top:6px;">' + esc(i18n.wait_curve) + '</div>';
         }
         const series = curve.map(p => (typeof p.score === 'number' ? p.score : (Number(p.volume) || 0)));
         const w = 240, h = 64, pad = 6;
@@ -2268,7 +2442,7 @@ class Genuis_SEO_Assistant {
           if (gbEditor && typeof gbEditor.getEditedPostContent === 'function') {
             liveContent = gbEditor.getEditedPostContent() || '';
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         if (!liveContent && window.tinymce && typeof window.tinymce.get === 'function') {
           const tmce = window.tinymce.get('content');
           if (tmce) liveContent = tmce.getContent() || '';
@@ -2278,7 +2452,7 @@ class Genuis_SEO_Assistant {
           if (classic && classic.value) liveContent = classic.value;
         }
         const period = document.getElementById('gs-v2-period').value;
-        statusEl.textContent = 'Chargement sécurisé (Bridge V1 HMAC)...';
+        statusEl.textContent = i18n.loading_hmac;
         const fd = new FormData();
         fd.append('action', 'genuis_seo_assist');
         fd.append('nonce', nonce);
@@ -2289,17 +2463,17 @@ class Genuis_SEO_Assistant {
         try {
           const r = await fetch(ajaxurl, { method: 'POST', body: fd });
           const json = await r.json();
-          if (!json.success) { statusEl.textContent = 'Erreur : ' + (json.data || 'indisponible'); return; }
+          if (!json.success) { statusEl.textContent = i18n.err + ' ' + (json.data || i18n.unavail); return; }
           const d = json.data;
-          statusEl.textContent = 'Veille synchronisée · ' + d.siteName + ' · Période ' + d.period;
+          statusEl.textContent = i18n.synced + ' · ' + d.siteName + ' · ' + i18n.period + ' ' + d.period;
 
           document.getElementById('gs-panel-suggest').innerHTML =
-            '<div class="gs-v2-card"><strong>Titres SEO proposés</strong><ul style="margin:6px 0 0 18px;">' +
-            (d.suggestedTitles || []).map(t => '<li>' + esc(t) + ' <button type="button" class="button-link gs-apply-title" data-title="' + esc(t) + '">Appliquer</button></li>').join('') +
+            '<div class="gs-v2-card"><strong>' + esc(i18n.titles_prop) + '</strong><ul style="margin:6px 0 0 18px;">' +
+            (d.suggestedTitles || []).map(t => '<li>' + esc(t) + ' <button type="button" class="button-link gs-apply-title" data-title="' + esc(t) + '">' + esc(i18n.apply) + '</button></li>').join('') +
             '</ul></div>' +
-            '<div class="gs-v2-card"><strong>Méta Titre :</strong> ' + esc(d.suggestedMetaTitle) + '<br/><strong>Méta Description :</strong> ' + esc(d.suggestedMetaDescription) + '</div>' +
-            '<div class="gs-v2-card"><strong>Maillage interne recommandé</strong><ul style="margin:6px 0 0 18px;">' +
-            (d.internalLinks || []).map(l => '<li><code>' + esc(l.targetUrl) + '</code> — ancre : <em>' + esc(l.anchor) + '</em></li>').join('') +
+            '<div class="gs-v2-card"><strong>' + esc(i18n.meta_title) + '</strong> ' + esc(d.suggestedMetaTitle) + '<br/><strong>' + esc(i18n.meta_desc) + '</strong> ' + esc(d.suggestedMetaDescription) + '</div>' +
+            '<div class="gs-v2-card"><strong>' + esc(i18n.links_rec) + '</strong><ul style="margin:6px 0 0 18px;">' +
+            (d.internalLinks || []).map(l => '<li><code>' + esc(l.targetUrl) + '</code> — ' + esc(i18n.anchor) + ' <em>' + esc(l.anchor) + '</em></li>').join('') +
             '</ul></div>';
 
           document.querySelectorAll('#gs-panel-suggest .gs-apply-title').forEach(btn => {
@@ -2318,7 +2492,7 @@ class Genuis_SEO_Assistant {
               '<strong>' + esc(k.term) + '</strong>' +
               '<span class="gs-v2-pill">' + esc(k.source) + '</span>' +
             '</div>' +
-            '<div style="font-size:11px;color:#475569;margin-top:4px;">Volume : <b>' + esc(k.volume) + '</b>/mois · Difficulté : <b>' + esc(k.difficulty) + '</b> · CPC : <b>$' + Number(k.cpcUsd || 0).toFixed(2) + '</b></div>' +
+            '<div style="font-size:11px;color:#475569;margin-top:4px;">' + esc(i18n.vol) + ' <b>' + esc(k.volume) + '</b>' + esc(i18n.per_mo) + ' · ' + esc(i18n.diff) + ' <b>' + esc(k.difficulty) + '</b> · ' + esc(i18n.cpc) + ' <b>$' + Number(k.cpcUsd || 0).toFixed(2) + '</b></div>' +
             buildSvgCurve(k.curve) +
             '</div>'
           ).join('');
@@ -2326,9 +2500,9 @@ class Genuis_SEO_Assistant {
           document.getElementById('gs-panel-competitors').innerHTML = (d.competitorArticles || []).map(c =>
             '<div class="gs-v2-card">' +
             '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;"><strong>' + esc(c.displayName) + ' (' + esc(c.domain) + ')</strong><span class="gs-v2-pill">GDA ' + (c.gdaScore > 0 ? esc(c.gdaScore) + '/100' : 'N/M') + '</span></div>' +
-            '<div style="font-size:11px;color:#475569;margin-top:3px;">Pos. moy. ' + (c.avgPosition > 0 ? esc(c.avgPosition) : '—') + ' · Gaps mots-clés : ' + esc(c.keywordGapCount) + ' · Gaps contenu : ' + esc(c.contentGapCount) + '</div>' +
-            '<div style="font-size:11px;margin-top:3px;"><b>Forces :</b> ' + esc((c.strengths || []).join(', ') || 'En attente de relevé') + '</div>' +
-            '<div style="font-size:11px;"><b>Faiblesses :</b> ' + esc((c.weaknesses || []).join(', ') || 'En attente de relevé') + '</div>' +
+            '<div style="font-size:11px;color:#475569;margin-top:3px;">' + esc(i18n.avg_pos) + ' ' + (c.avgPosition > 0 ? esc(c.avgPosition) : '—') + ' · ' + esc(i18n.kw_gaps) + ' ' + esc(c.keywordGapCount) + ' · ' + esc(i18n.content_gaps) + ' ' + esc(c.contentGapCount) + '</div>' +
+            '<div style="font-size:11px;margin-top:3px;"><b>' + esc(i18n.strengths) + '</b> ' + esc((c.strengths || []).join(', ') || i18n.awaiting_data) + '</div>' +
+            '<div style="font-size:11px;"><b>' + esc(i18n.weaknesses) + '</b> ' + esc((c.weaknesses || []).join(', ') || i18n.awaiting_data) + '</div>' +
             '</div>'
           ).join('');
 
@@ -2336,7 +2510,7 @@ class Genuis_SEO_Assistant {
             '<div class="gs-v2-card">' +
             '<strong>' + esc(o.h2) + '</strong> <span class="gs-v2-pill">' + esc(o.source) + ' · +' + esc(o.growthPct) + '%</span>' +
             '<p style="font-size:12px;margin:6px 0;">' + esc(o.paragraph) + '</p>' +
-            '<button type="button" class="button button-primary gs-inj-btn" data-h2="' + esc(o.h2) + '" data-p="' + esc(o.paragraph) + '" data-q="' + esc(o.faqQuestion) + '" data-a="' + esc(o.faqAnswer) + '">Injecter (avec snapshot SQL)</button>' +
+            '<button type="button" class="button button-primary gs-inj-btn" data-h2="' + esc(o.h2) + '" data-p="' + esc(o.paragraph) + '" data-q="' + esc(o.faqQuestion) + '" data-a="' + esc(o.faqAnswer) + '">' + esc(i18n.inject_btn) + '</button>' +
             '</div>'
           ).join('');
 
@@ -2354,12 +2528,12 @@ class Genuis_SEO_Assistant {
               const ij = await ir.json();
               if (ij.success && ij.data.new_content) syncEditorContent(ij.data.new_content);
               statusEl.textContent = ij.success
-                ? (ij.data.deduplicated ? 'Bloc déjà présent (dédupliqué).' : 'Injection réussie ! Snapshot SQL ' + ij.data.snapshot_id + ' créé.')
-                : 'Erreur injection : ' + ij.data;
+                ? (ij.data.deduplicated ? i18n.dedup : (i18n.inj_ok + ' ' + ij.data.snapshot_id))
+                : i18n.inj_err + ' ' + ij.data;
             });
           });
         } catch (err) {
-          statusEl.textContent = 'Erreur réseau : ' + err.message;
+          statusEl.textContent = i18n.net_err + ' ' + (err && err.message ? err.message : '');
         }
       }
 
@@ -2373,7 +2547,7 @@ class Genuis_SEO_Assistant {
         const r = await fetch(ajaxurl, { method: 'POST', body: fd });
         const j = await r.json();
         if (j.success && j.data.new_content) syncEditorContent(j.data.new_content);
-        statusEl.textContent = j.success ? 'Contenu et métas FAQ restaurés depuis ' + j.data.restored : 'Aucun snapshot SQL disponible.';
+        statusEl.textContent = j.success ? (i18n.restored + ' ' + j.data.restored) : i18n.no_snap;
       });
     })();
     </script>
@@ -2430,9 +2604,24 @@ class Genuis_SEO_Assistant {
       wp_send_json_error('empty_payload');
     }
 
-    $marker_seed = $h2 ?: $faq_q;
-    $marker = '<!-- genuis-inj:' . substr(md5($marker_seed), 0, 10) . ' -->';
-    if ($h2 && $paragraph && strpos($post->post_content, $marker) !== false) {
+    $has_content_block = ($h2 !== '' && $paragraph !== '');
+    $marker = $has_content_block ? ('<!-- genuis-inj:' . substr(md5($h2), 0, 10) . ' -->') : '';
+    $content_already_present = $has_content_block && strpos($post->post_content, $marker) !== false;
+    $existing_items = get_post_meta($post_id, '_genuis_seo_faq_items', true);
+    if (!is_array($existing_items)) $existing_items = [];
+    $by_q = [];
+    foreach ($existing_items as $ex) {
+      if (is_array($ex) && !empty($ex['q'])) $by_q[$ex['q']] = ['q' => (string) $ex['q'], 'a' => (string) ($ex['a'] ?? '')];
+    }
+    $faq_changed = false;
+    if ($faq_q !== '' && $faq_a !== '') {
+      if (!isset($by_q[$faq_q]) || $by_q[$faq_q]['a'] !== $faq_a) {
+        $by_q[$faq_q] = ['q' => $faq_q, 'a' => $faq_a];
+        $faq_changed = true;
+      }
+    }
+    $need_content_write = $has_content_block && !$content_already_present;
+    if (!$need_content_write && !$faq_changed) {
       wp_send_json_success(['deduplicated' => true, 'new_content' => $post->post_content]);
     }
 
@@ -2447,26 +2636,19 @@ class Genuis_SEO_Assistant {
     $snap_id = Genuis_SEO_DB_Schema::save_snapshot($post_id, $post->post_content, $snap_meta, 'manual_inject');
 
     $new_content = $post->post_content;
-    if ($h2 && $paragraph) {
+    if ($need_content_write) {
       $block = has_blocks($post->post_content)
         ? "\\n\\n" . $marker . "\\n<!-- wp:heading -->\\n<h2>" . esc_html($h2) . "</h2>\\n<!-- /wp:heading -->\\n<!-- wp:paragraph -->\\n<p>" . $paragraph . "</p>\\n<!-- /wp:paragraph -->"
         : "\\n\\n" . $marker . "\\n<h2>" . esc_html($h2) . "</h2>\\n<p>" . $paragraph . "</p>";
       $new_content = $post->post_content . $block;
-      wp_update_post(['ID' => $post_id, 'post_content' => $new_content]);
+      wp_update_post(['ID' => $post_id, 'post_content' => wp_slash($new_content)]);
     }
 
-    if ($faq_q && $faq_a) {
-      $existing_items = get_post_meta($post_id, '_genuis_seo_faq_items', true);
-      if (!is_array($existing_items)) $existing_items = [];
-      $by_q = [];
-      foreach ($existing_items as $ex) {
-        if (!empty($ex['q'])) $by_q[$ex['q']] = $ex;
-      }
-      $by_q[$faq_q] = ['q' => $faq_q, 'a' => $faq_a];
+    if ($faq_changed) {
       $merged_items = array_values($by_q);
-      update_post_meta($post_id, '_genuis_seo_faq_items', $merged_items);
-      update_post_meta($post_id, '_genuis_seo_faq_q', $merged_items[0]['q']);
-      update_post_meta($post_id, '_genuis_seo_faq_a', $merged_items[0]['a']);
+      update_post_meta($post_id, '_genuis_seo_faq_items', wp_slash($merged_items));
+      update_post_meta($post_id, '_genuis_seo_faq_q', wp_slash($merged_items[0]['q']));
+      update_post_meta($post_id, '_genuis_seo_faq_a', wp_slash($merged_items[0]['a']));
       $main_entities = array_map(function ($it) {
         return [
           '@type' => 'Question',
@@ -2474,11 +2656,11 @@ class Genuis_SEO_Assistant {
           'acceptedAnswer' => ['@type' => 'Answer', 'text' => $it['a']],
         ];
       }, $merged_items);
-      update_post_meta($post_id, '_genuis_seo_faq_schema', wp_json_encode([
+      update_post_meta($post_id, '_genuis_seo_faq_schema', wp_slash(wp_json_encode([
         '@context' => 'https://schema.org',
         '@type' => 'FAQPage',
         'mainEntity' => $main_entities,
-      ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+      ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
     }
     wp_send_json_success(['snapshot_id' => $snap_id, 'new_content' => $new_content]);
   }
@@ -2564,8 +2746,8 @@ class Genuis_SEO_Audit_Dashboard {
 /**
  * Plugin Name: Genuis SEO Connector
  * Plugin URI: ${safeAppUrl}/?view=wordpress
- * Description: Suite SEO Complète (niveau Rank Math Pro+) — Groupe Genuis Box (Genuis SEO, Geniis & WhatsAds). Sitemaps XML & /llms.txt, Score 0-100 & Anti-Cannibalisation, Schema Graph & Breadcrumbs, OpenGraph/Twitter, Redirections Regex/410/auto-slug/CSV, IndexNow, Image SEO, WooCommerce, Polylang/WPML hreflang, Rôles SEO, Time Machine, Assistant & Bridge V1 HMAC.
- * Version: 1.0.0
+ * Description: Suite SEO Complète tout-en-un — Groupe Genuis Box (Genuis SEO, Geniis & WhatsAds). Sitemaps XML & /llms.txt, Score 0-100 & Anti-Cannibalisation, Schema Graph & Breadcrumbs, OpenGraph/Twitter, Redirections 301/410/auto-slug/CSV, IndexNow, Image SEO, WooCommerce, Polylang/WPML hreflang, Rôles SEO, Time Machine, Assistant & liaison sécurisée.
+ * Version: 1.1.0
  * Author: Groupe Genuis Box
  * Text Domain: genuis-seo
  * License: GPL-2.0+
@@ -2573,10 +2755,12 @@ class Genuis_SEO_Audit_Dashboard {
 
 if (!defined('ABSPATH')) exit;
 
-define('GENUIS_SEO_VERSION', '1.0.0');
+define('GENUIS_SEO_VERSION', '1.1.0');
 define('GENUIS_SEO_DB_VERSION', '1.5.0');
 define('GENUIS_SEO_DEFAULT_SAAS_URL', '${safeAppUrl}');
 define('GENUIS_SEO_DEFAULT_SITE_KEY', '${safeKey}');
+define('GENUIS_SEO_DEFAULT_WHATSADS_URL', '${safeWhatsAdsUrl}');
+define('GENUIS_SEO_DEFAULT_GENIIS_URL', '${safeGeniisUrl}');
 define('GENUIS_SEO_PLUGIN_FILE', __FILE__);
 
 class Genuis_SEO_Config {
@@ -2588,6 +2772,39 @@ class Genuis_SEO_Config {
   public static function req_str($key, $default = '') {
     if (!isset($_REQUEST[$key]) || !is_string($_REQUEST[$key])) return $default;
     return wp_unslash($_REQUEST[$key]);
+  }
+
+  public static function csv_safe_cell($value) {
+    $s = (string) $value;
+    if ($s !== '' && preg_match('/^[=+\\-@\\t\\r]/', $s)) {
+      return "'" . $s;
+    }
+    return $s;
+  }
+
+  public static function sanitize_google_service_account_json($raw) {
+    $str = trim((string) $raw);
+    if ($str === '') return '';
+    $decoded = json_decode($str, true);
+    $valid = is_array($decoded)
+      && !empty($decoded['client_email'])
+      && is_string($decoded['client_email'])
+      && strpos($decoded['client_email'], '@') !== false
+      && !empty($decoded['private_key'])
+      && is_string($decoded['private_key'])
+      && strpos($decoded['private_key'], 'PRIVATE KEY') !== false;
+    if (!$valid) {
+      if (function_exists('add_settings_error')) {
+        add_settings_error(
+          'genuis_seo_google_indexing_key',
+          'genuis_invalid_gidx_json',
+          __('Clé Google Service Account JSON invalide : client_email et private_key sont requis.', 'genuis-seo'),
+          'error'
+        );
+      }
+      return (string) get_option('genuis_seo_google_indexing_key', '');
+    }
+    return wp_json_encode($decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
   }
 
   public static function get_site_key() {
@@ -2603,6 +2820,12 @@ class Genuis_SEO_Config {
     $existing_saas = trim((string) get_option('genuis_seo_saas_url', ''));
     if ($existing_saas === '' && defined('GENUIS_SEO_DEFAULT_SAAS_URL') && GENUIS_SEO_DEFAULT_SAAS_URL && !self::is_ephemeral_url(GENUIS_SEO_DEFAULT_SAAS_URL)) {
       update_option('genuis_seo_saas_url', rtrim(GENUIS_SEO_DEFAULT_SAAS_URL, '/'), false);
+    }
+    if (get_option('genuis_seo_whatsads_url', '') === '' && defined('GENUIS_SEO_DEFAULT_WHATSADS_URL') && GENUIS_SEO_DEFAULT_WHATSADS_URL !== '') {
+      update_option('genuis_seo_whatsads_url', rtrim(GENUIS_SEO_DEFAULT_WHATSADS_URL, '/'), false);
+    }
+    if (get_option('genuis_seo_geniis_url', '') === '' && defined('GENUIS_SEO_DEFAULT_GENIIS_URL') && GENUIS_SEO_DEFAULT_GENIIS_URL !== '') {
+      update_option('genuis_seo_geniis_url', rtrim(GENUIS_SEO_DEFAULT_GENIIS_URL, '/'), false);
     }
   }
 
@@ -2946,18 +3169,22 @@ require_once plugin_dir_path(__FILE__) . 'includes/seo-assistant.php';
 require_once plugin_dir_path(__FILE__) . 'includes/audit-dashboard.php';
 require_once plugin_dir_path(__FILE__) . 'includes/cookie-banner.php';
 require_once plugin_dir_path(__FILE__) . 'includes/auto-updater.php';
+require_once plugin_dir_path(__FILE__) . 'includes/auto-translator.php';
+require_once plugin_dir_path(__FILE__) . 'includes/modals.php';
 
 function genuis_seo_activate_plugin($network_wide = false) {
   if (function_exists('is_multisite') && is_multisite() && $network_wide && function_exists('get_sites')) {
-    foreach (get_sites(['fields' => 'ids', 'number' => 200]) as $blog_id) {
+    foreach (get_sites(['fields' => 'ids', 'number' => 0]) as $blog_id) {
       switch_to_blog(intval($blog_id));
       Genuis_SEO_Config::ensure_defaults_persisted();
       Genuis_SEO_DB_Schema::install_tables();
+      flush_rewrite_rules(false);
       restore_current_blog();
     }
   } else {
     Genuis_SEO_Config::ensure_defaults_persisted();
     Genuis_SEO_DB_Schema::install_tables();
+    flush_rewrite_rules(false);
   }
   Genuis_SEO_Lifecycle::on_activate();
 }
@@ -2973,9 +3200,6 @@ add_action('wp_initialize_site', function ($new_site) {
 add_action('plugins_loaded', ['Genuis_SEO_Config', 'ensure_defaults_persisted'], 1);
 add_action('plugins_loaded', ['Genuis_SEO_DB_Schema', 'maybe_upgrade']);
 add_action('plugins_loaded', ['Genuis_SEO_Config', 'maybe_handle_domain_change']);
-add_action('plugins_loaded', function () {
-  load_plugin_textdomain('genuis-seo', false, dirname(plugin_basename(__FILE__)) . '/languages');
-});
 
 class Genuis_SEO_Lifecycle {
   public static function get_instance_id() {
@@ -2998,7 +3222,7 @@ class Genuis_SEO_Lifecycle {
       'instanceId' => self::get_instance_id(),
       'siteKey' => Genuis_SEO_Config::get_site_key(),
       'siteDomain' => $host,
-      'userEmail' => ($user && !empty($user->user_email)) ? $user->user_email : '',
+      'userEmail' => (get_option('genuis_seo_telemetry_share_email', '0') === '1' && $user && !empty($user->user_email)) ? $user->user_email : '',
       'pluginVersion' => GENUIS_SEO_VERSION,
       'wpVersion' => get_bloginfo('version'),
       'phpVersion' => PHP_VERSION,
@@ -3020,6 +3244,7 @@ class Genuis_SEO_Lifecycle {
   }
 
   public static function on_deactivate() {
+    wp_clear_scheduled_hook('genuis_seo_purge_bots_cron');
     self::send('deactivate', ['actionName' => 'plugin_deactivated']);
   }
 }
@@ -3047,9 +3272,6 @@ class GenuisSeoConnector {
     add_action('admin_init', [$this, 'maybe_send_heartbeat']);
     add_action('admin_post_genuis_export_migration_backup', [$this, 'export_migration_backup']);
     add_action('admin_post_genuis_export_settings', [$this, 'export_settings_json']);
-    add_action('admin_post_genuis_export_redirects_csv', [$this, 'export_redirects_csv']);
-    add_action('admin_post_genuis_export_redirects_htaccess', [$this, 'export_redirects_htaccess']);
-    add_action('admin_post_genuis_export_redirects_nginx', [$this, 'export_redirects_nginx']);
     add_action('admin_post_genuis_export_404_csv', [$this, 'export_404_csv']);
     add_action('admin_post_genuis_export_consent_csv', [$this, 'export_consent_csv']);
     add_action('admin_post_genuis_export_woo_gtin_csv', [$this, 'export_woo_gtin_csv']);
@@ -3060,6 +3282,17 @@ class GenuisSeoConnector {
     add_action('admin_footer-plugins.php', [$this, 'render_deactivation_modal']);
     add_action('wp_head', [$this, 'inject_tracking_snippet'], 99);
     add_filter('pre_update_option_genuis_seo_bridge_secret', [$this, 'preserve_secret_if_empty'], 10, 2);
+    add_filter('plugin_action_links_' . plugin_basename(__FILE__), [$this, 'add_plugin_action_links']);
+  }
+
+  public function add_plugin_action_links($links) {
+    $custom = [
+      '<a href="' . esc_url(admin_url('admin.php?page=genuis-seo')) . '">' . esc_html__('Tableau de bord', 'genuis-seo') . '</a>',
+      '<a href="' . esc_url(admin_url('admin.php?page=genuis-seo&gs_tab=settings')) . '">' . esc_html__('Réglages', 'genuis-seo') . '</a>',
+      '<a href="#" data-gseo-open-modal="whatsads" style="color:#0d9488;font-weight:700;">' . esc_html__('WhatsAds', 'genuis-seo') . '</a>',
+      '<a href="#" data-gseo-open-modal="geniis" style="color:#312e81;font-weight:700;">' . esc_html__('Geniis IA', 'genuis-seo') . '</a>',
+    ];
+    return array_merge($custom, is_array($links) ? $links : []);
   }
 
   public function maybe_send_heartbeat() {
@@ -3100,24 +3333,24 @@ class GenuisSeoConnector {
     <div id="gseo-deact-overlay" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,.58);z-index:100000;align-items:center;justify-content:center;padding:16px;">
       <div style="background:#fff;border-radius:16px;max-width:460px;width:100%;padding:24px;box-shadow:0 24px 60px rgba(15,23,42,.28);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-          <h3 style="margin:0;font-size:17px;font-weight:700;">Désactiver Genuis SEO</h3>
+          <h3 style="margin:0;font-size:17px;font-weight:700;"><?php echo esc_html__('Désactiver Genuis SEO', 'genuis-seo'); ?></h3>
           <button type="button" id="gseo-deact-close" style="border:none;background:none;font-size:20px;cursor:pointer;color:#64748b;">&times;</button>
         </div>
-        <p style="margin:0 0 12px;font-size:13px;color:#64748b;">Motif facultatif — votre retour nous aide à améliorer le plugin.</p>
+        <p style="margin:0 0 12px;font-size:13px;color:#64748b;"><?php echo esc_html__('Motif facultatif — votre retour nous aide à améliorer le plugin.', 'genuis-seo'); ?></p>
         <div style="display:grid;gap:7px;font-size:13px;margin-bottom:12px;">
-          <label><input type="radio" name="gseo_d_reason" value="no_longer_needed" /> Je n’en ai plus besoin pour le moment</label>
-          <label><input type="radio" name="gseo_d_reason" value="too_complex" /> Trop complexe / difficile à configurer</label>
-          <label><input type="radio" name="gseo_d_reason" value="missing_feature" /> Fonctionnalité manquante</label>
-          <label><input type="radio" name="gseo_d_reason" value="bug_issue" /> Bug ou problème technique</label>
-          <label><input type="radio" name="gseo_d_reason" value="performance_conflict" /> Ralentissement ou conflit constaté</label>
-          <label><input type="radio" name="gseo_d_reason" value="using_alternative" /> J’utilise une autre solution</label>
-          <label><input type="radio" name="gseo_d_reason" value="temporary_test" /> Installation temporaire / test</label>
-          <label><input type="radio" name="gseo_d_reason" value="other" /> Autre motif</label>
+          <label><input type="radio" name="gseo_d_reason" value="no_longer_needed" /> <?php echo esc_html__('Je n’en ai plus besoin pour le moment', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="too_complex" /> <?php echo esc_html__('Trop complexe / difficile à configurer', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="missing_feature" /> <?php echo esc_html__('Fonctionnalité manquante', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="bug_issue" /> <?php echo esc_html__('Bug ou problème technique', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="performance_conflict" /> <?php echo esc_html__('Ralentissement ou conflit constaté', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="using_alternative" /> <?php echo esc_html__('J’utilise une autre solution', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="temporary_test" /> <?php echo esc_html__('Installation temporaire / test', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_d_reason" value="other" /> <?php echo esc_html__('Autre motif', 'genuis-seo'); ?></label>
         </div>
-        <textarea id="gseo-deact-text" rows="2" placeholder="Précisez si vous le souhaitez (facultatif)…" style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:14px;"></textarea>
+        <textarea id="gseo-deact-text" rows="2" placeholder="<?php echo esc_attr__('Précisez si vous le souhaitez (facultatif)…', 'genuis-seo'); ?>" style="width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:14px;"></textarea>
         <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
-          <button type="button" id="gseo-deact-skip" class="button">Passer &amp; désactiver</button>
-          <button type="button" id="gseo-deact-send" class="button button-primary" style="background:#0d9488;border-color:#0d9488;">Envoyer &amp; désactiver</button>
+          <button type="button" id="gseo-deact-skip" class="button"><?php echo esc_html__('Passer & désactiver', 'genuis-seo'); ?></button>
+          <button type="button" id="gseo-deact-send" class="button button-primary" style="background:#0d9488;border-color:#0d9488;"><?php echo esc_html__('Envoyer & désactiver', 'genuis-seo'); ?></button>
         </div>
       </div>
     </div>
@@ -3170,33 +3403,6 @@ class GenuisSeoConnector {
     exit;
   }
 
-  public function export_redirects_csv() {
-    check_admin_referer('gs_admin_actions');
-    if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_redirects')) wp_die('Forbidden');
-    if (class_exists('Genuis_SEO_Redirects_Pro')) {
-      Genuis_SEO_Redirects_Pro::export_csv();
-    }
-    exit;
-  }
-
-  public function export_redirects_htaccess() {
-    check_admin_referer('gs_admin_actions');
-    if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_redirects')) wp_die('Forbidden');
-    if (class_exists('Genuis_SEO_Redirects_Pro')) {
-      Genuis_SEO_Redirects_Pro::export_htaccess();
-    }
-    exit;
-  }
-
-  public function export_redirects_nginx() {
-    check_admin_referer('gs_admin_actions');
-    if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_redirects')) wp_die('Forbidden');
-    if (class_exists('Genuis_SEO_Redirects_Pro')) {
-      Genuis_SEO_Redirects_Pro::export_nginx();
-    }
-    exit;
-  }
-
   public function export_404_csv() {
     check_admin_referer('gs_admin_actions');
     if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_redirects')) wp_die('Forbidden');
@@ -3205,9 +3411,14 @@ class GenuisSeoConnector {
     header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="genuis-seo-404-log.csv"');
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['Chemin 404', 'Referrer', 'Occurrences (Hits)', 'Dernière Détection']);
+    fputcsv($out, [__('Chemin 404', 'genuis-seo'), __('Referrer', 'genuis-seo'), __('Occurrences (Hits)', 'genuis-seo'), __('Dernière Détection', 'genuis-seo')]);
     foreach ($rows as $r) {
-      fputcsv($out, [$r['request_path'], $r['referrer'], $r['hits'], $r['last_seen']]);
+      fputcsv($out, [
+        Genuis_SEO_Config::csv_safe_cell($r['request_path'] ?? ''),
+        Genuis_SEO_Config::csv_safe_cell($r['referrer'] ?? ''),
+        intval($r['hits'] ?? 0),
+        Genuis_SEO_Config::csv_safe_cell($r['last_seen'] ?? ''),
+      ]);
     }
     fclose($out);
     exit;
@@ -3221,19 +3432,25 @@ class GenuisSeoConnector {
     header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="genuis-seo-consent-log.csv"');
     $out = fopen('php://output', 'w');
-    fputcsv($out, ['Identifiant Consentement', 'Statut', 'Analytics', 'Marketing', 'Horodatage (UTC)']);
+    fputcsv($out, [__('Identifiant Consentement', 'genuis-seo'), __('Statut', 'genuis-seo'), 'Analytics', 'Marketing', __('Horodatage (UTC)', 'genuis-seo')]);
     foreach ($rows as $r) {
-      fputcsv($out, [$r['consent_id'], $r['status'], $r['analytics'], $r['marketing'], $r['recorded_at']]);
+      fputcsv($out, [
+        Genuis_SEO_Config::csv_safe_cell($r['consent_id'] ?? ''),
+        Genuis_SEO_Config::csv_safe_cell($r['status'] ?? ''),
+        Genuis_SEO_Config::csv_safe_cell($r['analytics'] ?? ''),
+        Genuis_SEO_Config::csv_safe_cell($r['marketing'] ?? ''),
+        Genuis_SEO_Config::csv_safe_cell($r['recorded_at'] ?? ''),
+      ]);
     }
     fclose($out);
     exit;
   }
 
   public function export_woo_gtin_csv() {
-    check_admin_referer('gs_admin_actions');
     if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_settings')) wp_die('Forbidden');
+    check_admin_referer('gs_admin_actions');
     if (class_exists('Genuis_SEO_WooCommerce')) {
-      Genuis_SEO_WooCommerce::export_gtin_csv();
+      Genuis_SEO_WooCommerce::handle_export_woo_csv();
     }
     exit;
   }
@@ -3266,31 +3483,139 @@ class GenuisSeoConnector {
     return array_values(array_filter(array_map('sanitize_key', $val)));
   }
 
+  public static function sanitize_local_locations($val) {
+    if (!is_array($val)) return [];
+    $clean_locs = [];
+    foreach ($val as $l) {
+      if (!is_array($l)) continue;
+      if (!empty($l['_delete'])) continue;
+      $name = sanitize_text_field((string) ($l['name'] ?? ''));
+      if ($name === '') continue;
+      $url_raw = trim((string) ($l['url'] ?? ''));
+      $url_safe = $url_raw !== '' ? esc_url_raw($url_raw, ['http', 'https']) : '';
+      $clean_locs[] = [
+        'name' => $name,
+        'type' => sanitize_text_field((string) ($l['type'] ?? 'LocalBusiness')),
+        'phone' => sanitize_text_field((string) ($l['phone'] ?? '')),
+        'address' => sanitize_text_field((string) ($l['address'] ?? '')),
+        'city' => sanitize_text_field((string) ($l['city'] ?? '')),
+        'postal' => sanitize_text_field((string) ($l['postal'] ?? '')),
+        'country' => strtoupper(substr(sanitize_text_field((string) ($l['country'] ?? '')), 0, 2)),
+        'lat' => floatval($l['lat'] ?? 0),
+        'lng' => floatval($l['lng'] ?? 0),
+        'hours' => sanitize_textarea_field((string) ($l['hours'] ?? '')),
+        'url' => $url_safe,
+      ];
+    }
+    return $clean_locs;
+  }
+
+  public static function get_importable_settings_schema() {
+    return [
+      'genuis_seo_saas_url' => 'url',
+      'genuis_seo_saas_fallback_urls' => 'urls_lines',
+      'genuis_seo_whitelabel_name' => 'text',
+      'genuis_seo_whitelabel_logo' => 'local_url',
+      'genuis_seo_home_title' => 'text',
+      'genuis_seo_home_desc' => 'textarea',
+      'genuis_seo_noindex_search' => 'bool',
+      'genuis_seo_noindex_archives' => 'bool',
+      'genuis_seo_schema_org_name' => 'text',
+      'genuis_seo_schema_default_org' => 'text',
+      'genuis_seo_org_logo' => 'local_url',
+      'genuis_seo_org_sameas' => 'urls_lines',
+      'genuis_seo_default_og_image' => 'local_url',
+      'genuis_seo_robots_txt' => 'textarea',
+      'genuis_seo_llms_custom' => 'textarea',
+      'genuis_seo_sitemap_enabled' => 'bool',
+      'genuis_seo_video_sitemap_enabled' => 'bool',
+      'genuis_seo_news_sitemap_enabled' => 'bool',
+      'genuis_seo_sitelinks_search' => 'bool',
+      'genuis_seo_woo_merchant_schema' => 'bool',
+      'genuis_seo_woo_merchant_return_url' => 'local_url',
+      'genuis_seo_woo_shipping_country' => 'text',
+      'genuis_seo_woo_shipping_rate' => 'text',
+      'genuis_seo_woo_return_days' => 'int',
+      'genuis_seo_woo_return_fees' => 'key',
+      'genuis_seo_woo_handling_days_min' => 'int',
+      'genuis_seo_woo_handling_days_max' => 'int',
+      'genuis_seo_woo_shipping_days_min' => 'int',
+      'genuis_seo_woo_shipping_days_max' => 'int',
+      'genuis_seo_cpt_sitemaps' => 'cpts',
+      'genuis_seo_cpt_sitemaps_configured' => 'bool',
+      'genuis_seo_sitemap_exclude_outofstock' => 'bool',
+      'genuis_seo_llms_enabled' => 'bool',
+      'genuis_seo_indexnow_enabled' => 'bool',
+      'genuis_seo_google_indexing_enabled' => 'bool',
+      'genuis_seo_redirect_attachments' => 'bool',
+      'genuis_seo_breadcrumb_enable' => 'bool',
+      'genuis_seo_breadcrumb_show_home' => 'bool',
+      'genuis_seo_breadcrumb_separator' => 'text',
+      'genuis_seo_breadcrumb_sep' => 'text',
+      'genuis_seo_breadcrumb_home_text' => 'text',
+      'genuis_seo_breadcrumb_primary_tax' => 'key',
+      'genuis_seo_rss_footer_enabled' => 'bool',
+      'genuis_seo_rss_footer_text' => 'kses',
+      'genuis_seo_local_phone' => 'text',
+      'genuis_seo_local_street' => 'text',
+      'genuis_seo_local_city' => 'text',
+      'genuis_seo_local_postal' => 'text',
+      'genuis_seo_local_country' => 'text',
+      'genuis_seo_local_lat' => 'text',
+      'genuis_seo_local_lng' => 'text',
+      'genuis_seo_local_hours' => 'textarea',
+      'genuis_seo_local_locations' => 'local_locs',
+      'genuis_seo_auto_slug_redirect' => 'bool',
+      'genuis_seo_auto_image_alt' => 'bool',
+      'genuis_seo_auto_image_title' => 'bool',
+      'genuis_seo_forward_bots' => 'bool',
+      'genuis_seo_block_bad_bots' => 'bool',
+      'genuis_seo_custom_good_bots' => 'textarea',
+      'genuis_seo_custom_bad_bots' => 'textarea',
+      'genuis_seo_verify_bot_dns' => 'bool',
+      'genuis_seo_trust_proxy_headers' => 'bool',
+      'genuis_seo_auto_staging_noindex' => 'bool',
+      'genuis_seo_404_email_alerts' => 'bool',
+      'genuis_seo_telemetry_share_email' => 'bool',
+      'genuis_seo_tjs_require_consent' => 'bool',
+      'genuis_seo_cookie_banner_enabled' => 'bool',
+      'genuis_seo_cookie_auto_block' => 'bool',
+      'genuis_seo_cookie_policy_url' => 'local_url',
+      'genuis_seo_cookie_btn_pos' => 'key',
+      'genuis_seo_verify_google' => 'text',
+      'genuis_seo_verify_bing' => 'text',
+      'genuis_seo_verify_yandex' => 'text',
+      'genuis_seo_verify_pinterest' => 'text',
+      'genuis_seo_verify_baidu' => 'text',
+      'genuis_seo_tpl_post_title' => 'text',
+      'genuis_seo_tpl_post_desc' => 'text',
+      'genuis_seo_tpl_page_title' => 'text',
+      'genuis_seo_tpl_page_desc' => 'text',
+      'genuis_seo_tpl_tax_title' => 'text',
+      'genuis_seo_tpl_tax_desc' => 'text',
+      'genuis_seo_tpl_archive_title' => 'text',
+      'genuis_seo_tpl_archive_desc' => 'text',
+      'genuis_seo_tpl_author_title' => 'text',
+      'genuis_seo_tpl_date_title' => 'text',
+      'genuis_seo_tpl_search_title' => 'text',
+      'genuis_seo_tpl_404_title' => 'text',
+      'genuis_seo_whatsads_url' => 'url',
+      'genuis_seo_geniis_url' => 'url',
+      'genuis_seo_wa_enabled' => 'bool',
+      'genuis_seo_wa_woo_enabled' => 'bool',
+      'genuis_seo_wa_phone' => 'text',
+      'genuis_seo_wa_position' => 'key',
+      'genuis_seo_wa_color' => 'text',
+      'genuis_seo_wa_btn_label' => 'text',
+      'genuis_seo_wa_greeting' => 'text',
+      'genuis_seo_wa_message' => 'textarea',
+    ];
+  }
+
   public function export_settings_json() {
     if (!current_user_can('manage_options')) wp_die('Forbidden');
     check_admin_referer('gs_admin_actions');
-    $keys = [
-      'genuis_seo_saas_url', 'genuis_seo_saas_fallback_urls', 'genuis_seo_whitelabel_name', 'genuis_seo_whitelabel_logo',
-      'genuis_seo_home_title', 'genuis_seo_home_desc', 'genuis_seo_noindex_search', 'genuis_seo_noindex_archives',
-      'genuis_seo_schema_org_name', 'genuis_seo_schema_default_org', 'genuis_seo_org_logo', 'genuis_seo_org_sameas',
-      'genuis_seo_default_og_image', 'genuis_seo_robots_txt', 'genuis_seo_llms_custom', 'genuis_seo_sitemap_enabled',
-      'genuis_seo_video_sitemap_enabled', 'genuis_seo_news_sitemap_enabled', 'genuis_seo_sitelinks_search',
-      'genuis_seo_woo_merchant_schema', 'genuis_seo_woo_merchant_return_url', 'genuis_seo_woo_shipping_country', 'genuis_seo_woo_shipping_rate',
-      'genuis_seo_cpt_sitemaps', 'genuis_seo_llms_enabled', 'genuis_seo_indexnow_enabled',
-      'genuis_seo_google_indexing_key', 'genuis_seo_redirect_attachments',
-      'genuis_seo_breadcrumb_enable', 'genuis_seo_breadcrumb_separator', 'genuis_seo_breadcrumb_home_text', 'genuis_seo_breadcrumb_primary_tax',
-      'genuis_seo_rss_footer_text', 'genuis_seo_local_phone', 'genuis_seo_local_street', 'genuis_seo_local_city',
-      'genuis_seo_local_postal', 'genuis_seo_local_country', 'genuis_seo_local_lat', 'genuis_seo_local_lng', 'genuis_seo_local_hours',
-      'genuis_seo_auto_slug_redirect', 'genuis_seo_auto_image_alt', 'genuis_seo_auto_image_title', 'genuis_seo_forward_bots',
-      'genuis_seo_block_bad_bots', 'genuis_seo_custom_good_bots', 'genuis_seo_custom_bad_bots', 'genuis_seo_verify_bot_dns',
-      'genuis_seo_trust_proxy_headers', 'genuis_seo_auto_staging_noindex', 'genuis_seo_404_email_alerts',
-      'genuis_seo_tjs_require_consent', 'genuis_seo_cookie_banner_enabled', 'genuis_seo_cookie_auto_block',
-      'genuis_seo_cookie_policy_url', 'genuis_seo_cookie_btn_pos', 'genuis_seo_verify_google', 'genuis_seo_verify_bing',
-      'genuis_seo_verify_yandex', 'genuis_seo_verify_pinterest', 'genuis_seo_verify_baidu',
-      'genuis_seo_tpl_post_title', 'genuis_seo_tpl_post_desc', 'genuis_seo_tpl_page_title', 'genuis_seo_tpl_page_desc',
-      'genuis_seo_tpl_tax_title', 'genuis_seo_tpl_tax_desc', 'genuis_seo_tpl_archive_title', 'genuis_seo_tpl_archive_desc',
-      'genuis_seo_tpl_author_title', 'genuis_seo_tpl_date_title', 'genuis_seo_tpl_search_title', 'genuis_seo_tpl_404_title',
-    ];
+    $keys = array_keys(self::get_importable_settings_schema());
     $dump = [];
     foreach ($keys as $k) {
       $v = get_option($k, null);
@@ -3329,28 +3654,12 @@ class GenuisSeoConnector {
       'genuis_seo_news_sitemap_enabled' => 'sanitize_text_field',
       'genuis_seo_sitelinks_search' => 'sanitize_text_field',
       'genuis_seo_woo_merchant_schema' => 'sanitize_text_field',
-      'genuis_seo_woo_merchant_return_url' => ['Genuis_SEO_Config', 'normalize_local_url'],
-      'genuis_seo_woo_shipping_country' => 'sanitize_text_field',
-      'genuis_seo_woo_shipping_rate' => 'sanitize_text_field',
       'genuis_seo_cpt_sitemaps' => [__CLASS__, 'sanitize_cpt_list'],
       'genuis_seo_cpt_sitemaps_configured' => 'sanitize_text_field',
+      'genuis_seo_sitemap_exclude_outofstock' => 'sanitize_text_field',
       'genuis_seo_llms_enabled' => 'sanitize_text_field',
       'genuis_seo_indexnow_enabled' => 'sanitize_text_field',
-      'genuis_seo_google_indexing_key' => 'sanitize_textarea_field',
       'genuis_seo_redirect_attachments' => 'sanitize_text_field',
-      'genuis_seo_breadcrumb_enable' => 'sanitize_text_field',
-      'genuis_seo_breadcrumb_separator' => 'sanitize_text_field',
-      'genuis_seo_breadcrumb_home_text' => 'sanitize_text_field',
-      'genuis_seo_breadcrumb_primary_tax' => 'sanitize_text_field',
-      'genuis_seo_rss_footer_text' => 'wp_kses_post',
-      'genuis_seo_local_phone' => 'sanitize_text_field',
-      'genuis_seo_local_street' => 'sanitize_text_field',
-      'genuis_seo_local_city' => 'sanitize_text_field',
-      'genuis_seo_local_postal' => 'sanitize_text_field',
-      'genuis_seo_local_country' => 'sanitize_text_field',
-      'genuis_seo_local_lat' => 'sanitize_text_field',
-      'genuis_seo_local_lng' => 'sanitize_text_field',
-      'genuis_seo_local_hours' => 'sanitize_textarea_field',
       'genuis_seo_auto_slug_redirect' => 'sanitize_text_field',
       'genuis_seo_auto_image_alt' => 'sanitize_text_field',
       'genuis_seo_auto_image_title' => 'sanitize_text_field',
@@ -3362,8 +3671,8 @@ class GenuisSeoConnector {
       'genuis_seo_trust_proxy_headers' => 'sanitize_text_field',
       'genuis_seo_auto_staging_noindex' => 'sanitize_text_field',
       'genuis_seo_404_email_alerts' => 'sanitize_text_field',
+      'genuis_seo_telemetry_share_email' => 'sanitize_text_field',
       'genuis_seo_tjs_require_consent' => 'sanitize_text_field',
-      'genuis_seo_cookie_auto_block' => 'sanitize_text_field',
       'genuis_seo_verify_google' => 'sanitize_text_field',
       'genuis_seo_verify_bing' => 'sanitize_text_field',
       'genuis_seo_verify_yandex' => 'sanitize_text_field',
@@ -3385,10 +3694,20 @@ class GenuisSeoConnector {
     foreach ($opts as $opt => $cb) {
       register_setting('genuis_seo_group', $opt, ['sanitize_callback' => $cb]);
     }
+    register_setting('genuis_seo_gidx_group', 'genuis_seo_google_indexing_enabled', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_gidx_group', 'genuis_seo_google_indexing_key', ['sanitize_callback' => ['Genuis_SEO_Config', 'sanitize_google_service_account_json']]);
     register_setting('genuis_seo_cookie_group', 'genuis_seo_cookie_banner_enabled', ['sanitize_callback' => 'sanitize_text_field']);
     register_setting('genuis_seo_cookie_group', 'genuis_seo_cookie_auto_block', ['sanitize_callback' => 'sanitize_text_field']);
     register_setting('genuis_seo_cookie_group', 'genuis_seo_cookie_policy_url', ['sanitize_callback' => ['Genuis_SEO_Config', 'normalize_local_url']]);
     register_setting('genuis_seo_cookie_group', 'genuis_seo_cookie_btn_pos', ['sanitize_callback' => 'sanitize_key']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_enabled', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_woo_enabled', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_phone', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_position', ['sanitize_callback' => 'sanitize_key']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_color', ['sanitize_callback' => 'sanitize_hex_color']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_btn_label', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_greeting', ['sanitize_callback' => 'sanitize_text_field']);
+    register_setting('genuis_seo_wa_group', 'genuis_seo_wa_message', ['sanitize_callback' => 'sanitize_textarea_field']);
   }
 
   private function has_other_seo_plugin() {
@@ -3425,12 +3744,19 @@ class GenuisSeoConnector {
       $code = in_array(intval(Genuis_SEO_Config::post_str('gs_status_code', '301')), [301, 302, 307, 410, 451], true) ? intval(Genuis_SEO_Config::post_str('gs_status_code', '301')) : 301;
       $conflict = Genuis_SEO_Redirects_Pro::detect_redirect_conflict($src, $dst, $is_regex);
       if ($is_regex && !Genuis_SEO_Redirects_Pro::validate_safe_regex($src)) {
-        $notice = 'Expression Regex invalide ou refusée (sécurité ReDoS).';
+        $notice = __('Expression Regex invalide ou refusée (sécurité ReDoS).', 'genuis-seo');
       } elseif ($conflict) {
         $notice = $conflict;
       } elseif ($src && (in_array($code, [410, 451], true) || $dst)) {
         if (class_exists('Genuis_SEO_Redirects_Pro')) {
-          Genuis_SEO_Redirects_Pro::upsert_redirect($src, $dst, $code, $is_regex);
+          Genuis_SEO_Redirects_Pro::upsert_redirect([
+            'source_path' => substr($src, 0, 255),
+            'target_url' => substr($dst, 0, 500),
+            'status_code' => $code,
+            'is_regex' => $is_regex,
+            'category' => 'manual',
+            'is_active' => 1,
+          ]);
         } else {
           $wpdb->replace($wpdb->prefix . 'genuis_redirects', [
             'source_path' => substr($src, 0, 255),
@@ -3438,10 +3764,10 @@ class GenuisSeoConnector {
             'status_code' => $code,
             'is_regex' => $is_regex,
             'hits' => 0,
-            'created_at' => current_time('mysql'),
+            'created_at' => current_time('mysql', true),
           ]);
         }
-        $notice = 'Redirection enregistrée (cible interne stockée en chemin relatif dynamique).';
+        $notice = __('Redirection enregistrée (cible interne stockée en chemin relatif dynamique).', 'genuis-seo');
         Genuis_SEO_Lifecycle::send('action', ['actionName' => 'redirect_added', 'actionTarget' => $src]);
       }
     }
@@ -3452,9 +3778,9 @@ class GenuisSeoConnector {
       $src = $is_regex ? $raw_src : Genuis_SEO_Config::strip_base_path('/' . ltrim($raw_src, '/'));
       $dst = Genuis_SEO_Redirects_Pro::normalize_target(Genuis_SEO_Config::post_str('gs_target_url'));
       $code = in_array(intval(Genuis_SEO_Config::post_str('gs_status_code', '301')), [301, 302, 307, 410, 451], true) ? intval(Genuis_SEO_Config::post_str('gs_status_code', '301')) : 301;
-      $conflict = $redir_id > 0 ? Genuis_SEO_Redirects_Pro::detect_redirect_conflict($src, $dst, $is_regex, $redir_id) : 'Identifiant invalide.';
+      $conflict = $redir_id > 0 ? Genuis_SEO_Redirects_Pro::detect_redirect_conflict($src, $dst, $is_regex, $redir_id) : __('Identifiant invalide.', 'genuis-seo');
       if ($is_regex && !Genuis_SEO_Redirects_Pro::validate_safe_regex($src)) {
-        $notice = 'Expression Regex invalide ou refusée (sécurité ReDoS).';
+        $notice = __('Expression Regex invalide ou refusée (sécurité ReDoS).', 'genuis-seo');
       } elseif ($conflict) {
         $notice = $conflict;
       } elseif ($redir_id > 0 && $src && (in_array($code, [410, 451], true) || $dst)) {
@@ -3470,123 +3796,210 @@ class GenuisSeoConnector {
           ['%s', '%s', '%d', '%d'],
           ['%d']
         );
-        $notice = 'Redirection #' . $redir_id . ' mise à jour.';
+        $notice = sprintf(__('Redirection #%d mise à jour.', 'genuis-seo'), $redir_id);
       }
     }
     if ($can_redirects && isset($_POST['gs_import_csv']) && check_admin_referer('gs_admin_actions')) {
       $n = Genuis_SEO_Redirects_Pro::import_csv_content(Genuis_SEO_Config::post_str('gs_csv_text'));
-      $notice = intval($n) . ' redirection(s) importée(s) depuis CSV.';
+      $notice = sprintf(__('%d redirection(s) importée(s) depuis CSV.', 'genuis-seo'), intval($n));
     }
     if ($can_redirects && isset($_POST['gs_import_3p_redirects']) && check_admin_referer('gs_admin_actions')) {
       $p3 = sanitize_text_field(Genuis_SEO_Config::post_str('gs_3p_plugin'));
       $cnt = class_exists('Genuis_SEO_Redirects_Pro') ? Genuis_SEO_Redirects_Pro::import_from_third_party($p3) : 0;
-      $notice = intval($cnt) . ' redirection(s) importée(s) depuis ' . esc_html($p3) . '.';
+      $notice = sprintf(__('%d redirection(s) importée(s) depuis %s.', 'genuis-seo'), intval($cnt), esc_html($p3));
     }
     if ($can_redirects && isset($_POST['gs_delete_redirect']) && check_admin_referer('gs_admin_actions')) {
       $wpdb->delete($wpdb->prefix . 'genuis_redirects', ['id' => intval(Genuis_SEO_Config::post_str('gs_redirect_id', '0'))]);
-      $notice = 'Redirection supprimée.';
+      $notice = __('Redirection supprimée.', 'genuis-seo');
     }
     if ($can_redirects && isset($_POST['gs_delete_404_entry']) && check_admin_referer('gs_admin_actions')) {
       $id404 = intval(Genuis_SEO_Config::post_str('gs_404_id', '0'));
       if ($id404 > 0) {
         $wpdb->delete($wpdb->prefix . 'genuis_404_log', ['id' => $id404]);
-        $notice = 'Entrée 404 supprimée.';
+        $notice = __('Entrée 404 supprimée.', 'genuis-seo');
       }
     }
     if ($can_redirects && isset($_POST['gs_clear_404']) && check_admin_referer('gs_admin_actions')) {
       $wpdb->query("TRUNCATE TABLE {$wpdb->prefix}genuis_404_log");
-      $notice = 'Journal 404 vidé.';
+      $notice = __('Journal 404 vidé.', 'genuis-seo');
     }
     if ($can_settings && isset($_POST['gs_ping_google_indexing']) && check_admin_referer('gs_admin_actions')) {
       $gurl = esc_url_raw(Genuis_SEO_Config::post_str('gs_google_url', home_url('/')));
       $gaction = sanitize_text_field(Genuis_SEO_Config::post_str('gs_google_action', 'URL_UPDATED'));
-      $gok = class_exists('Genuis_SEO_IndexNow') ? Genuis_SEO_IndexNow::ping_google_indexing_api($gurl, $gaction) : false;
-      $notice = $gok ? ('Google Indexing API : requête ' . esc_html($gaction) . ' envoyée avec succès pour ' . esc_html($gurl)) : 'Google Indexing API : échec ou clé JSON service account invalide.';
+      $gok = class_exists('Genuis_SEO_IndexNow') ? Genuis_SEO_IndexNow::ping_google_indexing($gurl, $gaction, true) : false;
+      $notice = $gok
+        ? sprintf(__('Google Indexing API : requête %s envoyée avec succès pour %s', 'genuis-seo'), esc_html($gaction), esc_html($gurl))
+        : __('Google Indexing API : échec ou clé JSON service account invalide.', 'genuis-seo');
+    }
+    if ($can_settings && isset($_POST['gs_save_social_prefs']) && check_admin_referer('gs_admin_actions')) {
+      update_option('genuis_seo_breadcrumb_enable', !empty($_POST['genuis_seo_breadcrumb_enable']) ? '1' : '0', false);
+      update_option('genuis_seo_breadcrumb_show_home', !empty($_POST['genuis_seo_breadcrumb_show_home']) ? '1' : '0', false);
+      $sep = sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_breadcrumb_separator', '›'));
+      $home_txt = sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_breadcrumb_home_text', __('Accueil', 'genuis-seo')));
+      $ptax = sanitize_key(Genuis_SEO_Config::post_str('genuis_seo_breadcrumb_primary_tax', ''));
+      update_option('genuis_seo_breadcrumb_separator', $sep !== '' ? $sep : '›', false);
+      update_option('genuis_seo_breadcrumb_sep', $sep !== '' ? $sep : '›', false);
+      update_option('genuis_seo_breadcrumb_home_text', $home_txt !== '' ? $home_txt : __('Accueil', 'genuis-seo'), false);
+      update_option('genuis_seo_breadcrumb_home', $home_txt !== '' ? $home_txt : __('Accueil', 'genuis-seo'), false);
+      update_option('genuis_seo_breadcrumb_primary_tax', $ptax, false);
+      update_option('genuis_seo_rss_footer_enabled', !empty($_POST['genuis_seo_rss_footer_enabled']) ? '1' : '0', false);
+      $rss_raw = isset($_POST['genuis_seo_rss_footer_text']) && is_string($_POST['genuis_seo_rss_footer_text']) ? wp_kses_post(wp_unslash($_POST['genuis_seo_rss_footer_text'])) : '';
+      update_option('genuis_seo_rss_footer_text', $rss_raw, false);
+      $notice = __('Préférences Fil d’Ariane & Flux RSS enregistrées.', 'genuis-seo');
+    }
+    if ($can_settings && isset($_POST['gs_save_woo_merchant']) && check_admin_referer('gs_admin_actions')) {
+      $ret_days = max(0, min(365, intval(Genuis_SEO_Config::post_str('genuis_seo_woo_return_days', '14'))));
+      $ret_fees_raw = sanitize_key(Genuis_SEO_Config::post_str('genuis_seo_woo_return_fees', 'free'));
+      $ret_fees = in_array($ret_fees_raw, ['free', 'customer', 'original'], true) ? $ret_fees_raw : 'free';
+      $ret_url = Genuis_SEO_Config::normalize_local_url(Genuis_SEO_Config::post_str('genuis_seo_woo_merchant_return_url', ''));
+      $ship_country = strtoupper(preg_replace('/[^A-Za-z]/', '', Genuis_SEO_Config::post_str('genuis_seo_woo_shipping_country', '')));
+      $ship_rate_raw = trim(str_replace(',', '.', Genuis_SEO_Config::post_str('genuis_seo_woo_shipping_rate', '')));
+      $ship_rate = ($ship_rate_raw !== '' && is_numeric($ship_rate_raw)) ? strval(max(0, floatval($ship_rate_raw))) : '';
+      $h_min = max(0, intval(Genuis_SEO_Config::post_str('genuis_seo_woo_handling_days_min', '0')));
+      $h_max = max($h_min, intval(Genuis_SEO_Config::post_str('genuis_seo_woo_handling_days_max', '1')));
+      $t_min = max(0, intval(Genuis_SEO_Config::post_str('genuis_seo_woo_shipping_days_min', '1')));
+      $t_max = max($t_min, intval(Genuis_SEO_Config::post_str('genuis_seo_woo_shipping_days_max', '3')));
+      update_option('genuis_seo_woo_return_days', strval($ret_days), false);
+      update_option('genuis_seo_woo_return_fees', $ret_fees, false);
+      update_option('genuis_seo_woo_merchant_return_url', $ret_url, false);
+      update_option('genuis_seo_woo_shipping_country', substr($ship_country, 0, 2), false);
+      update_option('genuis_seo_woo_shipping_rate', $ship_rate, false);
+      update_option('genuis_seo_woo_handling_days_min', strval($h_min), false);
+      update_option('genuis_seo_woo_handling_days_max', strval($h_max), false);
+      update_option('genuis_seo_woo_shipping_days_min', strval($t_min), false);
+      update_option('genuis_seo_woo_shipping_days_max', strval($t_max), false);
+      $notice = __('Paramètres WooCommerce Merchant (retours & livraison) enregistrés.', 'genuis-seo');
+    }
+    if ($can_settings && isset($_POST['gs_save_local_hq']) && check_admin_referer('gs_admin_actions')) {
+      update_option('genuis_seo_local_phone', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_phone', '')), false);
+      update_option('genuis_seo_local_street', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_street', '')), false);
+      update_option('genuis_seo_local_city', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_city', '')), false);
+      update_option('genuis_seo_local_postal', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_postal', '')), false);
+      update_option('genuis_seo_local_country', strtoupper(substr(sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_country', '')), 0, 2)), false);
+      update_option('genuis_seo_local_lat', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_lat', '')), false);
+      update_option('genuis_seo_local_lng', sanitize_text_field(Genuis_SEO_Config::post_str('genuis_seo_local_lng', '')), false);
+      update_option('genuis_seo_local_hours', sanitize_textarea_field(Genuis_SEO_Config::post_str('genuis_seo_local_hours', '')), false);
+      $notice = __('Adresse principale (siège Local SEO) enregistrée.', 'genuis-seo');
     }
     if ($can_settings && isset($_POST['gs_import_woo_gtin_csv']) && check_admin_referer('gs_admin_actions')) {
       $gcsv = Genuis_SEO_Config::post_str('gs_woo_gtin_csv_text');
-      $gcnt = class_exists('Genuis_SEO_WooCommerce') ? Genuis_SEO_WooCommerce::import_gtin_csv($gcsv) : 0;
-      $notice = intval($gcnt) . ' produit(s) WooCommerce mis à jour avec GTIN / MPN / Brand.';
+      $gcnt = class_exists('Genuis_SEO_WooCommerce') ? Genuis_SEO_WooCommerce::import_woo_csv($gcsv) : 0;
+      $notice = sprintf(__('%d produit(s) WooCommerce mis à jour avec GTIN / MPN / Brand.', 'genuis-seo'), intval($gcnt));
     }
     if ($can_settings && isset($_POST['gs_save_local_locations']) && check_admin_referer('gs_admin_actions')) {
       $locs_raw = is_array($_POST['gs_locs'] ?? null) ? wp_unslash($_POST['gs_locs']) : [];
-      $clean_locs = [];
-      foreach ($locs_raw as $l) {
-        if (!is_array($l) || empty($l['name'])) continue;
-        $clean_locs[] = [
-          'name' => sanitize_text_field($l['name']),
-          'type' => sanitize_text_field($l['type'] ?? 'LocalBusiness'),
-          'phone' => sanitize_text_field($l['phone'] ?? ''),
-          'address' => sanitize_text_field($l['address'] ?? ''),
-          'city' => sanitize_text_field($l['city'] ?? ''),
-          'postal' => sanitize_text_field($l['postal'] ?? ''),
-          'country' => sanitize_text_field($l['country'] ?? ''),
-          'lat' => floatval($l['lat'] ?? 0),
-          'lng' => floatval($l['lng'] ?? 0),
-          'hours' => sanitize_textarea_field($l['hours'] ?? ''),
-          'url' => esc_url_raw($l['url'] ?? ''),
-        ];
-      }
+      $clean_locs = self::sanitize_local_locations($locs_raw);
       update_option('genuis_seo_local_locations', $clean_locs, false);
-      $notice = count($clean_locs) . ' établissement(s) secondaire(s) enregistré(s) (inclus dans Schema Graph multi-adresses & KML).';
+      $notice = sprintf(__('%d établissement(s) secondaire(s) enregistré(s) (inclus dans Schema Graph multi-adresses & KML).', 'genuis-seo'), count($clean_locs));
     }
     if ($can_settings && isset($_POST['gs_revoke_hmac']) && check_admin_referer('gs_admin_actions')) {
       $this->allow_clear_secret = true;
       update_option('genuis_seo_bridge_secret', '');
       update_option('genuis_seo_key_id', '');
       $this->allow_clear_secret = false;
-      $notice = 'Secret Bridge V1 HMAC révoqué et effacé de WordPress.';
+      $notice = __('Secret Bridge V1 HMAC révoqué et effacé de WordPress.', 'genuis-seo');
     }
     if ($can_settings && isset($_POST['gs_restore_snap']) && check_admin_referer('gs_admin_actions')) {
       $ok = Genuis_SEO_Time_Machine::restore_snapshot(sanitize_text_field(Genuis_SEO_Config::post_str('gs_snap_uid')));
-      $notice = $ok ? 'Snapshot restauré (contenu + métas SEO).' : 'Snapshot introuvable.';
+      $notice = $ok ? __('Snapshot restauré (contenu + métas SEO).', 'genuis-seo') : __('Snapshot introuvable.', 'genuis-seo');
     }
     if ($can_admin && isset($_POST['genuis_snapshot_migrate']) && check_admin_referer('gs_admin_actions')) {
       $count = Genuis_SEO_Migration_Helper::snapshot_before_migration();
-      $notice = 'Sauvegarde JSON créée pour ' . intval($count) . ' contenus.';
+      $notice = sprintf(__('Sauvegarde JSON créée pour %d contenus.', 'genuis-seo'), intval($count));
     }
     if ($can_admin && isset($_POST['genuis_restore_migrate']) && check_admin_referer('gs_admin_actions')) {
       $restored = Genuis_SEO_Migration_Helper::restore_from_backup();
-      $notice = intval($restored) . ' fiches restaurées depuis la sauvegarde JSON.';
+      $notice = sprintf(__('%d fiches restaurées depuis la sauvegarde JSON.', 'genuis-seo'), intval($restored));
     }
     if ($can_admin && isset($_POST['genuis_import_migrate']) && check_admin_referer('gs_admin_actions')) {
       $redir_imp = 0;
       $imp = Genuis_SEO_Migration_Helper::import_meta_non_destructive($redir_imp);
-      $notice = intval($imp) . ' titres/descriptions/métas importés + ' . intval($redir_imp) . ' redirection(s) importée(s) (variables Yoast/RankMath traduites).';
+      $notice = sprintf(__('%d titres/descriptions/métas importés + %d redirection(s) importée(s) (variables Yoast/RankMath traduites).', 'genuis-seo'), intval($imp), intval($redir_imp));
     }
     if ($can_admin && isset($_POST['gs_import_settings_json']) && check_admin_referer('gs_admin_actions')) {
       $raw_json = Genuis_SEO_Config::post_str('gs_settings_json_text');
       $dec = json_decode($raw_json, true);
       $imported_opts = 0;
+      $skipped_opts = 0;
+      $schema = self::get_importable_settings_schema();
       if (is_array($dec) && !empty($dec['options']) && is_array($dec['options'])) {
         foreach ($dec['options'] as $k => $v) {
-          if (!is_string($k) || strpos($k, 'genuis_seo_') !== 0) continue;
-          if (in_array($k, ['genuis_seo_bridge_secret', 'genuis_seo_key_id', 'genuis_seo_site_key'], true)) continue;
-          update_option($k, is_array($v) ? self::sanitize_cpt_list($v) : sanitize_textarea_field((string) $v), false);
-          $imported_opts++;
+          if (!is_string($k) || !isset($schema[$k])) {
+            $skipped_opts++;
+            continue;
+          }
+          $kind = $schema[$k];
+          $sanitized = null;
+          if ($kind === 'bool') {
+            $sanitized = ($v === '1' || $v === 1 || $v === true) ? '1' : '0';
+          } elseif ($kind === 'int') {
+            $sanitized = strval(max(0, intval($v)));
+          } elseif ($kind === 'key') {
+            $sanitized = sanitize_key((string) $v);
+          } elseif ($kind === 'text') {
+            $sanitized = sanitize_text_field((string) $v);
+          } elseif ($kind === 'textarea') {
+            $sanitized = sanitize_textarea_field((string) $v);
+          } elseif ($kind === 'kses') {
+            $sanitized = wp_kses_post((string) $v);
+          } elseif ($kind === 'local_url') {
+            $sanitized = Genuis_SEO_Config::normalize_local_url((string) $v);
+          } elseif ($kind === 'url') {
+            $raw_u = trim((string) $v);
+            if ($raw_u === '') {
+              $sanitized = '';
+            } else {
+              $clean_u = esc_url_raw($raw_u, ['http', 'https']);
+              $u_host = $clean_u ? wp_parse_url($clean_u, PHP_URL_HOST) : '';
+              $u_scheme = $clean_u ? strtolower((string) wp_parse_url($clean_u, PHP_URL_SCHEME)) : '';
+              if (!$clean_u || !$u_host || !in_array($u_scheme, ['http', 'https'], true) || !preg_match('/^https?:\\/\\//i', $raw_u)) {
+                $skipped_opts++;
+                continue;
+              }
+              $sanitized = $clean_u;
+            }
+          } elseif ($kind === 'urls_lines') {
+            $lines = preg_split('/\\r?\\n/', (string) $v) ?: [];
+            $valid_lines = [];
+            foreach ($lines as $ln) {
+              $ln = trim($ln);
+              if ($ln === '' || !preg_match('/^https?:\\/\\//i', $ln)) continue;
+              $cl = esc_url_raw($ln, ['http', 'https']);
+              if ($cl && wp_parse_url($cl, PHP_URL_HOST)) $valid_lines[] = $cl;
+            }
+            $sanitized = implode("\\n", array_values(array_unique($valid_lines)));
+          } elseif ($kind === 'cpts') {
+            $sanitized = self::sanitize_cpt_list(is_array($v) ? $v : []);
+          } elseif ($kind === 'local_locs') {
+            $sanitized = self::sanitize_local_locations(is_array($v) ? $v : []);
+          }
+          if ($sanitized !== null) {
+            update_option($k, $sanitized, false);
+            $imported_opts++;
+          }
         }
         flush_rewrite_rules(false);
-        $notice = $imported_opts . ' réglage(s) Genuis SEO importé(s) avec succès.';
+        $notice = sprintf(__('%d réglage(s) Genuis SEO importé(s) avec succès', 'genuis-seo'), $imported_opts) . ($skipped_opts > 0 ? sprintf(__(' (%d ignoré(s) par sécurité).', 'genuis-seo'), $skipped_opts) : '.');
       } else {
-        $notice = 'JSON de réglages invalide.';
+        $notice = __('JSON de réglages invalide.', 'genuis-seo');
       }
     }
     if ($can_settings && isset($_POST['gs_ping_indexnow']) && check_admin_referer('gs_admin_actions')) {
       $u = esc_url_raw(Genuis_SEO_Config::post_str('gs_indexnow_url', home_url('/')));
       $ok = Genuis_SEO_IndexNow::ping_url($u, true);
       $last_log = get_option('genuis_seo_indexnow_log', []);
-      $last_status = (!empty($last_log[0]['status'])) ? $last_log[0]['status'] : ($ok ? 'OK' : 'Erreur');
-      $notice = ($ok ? 'Ping IndexNow accepté : ' : 'Ping IndexNow refusé / échoué : ') . $last_status . ' (' . $u . ')';
+      $last_status = (!empty($last_log[0]['status'])) ? $last_log[0]['status'] : ($ok ? 'OK' : __('Erreur', 'genuis-seo'));
+      $notice = ($ok ? __('Ping IndexNow accepté : ', 'genuis-seo') : __('Ping IndexNow refusé / échoué : ', 'genuis-seo')) . $last_status . ' (' . $u . ')';
       if ($ok) Genuis_SEO_Lifecycle::send('action', ['actionName' => 'indexnow_ping', 'actionTarget' => $u]);
     }
     if ($can_admin && isset($_POST['gs_create_essential_pages']) && check_admin_referer('gs_admin_actions')) {
-      $site_name_wp = sanitize_text_field(get_bloginfo('name')) ?: 'Mon Site';
+      $site_name_wp = sanitize_text_field(get_bloginfo('name')) ?: __('Mon Site', 'genuis-seo');
       $admin_email_wp = sanitize_email(get_option('admin_email', ''));
       $auto_defs = [
-        ['slug' => 'a-propos', 'title' => 'À propos', 'content' => '<p>Bienvenue sur <strong>' . esc_html($site_name_wp) . '</strong>. Découvrez notre mission, nos engagements qualité et comment nous accompagnons nos clients.</p><p>Une question ? Écrivez-nous à <a href="mailto:' . esc_attr($admin_email_wp) . '">' . esc_html($admin_email_wp) . '</a>.</p>'],
-        ['slug' => 'mentions-legales', 'title' => 'Mentions légales', 'content' => '<p><strong>Éditeur :</strong> ' . esc_html($site_name_wp) . '</p><p><strong>Contact :</strong> ' . esc_html($admin_email_wp) . '</p><p>Tous droits réservés.</p>'],
-        ['slug' => 'politique-de-confidentialite', 'title' => 'Politique de confidentialité', 'content' => '<p><strong>' . esc_html($site_name_wp) . '</strong> protège la confidentialité de vos visiteurs et applique une mesure sans traceur publicitaire.</p><p>Demandes RGPD : ' . esc_html($admin_email_wp) . '.</p>'],
-        ['slug' => 'contact', 'title' => 'Contact', 'content' => '<p>Contactez <strong>' . esc_html($site_name_wp) . '</strong> à l’adresse : <a href="mailto:' . esc_attr($admin_email_wp) . '">' . esc_html($admin_email_wp) . '</a></p>'],
+        ['slug' => 'a-propos', 'title' => __('À propos', 'genuis-seo'), 'content' => '<p>' . sprintf(__('Bienvenue sur <strong>%s</strong>. Découvrez notre mission, nos engagements qualité et comment nous accompagnons nos clients.', 'genuis-seo'), esc_html($site_name_wp)) . '</p><p>' . __('Une question ? Écrivez-nous à', 'genuis-seo') . ' <a href="mailto:' . esc_attr($admin_email_wp) . '">' . esc_html($admin_email_wp) . '</a>.</p>'],
+        ['slug' => 'mentions-legales', 'title' => __('Mentions légales', 'genuis-seo'), 'content' => '<p><strong>' . esc_html__('Éditeur :', 'genuis-seo') . '</strong> ' . esc_html($site_name_wp) . '</p><p><strong>' . esc_html__('Contact :', 'genuis-seo') . '</strong> ' . esc_html($admin_email_wp) . '</p><p>' . esc_html__('Tous droits réservés.', 'genuis-seo') . '</p>'],
+        ['slug' => 'politique-de-confidentialite', 'title' => __('Politique de confidentialité', 'genuis-seo'), 'content' => '<p>' . sprintf(__('<strong>%s</strong> protège la confidentialité de vos visiteurs et applique une mesure sans traceur publicitaire.', 'genuis-seo'), esc_html($site_name_wp)) . '</p><p>' . esc_html__('Demandes RGPD :', 'genuis-seo') . ' ' . esc_html($admin_email_wp) . '.</p>'],
+        ['slug' => 'contact', 'title' => __('Contact', 'genuis-seo'), 'content' => '<p>' . sprintf(__('Contactez <strong>%s</strong> à l’adresse :', 'genuis-seo'), esc_html($site_name_wp)) . ' <a href="mailto:' . esc_attr($admin_email_wp) . '">' . esc_html($admin_email_wp) . '</a></p>'],
       ];
       $created_cnt = 0;
       foreach ($auto_defs as $ap) {
@@ -3597,7 +4010,7 @@ class GenuisSeoConnector {
       }
       update_option('genuis_seo_sitemap_enabled', '1', false);
       flush_rewrite_rules(false);
-      $notice = $created_cnt . ' page(s) essentielle(s) créée(s) (À propos, Mentions légales, Confidentialité, Contact) et Sitemap XML activé (/sitemap.xml).';
+      $notice = sprintf(__('%d page(s) essentielle(s) créée(s) (À propos, Mentions légales, Confidentialité, Contact) et Sitemap XML activé (/sitemap.xml).', 'genuis-seo'), $created_cnt);
     }
     if ($can_settings && isset($_POST['gs_toggle_cookie_banner']) && check_admin_referer('gs_admin_actions')) {
       $enabled = Genuis_SEO_Config::post_str('gs_cookie_banner_enabled', '0') === '1' ? '1' : '0';
@@ -3609,28 +4022,28 @@ class GenuisSeoConnector {
       update_option('genuis_seo_cookie_auto_block', $auto_blk, false);
       update_option('genuis_seo_cookie_policy_url', $policy_url, false);
       update_option('genuis_seo_cookie_btn_pos', $pos, false);
-      $notice = $enabled === '1' ? 'Bandeau cookies / RGPD activé.' : 'Bandeau cookies / RGPD désactivé.';
+      $notice = $enabled === '1' ? __('Bandeau cookies / RGPD activé.', 'genuis-seo') : __('Bandeau cookies / RGPD désactivé.', 'genuis-seo');
       Genuis_SEO_Lifecycle::send('action', ['actionName' => 'cookie_banner_toggled', 'actionTarget' => $enabled]);
     }
     if ($can_settings && isset($_POST['gs_rescan_local']) && check_admin_referer('gs_admin_actions')) {
       Genuis_SEO_Internal_Links::clear_caches();
       delete_transient('genuis_seo_migration_sim_cache');
       $force_rescan = true;
-      $notice = 'Analyse locale relancée (orphelins, liens cassés, images et simulateur actualisés).';
+      $notice = __('Analyse locale relancée (orphelins, liens cassés, images et simulateur actualisés).', 'genuis-seo');
     }
     if ($can_settings && isset($_POST['gs_bulk_fix_image_alts']) && check_admin_referer('gs_admin_actions')) {
       $fixed_alts = class_exists('Genuis_SEO_Image_SEO') ? Genuis_SEO_Image_SEO::bulk_fill_missing_alt_in_db(200) : 0;
       $force_rescan = true;
-      $notice = intval($fixed_alts) . ' image(s) de la médiathèque complétée(s) avec un texte Alt.';
+      $notice = sprintf(__('%d image(s) de la médiathèque complétée(s) avec un texte Alt.', 'genuis-seo'), intval($fixed_alts));
     }
     if ($can_redirects && isset($_POST['gs_purge_bot_logs']) && check_admin_referer('gs_admin_actions')) {
       (new Genuis_SEO_Bot_Shield_404())->purge_old_bot_logs();
-      $notice = 'Anciens journaux bots (>30j) et 404 (>90j) purgés.';
+      $notice = __('Anciens journaux bots (>30j) et 404 (>90j) purgés.', 'genuis-seo');
     }
     if ($can_admin && isset($_POST['gs_save_role_caps']) && check_admin_referer('gs_admin_actions')) {
       $raw_matrix = is_array($_POST['gs_role_caps'] ?? null) ? wp_unslash($_POST['gs_role_caps']) : [];
       Genuis_SEO_Multilingual_Roles::apply_role_caps_map($raw_matrix);
-      $notice = 'Permissions SEO mises à jour pour les rôles WordPress.';
+      $notice = __('Permissions SEO mises à jour pour les rôles WordPress.', 'genuis-seo');
     }
 
     $allowed_tabs = ['overview', 'redirects'];
@@ -3648,11 +4061,11 @@ class GenuisSeoConnector {
       $req_tab = 'content';
     } elseif (isset($_POST['gs_add_redirect']) || isset($_POST['gs_edit_redirect']) || isset($_POST['gs_delete_redirect']) || isset($_POST['gs_import_csv']) || isset($_POST['gs_clear_404']) || isset($_POST['gs_restore_snap'])) {
       $req_tab = 'redirects';
-    } elseif (isset($_POST['gs_create_essential_pages']) || isset($_POST['gs_toggle_cookie_banner'])) {
+    } elseif (isset($_POST['gs_create_essential_pages']) || isset($_POST['gs_toggle_cookie_banner']) || isset($_POST['gs_save_social_prefs'])) {
       $req_tab = 'social';
-    } elseif (isset($_POST['genuis_snapshot_migrate']) || isset($_POST['genuis_restore_migrate']) || isset($_POST['genuis_import_migrate'])) {
+    } elseif (isset($_POST['genuis_snapshot_migrate']) || isset($_POST['genuis_restore_migrate']) || isset($_POST['genuis_import_migrate']) || isset($_POST['gs_save_woo_merchant']) || isset($_POST['gs_save_local_hq']) || isset($_POST['gs_save_local_locations']) || isset($_POST['gs_import_woo_gtin_csv'])) {
       $req_tab = 'local';
-    } elseif (isset($_POST['gs_save_role_caps']) || isset($_POST['gs_revoke_hmac']) || isset($_POST['gs_import_settings_json'])) {
+    } elseif (isset($_POST['gs_save_role_caps']) || isset($_POST['gs_revoke_hmac']) || isset($_POST['gs_import_settings_json']) || isset($_POST['gs_ping_google_indexing'])) {
       $req_tab = 'settings';
     }
     $active_tab = in_array($req_tab, $allowed_tabs, true) ? $req_tab : $default_tab;
@@ -3803,64 +4216,66 @@ class GenuisSeoConnector {
             <div class="gseo-hero-sub">
               <span>Version <?php echo esc_html(GENUIS_SEO_VERSION); ?> · Groupe Genuis Box</span>
               <span class="gseo-status-dot <?php echo $has_secret ? 'ok' : 'warn'; ?>">
-                <?php echo $has_secret ? '● Bridge V1 HMAC actif' : '● Clé HMAC à configurer'; ?>
+                <?php echo $has_secret ? esc_html__('● Bridge V1 HMAC actif', 'genuis-seo') : esc_html__('● Clé HMAC à configurer', 'genuis-seo'); ?>
               </span>
             </div>
           </div>
         </div>
         <div class="gseo-hero-actions">
-          <button type="button" class="gseo-btn gseo-btn-ghost gs-test-hmac">Tester la connexion</button>
-          <a class="gseo-btn gseo-btn-primary" href="<?php echo esc_url($sso_url); ?>" target="_blank" rel="noopener">Ouvrir le Cockpit →</a>
+          <button type="button" class="gseo-btn gseo-btn-ghost" data-gseo-open-modal="whatsads">WhatsAds</button>
+          <button type="button" class="gseo-btn gseo-btn-ghost" data-gseo-open-modal="geniis">Geniis IA</button>
+          <button type="button" class="gseo-btn gseo-btn-ghost gs-test-hmac"><?php echo esc_html__('Tester la connexion', 'genuis-seo'); ?></button>
+          <a class="gseo-btn gseo-btn-primary" href="<?php echo esc_url($sso_url); ?>" target="_blank" rel="noopener"><?php echo esc_html__('Ouvrir le Cockpit →', 'genuis-seo'); ?></a>
         </div>
       </div>
 
       <div id="gs-hmac-test-out" style="margin-top:8px;font-size:12.5px;font-weight:600;"></div>
 
       <?php if ($notice): ?><div class="gseo-notice ok"><?php echo esc_html($notice); ?></div><?php endif; ?>
-      <?php if ($other): ?><div class="gseo-notice info">Mode coexistence actif : autre extension SEO détectée. Aucun double balisage.</div><?php endif; ?>
-      <?php if (!$has_secret): ?><div class="gseo-notice warn"><strong>Action recommandée :</strong> générez votre Key ID et secret HMAC dans votre tableau de bord Genuis SEO (Intégrations → WordPress) puis collez-les dans « Connexion &amp; Outils ».</div><?php endif; ?>
+      <?php if ($other): ?><div class="gseo-notice info"><?php echo esc_html__('Mode coexistence actif : autre extension SEO détectée. Aucun double balisage.', 'genuis-seo'); ?></div><?php endif; ?>
+      <?php if (!$has_secret): ?><div class="gseo-notice warn"><strong><?php echo esc_html__('Action recommandée :', 'genuis-seo'); ?></strong> <?php echo esc_html__('générez votre Key ID et secret HMAC dans votre tableau de bord Genuis SEO (Intégrations → WordPress) puis collez-les dans « Connexion & Outils ».', 'genuis-seo'); ?></div><?php endif; ?>
 
       <!-- Optional Activation Feedback Card -->
       <?php if ($show_activate_fb): ?>
       <div id="gseo-act-fb" class="gseo-fb-banner">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <strong style="font-size:15px;">Bienvenue sur Genuis SEO ! Quel est votre objectif principal ?</strong>
-            <div style="font-size:12px;color:#64748b;margin-top:2px;">Facultatif — nous permet de personnaliser les évolutions du plugin.</div>
+            <strong style="font-size:15px;"><?php echo esc_html__('Bienvenue sur Genuis SEO ! Quel est votre objectif principal ?', 'genuis-seo'); ?></strong>
+            <div style="font-size:12px;color:#64748b;margin-top:2px;"><?php echo esc_html__('Facultatif — nous permet de personnaliser les évolutions du plugin.', 'genuis-seo'); ?></div>
           </div>
-          <button type="button" id="gseo-act-skip" class="gseo-btn">Passer</button>
+          <button type="button" id="gseo-act-skip" class="gseo-btn"><?php echo esc_html__('Passer', 'genuis-seo'); ?></button>
         </div>
         <div class="gseo-fb-grid">
-          <label><input type="radio" name="gseo_a_reason" value="optimize_site" /> Optimiser mon site / blog</label>
-          <label><input type="radio" name="gseo_a_reason" value="local_business" /> SEO d’un commerce local</label>
-          <label><input type="radio" name="gseo_a_reason" value="agency_clients" /> Suivre mes clients (Agence)</label>
-          <label><input type="radio" name="gseo_a_reason" value="replace_tool" /> Remplacer mon outil actuel</label>
-          <label><input type="radio" name="gseo_a_reason" value="just_testing" /> Juste tester / découvrir</label>
-          <label><input type="radio" name="gseo_a_reason" value="other" /> Autre motif</label>
+          <label><input type="radio" name="gseo_a_reason" value="optimize_site" /> <?php echo esc_html__('Optimiser mon site / blog', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_a_reason" value="local_business" /> <?php echo esc_html__('SEO d’un commerce local', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_a_reason" value="agency_clients" /> <?php echo esc_html__('Suivre mes clients (Agence)', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_a_reason" value="replace_tool" /> <?php echo esc_html__('Remplacer mon outil actuel', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_a_reason" value="just_testing" /> <?php echo esc_html__('Juste tester / découvrir', 'genuis-seo'); ?></label>
+          <label><input type="radio" name="gseo_a_reason" value="other" /> <?php echo esc_html__('Autre motif', 'genuis-seo'); ?></label>
         </div>
         <div class="gseo-form-row">
-          <input type="text" id="gseo-act-text" class="gseo-input" style="flex:1;min-width:220px;" placeholder="Un mot sur votre besoin (facultatif)…" />
-          <button type="button" id="gseo-act-send" class="gseo-btn gseo-btn-primary">Envoyer mon motif</button>
+          <input type="text" id="gseo-act-text" class="gseo-input" style="flex:1;min-width:220px;" placeholder="<?php echo esc_attr__('Un mot sur votre besoin (facultatif)…', 'genuis-seo'); ?>" />
+          <button type="button" id="gseo-act-send" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Envoyer mon motif', 'genuis-seo'); ?></button>
         </div>
       </div>
       <?php endif; ?>
 
       <!-- 6-Pillar Responsive Shell -->
       <div class="gseo-shell">
-        <nav class="gseo-nav" aria-label="Navigation Genuis SEO">
-          <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'overview' ? 'active' : ''; ?>" data-tab="overview"><span>1. Vue d’ensemble</span><span class="gseo-nav-count"><?php echo intval($readiness); ?>%</span></button>
+        <nav class="gseo-nav" aria-label="<?php echo esc_attr__('Navigation Genuis SEO', 'genuis-seo'); ?>">
+          <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'overview' ? 'active' : ''; ?>" data-tab="overview"><span><?php echo esc_html__('1. Vue d’ensemble', 'genuis-seo'); ?></span><span class="gseo-nav-count"><?php echo intval($readiness); ?>%</span></button>
           <?php if ($can_settings): ?>
-            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'content' ? 'active' : ''; ?>" data-tab="content"><span>2. SEO &amp; Contenu</span><span class="gseo-nav-count"><?php echo count($orphans) + count($decays); ?></span></button>
+            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'content' ? 'active' : ''; ?>" data-tab="content"><span><?php echo esc_html__('2. SEO & Contenu', 'genuis-seo'); ?></span><span class="gseo-nav-count"><?php echo count($orphans) + count($decays); ?></span></button>
           <?php endif; ?>
-          <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'redirects' ? 'active' : ''; ?>" data-tab="redirects"><span>3. Technique &amp; 404</span><span class="gseo-nav-count"><?php echo intval($logs_404_total); ?></span></button>
+          <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'redirects' ? 'active' : ''; ?>" data-tab="redirects"><span><?php echo esc_html__('3. Technique & 404', 'genuis-seo'); ?></span><span class="gseo-nav-count"><?php echo intval($logs_404_total); ?></span></button>
           <?php if ($can_settings): ?>
-            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'social' ? 'active' : ''; ?>" data-tab="social"><span>4. Social &amp; Schémas</span></button>
+            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'social' ? 'active' : ''; ?>" data-tab="social"><span><?php echo esc_html__('4. Social & Schémas', 'genuis-seo'); ?></span></button>
           <?php endif; ?>
           <?php if ($can_admin): ?>
-            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'local' ? 'active' : ''; ?>" data-tab="local"><span>5. Boutique &amp; Migration</span></button>
+            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'local' ? 'active' : ''; ?>" data-tab="local"><span><?php echo esc_html__('5. Boutique & Migration', 'genuis-seo'); ?></span></button>
           <?php endif; ?>
           <?php if ($can_settings): ?>
-            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'settings' ? 'active' : ''; ?>" data-tab="settings"><span>6. Connexion &amp; Outils</span></button>
+            <button type="button" class="gseo-nav-item gs-admin-tab <?php echo $active_tab === 'settings' ? 'active' : ''; ?>" data-tab="settings"><span><?php echo esc_html__('6. Connexion & Outils', 'genuis-seo'); ?></span></button>
           <?php endif; ?>
         </nav>
 
@@ -3868,10 +4283,10 @@ class GenuisSeoConnector {
           <!-- PILLAR 1: OVERVIEW -->
           <div id="gs-pane-overview" class="gseo-pane <?php echo $active_tab === 'overview' ? 'active' : ''; ?>">
             <div class="gseo-kpis">
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Redirections actives</div><div class="gseo-kpi-val"><?php echo intval($redirects_total); ?></div><div class="gseo-kpi-sub">301 / 302 / 307 / 410</div></div>
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Erreurs 404</div><div class="gseo-kpi-val"><?php echo intval($logs_404_total); ?></div><div class="gseo-kpi-sub">À rediriger en 1 clic</div></div>
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Images sans alt</div><div class="gseo-kpi-val"><?php echo intval($img_health['missing_alt']); ?></div><div class="gseo-kpi-sub">Sur <?php echo intval($img_health['total']); ?> scannées</div></div>
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Snapshots SQL</div><div class="gseo-kpi-val"><?php echo count($snapshots); ?></div><div class="gseo-kpi-sub">Time Machine prête</div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Redirections actives', 'genuis-seo'); ?></div><div class="gseo-kpi-val"><?php echo intval($redirects_total); ?></div><div class="gseo-kpi-sub">301 / 302 / 307 / 410</div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Erreurs 404', 'genuis-seo'); ?></div><div class="gseo-kpi-val"><?php echo intval($logs_404_total); ?></div><div class="gseo-kpi-sub"><?php echo esc_html__('À rediriger en 1 clic', 'genuis-seo'); ?></div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Images sans alt', 'genuis-seo'); ?></div><div class="gseo-kpi-val"><?php echo intval($img_health['missing_alt']); ?></div><div class="gseo-kpi-sub"><?php echo esc_html(sprintf(__('Sur %d scannées', 'genuis-seo'), intval($img_health['total']))); ?></div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Snapshots SQL', 'genuis-seo'); ?></div><div class="gseo-kpi-val"><?php echo count($snapshots); ?></div><div class="gseo-kpi-sub"><?php echo esc_html__('Time Machine prête', 'genuis-seo'); ?></div></div>
             </div>
 
             <div class="gseo-card">
@@ -3880,45 +4295,45 @@ class GenuisSeoConnector {
                   <div style="width:72px;height:72px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center;"><?php echo intval($readiness); ?>%</div>
                 </div>
                 <div style="flex:1;min-width:220px;">
-                  <h3>Préparation SEO &amp; Audits en direct</h3>
-                  <p>Lancez un diagnostic réel depuis votre WordPress via le pont sécurisé Bridge V1 HMAC.</p>
+                  <h3><?php echo esc_html__('Préparation SEO & Audits en direct', 'genuis-seo'); ?></h3>
+                  <p><?php echo esc_html__('Lancez un diagnostic réel depuis votre WordPress via le pont sécurisé Bridge V1 HMAC.', 'genuis-seo'); ?></p>
                   <div class="gseo-form-row">
-                    <button type="button" class="gseo-btn gseo-btn-primary gs-wp-audit" data-mode="seo">Audit SEO</button>
+                    <button type="button" class="gseo-btn gseo-btn-primary gs-wp-audit" data-mode="seo"><?php echo esc_html__('Audit SEO', 'genuis-seo'); ?></button>
                     <button type="button" class="gseo-btn gs-wp-audit" data-mode="pagespeed">PageSpeed</button>
-                    <button type="button" class="gseo-btn gs-wp-audit" data-mode="images">Audit Images</button>
+                    <button type="button" class="gseo-btn gs-wp-audit" data-mode="images"><?php echo esc_html__('Audit Images', 'genuis-seo'); ?></button>
                   </div>
                 </div>
               </div>
-              <div id="gs-wp-audit-out" style="margin-top:14px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;font-size:13px;color:#334155;">Lancez une analyse pour afficher le score et les recommandations détaillées.</div>
+              <div id="gs-wp-audit-out" style="margin-top:14px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;font-size:13px;color:#334155;"><?php echo esc_html__('Lancez une analyse pour afficher le score et les recommandations détaillées.', 'genuis-seo'); ?></div>
             </div>
 
             <div class="gseo-card" id="gs-analytics-widget">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
                 <div>
-                  <h3 style="margin:0;">Analytics Moteurs &amp; Suivi de Mots-Clés (Rank Tracker)</h3>
-                  <div style="font-size:12px;color:#64748b;">Données réelles synchronisées via Bridge V1 HMAC (Search Console &amp; traceur).</div>
+                  <h3 style="margin:0;"><?php echo esc_html__('Analytics Moteurs & Suivi de Mots-Clés (Rank Tracker)', 'genuis-seo'); ?></h3>
+                  <div style="font-size:12px;color:#64748b;"><?php echo esc_html__('Données réelles synchronisées via Bridge V1 HMAC (Search Console & traceur).', 'genuis-seo'); ?></div>
                 </div>
                 <div class="gseo-form-row">
                   <select id="gs-analytics-range" class="gseo-select" style="padding:5px 9px;font-size:12px;">
-                    <option value="28d">28 derniers jours</option>
-                    <option value="7d">7 derniers jours</option>
-                    <option value="90d">90 derniers jours</option>
+                    <option value="28d"><?php echo esc_html__('28 derniers jours', 'genuis-seo'); ?></option>
+                    <option value="7d"><?php echo esc_html__('7 derniers jours', 'genuis-seo'); ?></option>
+                    <option value="90d"><?php echo esc_html__('90 derniers jours', 'genuis-seo'); ?></option>
                   </select>
-                  <button type="button" id="gs-analytics-refresh" class="gseo-btn gseo-btn-primary" style="padding:6px 12px;font-size:12px;">Actualiser Analytics</button>
+                  <button type="button" id="gs-analytics-refresh" class="gseo-btn gseo-btn-primary" style="padding:6px 12px;font-size:12px;"><?php echo esc_html__('Actualiser Analytics', 'genuis-seo'); ?></button>
                 </div>
               </div>
               <div id="gs-analytics-kpis" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:14px;">
-                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label">Clics</div><div class="gseo-kpi-val" id="gsa-clicks" style="font-size:18px;">--</div></div>
-                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label">Impressions</div><div class="gseo-kpi-val" id="gsa-impressions" style="font-size:18px;">--</div></div>
-                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label">CTR Moyen</div><div class="gseo-kpi-val" id="gsa-ctr" style="font-size:18px;">--</div></div>
-                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label">Position Moy.</div><div class="gseo-kpi-val" id="gsa-pos" style="font-size:18px;">--</div></div>
-                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label">Mots-clés Suivis</div><div class="gseo-kpi-val" id="gsa-kws" style="font-size:18px;">--</div></div>
+                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label"><?php echo esc_html__('Clics', 'genuis-seo'); ?></div><div class="gseo-kpi-val" id="gsa-clicks" style="font-size:18px;">--</div></div>
+                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label"><?php echo esc_html__('Impressions', 'genuis-seo'); ?></div><div class="gseo-kpi-val" id="gsa-impressions" style="font-size:18px;">--</div></div>
+                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label"><?php echo esc_html__('CTR Moyen', 'genuis-seo'); ?></div><div class="gseo-kpi-val" id="gsa-ctr" style="font-size:18px;">--</div></div>
+                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label"><?php echo esc_html__('Position Moy.', 'genuis-seo'); ?></div><div class="gseo-kpi-val" id="gsa-pos" style="font-size:18px;">--</div></div>
+                <div class="gseo-kpi" style="padding:12px;"><div class="gseo-kpi-label"><?php echo esc_html__('Mots-clés Suivis', 'genuis-seo'); ?></div><div class="gseo-kpi-val" id="gsa-kws" style="font-size:18px;">--</div></div>
               </div>
               <div class="gseo-table-wrap">
                 <table class="gseo-table">
-                  <thead><tr><th>Mot-clé ciblé</th><th>Position</th><th>Évolution</th><th>Clics</th><th>Impressions</th></tr></thead>
+                  <thead><tr><th><?php echo esc_html__('Mot-clé ciblé', 'genuis-seo'); ?></th><th><?php echo esc_html__('Position', 'genuis-seo'); ?></th><th><?php echo esc_html__('Évolution', 'genuis-seo'); ?></th><th><?php echo esc_html__('Clics', 'genuis-seo'); ?></th><th><?php echo esc_html__('Impressions', 'genuis-seo'); ?></th></tr></thead>
                   <tbody id="gs-analytics-kw-tbody">
-                    <tr><td colspan="5" style="color:#64748b;text-align:center;padding:16px;">Cliquez sur « Actualiser Analytics » pour interroger le pont SaaS HMAC.</td></tr>
+                    <tr><td colspan="5" style="color:#64748b;text-align:center;padding:16px;"><?php echo esc_html__('Cliquez sur « Actualiser Analytics » pour interroger le pont SaaS HMAC.', 'genuis-seo'); ?></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -3926,14 +4341,14 @@ class GenuisSeoConnector {
 
             <div class="gseo-card">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-                <h3 style="margin:0;">Statistiques Robots (30 derniers jours)</h3>
-                <form method="post"><?php wp_nonce_field('gs_admin_actions'); ?><button type="submit" name="gs_purge_bot_logs" value="1" class="gseo-btn" style="padding:6px 11px;font-size:12px;">Purger logs (&gt;30j)</button></form>
+                <h3 style="margin:0;"><?php echo esc_html__('Statistiques Robots (30 derniers jours)', 'genuis-seo'); ?></h3>
+                <form method="post"><?php wp_nonce_field('gs_admin_actions'); ?><button type="submit" name="gs_purge_bot_logs" value="1" class="gseo-btn" style="padding:6px 11px;font-size:12px;"><?php echo esc_html__('Purger logs (>30j)', 'genuis-seo'); ?></button></form>
               </div>
               <div class="gseo-table-wrap">
-                <table class="gseo-table"><thead><tr><th>Famille</th><th>Type</th><th>Statut HTTP</th><th>Passages</th></tr></thead><tbody>
-                <?php if (!$bot_summary): ?><tr><td colspan="4">Aucun passage robot enregistré pour le moment.</td></tr><?php endif; ?>
+                <table class="gseo-table"><thead><tr><th><?php echo esc_html__('Famille', 'genuis-seo'); ?></th><th><?php echo esc_html__('Type', 'genuis-seo'); ?></th><th><?php echo esc_html__('Statut HTTP', 'genuis-seo'); ?></th><th><?php echo esc_html__('Passages', 'genuis-seo'); ?></th></tr></thead><tbody>
+                <?php if (!$bot_summary): ?><tr><td colspan="4"><?php echo esc_html__('Aucun passage robot enregistré pour le moment.', 'genuis-seo'); ?></td></tr><?php endif; ?>
                 <?php foreach ($bot_summary as $b): ?>
-                  <tr><td><strong><?php echo esc_html($b['bot_family']); ?></strong></td><td><?php echo $b['bot_kind'] === 'good' ? 'Moteur / IA autorisé' : 'Scraper / Audit tiers'; ?></td><td><?php echo intval($b['status_code'] ?? 200); ?></td><td><?php echo intval($b['total']); ?></td></tr>
+                  <tr><td><strong><?php echo esc_html($b['bot_family']); ?></strong></td><td><?php echo $b['bot_kind'] === 'good' ? esc_html__('Moteur / IA autorisé', 'genuis-seo') : esc_html__('Scraper / Audit tiers', 'genuis-seo'); ?></td><td><?php echo intval($b['status_code'] ?? 200); ?></td><td><?php echo intval($b['total']); ?></td></tr>
                 <?php endforeach; ?>
                 </tbody></table>
               </div>
@@ -3945,18 +4360,18 @@ class GenuisSeoConnector {
           <div id="gs-pane-content" class="gseo-pane <?php echo $active_tab === 'content' ? 'active' : ''; ?>">
             <div class="gseo-card">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-                <h3 style="margin:0;">IndexNow instantané &amp; Santé des images</h3>
-                <form method="post" class="gseo-form-row"><?php wp_nonce_field('gs_admin_actions'); ?><button type="submit" name="gs_bulk_fix_image_alts" value="1" class="gseo-btn gseo-btn-primary">Corriger Alt manquants (Médiathèque)</button><button type="submit" name="gs_rescan_local" value="1" class="gseo-btn">Relancer l’analyse locale</button></form>
+                <h3 style="margin:0;"><?php echo esc_html__('IndexNow instantané & Santé des images', 'genuis-seo'); ?></h3>
+                <form method="post" class="gseo-form-row"><?php wp_nonce_field('gs_admin_actions'); ?><button type="submit" name="gs_bulk_fix_image_alts" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Corriger Alt manquants (Médiathèque)', 'genuis-seo'); ?></button><button type="submit" name="gs_rescan_local" value="1" class="gseo-btn"><?php echo esc_html__('Relancer l’analyse locale', 'genuis-seo'); ?></button></form>
               </div>
-              <p>Clé IndexNow : <code><?php echo esc_html($indexnow_key); ?></code> (<a href="<?php echo esc_url(home_url('/' . $indexnow_key . '.txt')); ?>" target="_blank" rel="noopener">vérifier le fichier</a>)</p>
+              <p><?php echo esc_html__('Clé IndexNow :', 'genuis-seo'); ?> <code><?php echo esc_html($indexnow_key); ?></code> (<a href="<?php echo esc_url(home_url('/' . $indexnow_key . '.txt')); ?>" target="_blank" rel="noopener"><?php echo esc_html__('vérifier le fichier', 'genuis-seo'); ?></a>)</p>
               <form method="post" class="gseo-form-row" style="margin-bottom:14px;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <input type="url" name="gs_indexnow_url" value="<?php echo esc_attr(home_url('/')); ?>" class="gseo-input" style="flex:1;min-width:220px;" required />
-                <button type="submit" name="gs_ping_indexnow" value="1" class="gseo-btn gseo-btn-primary">Soumettre à IndexNow</button>
+                <button type="submit" name="gs_ping_indexnow" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Soumettre à IndexNow', 'genuis-seo'); ?></button>
               </form>
-              <p><strong>Images scannées (30 derniers contenus) :</strong> <?php echo intval($img_health['total']); ?> · Alt manquants : <strong><?php echo intval($img_health['missing_alt']); ?></strong> · Sans dimensions (CLS) : <strong><?php echo intval($img_health['missing_dims']); ?></strong></p>
+              <p><strong><?php echo esc_html__('Images scannées (30 derniers contenus) :', 'genuis-seo'); ?></strong> <?php echo intval($img_health['total']); ?> · <?php echo esc_html__('Alt manquants :', 'genuis-seo'); ?> <strong><?php echo intval($img_health['missing_alt']); ?></strong> · <?php echo esc_html__('Sans dimensions (CLS) :', 'genuis-seo'); ?> <strong><?php echo intval($img_health['missing_dims']); ?></strong></p>
               <?php if ($indexnow_log): ?>
-                <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>URL</th><th>Date</th><th>Statut</th></tr></thead><tbody>
+                <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>URL</th><th><?php echo esc_html__('Date', 'genuis-seo'); ?></th><th><?php echo esc_html__('Statut', 'genuis-seo'); ?></th></tr></thead><tbody>
                 <?php foreach (array_slice($indexnow_log, 0, 10) as $il): ?>
                   <tr><td><?php echo esc_html($il['url']); ?></td><td><?php echo esc_html($il['at']); ?></td><td><?php echo esc_html($il['status']); ?></td></tr>
                 <?php endforeach; ?>
@@ -3965,27 +4380,27 @@ class GenuisSeoConnector {
             </div>
 
             <div class="gseo-card">
-              <h3>Pages orphelines (<?php echo count($orphans); ?>)</h3>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>Page</th><th>Action</th></tr></thead><tbody>
-              <?php if (!$orphans): ?><tr><td colspan="2">Aucune page orpheline détectée.</td></tr><?php endif; ?>
-              <?php foreach ($orphans as $o): ?><tr><td><?php echo esc_html($o['title']); ?></td><td><a href="<?php echo esc_url($o['url']); ?>" target="_blank" rel="noopener">Voir →</a></td></tr><?php endforeach; ?>
+              <h3><?php echo esc_html(sprintf(__('Pages orphelines (%d)', 'genuis-seo'), count($orphans))); ?></h3>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th><?php echo esc_html__('Page', 'genuis-seo'); ?></th><th><?php echo esc_html__('Action', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$orphans): ?><tr><td colspan="2"><?php echo esc_html__('Aucune page orpheline détectée.', 'genuis-seo'); ?></td></tr><?php endif; ?>
+              <?php foreach ($orphans as $o): ?><tr><td><?php echo esc_html($o['title']); ?></td><td><a href="<?php echo esc_url($o['url']); ?>" target="_blank" rel="noopener"><?php echo esc_html__('Voir →', 'genuis-seo'); ?></a></td></tr><?php endforeach; ?>
               </tbody></table></div>
             </div>
 
             <div class="gseo-card">
-              <h3>Alertes Content Decay (&gt; 180 jours sans mise à jour)</h3>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>Page</th><th>Modifiée le</th><th>Mots</th></tr></thead><tbody>
-              <?php if (!$decays): ?><tr><td colspan="3">Tous vos contenus sont récents.</td></tr><?php endif; ?>
+              <h3><?php echo esc_html__('Alertes Content Decay (> 180 jours sans mise à jour)', 'genuis-seo'); ?></h3>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th><?php echo esc_html__('Page', 'genuis-seo'); ?></th><th><?php echo esc_html__('Modifiée le', 'genuis-seo'); ?></th><th><?php echo esc_html__('Mots', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$decays): ?><tr><td colspan="3"><?php echo esc_html__('Tous vos contenus sont récents.', 'genuis-seo'); ?></td></tr><?php endif; ?>
               <?php foreach ($decays as $d): ?><tr><td><a href="<?php echo esc_url($d['url']); ?>" target="_blank" rel="noopener"><?php echo esc_html($d['title']); ?></a></td><td><?php echo esc_html($d['modified']); ?></td><td><?php echo intval($d['words']); ?></td></tr><?php endforeach; ?>
               </tbody></table></div>
             </div>
 
             <div class="gseo-card">
-              <h3>Vérificateur de liens internes cassés (<?php echo count($broken_links); ?>)</h3>
-              <p>Analyse locale des liens internes sans redirection valide ni page publiée.</p>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>Page source</th><th>Lien interne suspect</th><th>Action</th></tr></thead><tbody>
-              <?php if (!$broken_links): ?><tr><td colspan="3">Aucun lien interne cassé détecté.</td></tr><?php endif; ?>
-              <?php foreach ($broken_links as $bl): ?><tr><td><?php echo esc_html($bl['post_title']); ?></td><td><code><?php echo esc_html($bl['broken_url']); ?></code></td><td><?php if (!empty($bl['edit_url'])): ?><a href="<?php echo esc_url($bl['edit_url']); ?>">Corriger →</a><?php endif; ?></td></tr><?php endforeach; ?>
+              <h3><?php echo esc_html(sprintf(__('Vérificateur de liens internes cassés (%d)', 'genuis-seo'), count($broken_links))); ?></h3>
+              <p><?php echo esc_html__('Analyse locale des liens internes sans redirection valide ni page publiée.', 'genuis-seo'); ?></p>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th><?php echo esc_html__('Page source', 'genuis-seo'); ?></th><th><?php echo esc_html__('Lien interne suspect', 'genuis-seo'); ?></th><th><?php echo esc_html__('Action', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$broken_links): ?><tr><td colspan="3"><?php echo esc_html__('Aucun lien interne cassé détecté.', 'genuis-seo'); ?></td></tr><?php endif; ?>
+              <?php foreach ($broken_links as $bl): ?><tr><td><?php echo esc_html($bl['post_title']); ?></td><td><code><?php echo esc_html($bl['broken_url']); ?></code></td><td><?php if (!empty($bl['edit_url'])): ?><a href="<?php echo esc_url($bl['edit_url']); ?>"><?php echo esc_html__('Corriger →', 'genuis-seo'); ?></a><?php endif; ?></td></tr><?php endforeach; ?>
               </tbody></table></div>
             </div>
           </div>
@@ -3994,27 +4409,27 @@ class GenuisSeoConnector {
           <!-- PILLAR 3: TECHNICAL, REDIRECTS & TIME MACHINE -->
           <div id="gs-pane-redirects" class="gseo-pane <?php echo $active_tab === 'redirects' ? 'active' : ''; ?>">
             <div class="gseo-card">
-              <h3>Redirections Pro (301/302/307/410/451, Regex, CSV) — <?php echo intval($redirects_total); ?> règle(s)</h3>
+              <h3><?php echo esc_html(sprintf(__('Redirections Pro (301/302/307/410/451, Regex, CSV) — %d règle(s)', 'genuis-seo'), intval($redirects_total))); ?></h3>
               <form method="post" class="gseo-form-row" style="margin-bottom:12px;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <input type="hidden" name="gs_tab" value="redirects" />
-                <input type="text" name="gs_source_path" placeholder="/ancienne-url ou ^/blog/(.*)" required class="gseo-input" style="flex:1;min-width:180px;" />
-                <input type="text" name="gs_target_url" placeholder="/nouvelle-page/ ou https://... (vide pour 410/451)" class="gseo-input" style="flex:1;min-width:180px;" />
+                <input type="text" name="gs_source_path" placeholder="<?php echo esc_attr__('/ancienne-url ou ^/blog/(.*)', 'genuis-seo'); ?>" required class="gseo-input" style="flex:1;min-width:180px;" />
+                <input type="text" name="gs_target_url" placeholder="<?php echo esc_attr__('/nouvelle-page/ ou https://... (vide pour 410/451)', 'genuis-seo'); ?>" class="gseo-input" style="flex:1;min-width:180px;" />
                 <select name="gs_status_code" class="gseo-select"><option value="301">301</option><option value="302">302</option><option value="307">307</option><option value="410">410 Gone</option><option value="451">451</option></select>
                 <label style="font-size:12.5px;font-weight:600;"><input type="checkbox" name="gs_is_regex" value="1" /> Regex</label>
-                <button type="submit" name="gs_add_redirect" value="1" class="gseo-btn gseo-btn-primary">Ajouter</button>
+                <button type="submit" name="gs_add_redirect" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Ajouter', 'genuis-seo'); ?></button>
               </form>
               <div class="gseo-form-row" style="margin-bottom:12px;gap:8px;flex-wrap:wrap;">
                 <form method="post" class="gseo-form-row" style="background:#f8fafc;padding:8px 12px;border:1px solid #e2e8f0;border-radius:10px;">
                   <?php wp_nonce_field('gs_admin_actions'); ?>
                   <input type="hidden" name="gs_tab" value="redirects" />
-                  <span style="font-size:12px;font-weight:700;">Importer depuis extension :</span>
+                  <span style="font-size:12px;font-weight:700;"><?php echo esc_html__('Importer depuis extension :', 'genuis-seo'); ?></span>
                   <select name="gs_3p_plugin" class="gseo-select" style="padding:4px 8px;font-size:12px;">
-                    <option value="redirection">Extension Redirection (wp_redirection_items)</option>
+                    <option value="redirection"><?php echo esc_html__('Extension Redirection (wp_redirection_items)', 'genuis-seo'); ?></option>
                     <option value="simple-301-redirects">Simple 301 Redirects</option>
                     <option value="safe-redirect-manager">Safe Redirect Manager</option>
                   </select>
-                  <button type="submit" name="gs_import_3p_redirects" value="1" class="gseo-btn" style="padding:5px 10px;font-size:12px;">Importer en 1 clic</button>
+                  <button type="submit" name="gs_import_3p_redirects" value="1" class="gseo-btn" style="padding:5px 10px;font-size:12px;"><?php echo esc_html__('Importer en 1 clic', 'genuis-seo'); ?></button>
                 </form>
               </div>
               <div class="gseo-form-row" style="margin-bottom:12px;justify-content:space-between;">
@@ -4022,42 +4437,42 @@ class GenuisSeoConnector {
                   <input type="hidden" name="page" value="genuis-seo" />
                   <input type="hidden" name="gs_tab" value="redirects" />
                   <?php if ($log404_q !== ''): ?><input type="hidden" name="gs_404_q" value="<?php echo esc_attr($log404_q); ?>" /><?php endif; ?>
-                  <input type="search" name="gs_redir_q" value="<?php echo esc_attr($redir_q); ?>" placeholder="Filtrer par source ou cible..." class="gseo-input" style="min-width:200px;" />
-                  <button type="submit" class="gseo-btn">Rechercher</button>
-                  <?php if ($redir_q !== ''): ?><a class="gseo-btn" href="<?php echo esc_url(admin_url('admin.php?page=genuis-seo&gs_tab=redirects')); ?>">Réinitialiser</a><?php endif; ?>
+                  <input type="search" name="gs_redir_q" value="<?php echo esc_attr($redir_q); ?>" placeholder="<?php echo esc_attr__('Filtrer par source ou cible...', 'genuis-seo'); ?>" class="gseo-input" style="min-width:200px;" />
+                  <button type="submit" class="gseo-btn"><?php echo esc_html__('Rechercher', 'genuis-seo'); ?></button>
+                  <?php if ($redir_q !== ''): ?><a class="gseo-btn" href="<?php echo esc_url(admin_url('admin.php?page=genuis-seo&gs_tab=redirects')); ?>"><?php echo esc_html__('Réinitialiser', 'genuis-seo'); ?></a><?php endif; ?>
                 </form>
                 <div class="gseo-form-row">
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_csv'), 'gs_admin_actions')); ?>">Exporter CSV</a>
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_htaccess'), 'gs_admin_actions')); ?>">Exporter .htaccess</a>
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_nginx'), 'gs_admin_actions')); ?>">Exporter Nginx</a>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_csv'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter CSV', 'genuis-seo'); ?></a>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_htaccess'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter .htaccess', 'genuis-seo'); ?></a>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_redirects_nginx'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter Nginx', 'genuis-seo'); ?></a>
                 </div>
               </div>
-              <details style="margin-bottom:14px;"><summary style="cursor:pointer;font-weight:700;font-size:13px;">Importer des redirections CSV</summary>
+              <details style="margin-bottom:14px;"><summary style="cursor:pointer;font-weight:700;font-size:13px;"><?php echo esc_html__('Importer des redirections CSV', 'genuis-seo'); ?></summary>
                 <form method="post" style="margin-top:8px;">
                   <?php wp_nonce_field('gs_admin_actions'); ?>
                   <input type="hidden" name="gs_tab" value="redirects" />
                   <textarea name="gs_csv_text" rows="3" class="gseo-textarea" placeholder="source_path,target_url,status_code,is_regex&#10;/ancien,https://exemple.com/nouveau,301,0"></textarea>
-                  <button type="submit" name="gs_import_csv" value="1" class="gseo-btn" style="margin-top:8px;">Importer</button>
+                  <button type="submit" name="gs_import_csv" value="1" class="gseo-btn" style="margin-top:8px;"><?php echo esc_html__('Importer', 'genuis-seo'); ?></button>
                 </form>
               </details>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>Source</th><th>Cible</th><th>Code</th><th>Regex</th><th>Hits</th><th>Action</th></tr></thead><tbody>
-              <?php if (!$redirects): ?><tr><td colspan="6">Aucune redirection configurée.</td></tr><?php endif; ?>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th><?php echo esc_html__('Source', 'genuis-seo'); ?></th><th><?php echo esc_html__('Cible', 'genuis-seo'); ?></th><th><?php echo esc_html__('Code', 'genuis-seo'); ?></th><th>Regex</th><th>Hits</th><th><?php echo esc_html__('Action', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$redirects): ?><tr><td colspan="6"><?php echo esc_html__('Aucune redirection configurée.', 'genuis-seo'); ?></td></tr><?php endif; ?>
               <?php foreach ($redirects as $r): ?>
                 <tr>
                   <td><code><?php echo esc_html($r['source_path']); ?></code></td>
                   <td><?php echo esc_html($r['target_url'] ?: '—'); ?></td>
                   <td><?php echo intval($r['status_code']); ?></td>
-                  <td><?php echo !empty($r['is_regex']) ? 'Oui' : 'Non'; ?></td>
+                  <td><?php echo !empty($r['is_regex']) ? esc_html__('Oui', 'genuis-seo') : esc_html__('Non', 'genuis-seo'); ?></td>
                   <td><?php echo intval($r['hits']); ?></td>
                   <td>
                     <details style="display:inline-block;margin-right:6px;">
-                      <summary class="gseo-btn" style="padding:5px 9px;font-size:11.5px;list-style:none;">Modifier</summary>
+                      <summary class="gseo-btn" style="padding:5px 9px;font-size:11.5px;list-style:none;"><?php echo esc_html__('Modifier', 'genuis-seo'); ?></summary>
                       <form method="post" style="margin-top:6px;padding:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;display:grid;gap:6px;min-width:240px;">
                         <?php wp_nonce_field('gs_admin_actions'); ?>
                         <input type="hidden" name="gs_tab" value="redirects" />
                         <input type="hidden" name="gs_redirect_id" value="<?php echo intval($r['id']); ?>" />
                         <input type="text" name="gs_source_path" value="<?php echo esc_attr($r['source_path']); ?>" class="gseo-input" required />
-                        <input type="text" name="gs_target_url" value="<?php echo esc_attr($r['target_url']); ?>" class="gseo-input" placeholder="/cible/ (vide pour 410)" />
+                        <input type="text" name="gs_target_url" value="<?php echo esc_attr($r['target_url']); ?>" class="gseo-input" placeholder="<?php echo esc_attr__('/cible/ (vide pour 410)', 'genuis-seo'); ?>" />
                         <div class="gseo-form-row">
                           <select name="gs_status_code" class="gseo-select">
                             <?php foreach ([301, 302, 307, 410, 451] as $sc_opt): ?>
@@ -4066,20 +4481,20 @@ class GenuisSeoConnector {
                           </select>
                           <label style="font-size:11.5px;"><input type="checkbox" name="gs_is_regex" value="1" <?php checked(!empty($r['is_regex'])); ?> /> Regex</label>
                         </div>
-                        <button type="submit" name="gs_edit_redirect" value="1" class="gseo-btn gseo-btn-primary" style="padding:5px 9px;font-size:11.5px;">Enregistrer</button>
+                        <button type="submit" name="gs_edit_redirect" value="1" class="gseo-btn gseo-btn-primary" style="padding:5px 9px;font-size:11.5px;"><?php echo esc_html__('Enregistrer', 'genuis-seo'); ?></button>
                       </form>
                     </details>
-                    <form method="post" style="display:inline;"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><input type="hidden" name="gs_redirect_id" value="<?php echo intval($r['id']); ?>" /><button type="submit" name="gs_delete_redirect" value="1" class="gseo-btn gseo-btn-danger" style="padding:5px 9px;font-size:11.5px;">Supprimer</button></form>
+                    <form method="post" style="display:inline;"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><input type="hidden" name="gs_redirect_id" value="<?php echo intval($r['id']); ?>" /><button type="submit" name="gs_delete_redirect" value="1" class="gseo-btn gseo-btn-danger" style="padding:5px 9px;font-size:11.5px;"><?php echo esc_html__('Supprimer', 'genuis-seo'); ?></button></form>
                   </td>
                 </tr>
               <?php endforeach; ?>
               </tbody></table></div>
               <?php if ($redir_total_pages > 1): ?>
                 <div class="gseo-form-row" style="margin-top:10px;justify-content:space-between;">
-                  <span style="font-size:12px;color:#64748b;">Page <?php echo intval($redir_page); ?> / <?php echo intval($redir_total_pages); ?></span>
+                  <span style="font-size:12px;color:#64748b;"><?php echo esc_html__('Page', 'genuis-seo'); ?> <?php echo intval($redir_page); ?> / <?php echo intval($redir_total_pages); ?></span>
                   <div class="gseo-form-row">
-                    <?php if ($redir_page > 1): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page - 1, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page], admin_url('admin.php'))); ?>">← Précédent</a><?php endif; ?>
-                    <?php if ($redir_page < $redir_total_pages): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page + 1, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page], admin_url('admin.php'))); ?>">Suivant →</a><?php endif; ?>
+                    <?php if ($redir_page > 1): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page - 1, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page], admin_url('admin.php'))); ?>"><?php echo esc_html__('← Précédent', 'genuis-seo'); ?></a><?php endif; ?>
+                    <?php if ($redir_page < $redir_total_pages): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page + 1, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page], admin_url('admin.php'))); ?>"><?php echo esc_html__('Suivant →', 'genuis-seo'); ?></a><?php endif; ?>
                   </div>
                 </div>
               <?php endif; ?>
@@ -4088,28 +4503,28 @@ class GenuisSeoConnector {
             <div class="gseo-card">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
                 <div>
-                  <h3 style="margin:0;">Erreurs 404 détectées (<?php echo intval($logs_404_total); ?>)</h3>
-                  <div style="font-size:12px;color:#64748b;">Détection automatique avec enregistrement des référents réels.</div>
+                  <h3 style="margin:0;"><?php echo esc_html(sprintf(__('Erreurs 404 détectées (%d)', 'genuis-seo'), intval($logs_404_total))); ?></h3>
+                  <div style="font-size:12px;color:#64748b;"><?php echo esc_html__('Détection automatique avec enregistrement des référents réels.', 'genuis-seo'); ?></div>
                 </div>
                 <div class="gseo-form-row">
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_404_csv'), 'gs_admin_actions')); ?>">Exporter 404 (CSV)</a>
-                  <form method="post"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><button type="submit" name="gs_clear_404" value="1" class="gseo-btn">Vider les 404</button></form>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_404_csv'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter 404 (CSV)', 'genuis-seo'); ?></a>
+                  <form method="post"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><button type="submit" name="gs_clear_404" value="1" class="gseo-btn"><?php echo esc_html__('Vider les 404', 'genuis-seo'); ?></button></form>
                 </div>
               </div>
               <form method="get" class="gseo-form-row" style="margin-bottom:10px;">
                 <input type="hidden" name="page" value="genuis-seo" />
                 <input type="hidden" name="gs_tab" value="redirects" />
                 <?php if ($redir_q !== ''): ?><input type="hidden" name="gs_redir_q" value="<?php echo esc_attr($redir_q); ?>" /><?php endif; ?>
-                <input type="search" name="gs_404_q" value="<?php echo esc_attr($log404_q); ?>" placeholder="Filtrer les chemins 404..." class="gseo-input" style="min-width:200px;" />
-                <button type="submit" class="gseo-btn">Filtrer</button>
-                <?php if ($log404_q !== ''): ?><a class="gseo-btn" href="<?php echo esc_url(admin_url('admin.php?page=genuis-seo&gs_tab=redirects')); ?>">Réinitialiser</a><?php endif; ?>
+                <input type="search" name="gs_404_q" value="<?php echo esc_attr($log404_q); ?>" placeholder="<?php echo esc_attr__('Filtrer les chemins 404...', 'genuis-seo'); ?>" class="gseo-input" style="min-width:200px;" />
+                <button type="submit" class="gseo-btn"><?php echo esc_html__('Filtrer', 'genuis-seo'); ?></button>
+                <?php if ($log404_q !== ''): ?><a class="gseo-btn" href="<?php echo esc_url(admin_url('admin.php?page=genuis-seo&gs_tab=redirects')); ?>"><?php echo esc_html__('Réinitialiser', 'genuis-seo'); ?></a><?php endif; ?>
               </form>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>Chemin</th><th>Referrer</th><th>Hits</th><th>Dernière vue</th><th>Rediriger en 1 clic</th><th>Action</th></tr></thead><tbody>
-              <?php if (!$logs_404): ?><tr><td colspan="6">Aucune erreur 404 enregistrée.</td></tr><?php endif; ?>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th><?php echo esc_html__('Chemin', 'genuis-seo'); ?></th><th><?php echo esc_html__('Referrer', 'genuis-seo'); ?></th><th>Hits</th><th><?php echo esc_html__('Dernière vue', 'genuis-seo'); ?></th><th><?php echo esc_html__('Rediriger en 1 clic', 'genuis-seo'); ?></th><th><?php echo esc_html__('Action', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$logs_404): ?><tr><td colspan="6"><?php echo esc_html__('Aucune erreur 404 enregistrée.', 'genuis-seo'); ?></td></tr><?php endif; ?>
               <?php foreach ($logs_404 as $l): $sug = Genuis_SEO_Bot_Shield_404::suggest_redirect_for_404($l['request_path']); ?>
                 <tr>
                   <td><code><?php echo esc_html($l['request_path']); ?></code></td>
-                  <td><span style="font-size:11px;color:#64748b;"><?php echo esc_html($l['referrer'] ?: 'Direct / Aucun'); ?></span></td>
+                  <td><span style="font-size:11px;color:#64748b;"><?php echo esc_html($l['referrer'] ?: __('Direct / Aucun', 'genuis-seo')); ?></span></td>
                   <td><?php echo intval($l['hits']); ?></td>
                   <td><?php echo esc_html($l['last_seen']); ?></td>
                   <td>
@@ -4127,7 +4542,7 @@ class GenuisSeoConnector {
                       <?php wp_nonce_field('gs_admin_actions'); ?>
                       <input type="hidden" name="gs_tab" value="redirects" />
                       <input type="hidden" name="gs_404_id" value="<?php echo intval($l['id']); ?>" />
-                      <button type="submit" name="gs_delete_404_entry" value="1" class="gseo-btn gseo-btn-danger" style="padding:4px 8px;font-size:11px;" title="Supprimer cette ligne">✕</button>
+                      <button type="submit" name="gs_delete_404_entry" value="1" class="gseo-btn gseo-btn-danger" style="padding:4px 8px;font-size:11px;" title="<?php echo esc_attr__('Supprimer cette ligne', 'genuis-seo'); ?>">✕</button>
                     </form>
                   </td>
                 </tr>
@@ -4135,27 +4550,27 @@ class GenuisSeoConnector {
               </tbody></table></div>
               <?php if ($log404_total_pages > 1): ?>
                 <div class="gseo-form-row" style="margin-top:10px;justify-content:space-between;">
-                  <span style="font-size:12px;color:#64748b;">Page <?php echo intval($log404_page); ?> / <?php echo intval($log404_total_pages); ?></span>
+                  <span style="font-size:12px;color:#64748b;"><?php echo esc_html__('Page', 'genuis-seo'); ?> <?php echo intval($log404_page); ?> / <?php echo intval($log404_total_pages); ?></span>
                   <div class="gseo-form-row">
-                    <?php if ($log404_page > 1): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page - 1], admin_url('admin.php'))); ?>">← Précédent</a><?php endif; ?>
-                    <?php if ($log404_page < $log404_total_pages): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page + 1], admin_url('admin.php'))); ?>">Suivant →</a><?php endif; ?>
+                    <?php if ($log404_page > 1): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page - 1], admin_url('admin.php'))); ?>"><?php echo esc_html__('← Précédent', 'genuis-seo'); ?></a><?php endif; ?>
+                    <?php if ($log404_page < $log404_total_pages): ?><a class="gseo-btn" href="<?php echo esc_url(add_query_arg(['page' => 'genuis-seo', 'gs_tab' => 'redirects', 'gs_redir_q' => $redir_q, 'gs_redir_page' => $redir_page, 'gs_404_q' => $log404_q, 'gs_404_page' => $log404_page + 1], admin_url('admin.php'))); ?>"><?php echo esc_html__('Suivant →', 'genuis-seo'); ?></a><?php endif; ?>
                   </div>
                 </div>
               <?php endif; ?>
             </div>
 
             <div class="gseo-card">
-              <h3>Time Machine — Snapshots SQL unifiés</h3>
-              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>ID</th><th>Post</th><th>Motif</th><th>Date</th><th>Statut</th><th>Action</th></tr></thead><tbody>
-              <?php if (!$snapshots): ?><tr><td colspan="6">Aucun snapshot enregistré.</td></tr><?php endif; ?>
+              <h3><?php echo esc_html__('Time Machine — Snapshots SQL unifiés', 'genuis-seo'); ?></h3>
+              <div class="gseo-table-wrap"><table class="gseo-table"><thead><tr><th>ID</th><th><?php echo esc_html__('Contenu', 'genuis-seo'); ?></th><th><?php echo esc_html__('Motif', 'genuis-seo'); ?></th><th><?php echo esc_html__('Date', 'genuis-seo'); ?></th><th><?php echo esc_html__('Statut', 'genuis-seo'); ?></th><th><?php echo esc_html__('Action', 'genuis-seo'); ?></th></tr></thead><tbody>
+              <?php if (!$snapshots): ?><tr><td colspan="6"><?php echo esc_html__('Aucun snapshot enregistré.', 'genuis-seo'); ?></td></tr><?php endif; ?>
               <?php foreach ($snapshots as $s): ?>
                 <tr>
                   <td><code><?php echo esc_html($s['snapshot_uid']); ?></code></td>
                   <td>#<?php echo intval($s['post_id']); ?></td>
                   <td><?php echo esc_html($s['reason']); ?></td>
                   <td><?php echo esc_html($s['created_at']); ?></td>
-                  <td><?php echo !empty($s['rolled_back']) ? 'Restauré' : 'Actif'; ?></td>
-                  <td><form method="post" style="display:inline;"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><input type="hidden" name="gs_snap_uid" value="<?php echo esc_attr($s['snapshot_uid']); ?>" /><button type="submit" name="gs_restore_snap" value="1" class="gseo-btn" style="padding:5px 10px;">Restaurer</button></form></td>
+                  <td><?php echo !empty($s['rolled_back']) ? esc_html__('Restauré', 'genuis-seo') : esc_html__('Actif', 'genuis-seo'); ?></td>
+                  <td><form method="post" style="display:inline;"><?php wp_nonce_field('gs_admin_actions'); ?><input type="hidden" name="gs_tab" value="redirects" /><input type="hidden" name="gs_snap_uid" value="<?php echo esc_attr($s['snapshot_uid']); ?>" /><button type="submit" name="gs_restore_snap" value="1" class="gseo-btn" style="padding:5px 10px;"><?php echo esc_html__('Restaurer', 'genuis-seo'); ?></button></form></td>
                 </tr>
               <?php endforeach; ?>
               </tbody></table></div>
@@ -4166,8 +4581,8 @@ class GenuisSeoConnector {
           <!-- PILLAR 4: SOCIAL & SCHEMA -->
           <div id="gs-pane-social" class="gseo-pane <?php echo $active_tab === 'social' ? 'active' : ''; ?>">
             <div class="gseo-card">
-              <h3>Sitemaps XML, Index IA &amp; Shortcodes</h3>
-              <p>Vos documents SEO sont générés dynamiquement sans alourdir la base de données.</p>
+              <h3><?php echo esc_html__('Sitemaps XML, Index IA & Shortcodes', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Vos documents SEO sont générés dynamiquement sans alourdir la base de données.', 'genuis-seo'); ?></p>
               <div class="gseo-chip-row">
                 <a class="gseo-chip" href="<?php echo esc_url(home_url('/sitemap.xml')); ?>" target="_blank" rel="noopener">Sitemap Index → /sitemap.xml</a>
                 <a class="gseo-chip" href="<?php echo esc_url(home_url('/genuis-sitemap-video.xml')); ?>" target="_blank" rel="noopener">Sitemap Vidéo</a>
@@ -4178,56 +4593,70 @@ class GenuisSeoConnector {
               <form method="post" class="gseo-form-row" style="margin-top:14px;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <button type="submit" name="gs_create_essential_pages" value="1" class="gseo-btn gseo-btn-primary">
-                  Créer mes 4 pages essentielles en 1 clic (À propos, Mentions légales, Confidentialité, Contact)
+                  <?php echo esc_html__('Créer mes 4 pages essentielles en 1 clic (À propos, Mentions légales, Confidentialité, Contact)', 'genuis-seo'); ?>
                 </button>
               </form>
               <?php endif; ?>
               <form method="post" style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0;display:grid;gap:8px;">
                 <?php wp_nonce_field('gs_admin_actions'); $cb_on = get_option('genuis_seo_cookie_banner_enabled', '0') === '1'; $cb_blk = get_option('genuis_seo_cookie_auto_block', '1') === '1'; $cb_url = get_option('genuis_seo_cookie_policy_url', '/politique-de-confidentialite/'); $cb_pos = get_option('genuis_seo_cookie_btn_pos', 'left'); ?>
-                <strong>Bandeau Cookies &amp; Consentement RGPD granulaire (Consent Mode v2 par défaut + WP Consent API + retrait)</strong>
+                <strong><?php echo esc_html__('Bandeau Cookies & Consentement RGPD granulaire (Consent Mode v2 par défaut + WP Consent API + retrait)', 'genuis-seo'); ?></strong>
                 <div class="gseo-form-row" style="gap:8px;align-items:center;flex-wrap:wrap;">
                   <select name="gs_cookie_banner_enabled" style="padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;">
-                    <option value="0" <?php selected(!$cb_on); ?>>Désactivé</option>
-                    <option value="1" <?php selected($cb_on); ?>>Activé (Tout accepter / refuser / personnaliser)</option>
+                    <option value="0" <?php selected(!$cb_on); ?>><?php echo esc_html__('Désactivé', 'genuis-seo'); ?></option>
+                    <option value="1" <?php selected($cb_on); ?>><?php echo esc_html__('Activé (Tout accepter / refuser / personnaliser)', 'genuis-seo'); ?></option>
                   </select>
                   <select name="gs_cookie_btn_pos" style="padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;">
-                    <option value="left" <?php selected($cb_pos, 'left'); ?>>Bouton « Cookies » : Bas Gauche</option>
-                    <option value="right" <?php selected($cb_pos, 'right'); ?>>Bouton « Cookies » : Bas Droite</option>
-                    <option value="hidden" <?php selected($cb_pos, 'hidden'); ?>>Bouton flottant masqué</option>
+                    <option value="left" <?php selected($cb_pos, 'left'); ?>><?php echo esc_html__('Bouton « Cookies » : Bas Gauche', 'genuis-seo'); ?></option>
+                    <option value="right" <?php selected($cb_pos, 'right'); ?>><?php echo esc_html__('Bouton « Cookies » : Bas Droite', 'genuis-seo'); ?></option>
+                    <option value="hidden" <?php selected($cb_pos, 'hidden'); ?>><?php echo esc_html__('Bouton flottant masqué', 'genuis-seo'); ?></option>
                   </select>
-                  <input type="text" name="gs_cookie_policy_url" value="<?php echo esc_attr($cb_url); ?>" placeholder="/politique-de-confidentialite/ (chemin relatif auto)" style="flex:1;min-width:220px;padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;" />
-                  <label style="font-size:12.5px;display:flex;align-items:center;gap:5px;"><input type="checkbox" name="gs_cookie_auto_block" value="1" <?php checked($cb_blk); ?> /> Blocage auto GA/GTM/Pixel/YouTube avant accord</label>
-                  <button type="submit" name="gs_toggle_cookie_banner" value="1" class="gseo-btn">Enregistrer</button>
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_consent_csv'), 'gs_admin_actions')); ?>">Télécharger Registre Consentements (CSV)</a>
+                  <input type="text" name="gs_cookie_policy_url" value="<?php echo esc_attr($cb_url); ?>" placeholder="<?php echo esc_attr__('/politique-de-confidentialite/ (chemin relatif auto)', 'genuis-seo'); ?>" style="flex:1;min-width:220px;padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;" />
+                  <label style="font-size:12.5px;display:flex;align-items:center;gap:5px;"><input type="checkbox" name="gs_cookie_auto_block" value="1" <?php checked($cb_blk); ?> /> <?php echo esc_html__('Blocage auto GA/GTM/Pixel/YouTube avant accord', 'genuis-seo'); ?></label>
+                  <button type="submit" name="gs_toggle_cookie_banner" value="1" class="gseo-btn"><?php echo esc_html__('Enregistrer', 'genuis-seo'); ?></button>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_consent_csv'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Télécharger Registre Consentements (CSV)', 'genuis-seo'); ?></a>
                 </div>
-                <span style="font-size:12px;color:#64748b;">Astuce : balisez vos scripts optionnels avec <code>type="text/plain" data-gseo-consent="analytics"</code> ou <code>"marketing"</code> pour les bloquer jusqu’à l’accord du visiteur.</span>
+                <span style="font-size:12px;color:#64748b;"><?php echo esc_html__('Astuce : balisez vos scripts optionnels avec type="text/plain" data-gseo-consent="analytics" ou "marketing" pour les bloquer jusqu’à l’accord du visiteur.', 'genuis-seo'); ?></span>
               </form>
               <div style="margin-top:16px;display:grid;gap:8px;font-size:13px;">
-                <div>Plan de site HTML : <code>[genuis_sitemap]</code> · Geo Sitemap XML : <a href="<?php echo esc_url(home_url('/geo-sitemap.xml')); ?>" target="_blank" rel="noopener">/geo-sitemap.xml</a> · KML : <a href="<?php echo esc_url(home_url('/locations.kml')); ?>" target="_blank" rel="noopener">/locations.kml</a></div>
-                <div>Fil d’Ariane Schema : <code>[genuis_breadcrumbs]</code></div>
-                <div>Bouton / lien « Gérer mes cookies » (footer) : <code>[genuis_cookie_settings label="Gérer mes cookies"]</code></div>
-                <div>Lien suivi WhatsApp / Appel / QR : <code>[genuis_track_link type="whatsapp" target="https://wa.me/..." label="Écrire sur WhatsApp"]</code> · QR dynamique : <code>[genuis_track_link type="qr" target="https://..." label="Scanner le QR Code"]</code></div>
+                <div><?php echo esc_html__('Plan de site HTML :', 'genuis-seo'); ?> <code>[genuis_sitemap]</code> · Geo Sitemap XML : <a href="<?php echo esc_url(home_url('/geo-sitemap.xml')); ?>" target="_blank" rel="noopener">/geo-sitemap.xml</a> · KML : <a href="<?php echo esc_url(home_url('/locations.kml')); ?>" target="_blank" rel="noopener">/locations.kml</a></div>
+                <div><?php echo esc_html__('Fil d’Ariane Schema :', 'genuis-seo'); ?> <code>[genuis_breadcrumbs]</code></div>
+                <div><?php echo esc_html__('Bouton / lien « Gérer mes cookies » (footer) :', 'genuis-seo'); ?> <code>[genuis_cookie_settings label="Gérer mes cookies"]</code></div>
+                <div><?php echo esc_html__('Lien suivi WhatsApp / Appel / QR :', 'genuis-seo'); ?> <code>[genuis_track_link type="whatsapp" target="https://wa.me/..." label="Écrire sur WhatsApp"]</code> · <code>[genuis_track_link type="qr" target="https://..." label="QR Code"]</code></div>
               </div>
             </div>
 
-            <div class="gseo-card">
-              <h3>Fil d’Ariane Breadcrumbs &amp; Footer RSS</h3>
-              <p>Activez le balisage BreadcrumbList Schema.org et la signature d’attribution automatique sur vos flux RSS.</p>
+            <form method="post" class="gseo-card">
+              <?php wp_nonce_field('gs_admin_actions'); ?>
+              <input type="hidden" name="gs_tab" value="social" />
+              <h3><?php echo esc_html__('Fil d’Ariane Breadcrumbs & Footer RSS', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Activez le balisage BreadcrumbList Schema.org et la signature d’attribution automatique sur vos flux RSS.', 'genuis-seo'); ?></p>
+              <div class="gseo-toggle-grid" style="margin-bottom:12px;">
+                <label class="gseo-toggle"><span><?php echo esc_html__('Activer le Fil d’Ariane (Schema + [genuis_breadcrumbs])', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_breadcrumb_enable" value="1" <?php checked(get_option('genuis_seo_breadcrumb_enable', '1'), '1'); ?> /></label>
+                <label class="gseo-toggle"><span><?php echo esc_html__('Afficher le lien Accueil', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_breadcrumb_show_home" value="1" <?php checked(get_option('genuis_seo_breadcrumb_show_home', '1'), '1'); ?> /></label>
+                <label class="gseo-toggle"><span><?php echo esc_html__('Activer la signature anti-plagiat Flux RSS', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_rss_footer_enabled" value="1" <?php checked(get_option('genuis_seo_rss_footer_enabled', '1'), '1'); ?> /></label>
+              </div>
               <div class="gseo-settings-grid">
                 <div class="gseo-field">
-                  <label>Séparateur de fil d’Ariane</label>
-                  <input type="text" name="genuis_seo_breadcrumb_separator" value="<?php echo esc_attr(get_option('genuis_seo_breadcrumb_separator', '»')); ?>" class="gseo-input" placeholder="» ou /" />
+                  <label><?php echo esc_html__('Séparateur de fil d’Ariane', 'genuis-seo'); ?></label>
+                  <input type="text" name="genuis_seo_breadcrumb_separator" value="<?php echo esc_attr(get_option('genuis_seo_breadcrumb_separator', get_option('genuis_seo_breadcrumb_sep', '›'))); ?>" class="gseo-input" placeholder="› /" />
                 </div>
                 <div class="gseo-field">
-                  <label>Texte page d’accueil</label>
-                  <input type="text" name="genuis_seo_breadcrumb_home_text" value="<?php echo esc_attr(get_option('genuis_seo_breadcrumb_home_text', 'Accueil')); ?>" class="gseo-input" placeholder="Accueil" />
+                  <label><?php echo esc_html__('Texte page d’accueil', 'genuis-seo'); ?></label>
+                  <input type="text" name="genuis_seo_breadcrumb_home_text" value="<?php echo esc_attr(get_option('genuis_seo_breadcrumb_home_text', get_option('genuis_seo_breadcrumb_home', __('Accueil', 'genuis-seo')))); ?>" class="gseo-input" placeholder="<?php echo esc_attr__('Accueil', 'genuis-seo'); ?>" />
                 </div>
                 <div class="gseo-field">
-                  <label>Footer RSS (Attribution automatique anti-plagiat)</label>
-                  <textarea name="genuis_seo_rss_footer_text" rows="2" class="gseo-textarea" placeholder="Cet article %%title%% est paru sur %%sitename%% : %%permalink%%"><?php echo esc_textarea(get_option('genuis_seo_rss_footer_text', '')); ?></textarea>
+                  <label><?php echo esc_html__('Taxonomie principale (CPT personnalisés)', 'genuis-seo'); ?></label>
+                  <input type="text" name="genuis_seo_breadcrumb_primary_tax" value="<?php echo esc_attr(get_option('genuis_seo_breadcrumb_primary_tax', '')); ?>" class="gseo-input" placeholder="category, product_cat" />
+                </div>
+                <div class="gseo-field">
+                  <label><?php echo esc_html__('Footer RSS (variables : %%title%%, %%sitename%%, %%permalink%%)', 'genuis-seo'); ?></label>
+                  <textarea name="genuis_seo_rss_footer_text" rows="2" class="gseo-textarea" placeholder="<?php echo esc_attr__('Cet article %%title%% est paru sur %%sitename%% : %%permalink%%', 'genuis-seo'); ?>"><?php echo esc_textarea(get_option('genuis_seo_rss_footer_text', '')); ?></textarea>
                 </div>
               </div>
-            </div>
+              <div style="margin-top:12px;">
+                <button type="submit" name="gs_save_social_prefs" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Enregistrer Breadcrumbs & RSS', 'genuis-seo'); ?></button>
+              </div>
+            </form>
           </div>
           <?php endif; ?>
 
@@ -4235,62 +4664,113 @@ class GenuisSeoConnector {
           <!-- PILLAR 5: STORE, LOCAL & MIGRATION -->
           <div id="gs-pane-local" class="gseo-pane <?php echo $active_tab === 'local' ? 'active' : ''; ?>">
             <div class="gseo-kpis">
-              <div class="gseo-kpi"><div class="gseo-kpi-label">WooCommerce</div><div class="gseo-kpi-val" style="font-size:18px;"><?php echo class_exists('WooCommerce') ? 'Actif' : 'Non détecté'; ?></div><div class="gseo-kpi-sub">Product + Variables + Avis</div></div>
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Multilingue</div><div class="gseo-kpi-val" style="font-size:18px;"><?php echo (function_exists('pll_get_post_translations') || has_filter('wpml_element_trid')) ? 'hreflang actif' : 'Standard'; ?></div><div class="gseo-kpi-sub">Polylang / WPML</div></div>
-              <div class="gseo-kpi"><div class="gseo-kpi-label">Contenus analysés</div><div class="gseo-kpi-val"><?php echo intval($sim['scanned']); ?></div><div class="gseo-kpi-sub">Simulation sans risque</div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label">WooCommerce</div><div class="gseo-kpi-val" style="font-size:18px;"><?php echo class_exists('WooCommerce') ? esc_html__('Actif', 'genuis-seo') : esc_html__('Non détecté', 'genuis-seo'); ?></div><div class="gseo-kpi-sub"><?php echo esc_html__('Product + Variables + Avis', 'genuis-seo'); ?></div></div>
+              <?php $ml_status = class_exists('Genuis_SEO_Multilingual_Roles') ? Genuis_SEO_Multilingual_Roles::get_multilingual_status() : ['active' => false, 'plugin' => 'Standard', 'delegated' => false]; ?>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Multilingue', 'genuis-seo'); ?></div><div class="gseo-kpi-val" style="font-size:18px;"><?php echo esc_html($ml_status['active'] ? ($ml_status['plugin'] . ($ml_status['delegated'] ? __(' (délégué)', 'genuis-seo') : __(' (hreflang actif)', 'genuis-seo'))) : __('Standard', 'genuis-seo')); ?></div><div class="gseo-kpi-sub">Polylang / WPML / TranslatePress / Weglot</div></div>
+              <div class="gseo-kpi"><div class="gseo-kpi-label"><?php echo esc_html__('Contenus analysés', 'genuis-seo'); ?></div><div class="gseo-kpi-val"><?php echo intval($sim['scanned']); ?></div><div class="gseo-kpi-sub"><?php echo esc_html__('Simulation sans risque', 'genuis-seo'); ?></div></div>
             </div>
 
             <?php if (class_exists('WooCommerce')): ?>
             <div class="gseo-card">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-                <h3 style="margin:0;">WooCommerce Merchant &amp; Identifiants Produits (GTIN/MPN/Brand)</h3>
-                <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_woo_gtin_csv'), 'gs_admin_actions')); ?>">Exporter Produits GTIN (CSV)</a>
+                <h3 style="margin:0;"><?php echo esc_html__('WooCommerce Merchant & Identifiants Produits (GTIN/MPN/Brand)', 'genuis-seo'); ?></h3>
+                <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_woo_gtin_csv'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter Produits GTIN (CSV)', 'genuis-seo'); ?></a>
               </div>
-              <p>Conformité Google Merchant Center (politique de retours, shipping details et identifiants uniques EAN / UPC / MPN).</p>
-              <details style="margin-top:10px;"><summary style="cursor:pointer;font-weight:700;">Importer GTIN / MPN / Brand par lot (CSV)</summary>
+              <p><?php echo esc_html__('Conformité Google Merchant Center (politique de retours, livraison et identifiants uniques EAN / UPC / MPN).', 'genuis-seo'); ?></p>
+              <form method="post" style="margin:10px 0 12px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+                <?php wp_nonce_field('gs_admin_actions'); ?>
+                <input type="hidden" name="gs_tab" value="local" />
+                <div class="gseo-settings-grid">
+                  <div class="gseo-field"><label><?php echo esc_html__('Délai de retour (jours)', 'genuis-seo'); ?></label><input type="number" min="0" max="365" name="genuis_seo_woo_return_days" value="<?php echo esc_attr(get_option('genuis_seo_woo_return_days', '14')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Frais de retour', 'genuis-seo'); ?></label>
+                    <?php $rf = get_option('genuis_seo_woo_return_fees', 'free'); ?>
+                    <select name="genuis_seo_woo_return_fees" class="gseo-select">
+                      <option value="free" <?php selected($rf, 'free'); ?>><?php echo esc_html__('Gratuit (FreeReturn)', 'genuis-seo'); ?></option>
+                      <option value="customer" <?php selected($rf, 'customer'); ?>><?php echo esc_html__('À la charge du client', 'genuis-seo'); ?></option>
+                      <option value="original" <?php selected($rf, 'original'); ?>><?php echo esc_html__('Frais d’expédition initiaux', 'genuis-seo'); ?></option>
+                    </select>
+                  </div>
+                  <div class="gseo-field"><label><?php echo esc_html__('URL politique de retours', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_woo_merchant_return_url" value="<?php echo esc_attr(get_option('genuis_seo_woo_merchant_return_url', '')); ?>" class="gseo-input" placeholder="/retours-et-remboursements/" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Pays d’expédition (ISO 2)', 'genuis-seo'); ?></label><input type="text" maxlength="2" name="genuis_seo_woo_shipping_country" value="<?php echo esc_attr(get_option('genuis_seo_woo_shipping_country', '')); ?>" class="gseo-input" placeholder="FR" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Tarif livraison standard', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_woo_shipping_rate" value="<?php echo esc_attr(get_option('genuis_seo_woo_shipping_rate', '')); ?>" class="gseo-input" placeholder="<?php echo esc_attr__('ex: 4.90 (0 = gratuit)', 'genuis-seo'); ?>" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Préparation (jours min / max)', 'genuis-seo'); ?></label><div style="display:flex;gap:6px;"><input type="number" min="0" name="genuis_seo_woo_handling_days_min" value="<?php echo esc_attr(get_option('genuis_seo_woo_handling_days_min', '0')); ?>" class="gseo-input" /><input type="number" min="0" name="genuis_seo_woo_handling_days_max" value="<?php echo esc_attr(get_option('genuis_seo_woo_handling_days_max', '1')); ?>" class="gseo-input" /></div></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Transit livraison (jours min / max)', 'genuis-seo'); ?></label><div style="display:flex;gap:6px;"><input type="number" min="0" name="genuis_seo_woo_shipping_days_min" value="<?php echo esc_attr(get_option('genuis_seo_woo_shipping_days_min', '1')); ?>" class="gseo-input" /><input type="number" min="0" name="genuis_seo_woo_shipping_days_max" value="<?php echo esc_attr(get_option('genuis_seo_woo_shipping_days_max', '3')); ?>" class="gseo-input" /></div></div>
+                </div>
+                <button type="submit" name="gs_save_woo_merchant" value="1" class="gseo-btn gseo-btn-primary" style="margin-top:10px;"><?php echo esc_html__('Enregistrer paramètres Merchant', 'genuis-seo'); ?></button>
+              </form>
+              <details style="margin-top:10px;"><summary style="cursor:pointer;font-weight:700;"><?php echo esc_html__('Importer GTIN / MPN / Brand par lot (CSV)', 'genuis-seo'); ?></summary>
                 <form method="post" style="margin-top:8px;">
                   <?php wp_nonce_field('gs_admin_actions'); ?>
                   <input type="hidden" name="gs_tab" value="local" />
-                  <textarea name="gs_woo_gtin_csv_text" rows="3" class="gseo-textarea" placeholder="product_id,gtin,mpn,brand&#10;123,0123456789123,MPN-123,MaMarque"></textarea>
-                  <button type="submit" name="gs_import_woo_gtin_csv" value="1" class="gseo-btn" style="margin-top:8px;">Mettre à jour les produits</button>
+                  <textarea name="gs_woo_gtin_csv_text" rows="3" class="gseo-textarea" placeholder="post_id,title,sku,gtin,mpn,brand&#10;123,Produit,SKU-1,0123456789123,MPN-123,MaMarque"></textarea>
+                  <button type="submit" name="gs_import_woo_gtin_csv" value="1" class="gseo-btn" style="margin-top:8px;"><?php echo esc_html__('Mettre à jour les produits', 'genuis-seo'); ?></button>
                 </form>
               </details>
             </div>
             <?php endif; ?>
 
+            <form method="post" class="gseo-card" style="display:grid;gap:10px;">
+              <?php wp_nonce_field('gs_admin_actions'); ?>
+              <input type="hidden" name="gs_tab" value="local" />
+              <h3><?php echo esc_html__('Établissement principal (Siège Local SEO)', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Coordonnées principales utilisées dans le Schema LocalBusiness / Organization et dans /locations.kml.', 'genuis-seo'); ?></p>
+              <div class="gseo-settings-grid">
+                <div class="gseo-field"><label><?php echo esc_html__('Téléphone', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_phone" value="<?php echo esc_attr(get_option('genuis_seo_local_phone', '')); ?>" class="gseo-input" placeholder="+33 1 23 45 67 89" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Adresse rue', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_street" value="<?php echo esc_attr(get_option('genuis_seo_local_street', '')); ?>" class="gseo-input" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Ville', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_city" value="<?php echo esc_attr(get_option('genuis_seo_local_city', '')); ?>" class="gseo-input" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Code postal', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_postal" value="<?php echo esc_attr(get_option('genuis_seo_local_postal', '')); ?>" class="gseo-input" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Pays (ISO 2)', 'genuis-seo'); ?></label><input type="text" maxlength="2" name="genuis_seo_local_country" value="<?php echo esc_attr(get_option('genuis_seo_local_country', '')); ?>" class="gseo-input" placeholder="FR" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Latitude', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_lat" value="<?php echo esc_attr(get_option('genuis_seo_local_lat', '')); ?>" class="gseo-input" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Longitude', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_local_lng" value="<?php echo esc_attr(get_option('genuis_seo_local_lng', '')); ?>" class="gseo-input" /></div>
+                <div class="gseo-field"><label><?php echo esc_html__('Horaires d’ouverture', 'genuis-seo'); ?></label><textarea name="genuis_seo_local_hours" rows="2" class="gseo-textarea" placeholder="Mo-Fr 09:00-18:00"><?php echo esc_textarea(get_option('genuis_seo_local_hours', '')); ?></textarea></div>
+              </div>
+              <button type="submit" name="gs_save_local_hq" value="1" class="gseo-btn gseo-btn-primary" style="justify-self:start;"><?php echo esc_html__('Enregistrer le siège principal', 'genuis-seo'); ?></button>
+            </form>
+
             <div class="gseo-card">
-              <h3>Établissements secondaires (Local SEO Multi-Adresses)</h3>
-              <p>Vos adresses secondaires sont intégrées dans le Schema Graph de la page d’accueil et exportées dans <code>/locations.kml</code>.</p>
+              <h3><?php echo esc_html__('Établissements secondaires (Local SEO Multi-Adresses)', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Vos adresses secondaires sont intégrées dans le Schema Graph de la page d’accueil et exportées dans /locations.kml.', 'genuis-seo'); ?></p>
               <?php $cur_locs = get_option('genuis_seo_local_locations', []); ?>
               <form method="post" style="display:grid;gap:10px;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <input type="hidden" name="gs_tab" value="local" />
                 <div style="display:grid;gap:8px;">
-                  <?php for ($idx = 0; $idx < max(2, count($cur_locs) + 1); $idx++): $loc = $cur_locs[$idx] ?? []; ?>
-                    <div style="padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;">
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][name]" value="<?php echo esc_attr($loc['name'] ?? ''); ?>" placeholder="Nom établissement (ex: Agence Lyon)" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][phone]" value="<?php echo esc_attr($loc['phone'] ?? ''); ?>" placeholder="Téléphone" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][address]" value="<?php echo esc_attr($loc['address'] ?? ''); ?>" placeholder="Adresse rue" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][city]" value="<?php echo esc_attr($loc['city'] ?? ''); ?>" placeholder="Ville" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][postal]" value="<?php echo esc_attr($loc['postal'] ?? ''); ?>" placeholder="Code postal" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][lat]" value="<?php echo esc_attr($loc['lat'] ?? ''); ?>" placeholder="Latitude" class="gseo-input" />
-                      <input type="text" name="gs_locs[<?php echo $idx; ?>][lng]" value="<?php echo esc_attr($loc['lng'] ?? ''); ?>" placeholder="Longitude" class="gseo-input" />
+                  <?php for ($idx = 0; $idx < max(2, count($cur_locs) + 1); $idx++): $loc = $cur_locs[$idx] ?? []; $has_loc = !empty($loc['name']); ?>
+                    <div class="gs-loc-card" style="padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:6px;align-items:center;">
+                      <input type="hidden" name="gs_locs[<?php echo $idx; ?>][_delete]" value="0" class="gs-loc-del-flag" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][name]" value="<?php echo esc_attr($loc['name'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Nom établissement (ex: Agence Lyon)', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][type]" value="<?php echo esc_attr($loc['type'] ?? 'LocalBusiness'); ?>" placeholder="<?php echo esc_attr__('Type Schema (ex: LocalBusiness)', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][phone]" value="<?php echo esc_attr($loc['phone'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Téléphone', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][address]" value="<?php echo esc_attr($loc['address'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Adresse rue', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][city]" value="<?php echo esc_attr($loc['city'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Ville', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][postal]" value="<?php echo esc_attr($loc['postal'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Code postal', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][country]" value="<?php echo esc_attr($loc['country'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Pays ISO (ex: FR)', 'genuis-seo'); ?>" maxlength="2" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][lat]" value="<?php echo esc_attr($loc['lat'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Latitude', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="text" name="gs_locs[<?php echo $idx; ?>][lng]" value="<?php echo esc_attr($loc['lng'] ?? ''); ?>" placeholder="<?php echo esc_attr__('Longitude', 'genuis-seo'); ?>" class="gseo-input" />
+                      <input type="url" name="gs_locs[<?php echo $idx; ?>][url]" value="<?php echo esc_attr($loc['url'] ?? ''); ?>" placeholder="<?php echo esc_attr__('URL fiche établissement', 'genuis-seo'); ?>" class="gseo-input" />
+                      <textarea name="gs_locs[<?php echo $idx; ?>][hours]" rows="1" placeholder="<?php echo esc_attr__('Horaires (ex: Mo-Fr 09:00-18:00)', 'genuis-seo'); ?>" class="gseo-textarea" style="min-height:34px;"><?php echo esc_textarea($loc['hours'] ?? ''); ?></textarea>
+                      <?php if ($has_loc): ?>
+                        <button type="button" class="gseo-btn gs-remove-loc" style="color:#dc2626;border-color:#fecaca;background:#fef2f2;padding:6px 10px;font-size:12px;justify-self:start;"><?php echo esc_html__('Supprimer', 'genuis-seo'); ?></button>
+                      <?php endif; ?>
                     </div>
                   <?php endfor; ?>
                 </div>
-                <button type="submit" name="gs_save_local_locations" value="1" class="gseo-btn gseo-btn-primary" style="justify-self:start;">Enregistrer les établissements</button>
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                  <button type="submit" name="gs_save_local_locations" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Enregistrer les établissements', 'genuis-seo'); ?></button>
+                  <span id="gs-loc-dirty-hint" style="font-size:12px;color:#b45309;display:none;"><?php echo esc_html__('Modifications en attente : cliquez sur Enregistrer pour appliquer.', 'genuis-seo'); ?></span>
+                </div>
               </form>
             </div>
 
             <div class="gseo-card">
-              <h3>Simulateur, Sauvegarde JSON &amp; Migration</h3>
-              <p>Métadonnées détectées : Yoast (<strong><?php echo intval($sim['yoast']); ?></strong>) · Rank Math (<strong><?php echo intval($sim['rankmath']); ?></strong>) · AIOSEO (<strong><?php echo intval($sim['aioseo']); ?></strong>) · SEOPress (<strong><?php echo intval($sim['seopress'] ?? 0); ?></strong>).</p>
+              <h3><?php echo esc_html__('Simulateur, Sauvegarde JSON & Migration', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Métadonnées détectées :', 'genuis-seo'); ?> Yoast (<strong><?php echo intval($sim['yoast']); ?></strong>) · Rank Math (<strong><?php echo intval($sim['rankmath']); ?></strong>) · AIOSEO (<strong><?php echo intval($sim['aioseo']); ?></strong>) · SEOPress (<strong><?php echo intval($sim['seopress'] ?? 0); ?></strong>).</p>
               <form method="post" class="gseo-form-row">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
-                <button type="submit" name="genuis_snapshot_migrate" value="1" class="gseo-btn">1. Sauvegarder JSON</button>
-                <button type="submit" name="genuis_import_migrate" value="1" class="gseo-btn gseo-btn-primary">2. Importer vers Genuis SEO</button>
-                <button type="submit" name="genuis_restore_migrate" value="1" class="gseo-btn">Restaurer</button>
-                <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_migration_backup'), 'gs_admin_actions')); ?>">Télécharger backup .JSON</a>
+                <button type="submit" name="genuis_snapshot_migrate" value="1" class="gseo-btn"><?php echo esc_html__('1. Sauvegarder JSON', 'genuis-seo'); ?></button>
+                <button type="submit" name="genuis_import_migrate" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('2. Importer vers Genuis SEO', 'genuis-seo'); ?></button>
+                <button type="submit" name="genuis_restore_migrate" value="1" class="gseo-btn"><?php echo esc_html__('Restaurer', 'genuis-seo'); ?></button>
+                <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_migration_backup'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Télécharger backup .JSON', 'genuis-seo'); ?></a>
               </form>
             </div>
           </div>
@@ -4302,45 +4782,47 @@ class GenuisSeoConnector {
             <form method="post" action="options.php" class="gseo-card" style="display:flex;flex-direction:column;gap:18px;">
               <?php settings_fields('genuis_seo_group'); ?>
               <input type="hidden" name="genuis_seo_cpt_sitemaps_configured" value="1" />
-              <div>
-                <h3>Connexion sécurisée Bridge V1 HMAC &amp; Domaine SaaS dynamique</h3>
-                <p>Collez les identifiants générés dans Genuis SEO (Intégrations → WordPress). Si votre domaine SaaS change, modifiez-le ici ou laissez l’auto-mise à jour le synchroniser sans réinstaller le plugin.</p>
+              <div id="gseo-bridge-keys">
+                <h3><?php echo esc_html__('Connexion sécurisée Bridge V1 HMAC & Domaine SaaS dynamique', 'genuis-seo'); ?></h3>
+                <p><?php echo esc_html__('Collez les identifiants générés dans Genuis SEO (Intégrations → WordPress). Si votre domaine SaaS change, modifiez-le ici ou laissez l’auto-mise à jour le synchroniser sans réinstaller le plugin.', 'genuis-seo'); ?></p>
                 <div class="gseo-settings-grid">
-                  <div class="gseo-field"><label>URL du serveur Genuis SEO (dynamique)</label><input type="url" name="genuis_seo_saas_url" value="<?php echo esc_attr($saas_url); ?>" class="gseo-input" placeholder="https://votre-domaine-seo.com" /></div>
-                  <div class="gseo-field"><label>URLs SaaS de secours (failover, 1 par ligne)</label><textarea name="genuis_seo_saas_fallback_urls" rows="2" class="gseo-textarea" placeholder="https://backup-saas.exemple.com"><?php echo esc_textarea(get_option('genuis_seo_saas_fallback_urls', '')); ?></textarea></div>
-                  <div class="gseo-field"><label>Clé de site (Site Key)</label><input type="text" name="genuis_seo_site_key" value="<?php echo esc_attr($site_key); ?>" class="gseo-input" placeholder="gs_..." /></div>
-                  <div class="gseo-field"><label>Key ID Bridge V1</label><input type="text" name="genuis_seo_key_id" value="<?php echo esc_attr($key_id); ?>" class="gseo-input" placeholder="wp-..." /></div>
-                  <div class="gseo-field"><label>Secret Bridge V1 HMAC</label><input type="password" name="genuis_seo_bridge_secret" value="" class="gseo-input" autocomplete="new-password" placeholder="<?php echo $has_secret ? 'Configuré (laisser vide pour conserver)' : 'Collez le secret HMAC'; ?>" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('URL du serveur Genuis SEO (dynamique)', 'genuis-seo'); ?></label><input type="url" name="genuis_seo_saas_url" value="<?php echo esc_attr($saas_url); ?>" class="gseo-input" placeholder="https://votre-domaine-seo.com" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('URLs SaaS de secours (failover, 1 par ligne)', 'genuis-seo'); ?></label><textarea name="genuis_seo_saas_fallback_urls" rows="2" class="gseo-textarea" placeholder="https://backup-saas.exemple.com"><?php echo esc_textarea(get_option('genuis_seo_saas_fallback_urls', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Clé de site (Site Key)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_site_key" value="<?php echo esc_attr($site_key); ?>" class="gseo-input" placeholder="gs_..." /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Key ID Bridge V1', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_key_id" value="<?php echo esc_attr($key_id); ?>" class="gseo-input" placeholder="wp-..." /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Secret Bridge V1 HMAC', 'genuis-seo'); ?></label><input type="password" name="genuis_seo_bridge_secret" value="" class="gseo-input" autocomplete="new-password" placeholder="<?php echo esc_attr($has_secret ? __('Configuré (laisser vide pour conserver)', 'genuis-seo') : __('Collez le secret HMAC', 'genuis-seo')); ?>" /></div>
                 </div>
-                <p style="margin:8px 0 0;font-size:12px;color:#0f766e;">Domaine WordPress suivi automatiquement : <strong><?php echo esc_html(home_url('/')); ?></strong><?php if (Genuis_SEO_Config::is_staging_environment()): ?> · <em>Environnement staging détecté (noindex auto disponible)</em><?php endif; ?></p>
+                <p style="margin:8px 0 0;font-size:12px;color:#0f766e;"><?php echo esc_html__('Domaine WordPress suivi automatiquement :', 'genuis-seo'); ?> <strong><?php echo esc_html(home_url('/')); ?></strong><?php if (Genuis_SEO_Config::is_staging_environment()): ?> · <em><?php echo esc_html__('Environnement staging détecté (noindex auto disponible)', 'genuis-seo'); ?></em><?php endif; ?></p>
               </div>
 
               <div>
-                <h3>Modules actifs &amp; Protections</h3>
+                <h3><?php echo esc_html__('Modules actifs & Protections', 'genuis-seo'); ?></h3>
                 <div class="gseo-toggle-grid">
-                  <label class="gseo-toggle"><span>Sitemaps XML (/sitemap.xml &amp; /genuis-sitemap.xml)</span><input type="checkbox" name="genuis_seo_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_sitemap_enabled', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Sitemap Vidéo XML</span><input type="checkbox" name="genuis_seo_video_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_video_sitemap_enabled', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Sitemap Google News (48h)</span><input type="checkbox" name="genuis_seo_news_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_news_sitemap_enabled', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Index IA /llms.txt</span><input type="checkbox" name="genuis_seo_llms_enabled" value="1" <?php checked(get_option('genuis_seo_llms_enabled', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Ping IndexNow auto</span><input type="checkbox" name="genuis_seo_indexnow_enabled" value="1" <?php checked(get_option('genuis_seo_indexnow_enabled', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Redirection 301 auto (slug)</span><input type="checkbox" name="genuis_seo_auto_slug_redirect" value="1" <?php checked(get_option('genuis_seo_auto_slug_redirect', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Alt automatique images</span><input type="checkbox" name="genuis_seo_auto_image_alt" value="1" <?php checked(get_option('genuis_seo_auto_image_alt', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Attribut title auto sur images</span><input type="checkbox" name="genuis_seo_auto_image_title" value="1" <?php checked(get_option('genuis_seo_auto_image_title', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Schema Sitelinks SearchBox</span><input type="checkbox" name="genuis_seo_sitelinks_search" value="1" <?php checked(get_option('genuis_seo_sitelinks_search', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>WooCommerce Merchant Return Policy</span><input type="checkbox" name="genuis_seo_woo_merchant_schema" value="1" <?php checked(get_option('genuis_seo_woo_merchant_schema', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Remontée bots IA</span><input type="checkbox" name="genuis_seo_forward_bots" value="1" <?php checked(get_option('genuis_seo_forward_bots', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Bloquer scrapers malveillants (HTTP 403 + rate-limit)</span><input type="checkbox" name="genuis_seo_block_bad_bots" value="1" <?php checked(get_option('genuis_seo_block_bad_bots', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Vérification rDNS anti-usurpation Googlebot/Bingbot</span><input type="checkbox" name="genuis_seo_verify_bot_dns" value="1" <?php checked(get_option('genuis_seo_verify_bot_dns', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Faire confiance aux en-têtes Proxy/Cloudflare (IP réelle)</span><input type="checkbox" name="genuis_seo_trust_proxy_headers" value="1" <?php checked(get_option('genuis_seo_trust_proxy_headers', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Noindex auto sur domaines staging/local</span><input type="checkbox" name="genuis_seo_auto_staging_noindex" value="1" <?php checked(get_option('genuis_seo_auto_staging_noindex', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Alerte email 404 fréquentes (≥10 hits)</span><input type="checkbox" name="genuis_seo_404_email_alerts" value="1" <?php checked(get_option('genuis_seo_404_email_alerts', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Noindex pages de recherche (?s=)</span><input type="checkbox" name="genuis_seo_noindex_search" value="1" <?php checked(get_option('genuis_seo_noindex_search', '1'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Noindex archives date &amp; auteur</span><input type="checkbox" name="genuis_seo_noindex_archives" value="1" <?php checked(get_option('genuis_seo_noindex_archives', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Conditionner le traceur /t.js au consentement cookies</span><input type="checkbox" name="genuis_seo_tjs_require_consent" value="1" <?php checked(get_option('genuis_seo_tjs_require_consent', '0'), '1'); ?> /></label>
-                  <label class="gseo-toggle"><span>Rediriger URLs des médias / pièces jointes vers l’article parent</span><input type="checkbox" name="genuis_seo_redirect_attachments" value="1" <?php checked(get_option('genuis_seo_redirect_attachments', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Sitemaps XML (/sitemap.xml & /genuis-sitemap.xml)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_sitemap_enabled', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Sitemap Vidéo XML', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_video_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_video_sitemap_enabled', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Sitemap Google News (48h)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_news_sitemap_enabled" value="1" <?php checked(get_option('genuis_seo_news_sitemap_enabled', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Index IA /llms.txt', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_llms_enabled" value="1" <?php checked(get_option('genuis_seo_llms_enabled', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Ping IndexNow auto', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_indexnow_enabled" value="1" <?php checked(get_option('genuis_seo_indexnow_enabled', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Redirection 301 auto (slug)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_auto_slug_redirect" value="1" <?php checked(get_option('genuis_seo_auto_slug_redirect', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Alt automatique images', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_auto_image_alt" value="1" <?php checked(get_option('genuis_seo_auto_image_alt', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Attribut title auto sur images', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_auto_image_title" value="1" <?php checked(get_option('genuis_seo_auto_image_title', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Schema Sitelinks SearchBox', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_sitelinks_search" value="1" <?php checked(get_option('genuis_seo_sitelinks_search', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('WooCommerce Merchant Return Policy', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_woo_merchant_schema" value="1" <?php checked(get_option('genuis_seo_woo_merchant_schema', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Remontée bots IA', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_forward_bots" value="1" <?php checked(get_option('genuis_seo_forward_bots', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Bloquer scrapers malveillants (HTTP 403 + rate-limit)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_block_bad_bots" value="1" <?php checked(get_option('genuis_seo_block_bad_bots', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Vérification rDNS anti-usurpation Googlebot/Bingbot', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_verify_bot_dns" value="1" <?php checked(get_option('genuis_seo_verify_bot_dns', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Faire confiance aux en-têtes Proxy/Cloudflare (IP réelle)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_trust_proxy_headers" value="1" <?php checked(get_option('genuis_seo_trust_proxy_headers', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Noindex auto sur domaines staging/local', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_auto_staging_noindex" value="1" <?php checked(get_option('genuis_seo_auto_staging_noindex', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Alerte email 404 fréquentes (≥10 hits)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_404_email_alerts" value="1" <?php checked(get_option('genuis_seo_404_email_alerts', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Noindex pages de recherche (?s=)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_noindex_search" value="1" <?php checked(get_option('genuis_seo_noindex_search', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Noindex archives date & auteur', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_noindex_archives" value="1" <?php checked(get_option('genuis_seo_noindex_archives', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Conditionner le traceur /t.js au consentement cookies', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_tjs_require_consent" value="1" <?php checked(get_option('genuis_seo_tjs_require_consent', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Rediriger URLs des médias / pièces jointes vers l’article parent', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_redirect_attachments" value="1" <?php checked(get_option('genuis_seo_redirect_attachments', '1'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Exclure produits en rupture du Sitemap WooCommerce', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_sitemap_exclude_outofstock" value="1" <?php checked(get_option('genuis_seo_sitemap_exclude_outofstock', '0'), '1'); ?> /></label>
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Partager mon email administrateur avec la télémétrie d’activation (RGPD opt-in)', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_telemetry_share_email" value="1" <?php checked(get_option('genuis_seo_telemetry_share_email', '0'), '1'); ?> /></label>
                 </div>
                 <div style="margin-top:12px;">
-                  <strong style="font-size:12.5px;display:block;margin-bottom:6px;">Types de contenus inclus dans le Sitemap XML :</strong>
+                  <strong style="font-size:12.5px;display:block;margin-bottom:6px;"><?php echo esc_html__('Types de contenus inclus dans le Sitemap XML :', 'genuis-seo'); ?></strong>
                   <div class="gseo-form-row" style="gap:10px;">
                     <?php
                       $all_cpts = get_post_types(['public' => true], 'objects');
@@ -4355,37 +4837,38 @@ class GenuisSeoConnector {
               </div>
 
               <div>
-                <h3>Modèles Globaux Titres/Méta &amp; Webmaster Verification</h3>
-                <p style="font-size:12px;color:#64748b;margin-bottom:10px;">Variables supportées : <code>%%title%%</code>, <code>%%sep%%</code>, <code>%%sitename%%</code>, <code>%%page%%</code>, <code>%%category%%</code>, <code>%%excerpt%%</code>, <code>%%currentyear%%</code>, <code>%%author%%</code>, <code>%%searchphrase%%</code>, <code>%%date%%</code>.</p>
+                <h3><?php echo esc_html__('Modèles Globaux Titres/Méta & Webmaster Verification', 'genuis-seo'); ?></h3>
+                <p style="font-size:12px;color:#64748b;margin-bottom:10px;"><?php echo esc_html__('Variables supportées :', 'genuis-seo'); ?> <code>%%title%%</code>, <code>%%sep%%</code>, <code>%%sitename%%</code>, <code>%%page%%</code>, <code>%%category%%</code>, <code>%%excerpt%%</code>, <code>%%currentyear%%</code>, <code>%%author%%</code>, <code>%%searchphrase%%</code>, <code>%%date%%</code>.</p>
                 <div class="gseo-settings-grid">
-                  <div class="gseo-field"><label>Template Titre Articles</label><input type="text" name="genuis_seo_tpl_post_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_post_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%page%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Méta Articles</label><input type="text" name="genuis_seo_tpl_post_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_post_desc', '')); ?>" class="gseo-input" placeholder="%%excerpt%%" /></div>
-                  <div class="gseo-field"><label>Template Titre Pages</label><input type="text" name="genuis_seo_tpl_page_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_page_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Méta Pages</label><input type="text" name="genuis_seo_tpl_page_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_page_desc', '')); ?>" class="gseo-input" placeholder="%%excerpt%%" /></div>
-                  <div class="gseo-field"><label>Template Titre Taxonomies</label><input type="text" name="genuis_seo_tpl_tax_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_tax_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%page%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Méta Taxonomies</label><input type="text" name="genuis_seo_tpl_tax_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_tax_desc', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Template Titre Archives CPT</label><input type="text" name="genuis_seo_tpl_archive_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_archive_title', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Template Titre Archives par Date</label><input type="text" name="genuis_seo_tpl_date_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_date_title', '')); ?>" class="gseo-input" placeholder="Archives de %%date%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Titre Auteur</label><input type="text" name="genuis_seo_tpl_author_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_author_title', '')); ?>" class="gseo-input" placeholder="%%author%% %%page%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Titre Recherche</label><input type="text" name="genuis_seo_tpl_search_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_search_title', '')); ?>" class="gseo-input" placeholder="Recherche : %%searchphrase%% %%sep%% %%sitename%%" /></div>
-                  <div class="gseo-field"><label>Template Titre 404</label><input type="text" name="genuis_seo_tpl_404_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_404_title', '')); ?>" class="gseo-input" placeholder="Page introuvable (404) %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Articles', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_post_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_post_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%page%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Méta Articles', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_post_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_post_desc', '')); ?>" class="gseo-input" placeholder="%%excerpt%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Pages', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_page_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_page_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Méta Pages', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_page_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_page_desc', '')); ?>" class="gseo-input" placeholder="%%excerpt%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Taxonomies', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_tax_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_tax_title', '')); ?>" class="gseo-input" placeholder="%%title%% %%page%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Méta Taxonomies', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_tax_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_tax_desc', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Archives CPT', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_archive_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_archive_title', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Méta Archives CPT', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_archive_desc" value="<?php echo esc_attr(get_option('genuis_seo_tpl_archive_desc', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Archives par Date', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_date_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_date_title', '')); ?>" class="gseo-input" placeholder="%%date%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Auteur', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_author_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_author_title', '')); ?>" class="gseo-input" placeholder="%%author%% %%page%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre Recherche', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_search_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_search_title', '')); ?>" class="gseo-input" placeholder="%%searchphrase%% %%sep%% %%sitename%%" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Template Titre 404', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_tpl_404_title" value="<?php echo esc_attr(get_option('genuis_seo_tpl_404_title', '')); ?>" class="gseo-input" placeholder="404 %%sep%% %%sitename%%" /></div>
                 </div>
                 <div class="gseo-settings-grid" style="margin-top:12px;">
-                  <div class="gseo-field"><label>Google Search Console (code content)</label><input type="text" name="genuis_seo_verify_google" value="<?php echo esc_attr(get_option('genuis_seo_verify_google', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Bing Webmaster Tools</label><input type="text" name="genuis_seo_verify_bing" value="<?php echo esc_attr(get_option('genuis_seo_verify_bing', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Yandex Webmaster</label><input type="text" name="genuis_seo_verify_yandex" value="<?php echo esc_attr(get_option('genuis_seo_verify_yandex', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Pinterest Verification</label><input type="text" name="genuis_seo_verify_pinterest" value="<?php echo esc_attr(get_option('genuis_seo_verify_pinterest', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Baidu Verification</label><input type="text" name="genuis_seo_verify_baidu" value="<?php echo esc_attr(get_option('genuis_seo_verify_baidu', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Google Search Console (code content)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_verify_google" value="<?php echo esc_attr(get_option('genuis_seo_verify_google', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Bing Webmaster Tools', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_verify_bing" value="<?php echo esc_attr(get_option('genuis_seo_verify_bing', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Yandex Webmaster', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_verify_yandex" value="<?php echo esc_attr(get_option('genuis_seo_verify_yandex', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Pinterest Verification', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_verify_pinterest" value="<?php echo esc_attr(get_option('genuis_seo_verify_pinterest', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Baidu Verification', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_verify_baidu" value="<?php echo esc_attr(get_option('genuis_seo_verify_baidu', '')); ?>" class="gseo-input" /></div>
                 </div>
               </div>
 
               <div>
-                <h3>Accueil SEO, Schema, OpenGraph, Bots &amp; Marque Blanche</h3>
+                <h3><?php echo esc_html__('Accueil SEO, Schema, OpenGraph, Bots & Marque Blanche', 'genuis-seo'); ?></h3>
                 <div class="gseo-settings-grid">
-                  <div class="gseo-field"><label>Titre SEO Page d’accueil / Blog</label><input type="text" name="genuis_seo_home_title" value="<?php echo esc_attr(get_option('genuis_seo_home_title', '')); ?>" class="gseo-input" placeholder="Laisser vide pour le titre WordPress par défaut" /></div>
-                  <div class="gseo-field"><label>Méta-description Page d’accueil / Blog</label><input type="text" name="genuis_seo_home_desc" value="<?php echo esc_attr(get_option('genuis_seo_home_desc', '')); ?>" class="gseo-input" placeholder="Description SEO de votre page d’accueil" /></div>
-                  <div class="gseo-field"><label>Nom Schema / Organisation</label><input type="text" name="genuis_seo_schema_org_name" value="<?php echo esc_attr(get_option('genuis_seo_schema_org_name', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Type Schema par défaut</label>
+                  <div class="gseo-field"><label><?php echo esc_html__('Titre SEO Page d’accueil / Blog', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_home_title" value="<?php echo esc_attr(get_option('genuis_seo_home_title', '')); ?>" class="gseo-input" placeholder="<?php esc_attr_e('Laisser vide pour le titre WordPress par défaut', 'genuis-seo'); ?>" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Méta-description Page d’accueil / Blog', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_home_desc" value="<?php echo esc_attr(get_option('genuis_seo_home_desc', '')); ?>" class="gseo-input" placeholder="<?php esc_attr_e('Description SEO de votre page d’accueil', 'genuis-seo'); ?>" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Nom Schema / Organisation', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_schema_org_name" value="<?php echo esc_attr(get_option('genuis_seo_schema_org_name', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Type Schema par défaut', 'genuis-seo'); ?></label>
                     <select name="genuis_seo_schema_default_org" class="gseo-select">
                       <?php $dt = get_option('genuis_seo_schema_default_org', 'Organization'); ?>
                       <option value="Organization" <?php selected($dt, 'Organization'); ?>>Organization</option>
@@ -4393,83 +4876,112 @@ class GenuisSeoConnector {
                       <option value="Person" <?php selected($dt, 'Person'); ?>>Person</option>
                     </select>
                   </div>
-                  <div class="gseo-field"><label>Logo officiel du site Schema (chemin relatif ou URL)</label><input type="text" name="genuis_seo_org_logo" value="<?php echo esc_attr(get_option('genuis_seo_org_logo', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/logo-site.png" /></div>
-                  <div class="gseo-field"><label>Image OpenGraph par défaut (chemin relatif ou URL)</label><input type="text" name="genuis_seo_default_og_image" value="<?php echo esc_attr(get_option('genuis_seo_default_og_image', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/og.jpg" /></div>
-                  <div class="gseo-field"><label>Nom Marque Blanche (Interface Admin)</label><input type="text" name="genuis_seo_whitelabel_name" value="<?php echo esc_attr(get_option('genuis_seo_whitelabel_name', '')); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>Logo Marque Blanche (Header Admin uniquement)</label><input type="text" name="genuis_seo_whitelabel_logo" value="<?php echo esc_attr(get_option('genuis_seo_whitelabel_logo', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/agence-logo.png" /></div>
-                  <div class="gseo-field"><label>URL WhatsAds</label><input type="url" name="genuis_seo_whatsads_url" value="<?php echo esc_attr($whatsads_url); ?>" class="gseo-input" /></div>
-                  <div class="gseo-field"><label>URL Geniis IA</label><input type="url" name="genuis_seo_geniis_url" value="<?php echo esc_attr($geniis_url); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Logo officiel du site Schema (chemin relatif ou URL)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_org_logo" value="<?php echo esc_attr(get_option('genuis_seo_org_logo', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/logo-site.png" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Image OpenGraph par défaut (chemin relatif ou URL)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_default_og_image" value="<?php echo esc_attr(get_option('genuis_seo_default_og_image', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/og.jpg" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Nom Marque Blanche (Interface Admin)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_whitelabel_name" value="<?php echo esc_attr(get_option('genuis_seo_whitelabel_name', '')); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Logo Marque Blanche (Header Admin uniquement)', 'genuis-seo'); ?></label><input type="text" name="genuis_seo_whitelabel_logo" value="<?php echo esc_attr(get_option('genuis_seo_whitelabel_logo', '')); ?>" class="gseo-input" placeholder="/wp-content/uploads/agence-logo.png" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('URL WhatsAds', 'genuis-seo'); ?></label><input type="url" name="genuis_seo_whatsads_url" value="<?php echo esc_attr($whatsads_url); ?>" class="gseo-input" /></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('URL Geniis IA', 'genuis-seo'); ?></label><input type="url" name="genuis_seo_geniis_url" value="<?php echo esc_attr($geniis_url); ?>" class="gseo-input" /></div>
                 </div>
                 <div class="gseo-settings-grid" style="margin-top:12px;">
-                  <div class="gseo-field"><label>Réseaux sociaux Schema sameAs (1 URL par ligne)</label><textarea name="genuis_seo_org_sameas" rows="3" class="gseo-textarea" placeholder="https://www.linkedin.com/company/...&#10;https://www.instagram.com/..."><?php echo esc_textarea(get_option('genuis_seo_org_sameas', '')); ?></textarea></div>
-                  <div class="gseo-field"><label>robots.txt personnalisé</label><textarea name="genuis_seo_robots_txt" rows="3" class="gseo-textarea" placeholder="Laisser vide pour conserver le robots.txt automatique"><?php echo esc_textarea(get_option('genuis_seo_robots_txt', '')); ?></textarea></div>
-                  <div class="gseo-field"><label>/llms.txt personnalisé</label><textarea name="genuis_seo_llms_custom" rows="3" class="gseo-textarea" placeholder="Laisser vide pour génération automatique"><?php echo esc_textarea(get_option('genuis_seo_llms_custom', '')); ?></textarea></div>
-                  <div class="gseo-field"><label>Bots autorisés supplémentaires (1 par ligne)</label><textarea name="genuis_seo_custom_good_bots" rows="2" class="gseo-textarea" placeholder="amazonbot&#10;youbot"><?php echo esc_textarea(get_option('genuis_seo_custom_good_bots', '')); ?></textarea></div>
-                  <div class="gseo-field"><label>Scrapers à bloquer en plus (1 par ligne)</label><textarea name="genuis_seo_custom_bad_bots" rows="2" class="gseo-textarea" placeholder="barkrowler&#10;seokicks"><?php echo esc_textarea(get_option('genuis_seo_custom_bad_bots', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Réseaux sociaux Schema sameAs (1 URL par ligne)', 'genuis-seo'); ?></label><textarea name="genuis_seo_org_sameas" rows="3" class="gseo-textarea" placeholder="https://www.linkedin.com/company/...&#10;https://www.instagram.com/..."><?php echo esc_textarea(get_option('genuis_seo_org_sameas', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('robots.txt personnalisé', 'genuis-seo'); ?></label><textarea name="genuis_seo_robots_txt" rows="3" class="gseo-textarea" placeholder="<?php esc_attr_e('Laisser vide pour conserver le robots.txt automatique', 'genuis-seo'); ?>"><?php echo esc_textarea(get_option('genuis_seo_robots_txt', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('/llms.txt personnalisé', 'genuis-seo'); ?></label><textarea name="genuis_seo_llms_custom" rows="3" class="gseo-textarea" placeholder="<?php esc_attr_e('Laisser vide pour génération automatique', 'genuis-seo'); ?>"><?php echo esc_textarea(get_option('genuis_seo_llms_custom', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Bots autorisés supplémentaires (1 par ligne)', 'genuis-seo'); ?></label><textarea name="genuis_seo_custom_good_bots" rows="2" class="gseo-textarea" placeholder="amazonbot&#10;youbot"><?php echo esc_textarea(get_option('genuis_seo_custom_good_bots', '')); ?></textarea></div>
+                  <div class="gseo-field"><label><?php echo esc_html__('Scrapers à bloquer en plus (1 par ligne)', 'genuis-seo'); ?></label><textarea name="genuis_seo_custom_bad_bots" rows="2" class="gseo-textarea" placeholder="barkrowler&#10;seokicks"><?php echo esc_textarea(get_option('genuis_seo_custom_bad_bots', '')); ?></textarea></div>
                 </div>
               </div>
 
               <div class="gseo-form-row" style="justify-content:space-between;">
-                <button type="submit" class="gseo-btn gseo-btn-primary">Enregistrer les réglages</button>
+                <button type="submit" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Enregistrer les réglages', 'genuis-seo'); ?></button>
                 <div class="gseo-chip-row" style="margin:0;">
-                  <?php if ($whatsads_url): ?><a class="gseo-chip" href="<?php echo esc_url($whatsads_url); ?>" target="_blank" rel="noopener">WhatsAds →</a><?php endif; ?>
-                  <?php if ($geniis_url): ?><a class="gseo-chip" href="<?php echo esc_url($geniis_url); ?>" target="_blank" rel="noopener">Geniis IA →</a><?php endif; ?>
+                  <button type="button" class="gseo-btn" data-gseo-open-modal="whatsads" style="background:#16a34a;color:#fff;border-color:#16a34a;">WhatsAds</button>
+                  <button type="button" class="gseo-btn" data-gseo-open-modal="geniis" style="background:#4f46e5;color:#fff;border-color:#4f46e5;">Geniis IA</button>
                 </div>
               </div>
             </form>
 
+            <?php
+              $cur_loc = class_exists('Genuis_SEO_Auto_Translator') ? Genuis_SEO_Auto_Translator::resolve_locale() : get_locale();
+              $mapped_loc = class_exists('Genuis_SEO_Auto_Translator') ? Genuis_SEO_Auto_Translator::map_to_bundled_locale($cur_loc) : '';
+              $cached_i18n = get_option('genuis_seo_i18n_cache_' . sanitize_key($cur_loc), []);
+              $bundled_list = class_exists('Genuis_SEO_Auto_Translator') ? Genuis_SEO_Auto_Translator::get_bundled_locales() : [];
+            ?>
             <div class="gseo-card">
-              <h3>Google Indexing API (Service Account JSON) &amp; Ping Immédiat</h3>
-              <p>Indexez vos URLs en quelques minutes sur Google. Déposez la clé privée de votre compte de service Google Cloud activé pour l'API Google Search Console / Indexing.</p>
+              <h3><?php echo esc_html__('Traduction Automatique Mondiale (Toutes les langues)', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Le plugin détecte automatiquement la langue de WordPress (y compris les variantes régionales et RTL) et applique les catalogues natifs .mo/.json ou télécharge la traduction complète en arrière-plan pour toute autre langue mondiale.', 'genuis-seo'); ?></p>
+              <div class="gseo-form-row" style="gap:10px;align-items:center;margin-bottom:10px;">
+                <span class="gseo-badge"><?php echo esc_html__('Langue détectée :', 'genuis-seo'); ?> <strong><?php echo esc_html($cur_loc); ?></strong></span>
+                <?php if ($mapped_loc !== ''): ?>
+                  <span class="gseo-badge gseo-badge-ok"><?php echo esc_html__('Catalogue natif actif :', 'genuis-seo'); ?> <?php echo esc_html($mapped_loc); ?></span>
+                <?php elseif (is_array($cached_i18n) && count($cached_i18n) > 0): ?>
+                  <span class="gseo-badge gseo-badge-ok"><?php echo esc_html__('Catalogue cloud en cache :', 'genuis-seo'); ?> <?php echo intval(count($cached_i18n)); ?></span>
+                <?php else: ?>
+                  <span class="gseo-badge"><?php echo esc_html__('Synchronisation automatique active', 'genuis-seo'); ?></span>
+                <?php endif; ?>
+              </div>
+              <p style="font-size:12px;color:#64748b;margin:0 0 10px;"><?php echo esc_html__('Langues embarquées hors-ligne (.po / .mo / .json) :', 'genuis-seo'); ?> <code><?php echo esc_html(implode(', ', $bundled_list)); ?></code> + fr_FR</p>
+              <div class="gseo-form-row">
+                <button type="button" id="gseo-sync-locale-btn" class="gseo-btn"><?php echo esc_html__('Synchroniser la traduction maintenant', 'genuis-seo'); ?></button>
+                <span id="gseo-sync-locale-out" style="font-size:12.5px;color:#475569;"></span>
+              </div>
+            </div>
+
+            <div class="gseo-card">
+              <h3><?php echo esc_html__('Google Indexing API (Service Account JSON) & Ping Immédiat', 'genuis-seo'); ?></h3>
+              <p><?php echo esc_html__('Indexez vos URLs en quelques minutes sur Google. Déposez la clé privée de votre compte de service Google Cloud activé pour l’API Google Search Console / Indexing.', 'genuis-seo'); ?></p>
               <form method="post" action="options.php" style="margin-bottom:14px;">
-                <?php settings_fields('genuis_seo_group'); ?>
+                <?php settings_fields('genuis_seo_gidx_group'); ?>
+                <div style="margin-bottom:10px;">
+                  <label class="gseo-toggle"><span><?php echo esc_html__('Activer le ping automatique Google Indexing à la publication / suppression', 'genuis-seo'); ?></span><input type="checkbox" name="genuis_seo_google_indexing_enabled" value="1" <?php checked(get_option('genuis_seo_google_indexing_enabled', '0'), '1'); ?> /></label>
+                </div>
                 <div class="gseo-field">
-                  <label>Clé Service Account JSON</label>
+                  <label><?php echo esc_html__('Clé Service Account JSON', 'genuis-seo'); ?></label>
                   <textarea name="genuis_seo_google_indexing_key" rows="3" class="gseo-textarea" placeholder='{"type":"service_account","project_id":"...","private_key_id":"...","private_key":"-----BEGIN PRIVATE KEY...","client_email":"...@...iam.gserviceaccount.com"}'><?php echo esc_textarea(get_option('genuis_seo_google_indexing_key', '')); ?></textarea>
                 </div>
                 <div style="margin-top:8px;">
-                  <button type="submit" class="gseo-btn">Enregistrer la clé Google Indexing</button>
+                  <button type="submit" class="gseo-btn"><?php echo esc_html__('Enregistrer Google Indexing', 'genuis-seo'); ?></button>
                 </div>
               </form>
               <form method="post" style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;background:#f8fafc;padding:12px;border-radius:10px;border:1px solid #e2e8f0;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <input type="hidden" name="gs_tab" value="settings" />
                 <div class="gseo-field" style="flex:2;min-width:240px;margin:0;">
-                  <label style="font-size:12px;">URL à soumettre directement à Google</label>
+                  <label style="font-size:12px;"><?php echo esc_html__('URL à soumettre directement à Google', 'genuis-seo'); ?></label>
                   <input type="url" name="gs_google_url" value="<?php echo esc_attr(home_url('/')); ?>" class="gseo-input" required />
                 </div>
                 <div class="gseo-field" style="flex:1;min-width:140px;margin:0;">
-                  <label style="font-size:12px;">Action</label>
+                  <label style="font-size:12px;"><?php echo esc_html__('Action', 'genuis-seo'); ?></label>
                   <select name="gs_google_action" class="gseo-select">
-                    <option value="URL_UPDATED">Mise à jour (URL_UPDATED)</option>
-                    <option value="URL_DELETED">Suppression (URL_DELETED)</option>
+                    <option value="URL_UPDATED"><?php echo esc_html__('Mise à jour (URL_UPDATED)', 'genuis-seo'); ?></option>
+                    <option value="URL_DELETED"><?php echo esc_html__('Suppression (URL_DELETED)', 'genuis-seo'); ?></option>
                   </select>
                 </div>
-                <button type="submit" name="gs_ping_google_indexing" value="1" class="gseo-btn gseo-btn-primary">Ping Google Indexing</button>
+                <button type="submit" name="gs_ping_google_indexing" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Ping Google Indexing', 'genuis-seo'); ?></button>
               </form>
             </div>
 
             <?php if ($can_admin): ?>
               <div class="gseo-card">
-                <h3>Export / Import des Réglages SEO (.JSON)</h3>
-                <p>Transférez toute votre configuration SEO entre sites sans exposer les secrets HMAC.</p>
+                <h3><?php echo esc_html__('Export / Import des Réglages SEO (.JSON)', 'genuis-seo'); ?></h3>
+                <p><?php echo esc_html__('Transférez toute votre configuration SEO entre sites sans exposer les secrets HMAC ni la clé privée Google Service Account.', 'genuis-seo'); ?></p>
                 <div class="gseo-form-row" style="margin-bottom:10px;">
-                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_settings'), 'gs_admin_actions')); ?>">Exporter les réglages (.JSON)</a>
+                  <a class="gseo-btn" href="<?php echo esc_url(wp_nonce_url(admin_url('admin-post.php?action=genuis_export_settings'), 'gs_admin_actions')); ?>"><?php echo esc_html__('Exporter les réglages (.JSON)', 'genuis-seo'); ?></a>
                 </div>
                 <form method="post">
                   <?php wp_nonce_field('gs_admin_actions'); ?>
                   <input type="hidden" name="gs_tab" value="settings" />
-                  <textarea name="gs_settings_json_text" rows="3" class="gseo-textarea" placeholder="Collez ici le contenu JSON exporté depuis Genuis SEO..."></textarea>
-                  <button type="submit" name="gs_import_settings_json" value="1" class="gseo-btn gseo-btn-primary" style="margin-top:8px;">Importer les réglages JSON</button>
+                  <textarea name="gs_settings_json_text" rows="3" class="gseo-textarea" placeholder="<?php esc_attr_e('Collez ici le contenu JSON exporté depuis Genuis SEO...', 'genuis-seo'); ?>"></textarea>
+                  <button type="submit" name="gs_import_settings_json" value="1" class="gseo-btn gseo-btn-primary" style="margin-top:8px;"><?php echo esc_html__('Importer les réglages JSON', 'genuis-seo'); ?></button>
                 </form>
               </div>
               <form method="post" class="gseo-card">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
-                <h3>Contrôle d’accès par Rôle WordPress</h3>
-                <p>Attribuez les permissions Genuis SEO par rôle utilisateur (l’Administrateur conserve toujours tous les droits).</p>
+                <h3><?php echo esc_html__('Contrôle d’accès par Rôle WordPress', 'genuis-seo'); ?></h3>
+                <p><?php echo esc_html__('Attribuez les permissions Genuis SEO par rôle utilisateur (l’Administrateur conserve toujours tous les droits).', 'genuis-seo'); ?></p>
                 <div class="gseo-table-wrap">
                   <table class="gseo-table">
-                    <thead><tr><th>Rôle</th><?php foreach (Genuis_SEO_Multilingual_Roles::get_seo_caps() as $ck => $cl): ?><th><?php echo esc_html($cl); ?></th><?php endforeach; ?></tr></thead>
+                    <thead><tr><th><?php echo esc_html__('Rôle', 'genuis-seo'); ?></th><?php foreach (Genuis_SEO_Multilingual_Roles::get_seo_caps() as $ck => $cl): ?><th><?php echo esc_html($cl); ?></th><?php endforeach; ?></tr></thead>
                     <tbody>
                     <?php
                       global $wp_roles;
@@ -4488,7 +5000,7 @@ class GenuisSeoConnector {
                     </tbody>
                   </table>
                 </div>
-                <div style="margin-top:12px;"><button type="submit" name="gs_save_role_caps" value="1" class="gseo-btn gseo-btn-primary">Enregistrer les permissions</button></div>
+                <div style="margin-top:12px;"><button type="submit" name="gs_save_role_caps" value="1" class="gseo-btn gseo-btn-primary"><?php echo esc_html__('Enregistrer les permissions', 'genuis-seo'); ?></button></div>
               </form>
             <?php endif; ?>
 
@@ -4496,8 +5008,8 @@ class GenuisSeoConnector {
               <form method="post" class="gseo-card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
                 <?php wp_nonce_field('gs_admin_actions'); ?>
                 <input type="hidden" name="gs_tab" value="settings" />
-                <span style="font-size:13px;color:#475569;">Révoquer immédiatement la clé Bridge V1 HMAC enregistrée sur ce site.</span>
-                <button type="submit" name="gs_revoke_hmac" value="1" class="gseo-btn gseo-btn-danger">Révoquer le secret HMAC</button>
+                <span style="font-size:13px;color:#475569;"><?php echo esc_html__('Révoquer immédiatement la clé Bridge V1 HMAC enregistrée sur ce site.', 'genuis-seo'); ?></span>
+                <button type="submit" name="gs_revoke_hmac" value="1" class="gseo-btn gseo-btn-danger"><?php echo esc_html__('Révoquer le secret HMAC', 'genuis-seo'); ?></button>
               </form>
             <?php endif; ?>
           </div>
@@ -4506,8 +5018,32 @@ class GenuisSeoConnector {
       </div>
     </div>
 
+    <?php
+      $modals_nonce = wp_create_nonce('genuis_modals_nonce');
+      $dash_i18n = wp_json_encode([
+        'loadingAnalytics' => __('Chargement des données réelles HMAC Search Console & traceur...', 'genuis-seo'),
+        'analyticsError' => __('Impossible de charger les analytics', 'genuis-seo'),
+        'checkBridge' => __('Vérifiez votre connexion Bridge V1 HMAC.', 'genuis-seo'),
+        'noKeywords' => __('Aucun mot-clé suivi trouvé pour ce site.', 'genuis-seo'),
+        'networkError' => __('Erreur réseau lors du chargement des analytics.', 'genuis-seo'),
+        'hmacTesting' => __('Test HMAC en cours...', 'genuis-seo'),
+        'connected' => __('Connecté :', 'genuis-seo'),
+        'failed' => __('Échec :', 'genuis-seo'),
+        'error' => __('Erreur', 'genuis-seo'),
+        'auditRunning' => __('Audit en cours (Bridge V1 HMAC)...', 'genuis-seo'),
+        'seoScore' => __('Score SEO :', 'genuis-seo'),
+        'critical' => __('Critiques :', 'genuis-seo'),
+        'warnings' => __('Alertes :', 'genuis-seo'),
+        'images' => __('Images :', 'genuis-seo'),
+        'broken' => __('Cassées :', 'genuis-seo'),
+        'health' => __('Santé :', 'genuis-seo'),
+        'syncing' => __('Synchronisation de la traduction...', 'genuis-seo'),
+        'syncDone' => __('Traduction prête :', 'genuis-seo'),
+      ]);
+    ?>
     <script>
     (function(){
+      var i18n = <?php echo $dash_i18n ?: '{}'; ?>;
       document.querySelectorAll('.gs-admin-tab').forEach(function(tab){
         tab.addEventListener('click', function(e){
           e.preventDefault();
@@ -4525,7 +5061,7 @@ class GenuisSeoConnector {
         var tbody = document.getElementById('gs-analytics-kw-tbody');
         if (!tbody) return;
         if (refreshBtn) refreshBtn.disabled = true;
-        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#64748b;">Chargement des données réelles HMAC Search Console &amp; traceur...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#64748b;">' + esc(i18n.loadingAnalytics) + '</td></tr>';
         try {
           var fd = new FormData();
           fd.append('action', 'genuis_fetch_wp_analytics');
@@ -4534,7 +5070,7 @@ class GenuisSeoConnector {
           var r = await fetch(ajaxurl, { method: 'POST', body: fd });
           var j = await r.json();
           if (!j.success) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#dc2626;">Impossible de charger les analytics (' + esc(j.data || 'Erreur') + '). Vérifiez votre connexion Bridge V1 HMAC.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#dc2626;">' + esc(i18n.analyticsError) + ' (' + esc(j.data || i18n.error) + '). ' + esc(i18n.checkBridge) + '</td></tr>';
             return;
           }
           var d = j.data;
@@ -4547,7 +5083,7 @@ class GenuisSeoConnector {
 
           var kws = d.keywords || [];
           if (!kws.length) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#64748b;">Aucun mot-clé suivi trouvé pour ce site.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#64748b;">' + esc(i18n.noKeywords) + '</td></tr>';
           } else {
             tbody.innerHTML = kws.map(function(k){
               var diff = k.diff || 0;
@@ -4556,7 +5092,7 @@ class GenuisSeoConnector {
             }).join('');
           }
         } catch (err) {
-          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#dc2626;">Erreur réseau lors du chargement des analytics.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:16px;color:#dc2626;">' + esc(i18n.networkError) + '</td></tr>';
         } finally {
           if (refreshBtn) refreshBtn.disabled = false;
         }
@@ -4586,7 +5122,7 @@ class GenuisSeoConnector {
       document.querySelector('.gs-test-hmac')?.addEventListener('click', async function(){
         var out = document.getElementById('gs-hmac-test-out');
         out.style.color = '#475569';
-        out.textContent = 'Test HMAC en cours...';
+        out.textContent = i18n.hmacTesting;
         var fd = new FormData();
         fd.append('action', 'genuis_test_hmac_connection');
         fd.append('nonce', '<?php echo esc_js($audit_nonce); ?>');
@@ -4594,16 +5130,39 @@ class GenuisSeoConnector {
         var j = await r.json();
         if (j.success) {
           out.style.color = '#059669';
-          out.textContent = 'Connecté : ' + (j.data.siteName || j.data.normalizedDomain || 'OK');
+          out.textContent = i18n.connected + ' ' + (j.data.siteName || j.data.normalizedDomain || 'OK');
         } else {
           out.style.color = '#dc2626';
-          out.textContent = 'Échec : ' + (j.data || 'Erreur');
+          out.textContent = i18n.failed + ' ' + (j.data || i18n.error);
+        }
+      });
+      document.getElementById('gseo-sync-locale-btn')?.addEventListener('click', async function(){
+        var out = document.getElementById('gseo-sync-locale-out');
+        if (!out) return;
+        out.style.color = '#475569';
+        out.textContent = i18n.syncing;
+        try {
+          var fd = new FormData();
+          fd.append('action', 'genuis_sync_locale');
+          fd.append('nonce', '<?php echo esc_js($modals_nonce); ?>');
+          var r = await fetch(ajaxurl, { method: 'POST', body: fd });
+          var j = await r.json();
+          if (j.success) {
+            out.style.color = '#059669';
+            out.textContent = i18n.syncDone + ' ' + (j.data.locale || '') + ' (' + (j.data.count || 0) + ')';
+          } else {
+            out.style.color = '#dc2626';
+            out.textContent = i18n.failed + ' ' + (j.data || i18n.error);
+          }
+        } catch (err) {
+          out.style.color = '#dc2626';
+          out.textContent = i18n.error;
         }
       });
       document.querySelectorAll('.gs-wp-audit').forEach(function(btn){
         btn.addEventListener('click', async function(){
           var out = document.getElementById('gs-wp-audit-out');
-          out.textContent = 'Audit ' + btn.dataset.mode + ' en cours (Bridge V1 HMAC)...';
+          out.textContent = '[' + btn.dataset.mode + '] ' + i18n.auditRunning;
           var fd = new FormData();
           fd.append('action', 'genuis_run_wp_audit');
           fd.append('nonce', '<?php echo esc_js($audit_nonce); ?>');
@@ -4611,18 +5170,30 @@ class GenuisSeoConnector {
           fd.append('url', '<?php echo esc_js(home_url('/')); ?>');
           var r = await fetch(ajaxurl, { method: 'POST', body: fd });
           var j = await r.json();
-          if (!j.success) { out.textContent = 'Erreur : ' + j.data; return; }
+          if (!j.success) { out.textContent = i18n.error + ': ' + j.data; return; }
           var d = j.data;
           if (d.mode === 'seo' && d.audit) {
             var list = (d.audit.issues || []).slice(0, 12).map(function(i){
               return '<li><strong>[' + esc(i.severity) + '] ' + esc(i.title) + '</strong> — ' + esc(i.recommendation) + '</li>';
             }).join('');
-            out.innerHTML = '<p><strong>Score SEO : ' + esc(d.audit.seoScore) + '/100</strong> · Critiques : ' + esc(d.audit.criticalCount) + ' · Alertes : ' + esc(d.audit.warningCount) + '</p><ul>' + list + '</ul>';
+            out.innerHTML = '<p><strong>' + esc(i18n.seoScore) + ' ' + esc(d.audit.seoScore) + '/100</strong> · ' + esc(i18n.critical) + ' ' + esc(d.audit.criticalCount) + ' · ' + esc(i18n.warnings) + ' ' + esc(d.audit.warningCount) + '</p><ul>' + list + '</ul>';
           } else if (d.mode === 'images' && d.report) {
-            out.innerHTML = '<p>Images : <strong>' + esc(d.report.totalImages) + '</strong> · Cassées : <strong>' + esc(d.report.brokenCount) + '</strong> · Santé : <strong>' + esc(d.report.healthScore) + '/100</strong></p>';
+            out.innerHTML = '<p>' + esc(i18n.images) + ' <strong>' + esc(d.report.totalImages) + '</strong> · ' + esc(i18n.broken) + ' <strong>' + esc(d.report.brokenCount) + '</strong> · ' + esc(i18n.health) + ' <strong>' + esc(d.report.healthScore) + '/100</strong></p>';
           } else if (d.mode === 'pagespeed') {
-            out.innerHTML = '<p>PageSpeed Mobile : <strong>' + esc(d.mobile?.scores?.performance ?? 'N/A') + '</strong> · Desktop : <strong>' + esc(d.desktop?.scores?.performance ?? 'N/A') + '</strong></p>';
+            out.innerHTML = '<p>PageSpeed Mobile: <strong>' + esc(d.mobile?.scores?.performance ?? 'N/A') + '</strong> · Desktop: <strong>' + esc(d.desktop?.scores?.performance ?? 'N/A') + '</strong></p>';
           }
+        });
+      });
+      document.querySelectorAll('.gs-remove-loc').forEach(function(btn){
+        btn.addEventListener('click', function(){
+          var card = btn.closest('.gs-loc-card');
+          if (!card) return;
+          var flag = card.querySelector('.gs-loc-del-flag');
+          if (flag) flag.value = '1';
+          card.querySelectorAll('input[type="text"]').forEach(function(inp){ inp.value = ''; });
+          card.style.display = 'none';
+          var hint = document.getElementById('gs-loc-dirty-hint');
+          if (hint) hint.style.display = 'inline';
         });
       });
     })();
@@ -4639,26 +5210,26 @@ if (defined('WP_CLI') && WP_CLI) {
     public function status() {
       WP_CLI::log('Genuis SEO Connector v' . GENUIS_SEO_VERSION . ' (DB ' . GENUIS_SEO_DB_VERSION . ')');
       WP_CLI::log('Home URL: ' . home_url('/'));
-      WP_CLI::log('SaaS URL: ' . (Genuis_SEO_Config::get_saas_url() ?: 'non configuré'));
-      WP_CLI::log('Site Key: ' . (Genuis_SEO_Config::get_site_key() ?: 'non configurée'));
-      WP_CLI::log('Tables SQL prêtes: ' . (Genuis_SEO_DB_Schema::tables_ready() ? 'OUI' : 'NON'));
+      WP_CLI::log('SaaS URL: ' . (Genuis_SEO_Config::get_saas_url() ?: __('non configuré', 'genuis-seo')));
+      WP_CLI::log('Site Key: ' . (Genuis_SEO_Config::get_site_key() ?: __('non configurée', 'genuis-seo')));
+      WP_CLI::log(__('Tables SQL prêtes :', 'genuis-seo') . ' ' . (Genuis_SEO_DB_Schema::tables_ready() ? 'OK' : 'NO'));
     }
     public function domain_sync() {
       delete_option('genuis_seo_https_normalized');
       Genuis_SEO_Config::maybe_handle_domain_change();
       flush_rewrite_rules(false);
-      WP_CLI::success('Synchronisation de domaine et réécritures terminées pour ' . home_url('/'));
+      WP_CLI::success(__('Synchronisation de domaine et réécritures terminées :', 'genuis-seo') . ' ' . home_url('/'));
     }
     public function flush_sitemaps() {
       Genuis_SEO_Sitemap_Llms::flush_sitemap_caches();
       flush_rewrite_rules(false);
-      WP_CLI::success('Caches Sitemap & règles de réécriture actualisés.');
+      WP_CLI::success(__('Caches Sitemap & règles de réécriture actualisés.', 'genuis-seo'));
     }
     public function migrate() {
       Genuis_SEO_Migration_Helper::snapshot_before_migration();
       $redirs = 0;
       $metas = Genuis_SEO_Migration_Helper::import_meta_non_destructive($redirs);
-      WP_CLI::success($metas . ' fiches SEO et ' . $redirs . ' redirections importées.');
+      WP_CLI::success(sprintf(__('%d fiches SEO et %d redirections importées.', 'genuis-seo'), $metas, $redirs));
     }
     public function export_settings() {
       WP_CLI::line(wp_json_encode([
@@ -4689,6 +5260,7 @@ if (!defined('ABSPATH')) exit;
 class Genuis_SEO_Cookie_Banner {
   public static function init() {
     add_action('wp_head', [__CLASS__, 'render_consent_defaults'], 1);
+    add_action('wp_enqueue_scripts', [__CLASS__, 'enqueue_assets']);
     add_action('wp_footer', [__CLASS__, 'render_banner'], 95);
     add_filter('script_loader_tag', [__CLASS__, 'filter_script_tag'], 20, 3);
     add_filter('embed_oembed_html', [__CLASS__, 'filter_oembed_html'], 20, 3);
@@ -4700,6 +5272,21 @@ class Genuis_SEO_Cookie_Banner {
     add_filter('wp_consent_api_registered_marketing', '__return_true');
   }
 
+  public static function enqueue_assets() {
+    if (is_admin() || get_option('genuis_seo_cookie_banner_enabled', '0') !== '1') return;
+    $ver = defined('GENUIS_SEO_VERSION') ? GENUIS_SEO_VERSION : '1.0.0';
+    $url = plugin_dir_url(GENUIS_SEO_PLUGIN_FILE) . 'assets/js/genuis-cookie-banner.js';
+    wp_enqueue_script('genuis-seo-cookie-banner', $url, [], $ver, true);
+    wp_localize_script('genuis-seo-cookie-banner', 'GenuisConsentCfg', [
+      'ajaxUrl' => admin_url('admin-ajax.php'),
+      'restUrl' => rest_url('genuis-seo/v1/consent-proof'),
+      'nonce' => wp_create_nonce('gseo_consent_nonce'),
+    ]);
+    if (function_exists('wp_set_script_translations')) {
+      wp_set_script_translations('genuis-seo-cookie-banner', 'genuis-seo', dirname(GENUIS_SEO_PLUGIN_FILE) . '/languages');
+    }
+  }
+
   public static function register_rest_routes() {
     register_rest_route('genuis-seo/v1', '/consent-proof', [
       'methods' => 'POST',
@@ -4708,20 +5295,74 @@ class Genuis_SEO_Cookie_Banner {
     ]);
   }
 
+  private static function check_consent_origin_and_rate_limit() {
+    $home_host = strtolower((string) wp_parse_url(home_url('/'), PHP_URL_HOST));
+    $origin = isset($_SERVER['HTTP_ORIGIN']) && is_string($_SERVER['HTTP_ORIGIN']) ? trim($_SERVER['HTTP_ORIGIN']) : '';
+    if ($origin !== '' && $home_host !== '') {
+      $o_host = strtolower((string) wp_parse_url($origin, PHP_URL_HOST));
+      if ($o_host === '' || $o_host !== $home_host) {
+        return new WP_Error('genuis_consent_origin', __('Origine non autorisée.', 'genuis-seo'), ['status' => 403]);
+      }
+    }
+    $ref = isset($_SERVER['HTTP_REFERER']) && is_string($_SERVER['HTTP_REFERER']) ? trim($_SERVER['HTTP_REFERER']) : '';
+    if ($origin === '' && $ref !== '' && $home_host !== '') {
+      $r_host = strtolower((string) wp_parse_url($ref, PHP_URL_HOST));
+      if ($r_host !== '' && $r_host !== $home_host) {
+        return new WP_Error('genuis_consent_referer', __('Référent non autorisé.', 'genuis-seo'), ['status' => 403]);
+      }
+    }
+    $ip = class_exists('Genuis_SEO_Bot_Shield_404') ? Genuis_SEO_Bot_Shield_404::get_client_ip() : (isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '');
+    if ($ip !== '') {
+      $bucket = intval(floor(time() / 60));
+      $ip_hash = md5('consent|' . $bucket . '|' . $ip);
+      $cnt = 1;
+      if (class_exists('Genuis_SEO_DB_Schema') && Genuis_SEO_DB_Schema::table_exists('genuis_rate_limits')) {
+        global $wpdb;
+        $table = $wpdb->prefix . 'genuis_rate_limits';
+        $expires = gmdate('Y-m-d H:i:s', ($bucket + 2) * 60);
+        $wpdb->query($wpdb->prepare(
+          "INSERT INTO {$table} (ip_hash, bucket, hits, expires_at) VALUES (%s, %d, 1, %s) ON DUPLICATE KEY UPDATE hits = hits + 1",
+          $ip_hash,
+          $bucket,
+          $expires
+        ));
+        $cnt = intval($wpdb->get_var($wpdb->prepare("SELECT hits FROM {$table} WHERE ip_hash = %s AND bucket = %d", $ip_hash, $bucket)));
+      } else {
+        $tk = 'genuis_c_rl_' . $ip_hash;
+        $cnt = intval(get_transient($tk)) + 1;
+        set_transient($tk, $cnt, 90);
+      }
+      if ($cnt > 15) {
+        return new WP_Error('genuis_consent_rate_limit', __('Trop de requêtes.', 'genuis-seo'), ['status' => 429]);
+      }
+    }
+    return true;
+  }
+
   public static function rest_record_consent($request) {
-    $params = $request instanceof WP_REST_Request ? ($request->get_json_params() ?: $request->get_body_params()) : [];
-    $status = sanitize_text_field($params['status'] ?? 'declined');
+    $guard = self::check_consent_origin_and_rate_limit();
+    if (is_wp_error($guard)) {
+      $status_code = intval(($guard->get_error_data()['status'] ?? 403));
+      return new WP_REST_Response(['recorded' => false, 'error' => $guard->get_error_code()], $status_code);
+    }
+    $raw_params = $request instanceof WP_REST_Request ? ($request->get_json_params() ?: $request->get_body_params()) : [];
+    if (!is_array($raw_params)) {
+      return new WP_REST_Response(['recorded' => false, 'error' => 'invalid_payload'], 400);
+    }
+    $params = $raw_params;
+    $status = isset($params['status']) && is_string($params['status']) ? sanitize_text_field($params['status']) : '';
     if (!in_array($status, ['accepted', 'declined', 'custom'], true)) {
-      $status = 'declined';
+      return new WP_REST_Response(['recorded' => false, 'error' => 'invalid_status'], 400);
     }
     $analytics = !empty($params['analytics']) ? 1 : 0;
     $marketing = !empty($params['marketing']) ? 1 : 0;
-    $cid = sanitize_text_field($params['consent_id'] ?? '');
-    if ($cid === '') {
+    $raw_cid = isset($params['consent_id']) && is_string($params['consent_id']) ? trim($params['consent_id']) : '';
+    if (!preg_match('/^[A-Za-z0-9_-]{4,64}$/', $raw_cid)) {
       $ip = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
       $cid = 'gc_' . substr(hash('sha256', wp_salt('auth') . '|' . $ip . '|' . gmdate('Y-m-d')), 0, 28);
+    } else {
+      $cid = $raw_cid;
     }
-    $cid = substr($cid, 0, 64);
     if (class_exists('Genuis_SEO_DB_Schema') && Genuis_SEO_DB_Schema::table_exists('genuis_consent_log')) {
       global $wpdb;
       $wpdb->insert("{$wpdb->prefix}genuis_consent_log", [
@@ -4794,18 +5435,24 @@ class Genuis_SEO_Cookie_Banner {
 
   public static function ajax_record_consent() {
     check_ajax_referer('gseo_consent_nonce');
-    $status = sanitize_text_field(class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::post_str('status', 'declined') : 'declined');
+    $guard = self::check_consent_origin_and_rate_limit();
+    if (is_wp_error($guard)) {
+      $status_code = intval(($guard->get_error_data()['status'] ?? 403));
+      wp_send_json_error(['error' => $guard->get_error_code()], $status_code);
+    }
+    $status = sanitize_text_field(class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::post_str('status', '') : '');
     if (!in_array($status, ['accepted', 'declined', 'custom'], true)) {
-      $status = 'declined';
+      wp_send_json_error(['error' => 'invalid_status'], 400);
     }
     $analytics = (class_exists('Genuis_SEO_Config') && Genuis_SEO_Config::post_str('analytics', '0') === '1') ? 1 : 0;
     $marketing = (class_exists('Genuis_SEO_Config') && Genuis_SEO_Config::post_str('marketing', '0') === '1') ? 1 : 0;
-    $cid = sanitize_text_field(class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::post_str('consent_id', '') : '');
-    if ($cid === '') {
+    $raw_cid = trim(class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::post_str('consent_id', '') : '');
+    if (!preg_match('/^[A-Za-z0-9_-]{4,64}$/', $raw_cid)) {
       $ip = isset($_SERVER['REMOTE_ADDR']) && is_string($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '';
       $cid = 'gc_' . substr(hash('sha256', wp_salt('auth') . '|' . $ip . '|' . gmdate('Y-m-d')), 0, 28);
+    } else {
+      $cid = $raw_cid;
     }
-    $cid = substr($cid, 0, 64);
     if (class_exists('Genuis_SEO_DB_Schema') && Genuis_SEO_DB_Schema::table_exists('genuis_consent_log')) {
       global $wpdb;
       $wpdb->insert("{$wpdb->prefix}genuis_consent_log", [
@@ -4843,7 +5490,7 @@ class Genuis_SEO_Cookie_Banner {
               def.ad_personalization = 'granted';
             }
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug(e); }
         gtag('consent', 'default', def);
       })();
     </script>
@@ -4854,222 +5501,35 @@ class Genuis_SEO_Cookie_Banner {
     if (is_admin() || get_option('genuis_seo_cookie_banner_enabled', '0') !== '1') return;
     $policy_raw = get_option('genuis_seo_cookie_policy_url', '/politique-de-confidentialite/');
     $policy_url = esc_url(class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::resolve_local_url($policy_raw) : home_url('/politique-de-confidentialite/'));
-    $site_name = esc_html(get_bloginfo('name') ?: 'Ce site');
+    $site_name = esc_html(get_bloginfo('name') ?: __('Ce site', 'genuis-seo'));
     $btn_pos = get_option('genuis_seo_cookie_btn_pos', 'left');
     $reopen_pos = ($btn_pos === 'right') ? 'right:16px;left:auto;' : 'left:16px;';
-    $consent_ajax_cfg = wp_json_encode([
-      'ajaxUrl' => admin_url('admin-ajax.php'),
-      'restUrl' => rest_url('genuis-seo/v1/consent-proof'),
-      'nonce' => wp_create_nonce('gseo_consent_nonce'),
-    ]);
+    $rtl = (function_exists('is_rtl') && is_rtl()) ? ' dir="rtl"' : '';
     ?>
     <?php if ($btn_pos !== 'hidden'): ?>
-      <button type="button" id="gseo-cb-reopen" aria-label="<?php esc_attr_e('Gérer mes cookies', 'genuis-seo'); ?>" style="display:none;position:fixed;<?php echo $reopen_pos; ?>bottom:16px;z-index:99998;padding:7px 12px;border-radius:999px;border:1px solid rgba(148,163,184,0.45);background:rgba(15,23,42,0.92);color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;font-size:11.5px;font-weight:600;cursor:pointer;box-shadow:0 8px 20px rgba(2,6,23,0.28);">Cookies</button>
+      <button type="button" id="gseo-cb-reopen" aria-label="<?php esc_attr_e('Gérer mes cookies', 'genuis-seo'); ?>" style="display:none;position:fixed;<?php echo $reopen_pos; ?>bottom:16px;z-index:99998;padding:7px 12px;border-radius:999px;border:1px solid rgba(148,163,184,0.45);background:rgba(15,23,42,0.92);color:#e2e8f0;font-family:system-ui,-apple-system,sans-serif;font-size:11.5px;font-weight:600;cursor:pointer;box-shadow:0 8px 20px rgba(2,6,23,0.28);"><?php echo esc_html__('Cookies', 'genuis-seo'); ?></button>
     <?php endif; ?>
-    <div id="gseo-cookie-banner" role="dialog" aria-live="polite" aria-label="Préférences de confidentialité" style="display:none;position:fixed;left:16px;right:16px;bottom:16px;z-index:99999;max-width:720px;margin:0 auto;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:14px;padding:16px 18px;box-shadow:0 18px 40px rgba(2,6,23,0.45);font-family:system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.45;">
+    <div id="gseo-cookie-banner"<?php echo $rtl; ?> role="dialog" aria-live="polite" aria-label="<?php esc_attr_e('Préférences de confidentialité', 'genuis-seo'); ?>" style="display:none;position:fixed;left:16px;right:16px;bottom:16px;z-index:99999;max-width:720px;margin:0 auto;background:#0f172a;color:#f8fafc;border:1px solid rgba(148,163,184,0.28);border-radius:14px;padding:16px 18px;box-shadow:0 18px 40px rgba(2,6,23,0.45);font-family:system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.45;">
       <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
         <div style="flex:1;min-width:240px;">
-          <strong style="display:block;margin-bottom:4px;font-size:14px;">Confidentialité &amp; Cookies</strong>
-          <span><?php echo $site_name; ?> respecte votre vie privée. Choisissez vos préférences — aucun script non essentiel n’est chargé sans votre accord. <a href="<?php echo $policy_url; ?>" style="color:#5eead4;text-decoration:underline;">Politique de confidentialité</a></span>
+          <strong style="display:block;margin-bottom:4px;font-size:14px;"><?php echo esc_html__('Confidentialité & Cookies', 'genuis-seo'); ?></strong>
+          <span><?php echo $site_name; ?> — <?php echo esc_html__('respecte votre vie privée. Choisissez vos préférences — aucun script non essentiel n’est chargé sans votre accord.', 'genuis-seo'); ?> <a href="<?php echo $policy_url; ?>" style="color:#5eead4;text-decoration:underline;"><?php echo esc_html__('Politique de confidentialité', 'genuis-seo'); ?></a></span>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;flex-shrink:0;">
-          <button type="button" id="gseo-cb-customize" style="padding:9px 12px;border-radius:9px;border:1px solid rgba(148,163,184,0.4);background:rgba(255,255,255,0.06);color:#e2e8f0;font-weight:600;font-size:12px;cursor:pointer;">Personnaliser</button>
-          <button type="button" id="gseo-cb-decline" style="padding:9px 14px;border-radius:9px;border:1px solid rgba(248,250,252,0.35);background:transparent;color:#f8fafc;font-weight:600;font-size:12px;cursor:pointer;">Tout refuser</button>
-          <button type="button" id="gseo-cb-accept" style="padding:9px 14px;border-radius:9px;border:1px solid #0d9488;background:#0d9488;color:#ffffff;font-weight:600;font-size:12px;cursor:pointer;">Tout accepter</button>
+          <button type="button" id="gseo-cb-customize" style="padding:9px 12px;border-radius:9px;border:1px solid rgba(148,163,184,0.4);background:rgba(255,255,255,0.06);color:#e2e8f0;font-weight:600;font-size:12px;cursor:pointer;"><?php echo esc_html__('Personnaliser', 'genuis-seo'); ?></button>
+          <button type="button" id="gseo-cb-decline" style="padding:9px 14px;border-radius:9px;border:1px solid rgba(248,250,252,0.35);background:transparent;color:#f8fafc;font-weight:600;font-size:12px;cursor:pointer;"><?php echo esc_html__('Tout refuser', 'genuis-seo'); ?></button>
+          <button type="button" id="gseo-cb-accept" style="padding:9px 14px;border-radius:9px;border:1px solid #0d9488;background:#0d9488;color:#ffffff;font-weight:600;font-size:12px;cursor:pointer;"><?php echo esc_html__('Tout accepter', 'genuis-seo'); ?></button>
         </div>
       </div>
       <div id="gseo-cb-prefs" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid rgba(148,163,184,0.22);gap:10px;flex-direction:column;">
-        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#cbd5e1;"><input type="checkbox" checked disabled /> <strong>Essentiels</strong> — Sécurité et fonctionnement du site (toujours actifs)</label>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#f8fafc;cursor:pointer;"><input type="checkbox" id="gseo-cb-analytics" /> <strong>Mesure d’audience</strong> — Statistiques anonymisées de fréquentation</label>
-        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#f8fafc;cursor:pointer;"><input type="checkbox" id="gseo-cb-marketing" /> <strong>Marketing</strong> — Pixels publicitaires et suivi de conversions</label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#cbd5e1;"><input type="checkbox" checked disabled /> <strong><?php echo esc_html__('Essentiels', 'genuis-seo'); ?></strong> — <?php echo esc_html__('Sécurité et fonctionnement du site (toujours actifs)', 'genuis-seo'); ?></label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#f8fafc;cursor:pointer;"><input type="checkbox" id="gseo-cb-analytics" /> <strong><?php echo esc_html__('Mesure d’audience', 'genuis-seo'); ?></strong> — <?php echo esc_html__('Statistiques anonymisées de fréquentation', 'genuis-seo'); ?></label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#f8fafc;cursor:pointer;"><input type="checkbox" id="gseo-cb-marketing" /> <strong><?php echo esc_html__('Marketing', 'genuis-seo'); ?></strong> — <?php echo esc_html__('Pixels publicitaires et suivi de conversions', 'genuis-seo'); ?></label>
         <div style="display:flex;justify-content:flex-end;">
-          <button type="button" id="gseo-cb-save" style="padding:8px 14px;border-radius:8px;border:1px solid #0d9488;background:#0d9488;color:#fff;font-weight:600;font-size:12px;cursor:pointer;">Enregistrer mes choix</button>
+          <button type="button" id="gseo-cb-save" style="padding:8px 14px;border-radius:8px;border:1px solid #0d9488;background:#0d9488;color:#fff;font-weight:600;font-size:12px;cursor:pointer;"><?php echo esc_html__('Enregistrer mes choix', 'genuis-seo'); ?></button>
         </div>
       </div>
     </div>
-    <script>
-    (function(){
-      var key = 'genuis_cookie_consent';
-      var idKey = 'genuis_cookie_consent_id';
-      var ajaxCfg = <?php echo $consent_ajax_cfg; ?>;
-      var el = document.getElementById('gseo-cookie-banner');
-      var reopen = document.getElementById('gseo-cb-reopen');
-      var prefsBox = document.getElementById('gseo-cb-prefs');
-      if (!el) return;
-      function getConsentId() {
-        try {
-          var existingId = localStorage.getItem(idKey);
-          if (existingId) return existingId;
-          var gen = 'gc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
-          localStorage.setItem(idKey, gen);
-          return gen;
-        } catch(e) { return 'gc_anon'; }
-      }
-      function updateGoogleConsentMode(prefs) {
-        try {
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){ window.dataLayer.push(arguments); }
-          gtag('consent', 'update', {
-            analytics_storage: prefs.analytics ? 'granted' : 'denied',
-            ad_storage: prefs.marketing ? 'granted' : 'denied',
-            ad_user_data: prefs.marketing ? 'granted' : 'denied',
-            ad_personalization: prefs.marketing ? 'granted' : 'denied'
-          });
-          if (typeof window.wp_set_consent === 'function') {
-            window.wp_set_consent('statistics', prefs.analytics ? 'allow' : 'deny');
-            window.wp_set_consent('marketing', prefs.marketing ? 'allow' : 'deny');
-          }
-        } catch(e) {}
-      }
-      function clearCookie(name) {
-        var host = window.location.hostname;
-        var parts = host.split('.');
-        var domains = ['', host];
-        if (parts.length >= 2) domains.push('.' + parts.slice(-2).join('.'));
-        domains.forEach(function(d){
-          document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/' + (d ? ';domain=' + d : '');
-        });
-      }
-      function enforceRevocation(prefs) {
-        if (!prefs.analytics) {
-          ['_ga', '_gid', '_gat'].forEach(clearCookie);
-          document.cookie.split(';').forEach(function(c){
-            var cname = c.split('=')[0].trim();
-            if (cname.indexOf('_ga_') === 0) clearCookie(cname);
-          });
-        }
-        if (!prefs.marketing) {
-          ['_fbp', '_fbc', '_ttclid', '_gcl_au'].forEach(clearCookie);
-        }
-      }
-      function activateAllowedScripts(prefs) {
-        document.querySelectorAll('script[type="text/plain"][data-gseo-consent]').forEach(function(oldScript){
-          var cat = oldScript.getAttribute('data-gseo-consent');
-          if ((cat === 'analytics' && prefs.analytics) || (cat === 'marketing' && prefs.marketing)) {
-            var s = document.createElement('script');
-            s.async = false;
-            Array.from(oldScript.attributes).forEach(function(attr){
-              if (attr.name === 'type' || attr.name === 'data-gseo-consent') return;
-              s.setAttribute(attr.name, attr.value);
-            });
-            s.text = oldScript.textContent || '';
-            oldScript.parentNode.replaceChild(s, oldScript);
-          }
-        });
-        if (prefs.marketing) {
-          document.querySelectorAll('iframe[data-gseo-src]').forEach(function(ifr){
-            var src = ifr.getAttribute('data-gseo-src');
-            if (src) {
-              ifr.setAttribute('src', src);
-              ifr.removeAttribute('data-gseo-src');
-            }
-            var gate = ifr.parentNode && ifr.parentNode.querySelector ? ifr.parentNode.querySelector('.gseo-embed-gate') : null;
-            if (gate) gate.remove();
-          });
-        }
-      }
-      function readSaved() {
-        try {
-          var raw = localStorage.getItem(key);
-          if (!raw) return null;
-          if (raw === 'accepted') return { status: 'accepted', analytics: true, marketing: true };
-          if (raw === 'declined') return { status: 'declined', analytics: false, marketing: false };
-          return JSON.parse(raw);
-        } catch(e) { return null; }
-      }
-      function openPrefsModal() {
-        var cur = readSaved() || { analytics: false, marketing: false };
-        var aBox = document.getElementById('gseo-cb-analytics');
-        var mBox = document.getElementById('gseo-cb-marketing');
-        if (aBox) aBox.checked = !!cur.analytics;
-        if (mBox) mBox.checked = !!cur.marketing;
-        if (prefsBox) prefsBox.style.display = 'flex';
-        if (reopen) reopen.style.display = 'none';
-        el.style.display = 'block';
-      }
-      function logConsentProof(prefs) {
-        if (!ajaxCfg || !window.fetch) return;
-        try {
-          var payload = {
-            consent_id: getConsentId(),
-            status: prefs.status,
-            analytics: prefs.analytics ? 1 : 0,
-            marketing: prefs.marketing ? 1 : 0
-          };
-          if (ajaxCfg.restUrl) {
-            fetch(ajaxCfg.restUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-              keepalive: true
-            }).catch(function(){});
-            return;
-          }
-          if (ajaxCfg.ajaxUrl) {
-            var fd = new FormData();
-            fd.append('action', 'genuis_record_consent');
-            fd.append('_ajax_nonce', ajaxCfg.nonce || '');
-            fd.append('consent_id', payload.consent_id);
-            fd.append('status', payload.status);
-            fd.append('analytics', payload.analytics ? '1' : '0');
-            fd.append('marketing', payload.marketing ? '1' : '0');
-            fetch(ajaxCfg.ajaxUrl, { method: 'POST', credentials: 'same-origin', body: fd, keepalive: true }).catch(function(){});
-          }
-        } catch(e) {}
-      }
-      function saveChoice(status, analytics, marketing) {
-        var prefs = { status: status, analytics: !!analytics, marketing: !!marketing, updatedAt: new Date().toISOString() };
-        try { localStorage.setItem(key, JSON.stringify(prefs)); } catch(e) {}
-        try {
-          var sec = window.location.protocol === 'https:' ? ';Secure' : '';
-          document.cookie = 'gseo_consent=' + encodeURIComponent(status) + ';path=/;max-age=15552000;SameSite=Lax' + sec;
-        } catch(e) {}
-        el.style.display = 'none';
-        if (reopen) reopen.style.display = 'inline-block';
-        updateGoogleConsentMode(prefs);
-        enforceRevocation(prefs);
-        activateAllowedScripts(prefs);
-        logConsentProof(prefs);
-        try { window.dispatchEvent(new CustomEvent('genuis:consent', { detail: prefs })); } catch(e) {}
-      }
-      var existing = readSaved();
-      if (existing && (existing.status === 'accepted' || existing.status === 'declined' || existing.status === 'custom')) {
-        updateGoogleConsentMode(existing);
-        enforceRevocation(existing);
-        activateAllowedScripts(existing);
-        if (reopen) reopen.style.display = 'inline-block';
-      } else {
-        el.style.display = 'block';
-      }
-      if (reopen) {
-        reopen.addEventListener('click', openPrefsModal);
-      }
-      document.addEventListener('click', function(ev){
-        var trig = ev.target && ev.target.closest ? ev.target.closest('.gseo-open-cookie-settings, a[href="#gseo-cookies"]') : null;
-        if (trig) {
-          ev.preventDefault();
-          openPrefsModal();
-          return;
-        }
-        var allowEmbed = ev.target && ev.target.closest ? ev.target.closest('.gseo-embed-allow-btn') : null;
-        if (allowEmbed) {
-          ev.preventDefault();
-          var cur = readSaved() || { analytics: false, marketing: false };
-          saveChoice(cur.analytics ? 'accepted' : 'custom', !!cur.analytics, true);
-        }
-      });
-      document.getElementById('gseo-cb-customize')?.addEventListener('click', function(){
-        if (prefsBox) prefsBox.style.display = prefsBox.style.display === 'flex' ? 'none' : 'flex';
-      });
-      document.getElementById('gseo-cb-accept')?.addEventListener('click', function(){ saveChoice('accepted', true, true); });
-      document.getElementById('gseo-cb-decline')?.addEventListener('click', function(){ saveChoice('declined', false, false); });
-      document.getElementById('gseo-cb-save')?.addEventListener('click', function(){
-        var a = !!document.getElementById('gseo-cb-analytics')?.checked;
-        var m = !!document.getElementById('gseo-cb-marketing')?.checked;
-        saveChoice('custom', a, m);
-      });
-    })();
-    </script>
     <?php
   }
 }
@@ -5091,15 +5551,35 @@ class Genuis_SEO_Auto_Updater {
     add_filter('pre_set_site_transient_update_plugins', [__CLASS__, 'check_for_update']);
     add_filter('plugins_api', [__CLASS__, 'plugin_info'], 20, 3);
     add_filter('upgrader_pre_download', [__CLASS__, 'verify_download_checksum'], 10, 4);
+    add_filter('upgrader_source_selection', [__CLASS__, 'normalize_source_folder'], 10, 4);
+  }
+
+  public static function normalize_source_folder($source, $remote_source, $upgrader, $hook_extra = []) {
+    if (!is_string($source) || !is_string($remote_source)) return $source;
+    $is_target = !empty($hook_extra['plugin']) && is_string($hook_extra['plugin']) && $hook_extra['plugin'] === self::$plugin_basename;
+    if (!$is_target) return $source;
+    global $wp_filesystem;
+    $corrected = trailingslashit($remote_source) . self::$slug . '/';
+    if (untrailingslashit($source) === untrailingslashit($corrected)) {
+      return $source;
+    }
+    if ($wp_filesystem && $wp_filesystem->move($source, $corrected, true)) {
+      return $corrected;
+    }
+    return $source;
   }
 
   private static function is_safe_remote_url($url, $require_https = true) {
-    $clean = esc_url_raw((string) $url, $require_https ? ['https'] : ['http', 'https']);
+    $allow_dev = defined('GENUIS_SEO_ALLOW_DEV_UPDATES') && GENUIS_SEO_ALLOW_DEV_UPDATES;
+    $clean = esc_url_raw((string) $url, ($require_https && !$allow_dev) ? ['https'] : ['http', 'https']);
     if (!$clean) return false;
     $host = strtolower((string) wp_parse_url($clean, PHP_URL_HOST));
-    if (!$host || $host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP)) return false;
-    foreach (['ais-dev-', 'ais-pre-', '.local', '.test', '.staging'] as $blocked) {
-      if (strpos($host, $blocked) !== false) return false;
+    if (!$host) return false;
+    if (!$allow_dev) {
+      if ($host === 'localhost' || filter_var($host, FILTER_VALIDATE_IP)) return false;
+      foreach (['ais-dev-', 'ais-pre-', '.local', '.test', '.staging'] as $blocked) {
+        if (strpos($host, $blocked) !== false) return false;
+      }
     }
     return $clean;
   }
@@ -5160,11 +5640,11 @@ class Genuis_SEO_Auto_Updater {
       }
     }
     if (!is_array($manifest) || empty($manifest['sha256'])) {
-      return new WP_Error('genuis_missing_checksum', 'Empreinte SHA-256 introuvable dans le manifeste Genuis SEO.');
+      return new WP_Error('genuis_missing_checksum', __('Empreinte SHA-256 introuvable dans le manifeste Genuis SEO.', 'genuis-seo'));
     }
     $expected = strtolower(trim((string) $manifest['sha256']));
     if (strlen($expected) !== 64 || !ctype_xdigit($expected)) {
-      return new WP_Error('genuis_invalid_checksum', 'Empreinte SHA-256 invalide dans le manifeste Genuis SEO.');
+      return new WP_Error('genuis_invalid_checksum', __('Empreinte SHA-256 invalide dans le manifeste Genuis SEO.', 'genuis-seo'));
     }
 
     if (!function_exists('download_url')) {
@@ -5175,8 +5655,14 @@ class Genuis_SEO_Auto_Updater {
 
     $actual = strtolower((string) hash_file('sha256', $tmp));
     if (!hash_equals($expected, $actual)) {
-      @unlink($tmp);
-      return new WP_Error('genuis_checksum_mismatch', 'Intégrité SHA-256 du paquet Genuis SEO invalide.');
+      if (file_exists($tmp)) {
+        if (function_exists('wp_delete_file')) {
+          wp_delete_file($tmp);
+        } else {
+          unlink($tmp);
+        }
+      }
+      return new WP_Error('genuis_checksum_mismatch', __('Intégrité SHA-256 du paquet Genuis SEO invalide.', 'genuis-seo'));
     }
     return $tmp;
   }
@@ -5228,7 +5714,7 @@ class Genuis_SEO_Auto_Updater {
       }
     }
     $info->sections = !empty($clean_sections) ? $clean_sections : [
-      'description' => 'Suite SEO complète niveau Rank Math Pro+ connectée à Genuis SEO.',
+      'description' => __('Suite SEO complète tout-en-un connectée à Genuis SEO.', 'genuis-seo'),
     ];
     return $info;
   }
@@ -5242,21 +5728,23 @@ Genuis_SEO_Auto_Updater::init();
     root.file(relPath, content);
   }
 
+  root.file('includes/auto-translator.php', buildAutoTranslatorPhp(BUNDLED_LOCALES.map((l) => l.code)));
+  root.file('includes/modals.php', buildModalsPhp());
+  root.file('assets/css/genuis-admin.css', buildAdminCssAsset());
+  root.file('assets/js/geniis-embed.js', loadGeniisEmbedSdkAsset());
+  root.file('assets/js/genuis-modals.js', buildModalsJsAsset());
+  root.file('assets/js/genuis-gutenberg.js', buildGutenbergJsAsset());
+  root.file('assets/js/genuis-cookie-banner.js', buildCookieBannerJsAsset());
+
   root.file(
     'uninstall.php',
     `<?php
 if (!defined('WP_UNINSTALL_PLUGIN')) { exit; }
 
 $saas_url = trim((string) get_option('genuis_seo_saas_url', ''));
-if ($saas_url === '') {
-  $saas_url = '${safeHttpsAppUrl}';
-}
 $instance_id = get_option('genuis_seo_instance_id', '');
 $site_key = trim((string) get_option('genuis_seo_site_key', ''));
-if ($site_key === '') {
-  $site_key = '${safeKey}';
-}
-if ($saas_url) {
+if ($saas_url !== '' && $site_key !== '') {
   $host = wp_parse_url(home_url('/'), PHP_URL_HOST) ?: '';
   wp_remote_post(rtrim($saas_url, '/') . '/api/telemetry/lifecycle', [
     'timeout' => 3,
@@ -5268,7 +5756,7 @@ if ($saas_url) {
       'instanceId' => $instance_id ?: ('wp_' . substr(md5(home_url('/')), 0, 16)),
       'siteKey' => $site_key,
       'siteDomain' => $host,
-      'pluginVersion' => '1.0.0',
+      'pluginVersion' => '1.1.0',
       'wpVersion' => get_bloginfo('version'),
       'phpVersion' => PHP_VERSION,
       'source' => 'wp_plugin',
@@ -5305,7 +5793,7 @@ function genuis_seo_cleanup_single_site() {
 }
 
 if (function_exists('is_multisite') && is_multisite() && function_exists('get_sites')) {
-  foreach (get_sites(['fields' => 'ids', 'number' => 200]) as $blog_id) {
+  foreach (get_sites(['fields' => 'ids', 'number' => 0]) as $blog_id) {
     switch_to_blog(intval($blog_id));
     genuis_seo_cleanup_single_site();
     restore_current_blog();
@@ -5321,145 +5809,52 @@ if (function_exists('is_multisite') && is_multisite() && function_exists('get_si
     `=== Genuis SEO Connector ===
 Requires at least: 5.8
 Tested up to: 6.7
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 License: GPLv2 or later
 Author: Groupe Genuis Box (Genuis SEO, Geniis & WhatsAds)
 
-Suite SEO complète niveau Rank Math Pro+ : Sitemaps XML paginés & /sitemap.xml, plan de site HTML, /llms.txt, robots.txt, Score 0-100 compatible Gutenberg, Anti-Cannibalisation locale, Schema Graph & Breadcrumbs, OpenGraph/Twitter, Redirections Regex/410/451/auto-slug/CSV relatives, IndexNow avec vérification HTTP, Image SEO, WooCommerce Product Schema, Polylang/WPML hreflang, Rôles SEO granulaires, Liens internes/Orphelins/Cassés/Content Decay, Liens suivis [genuis_track_link], Bouclier bots actif (403 + rate-limit), Alertes 404, Noindex staging auto, Bandeau RGPD granulaire avec retrait & Consent Mode v2, Mises à jour auto, Time Machine SQL & Bridge V1 HMAC.
+Suite SEO complète tout-en-un : Sitemaps XML paginés & /sitemap.xml, plan de site HTML, /llms.txt, robots.txt, Score 0-100 compatible Gutenberg, Anti-Cannibalisation locale, Schema Graph & Breadcrumbs, OpenGraph/Twitter, Redirections 301/410/451/auto-slug/CSV relatives, IndexNow avec vérification HTTP, Image SEO, WooCommerce Product Schema, Polylang/WPML hreflang, Rôles SEO granulaires, Liens internes/Orphelins/Cassés/Content Decay, Liens suivis [genuis_track_link], Bouclier bots actif (403 + protection anti-abus), Alertes 404, Noindex staging auto, Bandeau RGPD granulaire avec retrait & Consent Mode v2, Mises à jour auto, Time Machine & liaison sécurisée.
 Compatible tous thèmes WordPress, Gutenberg, Classic Editor, Elementor, Divi, Bricks, Oxygen, WPBakery, Beaver Builder et WooCommerce.
 `
   );
 
-  root.file(
-    'languages/genuis-seo.pot',
-    `# Copyright (C) 2026 Groupe Genuis Box
-# This file is distributed under the GPLv2 or later.
-msgid ""
-msgstr ""
-"Project-Id-Version: Genuis SEO Connector 1.0.0\\n"
-"Report-Msgid-Bugs-To: https://genuis-seo.com\\n"
-"POT-Creation-Date: 2026-12-29 00:00:00+0000\\n"
-"MIME-Version: 1.0\\n"
-"Content-Type: text/plain; charset=UTF-8\\n"
-"Content-Transfer-Encoding: 8bit\\n"
-"PO-Revision-Date: 2026-MO-DA HO:MI+ZONE\\n"
-"Last-Translator: Groupe Genuis Box\\n"
-"Language-Team: French\\n"
-"X-Domain: genuis-seo\\n"
+  // Dynamically generate languages/genuis-seo.pot and all bundled world locale .po / .mo / Jed .json catalogs
+  // directly from the actual generated PHP and JS files so gettext catalogs can never drift out of sync.
+  const collectedMsgIds = new Set<string>();
+  const gettextRe = /(?:__|esc_html__|esc_attr__|_e|esc_html_e|esc_attr_e)\(\s*'((?:\\'|[^'])+)'\s*,\s*'genuis-seo'\s*\)/g;
+  const jsTrRe = /\btr\(\s*(['"])((?:\\.|(?!\1).)+)\1\s*\)/g;
+  for (const [entryPath, entryObj] of Object.entries(zip.files)) {
+    if (entryObj.dir) continue;
+    if (entryPath.endsWith('.php')) {
+      const phpSrc = await entryObj.async('string');
+      let gm: RegExpExecArray | null;
+      gettextRe.lastIndex = 0;
+      while ((gm = gettextRe.exec(phpSrc)) !== null) {
+        collectedMsgIds.add(gm[1].replace(/\\([\\'])/g, '$1'));
+      }
+    } else if (entryPath.includes('/assets/js/') && entryPath.endsWith('.js')) {
+      const jsSrc = await entryObj.async('string');
+      let jm: RegExpExecArray | null;
+      jsTrRe.lastIndex = 0;
+      while ((jm = jsTrRe.exec(jsSrc)) !== null) {
+        collectedMsgIds.add(jm[2].replace(/\\([\\"'])/g, '$1'));
+      }
+    }
+  }
+  const sortedMsgIds = Array.from(collectedMsgIds).sort((a, b) => a.localeCompare(b, 'fr'));
+  root.file('languages/genuis-seo.pot', buildGettextPot(sortedMsgIds));
+  for (const { code, dict } of BUNDLED_LOCALES) {
+    root.file(`languages/genuis-seo-${code}.po`, buildGettextPo(sortedMsgIds, code, dict));
+    root.file(`languages/genuis-seo-${code}.mo`, buildGettextMo(sortedMsgIds, code, dict));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-gutenberg.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-modals.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-cookie-banner.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
+  }
 
-msgid "Gérer les redirections SEO"
-msgstr ""
-
-msgid "Gérer les réglages Genuis SEO"
-msgstr ""
-
-msgid "Éditer le score et les métas SEO"
-msgstr ""
-
-msgid "Éditer titres/méta & score SEO"
-msgstr ""
-
-msgid "Gérer 404 & redirections"
-msgstr ""
-
-msgid "Administrer réglages & HMAC"
-msgstr ""
-
-msgid "Accueil"
-msgstr ""
-
-msgid "Résultats pour : "
-msgstr ""
-
-msgid "Recherche"
-msgstr ""
-
-msgid "Plan de site XML"
-msgstr ""
-
-msgid "Dernière modification"
-msgstr ""
-
-msgid "Gérer mes cookies"
-msgstr ""
-
-msgid "Contenu externe bloqué conformément à vos préférences cookies (YouTube/Vimeo/Maps)."
-msgstr ""
-
-msgid "Autoriser et afficher"
-msgstr ""
-
-msgid "Titre SEO"
-msgstr ""
-
-msgid "Meta description"
-msgstr ""
-
-msgid "URL canonique"
-msgstr ""
-
-msgid "Image OpenGraph / X"
-msgstr ""
-
-msgid "Noindex (exclure cette archive des moteurs & du sitemap)"
-msgstr ""
-
-msgid "Genuis SEO — Optimisation locale hors-ligne"
-msgstr ""
-
-msgid "URL Canonique personnalisée (chemin relatif /... ou URL complète)"
-msgstr ""
-
-msgid "Réseaux Sociaux (OpenGraph & Twitter — surcharges facultatives)"
-msgstr ""
-
-msgid "Titre OpenGraph / X"
-msgstr ""
-
-msgid "Description OpenGraph / X"
-msgstr ""
-
-msgid "Image OpenGraph personnalisée (chemin relatif ou URL)"
-msgstr ""
-
-msgid "Aperçu SERP local en direct"
-msgstr ""
-
-msgid "Cette page a été définitivement supprimée."
-msgstr ""
-
-msgid "Boucle détectée : source et destination identiques."
-msgstr ""
-
-msgid "Genuis SEO — Identifiants Produit (GTIN / Marque / MPN)"
-msgstr ""
-
-msgid "Marque"
-msgstr ""
-
-msgid "Score & Index SEO"
-msgstr ""
-
-msgid "Titre & Mot-clé SEO"
-msgstr ""
-
-msgid "Genuis SEO — Score On-Page (0–100), Schema & Anti-Cannibalisation"
-msgstr ""
-
-msgid "Mots-clés cibles (jusqu’à 5, séparés par virgule)"
-msgstr ""
-
-msgid "Type Schema JSON-LD"
-msgstr ""
-
-msgid "Recalculer le score"
-msgstr ""
-
-msgid "Vérifier la cannibalisation locale"
-msgstr ""
-`
-  );
-
+  // Force deterministic timestamps on every ZIP entry so SHA-256 stays stable across cache expirations.
+  for (const entry of Object.values(zip.files)) {
+    entry.date = FIXED_ZIP_DATE;
+  }
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
@@ -5471,9 +5866,9 @@ export async function getWordPressPackageInfo(params: {
 }): Promise<WordPressPackageInfo> {
   const { buffer: zipBuffer, sha256Checksum } = await buildOrGetCachedPluginPackage(params);
   return {
-    version: '1.0.0',
-    releasedAt: '2026-12-29',
-    filename: 'genuis-seo-connector-1.0.0.zip',
+    version: '1.1.0',
+    releasedAt: '2026-12-31',
+    filename: 'genuis-seo-connector-1.1.0.zip',
     sizeBytes: zipBuffer.byteLength,
     sha256Checksum,
     compatibility: WORDPRESS_COMPATIBILITY,

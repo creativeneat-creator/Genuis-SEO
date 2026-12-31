@@ -418,21 +418,34 @@ export async function validateEmailSecurity(
   };
 }
 
+export interface PasswordPolicyOptions {
+  minLength?: number;
+  minClasses?: number;
+  blockCommonWeak?: boolean;
+  blockEmailSubstring?: boolean;
+}
+
 export function validatePasswordStrength(
   password: string,
-  email?: string
+  email?: string,
+  policy?: PasswordPolicyOptions
 ): { valid: boolean; score: number; reasonFr?: string; reasonEn?: string } {
+  const minLen = Math.max(8, Math.min(24, Math.floor(policy?.minLength ?? 8)));
+  const minClasses = Math.max(2, Math.min(4, Math.floor(policy?.minClasses ?? 3)));
+  const blockWeak = policy?.blockCommonWeak !== false;
+  const blockEmail = policy?.blockEmailSubstring !== false;
+
   const pwd = String(password || '');
-  if (pwd.length < 8 || pwd.length > 128) {
+  if (pwd.length < minLen || pwd.length > 128) {
     return {
       valid: false,
       score: 1,
-      reasonFr: 'Le mot de passe doit contenir entre 8 et 128 caractères.',
-      reasonEn: 'Password must be between 8 and 128 characters.',
+      reasonFr: `Le mot de passe doit contenir entre ${minLen} et 128 caractères.`,
+      reasonEn: `Password must be between ${minLen} and 128 characters.`,
     };
   }
   const lower = pwd.toLowerCase();
-  if (COMMON_WEAK_PASSWORDS.has(lower)) {
+  if (blockWeak && COMMON_WEAK_PASSWORDS.has(lower)) {
     return {
       valid: false,
       score: 1,
@@ -440,7 +453,7 @@ export function validatePasswordStrength(
       reasonEn: 'This password is too common and easily guessed.',
     };
   }
-  if (email) {
+  if (blockEmail && email) {
     const local = email.split('@')[0]?.toLowerCase() || '';
     if (local.length >= 4 && lower.includes(local)) {
       return {
@@ -459,12 +472,12 @@ export function validatePasswordStrength(
   if (/[^a-zA-Z0-9]/.test(pwd)) classes++;
 
   const score = Math.min(4, classes + (pwd.length >= 12 ? 1 : 0) - 1);
-  if (classes < 3) {
+  if (classes < minClasses) {
     return {
       valid: false,
       score: Math.max(1, score),
-      reasonFr: 'Incluez au moins 3 types parmi : majuscules, minuscules, chiffres et caractères spéciaux.',
-      reasonEn: 'Include at least 3 of: uppercase, lowercase, numbers, and special characters.',
+      reasonFr: `Incluez au moins ${minClasses} types parmi : majuscules, minuscules, chiffres et caractères spéciaux.`,
+      reasonEn: `Include at least ${minClasses} of: uppercase, lowercase, numbers, and special characters.`,
     };
   }
   return { valid: true, score: Math.max(3, score) };

@@ -16,10 +16,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { CreditPackConfig, Lang, PaidServiceConfig, PaymentTransactionRecord, PlanCode, PlanConfig } from '../../shared/types';
+import type { CreditPackConfig, Lang, PaidServiceConfig, PaymentTransactionRecord, PlanCode, PlanConfig, PlanFeatureCatalogItem } from '../../shared/types';
 import { api } from '../lib/api';
 import { formatMoneyConverted } from '../../shared/worldData';
 import { DEFAULT_CREDIT_PACKS, getEffectivePlanPricing, type BillingCycle } from '../../shared/pricing';
+import { isFeaturePromoActive } from '../../shared/planFeatures';
 import { useLocale } from '../lib/locale';
 
 type FeexPayConfigPayload = Awaited<ReturnType<typeof api.getFeexPayConfig>>;
@@ -30,13 +31,15 @@ export interface FeexPayModalProps {
   onClose: () => void;
   lang: Lang;
   plans: PlanConfig[];
+  featureCatalog?: PlanFeatureCatalogItem[];
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
-  defaultKind?: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase';
+  defaultKind?: 'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase' | 'addon_purchase';
   defaultPlanCode?: PlanCode;
   defaultBillingCycle?: BillingCycle;
   defaultCreditsAmount?: number;
   defaultServiceId?: string;
+  defaultAddonFeatureId?: string;
   mission?: { id: string; title: string; priceUsd: number };
   customerEmail?: string;
   onSuccess?: (tx: PaymentTransactionRecord) => void;
@@ -53,6 +56,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
   onClose,
   lang,
   plans,
+  featureCatalog: featureCatalogProp,
   creditPacks: creditPacksProp,
   paidServices: paidServicesProp,
   defaultKind = 'credits_pack',
@@ -60,6 +64,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
   defaultBillingCycle = 'monthly',
   defaultCreditsAmount = 1500,
   defaultServiceId,
+  defaultAddonFeatureId,
   mission,
   customerEmail,
   onSuccess,
@@ -70,15 +75,17 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
   const [config, setConfig] = useState<FeexPayConfigPayload | null>(null);
   const [fetchedPacks, setFetchedPacks] = useState<CreditPackConfig[] | null>(null);
   const [fetchedServices, setFetchedServices] = useState<PaidServiceConfig[] | null>(null);
+  const [fetchedCatalog, setFetchedCatalog] = useState<PlanFeatureCatalogItem[] | null>(null);
   const [loadingCfg, setLoadingCfg] = useState(false);
 
-  const [kind, setKind] = useState<'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase'>(
+  const [kind, setKind] = useState<'subscription' | 'credits_pack' | 'expert_mission' | 'service_purchase' | 'addon_purchase'>(
     mission ? 'expert_mission' : defaultKind
   );
   const [planCode, setPlanCode] = useState<PlanCode>(defaultPlanCode);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(defaultBillingCycle);
   const [creditsAmount, setCreditsAmount] = useState<number>(defaultCreditsAmount);
   const [serviceId, setServiceId] = useState<string>(defaultServiceId || '');
+  const [addonFeatureId, setAddonFeatureId] = useState<string>(defaultAddonFeatureId || '');
 
   const [country, setCountry] = useState<FeexPayCountryCode>('BJ');
   const [operatorId, setOperatorId] = useState<string>('mtn_bj');
@@ -122,18 +129,20 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
     setBillingCycle(defaultBillingCycle);
     setCreditsAmount(defaultCreditsAmount);
     setServiceId(defaultServiceId || '');
+    setAddonFeatureId(defaultAddonFeatureId || '');
     setEmail(customerEmail || '');
     setOtp('');
 
     setLoadingCfg(true);
     Promise.all([
       api.getFeexPayConfig(),
-      !creditPacksProp?.length || !paidServicesProp?.length ? api.getPublicPlans().catch(() => null) : Promise.resolve(null),
+      !creditPacksProp?.length || !paidServicesProp?.length || !featureCatalogProp?.length ? api.getPublicPlans().catch(() => null) : Promise.resolve(null),
     ])
       .then(([cfg, pub]) => {
         setConfig(cfg);
         if (pub?.creditPacks?.length) setFetchedPacks(pub.creditPacks);
         if (pub?.paidServices?.length) setFetchedServices(pub.paidServices);
+        if (pub?.featureCatalog?.length) setFetchedCatalog(pub.featureCatalog);
         const matchCountry = cfg.countries.find((c) => c.code === localeCountry)?.code || 'BJ';
         setCountry(matchCountry);
         const firstOp = cfg.operators.find((o) => o.country === matchCountry) || cfg.operators[0];
@@ -143,7 +152,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
       .finally(() => setLoadingCfg(false));
 
     return () => clearPoller();
-  }, [open, mission, defaultKind, defaultPlanCode, defaultBillingCycle, defaultCreditsAmount, defaultServiceId, customerEmail, localeCountry]);
+  }, [open, mission, defaultKind, defaultPlanCode, defaultBillingCycle, defaultCreditsAmount, defaultServiceId, defaultAddonFeatureId, customerEmail, localeCountry]);
 
   useEffect(() => {
     if (step !== 'pending' || !tx?.id) {
@@ -203,11 +212,31 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
     return src.filter((s) => s.enabled && s.billingMode === 'direct_payment' && s.priceUsd > 0);
   }, [paidServicesProp, fetchedServices]);
 
+  const purchasableAddons = useMemo(() => {
+    const src = featureCatalogProp?.length ? featureCatalogProp : fetchedCatalog || [];
+    return src.filter((f) => !f.archived && typeof f.addonPriceUsd === 'number' && f.addonPriceUsd > 0);
+  }, [featureCatalogProp, fetchedCatalog]);
+
   useEffect(() => {
     if (kind === 'service_purchase' && !serviceId && directPaidServices[0]) {
       setServiceId(directPaidServices[0].id);
     }
-  }, [kind, serviceId, directPaidServices]);
+    if (kind === 'addon_purchase' && !addonFeatureId && purchasableAddons[0]) {
+      setAddonFeatureId(purchasableAddons[0].id);
+    }
+  }, [kind, serviceId, directPaidServices, addonFeatureId, purchasableAddons]);
+
+  const selectedAddon = useMemo(
+    () => purchasableAddons.find((a) => a.id === addonFeatureId || a.key === addonFeatureId) || purchasableAddons[0],
+    [purchasableAddons, addonFeatureId]
+  );
+
+  const selectedAddonPriceUsd = useMemo(() => {
+    if (!selectedAddon?.addonPriceUsd) return 0;
+    return isFeaturePromoActive(selectedAddon)
+      ? Math.max(1, Number((selectedAddon.addonPriceUsd * 0.5).toFixed(2)))
+      : selectedAddon.addonPriceUsd;
+  }, [selectedAddon]);
 
   const selectedAmountUsd = useMemo(() => {
     if (kind === 'expert_mission' && mission) return mission.priceUsd;
@@ -217,9 +246,12 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
     if (kind === 'service_purchase') {
       return directPaidServices.find((s) => s.id === serviceId)?.priceUsd ?? directPaidServices[0]?.priceUsd ?? 0;
     }
+    if (kind === 'addon_purchase') {
+      return selectedAddonPriceUsd;
+    }
     const p = paidPlans.find((pl) => pl.code === planCode);
     return getEffectivePlanPricing(p, billingCycle).totalUsd;
-  }, [kind, mission, creditsAmount, activeCreditPacks, directPaidServices, serviceId, paidPlans, planCode, billingCycle]);
+  }, [kind, mission, creditsAmount, activeCreditPacks, directPaidServices, serviceId, selectedAddonPriceUsd, paidPlans, planCode, billingCycle]);
 
   const activeFxRate =
     selectedOperator?.currency === 'XAF'
@@ -240,11 +272,16 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
       const svc = directPaidServices.find((s) => s.id === serviceId) || directPaidServices[0];
       return svc ? (isFr ? svc.labelFr : svc.labelEn) : isFr ? 'Service payant' : 'Paid service';
     }
+    if (kind === 'addon_purchase') {
+      return selectedAddon
+        ? `${isFr ? 'Option' : 'Add-on'} : ${isFr ? selectedAddon.labelFr : selectedAddon.labelEn || selectedAddon.labelFr}`
+        : isFr ? 'Option à la carte' : 'Plan add-on';
+    }
     const p = paidPlans.find((pl) => pl.code === planCode);
     const pr = getEffectivePlanPricing(p, billingCycle);
     const cycleText = pr.cycle === 'annual' ? (isFr ? 'Annuel' : 'Annual') : isFr ? 'Mensuel' : 'Monthly';
     return p ? `${isFr ? 'Abonnement' : 'Subscription'} ${p.name} (${cycleText})` : 'Abonnement';
-  }, [kind, mission, creditsAmount, directPaidServices, serviceId, paidPlans, planCode, billingCycle, isFr]);
+  }, [kind, mission, creditsAmount, directPaidServices, serviceId, selectedAddon, paidPlans, planCode, billingCycle, isFr]);
 
   if (!open) return null;
 
@@ -311,6 +348,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
         creditsAmount: kind === 'credits_pack' ? creditsAmount : undefined,
         missionId: kind === 'expert_mission' ? mission?.id : undefined,
         serviceId: kind === 'service_purchase' ? serviceId || directPaidServices[0]?.id : undefined,
+        addonFeatureId: kind === 'addon_purchase' ? selectedAddon?.id || addonFeatureId : undefined,
         operatorId: selectedOperator.id,
         phoneNumber: fullPhone || undefined,
         firstName: cleanFirst,
@@ -440,13 +478,13 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
               <div className="space-y-1">
                 <p className="font-semibold">
                   {isFr
-                    ? 'Clés API FeexPay en attente de configuration serveur'
-                    : 'FeexPay API keys not configured on server yet'}
+                    ? 'Passerelle de paiement en attente d’activation par l’administrateur'
+                    : 'Payment gateway pending administrator activation'}
                 </p>
                 <p className="leading-relaxed opacity-90">
                   {isFr
-                    ? 'L’interface est prête. Ajoutez FEEXPAY_API_KEY, FEEXPAY_SHOP_ID et FEEXPAY_WEBHOOK_SECRET dans les variables d’environnement pour déclencher des paiements réels (aucun débit fictif n’est simulé).'
-                    : 'The checkout UI is ready. Add FEEXPAY_API_KEY, FEEXPAY_SHOP_ID, and FEEXPAY_WEBHOOK_SECRET in server environment variables to process live payments.'}
+                    ? 'L’interface de paiement est prête. Aucun débit réel n’est effectué tant que les accès marchands ne sont pas activés par l’administrateur.'
+                    : 'The checkout interface is ready. No live charge can occur until the administrator activates merchant credentials.'}
                 </p>
               </div>
             </div>
@@ -495,6 +533,19 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                         }`}
                       >
                         {isFr ? `Services (${directPaidServices.length})` : `Services (${directPaidServices.length})`}
+                      </button>
+                    )}
+                    {purchasableAddons.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setKind('addon_purchase')}
+                        className={`px-3.5 py-1.5 rounded-lg transition-colors ${
+                          kind === 'addon_purchase'
+                            ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm'
+                            : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {isFr ? `Options (${purchasableAddons.length})` : `Add-ons (${purchasableAddons.length})`}
                       </button>
                     )}
                   </div>
@@ -562,6 +613,47 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                             )}
                             <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-300 mt-1.5">
                               {formatXof(svc.priceUsd * activeFxRate)} ({formatMoneyConverted(svc.priceUsd, 'USD', localeCurrency, lang)})
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : kind === 'addon_purchase' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                      {purchasableAddons.map((addon) => {
+                        const active = (selectedAddon?.id) === addon.id;
+                        const promo = isFeaturePromoActive(addon);
+                        const effectivePrice = promo
+                          ? Math.max(1, Number(((addon.addonPriceUsd || 0) * 0.5).toFixed(2)))
+                          : addon.addonPriceUsd || 0;
+                        return (
+                          <button
+                            key={addon.id}
+                            type="button"
+                            onClick={() => setAddonFeatureId(addon.id)}
+                            className={`rounded-2xl border p-3 text-left transition-all ${
+                              active
+                                ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/30 ring-1 ring-teal-500/40'
+                                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p className="text-xs font-bold text-slate-950 dark:text-white leading-snug">
+                                {isFr ? addon.labelFr : addon.labelEn || addon.labelFr}
+                              </p>
+                              {promo && (
+                                <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                                  -50%
+                                </span>
+                              )}
+                            </div>
+                            {(addon.descriptionFr || addon.descriptionEn) && (
+                              <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2">
+                                {isFr ? addon.descriptionFr : addon.descriptionEn || addon.descriptionFr}
+                              </p>
+                            )}
+                            <p className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-300 mt-1.5">
+                              {formatXof(effectivePrice * activeFxRate)} ({formatMoneyConverted(effectivePrice, 'USD', localeCurrency, lang)})
                             </p>
                           </button>
                         );
@@ -856,8 +948,8 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                   <Lock className="w-3.5 h-3.5 text-emerald-600" />
                   <span>
                     {isFr
-                      ? 'Vérification serveur & webhook signé HMAC'
-                      : 'Server-verified & HMAC signed webhook'}
+                      ? 'Validation serveur sécurisée & chiffrée'
+                      : 'Encrypted server-verified payment'}
                   </span>
                 </div>
                 <button

@@ -320,7 +320,7 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-1 shadow-sm">
             <span className="text-xs text-slate-500 dark:text-slate-400 block font-medium">Visiteurs Mensuels</span>
             <div className="text-3xl font-black font-mono tabular-nums text-slate-900 dark:text-white">
-              {totalVisitors.toLocaleString('fr-FR')}
+              {totalVisitors.toLocaleString(activePortalLang === 'fr' ? 'fr-FR' : 'en-US')}
             </div>
             <span className="text-[11px] text-slate-400">Audience naturelle cumulée</span>
           </div>
@@ -445,7 +445,7 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
                         {kw.positionObserved ? `#${kw.positionObserved}` : '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                        {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString('fr-FR') : '—'}
+                        {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString(activePortalLang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right capitalize text-slate-500">{kw.intent}</td>
                       <td className="py-2.5 px-3 text-right">

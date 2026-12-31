@@ -331,7 +331,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onChange={(e) => setProfile({ ...profile, preferredLanguage: e.target.value })}
               className={inputCls}
             >
-              {WORLD_LANGUAGES.slice(0, 16).map((l) => (
+              {WORLD_LANGUAGES.map((l) => (
                 <option key={l.code} value={l.code}>{l.name}</option>
               ))}
             </select>
@@ -343,7 +343,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onChange={(e) => setProfile({ ...profile, preferredCurrency: e.target.value })}
               className={inputCls}
             >
-              {WORLD_CURRENCIES.slice(0, 20).map((c) => (
+              {WORLD_CURRENCIES.map((c) => (
                 <option key={c.code} value={c.code}>{c.code} — {c.name}</option>
               ))}
             </select>

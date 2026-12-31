@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type {
   ImageAuditReport,
+  Lang,
   PageSpeedStrategyResult,
   ScheduledAuditFrequency,
   ScheduledAuditKind,
@@ -27,6 +28,7 @@ interface AuditExtrasPanelProps {
   mode: 'pagespeed' | 'images' | 'scheduled';
   initialScheduled?: ScheduledAuditRecord[];
   onRefreshBootstrap?: () => void;
+  lang?: Lang;
 }
 
 const scoreTone = (n: number | null) => {
@@ -41,6 +43,7 @@ export const AuditExtrasPanel: React.FC<AuditExtrasPanelProps> = ({
   mode,
   initialScheduled = [],
   onRefreshBootstrap,
+  lang = 'fr',
 }) => {
   // PageSpeed state
   const [psiUrl, setPsiUrl] = useState(site.siteUrl);
@@ -164,7 +167,7 @@ export const AuditExtrasPanel: React.FC<AuditExtrasPanelProps> = ({
               </p>
             </div>
             <span className="text-[11px] font-mono text-slate-400">
-              {new Date(data.fetchedAt).toLocaleString('fr-FR')}
+              {new Date(data.fetchedAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
             </span>
           </div>
 
@@ -193,7 +196,7 @@ export const AuditExtrasPanel: React.FC<AuditExtrasPanelProps> = ({
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5"><span className="text-slate-400 block">LCP</span><strong>{data.labMetrics.lcpMs !== null ? `${(data.labMetrics.lcpMs / 1000).toFixed(2)} s` : '—'}</strong></div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5"><span className="text-slate-400 block">CLS</span><strong>{data.labMetrics.cls ?? '—'}</strong></div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5"><span className="text-slate-400 block">INP / FID</span><strong>{data.labMetrics.inpMs !== null ? `${data.labMetrics.inpMs} ms` : '—'}</strong></div>
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5"><span className="text-slate-400 block">TTFB</span><strong>{data.labMetrics.ttfbMs !== null ? `${data.labMetrics.ttfbMs} ms` : '—'}</strong></div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 p-2.5"><span className="text-slate-400 block">{lang === 'fr' ? 'Réponse serveur' : 'Server response'}</span><strong>{data.labMetrics.ttfbMs !== null ? `${data.labMetrics.ttfbMs} ms` : '—'}</strong></div>
           </div>
 
           {data.fieldCrux && (
@@ -390,7 +393,7 @@ export const AuditExtrasPanel: React.FC<AuditExtrasPanelProps> = ({
                 <div className="space-y-0.5">
                   <div className="font-bold text-slate-900 dark:text-white">{s.label}</div>
                   <div className="text-[11px] text-slate-500">
-                    Type : <b>{s.kind}</b> · Fréquence : <b>{s.frequency}</b> · Prochain lancement : <b>{new Date(s.scheduledAt).toLocaleString('fr-FR')}</b> ({s.timezone})
+                    Type : <b>{s.kind}</b> · Fréquence : <b>{s.frequency}</b> · Prochain lancement : <b>{new Date(s.scheduledAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}</b> ({s.timezone})
                   </div>
                   {s.lastRunAt && (
                     <div className={`text-[11px] ${s.lastStatus === 'regression_alert' ? 'text-rose-600 font-semibold' : 'text-emerald-600'}`}>

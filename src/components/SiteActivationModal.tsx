@@ -361,11 +361,11 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
               {tab === 'wordpress' && (
                 <>
                   <p className="font-semibold text-slate-900 dark:text-white">
-                    {lang === 'fr' ? 'Installation rapide via WordPress Rank Math Pro+ :' : 'Fast setup via WordPress Rank Math Pro+:'}
+                    {lang === 'fr' ? 'Installation rapide via WordPress :' : 'Fast setup via WordPress:'}
                   </p>
                   <p>1. {lang === 'fr' ? 'Activez le plugin Genuis SEO Connector dans votre tableau de bord WordPress.' : 'Activate the Genuis SEO Connector plugin in your WordPress dashboard.'}</p>
-                  <p>2. {lang === 'fr' ? 'Collez votre clé de site (et votre Key ID / secret HMAC généré dans Intégrations → WordPress pour activer audits et injection).' : 'Paste your site key (and optional Key ID / HMAC secret generated in Integrations → WordPress for audits & injection).'}</p>
-                  <p>3. {lang === 'fr' ? 'Cliquez sur « Tester la connexion HMAC » puis enregistrez : le script et la protection s’activent aussitôt.' : 'Click "Test HMAC connection" and save: the script and protection activate immediately.'}</p>
+                  <p>2. {lang === 'fr' ? 'Collez votre clé de site (et votre Key ID / clé secrète générée dans Intégrations → WordPress pour activer audits et mises à jour).' : 'Paste your site key (and optional Key ID / secret key generated in Integrations → WordPress for audits & updates).'}</p>
+                  <p>3. {lang === 'fr' ? 'Cliquez sur « Tester la connexion » puis enregistrez : le script et la protection s’activent aussitôt.' : 'Click "Test connection" and save: the script and protection activate immediately.'}</p>
                 </>
               )}
               {tab === 'shopify' && (

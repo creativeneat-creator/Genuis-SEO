@@ -30,10 +30,13 @@ import type {
   AuditReport,
   BotHitRecord,
   DailyRollup,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   InfrastructureMetrics,
   Lang,
   SiteRecord,
   TrackingEventBuffer,
+  WhatsAdsContextPrefill,
 } from '../../../shared/types';
 import { getCountriesGroupedByContinent } from '../../../shared/worldData';
 import type { ViewId } from '../../lib/i18n';
@@ -69,6 +72,8 @@ interface OverviewViewProps {
   }) => Promise<void>;
   onArchiveSite?: (siteId: string) => Promise<void>;
   onOpenScriptModal?: () => void;
+  onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 const PENDING_AUDIT_URL_KEY = 'gseo_pending_audit_url';
@@ -110,6 +115,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onCreateSite,
   onArchiveSite,
   onOpenScriptModal,
+  onOpenWhatsAds,
+  onOpenGeniis,
 }) => {
   const t = getDict(lang);
   const { countryCode: detectedCountry } = useLocale();
@@ -415,7 +422,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 : 'Projected visitors'
               : t.common.visitors
           }
-          value={Math.round((activeSite?.monthlyVisitors || 0) * periodScale).toLocaleString('fr-FR')}
+          value={Math.round((activeSite?.monthlyVisitors || 0) * periodScale).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
           hint={selectedPeriod.label}
           accent={selectedPeriod.tense === 'future' ? 'indigo' : 'emerald'}
           icon={<Users className="w-4 h-4" />}
@@ -602,7 +609,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     <p className="text-[11px] text-slate-500">SEO</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-slate-900 dark:text-white font-semibold">{site.monthlyVisitors.toLocaleString('fr-FR')}</p>
+                    <p className="text-slate-900 dark:text-white font-semibold">{site.monthlyVisitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}</p>
                     <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'visiteurs' : 'visits'}</p>
                   </div>
                   <div className="text-right hidden sm:block">
@@ -668,14 +675,41 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 : 'Amplify paid visibility while keeping SEO data fully separate'}
             </p>
           </div>
-          <button
-            onClick={() => onNavigate('integrations')}
-            className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            {lang === 'fr' ? 'Configurer' : 'Configure'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenWhatsAds
+                  ? onOpenWhatsAds(
+                      activeSite
+                        ? {
+                            sourceType: 'site',
+                            siteId: activeSite.id,
+                            siteName: activeSite.siteName,
+                            sourceUrl: activeSite.siteUrl,
+                            title: activeSite.siteName,
+                            seoScore: activeSite.seoScore,
+                            loadSpeedMs: activeSite.loadSpeedMs,
+                            trackerActive: activeSite.trackingStatus === 'tracking_active',
+                          }
+                        : undefined
+                    )
+                  : onNavigate('integrations')
+              }
+              className="min-h-[40px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              {lang === 'fr' ? 'Ouvrir WhatsAds' : 'Open WhatsAds'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('integrations')}
+              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              {lang === 'fr' ? 'Configurer' : 'Configure'}
+            </button>
+          </div>
         </div>
-        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex items-center justify-between gap-4 shadow-xs">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
           <div className="min-w-0">
             <p className="text-xs text-slate-500 dark:text-slate-400">Passerelle Geniis</p>
             <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
@@ -684,12 +718,39 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 : 'Grant scoped SEO tools to Geniis AI agents with human approval'}
             </p>
           </div>
-          <button
-            onClick={() => onNavigate('intelligence')}
-            className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
-          >
-            {lang === 'fr' ? 'Gérer' : 'Manage'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                onOpenGeniis
+                  ? onOpenGeniis({
+                      siteId: activeSite?.id,
+                      targetTab: 'campaigns',
+                      context: activeSite
+                        ? {
+                            source: 'overview',
+                            siteId: activeSite.id,
+                            siteName: activeSite.siteName,
+                            siteUrl: activeSite.siteUrl,
+                            seoScore: activeSite.seoScore,
+                            criticalIssuesCount: latestAudit?.criticalCount,
+                          }
+                        : { source: 'overview' },
+                    })
+                  : onNavigate('intelligence')
+              }
+              className="min-h-[40px] px-3.5 rounded-lg bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              {lang === 'fr' ? 'Ouvrir GENIIS' : 'Open GENIIS'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('intelligence')}
+              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+            >
+              {lang === 'fr' ? 'Gérer' : 'Manage'}
+            </button>
+          </div>
         </div>
       </section>
 

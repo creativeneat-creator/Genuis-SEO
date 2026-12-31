@@ -7,10 +7,12 @@ import {
   Database,
   FileText,
   Globe,
+  KeyRound,
   Layers,
   Palette,
   Plug,
   Search,
+  Server,
   Settings,
   Shield,
   ShieldCheck,
@@ -39,7 +41,9 @@ type AdminSectionView =
   | 'adminPages'
   | 'adminExtensions'
   | 'adminSettings'
-  | 'adminSupabase';
+  | 'adminSupabase'
+  | 'adminServers'
+  | 'adminSecurity';
 
 interface AdminHomeViewProps {
   lang: Lang;
@@ -500,9 +504,21 @@ export function AdminHomeView({
                 },
                 {
                   id: 'adminSupabase' as const,
-                  label: lang === 'fr' ? 'Gestion Supabase' : 'Supabase Manager',
-                  sub: lang === 'fr' ? 'Scripts SQL & sync hors médias' : 'SQL scripts & zero-media sync',
+                  label: lang === 'fr' ? 'Base de données & Sync' : 'Database & Sync',
+                  sub: lang === 'fr' ? 'Synchronisation & structure cloud' : 'Cloud sync & data health',
                   icon: Database,
+                },
+                {
+                  id: 'adminServers' as const,
+                  label: lang === 'fr' ? 'Serveurs & Variables' : 'Servers & Env Vars',
+                  sub: lang === 'fr' ? 'URLs, callbacks, webhooks (protégé OTP)' : 'URLs, callbacks, webhooks (OTP locked)',
+                  icon: Server,
+                },
+                {
+                  id: 'adminSecurity' as const,
+                  label: lang === 'fr' ? 'Sécurité & OTP' : 'Security & OTP',
+                  sub: lang === 'fr' ? 'Chiffres OTP, validité, verrou coffre' : 'OTP digits, TTL, vault lock',
+                  icon: KeyRound,
                 },
                 {
                   id: 'adminSettings' as const,

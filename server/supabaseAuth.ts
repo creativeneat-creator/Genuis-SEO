@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
-import { getOrCreateRuntimeSecret, parseCookieHeader, verifySsoSessionCookie } from './security.js';
+import { getGeniisAllowedOrigins, getOrCreateRuntimeSecret, parseCookieHeader, verifySsoSessionCookie } from './security.js';
 import { store } from './store.js';
 import { USER_SESSION_PREFIX, verifySignedUserSessionToken } from './otpAuthService.js';
 import type { MembershipRecord, UserModulePermissions } from '../shared/types.js';
@@ -92,7 +92,10 @@ export function getTestAccountsAvailability(): {
 }
 
 const getTestTokenSecret = () =>
-  getOrCreateRuntimeSecret(['TEST_SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'], 'session_signing');
+  getOrCreateRuntimeSecret(
+    ['TEST_SESSION_SECRET', 'SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+    'session_signing'
+  );
 const TEST_TOKEN_PREFIX = 'gtest_v1.';
 const VALID_ACTOR_ROLES: ActorRole[] = ['owner', 'admin', 'agency', 'editor', 'analyst', 'viewer'];
 
@@ -147,6 +150,43 @@ export interface AuthenticatedRequest extends Request {
 
 function hashPasswordScrypt(password: string, salt: Buffer): Buffer {
   return crypto.scryptSync(password, salt, 32);
+}
+
+function hashPasswordScryptAsync(password: string, salt: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 32, (err, derived) => {
+      if (err) return reject(err);
+      resolve(derived);
+    });
+  });
+}
+
+export async function verifyTestAccountPasswordAsync(
+  accountType: TestAccountType,
+  suppliedPassword: string | undefined
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const meta = TEST_ACCOUNTS[accountType];
+  const configuredPassword = String(process.env[meta.envVar] || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
+
+  if (configuredPassword) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const salt = crypto.createHash('sha256').update(`genuis_test_salt:${accountType}`).digest();
+    const expectedHash = await hashPasswordScryptAsync(configuredPassword, salt);
+    const suppliedHash = await hashPasswordScryptAsync(suppliedPassword.trim(), salt);
+    if (expectedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
+  if (isProd && !allowTestAccountsInProd) {
+    return { ok: false, status: 403, error: 'test_accounts_disabled_in_production' };
+  }
+  return { ok: true };
 }
 
 export function verifyTestAccountPassword(
@@ -319,12 +359,17 @@ function isSameOriginSsoMutationSafe(req: Request, actor: VerifiedActor): boolea
   const referer = req.get('referer');
   const expectedHost = (req.get('host') || '').toLowerCase();
   const allowedHosts = new Set<string>(expectedHost ? [expectedHost] : []);
-  for (const rawUrl of [process.env.APP_URL, process.env.GENIIS_ALLOWED_ORIGIN]) {
-    if (!rawUrl) continue;
-    try {
-      allowedHosts.add(new URL(rawUrl).host.toLowerCase());
-    } catch {
-      // ignore invalid config URL
+  const configuredOrigins = [...getGeniisAllowedOrigins()];
+  if (process.env.APP_URL) configuredOrigins.push(process.env.APP_URL);
+  for (const rawEntry of configuredOrigins) {
+    for (const part of String(rawEntry || '').split(',')) {
+      const clean = part.trim();
+      if (!clean) continue;
+      try {
+        allowedHosts.add(new URL(clean).host.toLowerCase());
+      } catch {
+        // ignore invalid config URL
+      }
     }
   }
   const candidate = origin || referer;
@@ -336,7 +381,8 @@ function isSameOriginSsoMutationSafe(req: Request, actor: VerifiedActor): boolea
       return false;
     }
   }
-  return true;
+  // Fail closed on state-changing cookie-authenticated SSO requests lacking both Origin and Referer
+  return false;
 }
 
 export function getActorPlan(actor?: VerifiedActor) {
@@ -393,7 +439,7 @@ export async function resolveApiActor(
         authenticated: true,
         userId: 'sso_geniis',
         email: 'sso@geniis.bridge',
-        role: 'editor',
+        role: sso.role || 'viewer',
         organizationId: DEFAULT_ORG_UUID,
         source: 'geniis_sso',
         ssoSiteId: sso.siteId,
@@ -496,7 +542,8 @@ export function hasActorModulePermission(
   if (!actor) return false;
   if (actor.role === 'owner' || actor.role === 'admin') return true;
   const perms = getActorEffectivePermissions(actor);
-  if (!perms || perms[permissionKey] === undefined) return true; // default allow when no explicit override
+  if (!perms) return true; // no explicit override object configured for this user
+  if (perms[permissionKey] === undefined) return false; // fail closed when an explicit permissions map omits a key
   return Boolean(perms[permissionKey]);
 }
 
@@ -510,6 +557,42 @@ export function requireModulePermission(permissionKey: keyof UserModulePermissio
       });
     }
     return next();
+  };
+}
+
+export function getActorFeatureEntitlement(actor: VerifiedActor | undefined, featureKey: string) {
+  const plan = getActorPlan(actor);
+  return store.getFeatureEntitlement(featureKey, actor?.email, plan.code);
+}
+
+export function requireFeatureEntitlement(featureKey: string, options: { allowCreditsUnlock?: boolean } = {}) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const actor = req.actor;
+    const isAdmin = actor?.role === 'owner' || actor?.role === 'admin';
+    if (isAdmin) return next();
+    const ent = getActorFeatureEntitlement(actor, featureKey);
+    if (!ent) return next(); // Custom keys not targeting this specific endpoint do not block
+    if (ent.globallyPaused || ent.reason === 'flag_paused') {
+      return res.status(403).json({
+        ok: false,
+        error: 'feature_globally_paused',
+        featureKey,
+        message: 'Cette fonctionnalité est temporairement mise en pause par l’administrateur.',
+      });
+    }
+    if (ent.allowed) return next();
+    if (options.allowCreditsUnlock && ent.reason === 'credits_unlock' && ent.creditsCost) {
+      return next();
+    }
+    return res.status(403).json({
+      ok: false,
+      error: 'feature_not_in_plan',
+      featureKey,
+      upgradePlanCode: ent.upgradePlanCode,
+      addonPriceUsd: ent.addonPriceUsd,
+      creditsCost: ent.creditsCost,
+      message: 'Cette option n’est pas incluse dans votre forfait actuel. Activez-la ou mettez à niveau votre offre.',
+    });
   };
 }
 
@@ -582,7 +665,12 @@ export async function ensureUserMembership(userId: string, email: string): Promi
     .eq('organization_id', DEFAULT_ORG_UUID);
 
   const allowFirstOwner = process.env.ALLOW_FIRST_USER_OWNER === 'true';
-  const assignedRole: ActorRole = allowFirstOwner && (count ?? 0) === 0 ? 'owner' : 'editor';
+  const configuredDefaultRole = store.getGeneralSettings().defaultNewUserRole;
+  const fallbackRole: ActorRole =
+    configuredDefaultRole === 'editor' || configuredDefaultRole === 'analyst' || configuredDefaultRole === 'viewer'
+      ? configuredDefaultRole
+      : 'viewer';
+  const assignedRole: ActorRole = allowFirstOwner && (count ?? 0) === 0 ? 'owner' : fallbackRole;
 
   const { error: insertError } = await supabase.from('seo_memberships').insert({
     organization_id: DEFAULT_ORG_UUID,

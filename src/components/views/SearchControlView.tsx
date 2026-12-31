@@ -206,7 +206,9 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
       }
       setGscError(
         res.error ||
-          `Variables requises : ${(res.requiredEnvVars || ['GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_OAUTH_CLIENT_SECRET']).join(', ')}`
+          (fr
+            ? 'La connexion Google Search Console doit être activée par votre administrateur.'
+            : 'Google Search Console connection must be enabled by your administrator.')
       );
       await loadConnectors();
     } catch (err) {

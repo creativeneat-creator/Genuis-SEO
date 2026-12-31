@@ -132,8 +132,8 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFul
           <div className="space-y-3">
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {lang === 'fr'
-                ? 'Pour protéger votre compte, la connexion et l’inscription (avec code de vérification à 6 chiffres et filtre anti-faux emails) s’effectuent sur la page sécurisée dédiée.'
-                : 'To protect your account, sign-in and sign-up (with 6-digit verification code and disposable-email filtering) happen on the dedicated secure page.'}
+                ? 'Pour protéger votre compte, la connexion et l’inscription (avec code de vérification par e-mail et filtre anti-faux emails) s’effectuent sur la page sécurisée dédiée.'
+                : 'To protect your account, sign-in and sign-up (with email verification code and disposable-email filtering) happen on the dedicated secure page.'}
             </p>
             {onOpenFullAuth && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

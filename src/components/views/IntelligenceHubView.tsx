@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Bot,
   Check,
   Eye,
   Plus,
@@ -15,6 +16,8 @@ import type {
   CompetitorRecord,
   DailyRollup,
   DataNetworkBenchmarkSummary,
+  GeniisEmbedContext,
+  GeniisEmbedTab,
   Lang,
   Organization,
   RecoveryIncident,
@@ -36,6 +39,7 @@ interface IntelligenceHubViewProps {
   creditsBalance: number;
   geminiConfigured: boolean;
   onRefresh: () => void;
+  onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
 }
 
 const DATA_NETWORK_SCOPES = [
@@ -57,6 +61,7 @@ export function IntelligenceHubView({
   creditsBalance,
   geminiConfigured,
   onRefresh,
+  onOpenGeniis,
 }: IntelligenceHubViewProps) {
   const copilot = useCopilot();
   const [tab, setTab] = useState<'ai' | 'watch' | 'recovery' | 'bi' | 'network'>('ai');
@@ -152,14 +157,20 @@ export function IntelligenceHubView({
     try {
       await api.updateRecoveryIncident(id, { causalityStatus: 'verified', status });
       onRefresh();
+    } catch (err) {
+      setRecoveryMsg(err instanceof Error ? err.message : 'Erreur mise à jour incident');
     } finally {
       setBusyIncidentId(null);
     }
   };
 
   const handleToggleAgent = async (id: string) => {
-    await api.toggleAgent(id);
-    onRefresh();
+    try {
+      await api.toggleAgent(id);
+      onRefresh();
+    } catch {
+      // ignore transient error
+    }
   };
 
   const handleSaveConsent = async (optIn: boolean) => {
@@ -167,6 +178,8 @@ export function IntelligenceHubView({
     try {
       await api.updateDataNetworkConsent(optIn, optIn ? selectedScopes : []);
       onRefresh();
+    } catch {
+      // ignore transient error
     } finally {
       setConsentSaving(false);
     }
@@ -175,26 +188,52 @@ export function IntelligenceHubView({
   return (
     <div className="space-y-6">
       {/* Sub-navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-        {([
-          { id: 'ai', label: lang === 'fr' ? 'Genuis Copilot & Agents' : 'Genuis Copilot & Agents' },
-          { id: 'watch', label: lang === 'fr' ? 'Veille & Marché' : 'Competitor Watch' },
-          { id: 'recovery', label: 'Recovery Center' },
-          { id: 'bi', label: 'Business Intelligence' },
-          { id: 'network', label: 'Data Network (Opt-in)' },
-        ] as const).map((t) => (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="flex flex-wrap gap-2">
+          {([
+            { id: 'ai', label: lang === 'fr' ? 'Genuis Copilot & Agents' : 'Genuis Copilot & Agents' },
+            { id: 'watch', label: lang === 'fr' ? 'Veille & Marché' : 'Competitor Watch' },
+            { id: 'recovery', label: 'Recovery Center' },
+            { id: 'bi', label: 'Business Intelligence' },
+            { id: 'network', label: 'Data Network (Opt-in)' },
+          ] as const).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              className={`min-h-[40px] px-4 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
+                tab === t.id
+                  ? 'bg-teal-600 text-white'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {onOpenGeniis && (
           <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={`min-h-[40px] px-4 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
-              tab === t.id
-                ? 'bg-teal-600 text-white'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-            }`}
+            type="button"
+            onClick={() =>
+              onOpenGeniis({
+                siteId: site?.id,
+                targetTab: 'agents',
+                context: site
+                  ? {
+                      source: 'intelligence',
+                      siteId: site.id,
+                      siteName: site.siteName,
+                      siteUrl: site.siteUrl,
+                      seoScore: site.seoScore,
+                    }
+                  : { source: 'intelligence' },
+              })
+            }
+            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 text-white text-xs font-semibold whitespace-nowrap"
           >
-            {t.label}
+            <Bot className="w-3.5 h-3.5" />
+            <span>{lang === 'fr' ? 'Ouvrir GENIIS Agents' : 'Open GENIIS Agents'}</span>
           </button>
-        ))}
+        )}
       </div>
 
       {/* Tab 1: Sovereign Internal Copilot + Agents + Task log */}
@@ -501,7 +540,7 @@ export function IntelligenceHubView({
                 Growth Hub & Synthèse décisionnelle
               </p>
               <p className="text-xs text-slate-500">
-                Conformément au cahier des charges V1.0 §7.3 & §27, les revenus sont explicitement étiquetés « estimés » tant qu’aucun connecteur e-commerce transactionnel officiel (WooCommerce / Stripe) n’a confirmé les encaissements réels.
+                Les revenus affichés sont explicitement indiqués comme « estimés » tant qu’aucune boutique e-commerce connectée (WooCommerce / Stripe) n’a confirmé les encaissements réels.
               </p>
             </div>
           </div>
@@ -572,7 +611,7 @@ export function IntelligenceHubView({
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold text-slate-900 dark:text-white">
-                Benchmarks agrégés & anti-réidentification (§12.5)
+                Benchmarks agrégés & protection de la confidentialité
               </p>
               <span className="font-mono text-slate-500">
                 Contributeurs : {networkBenchmarks?.contributorsCount ?? 0} / {networkBenchmarks?.minimumRequired ?? 5}

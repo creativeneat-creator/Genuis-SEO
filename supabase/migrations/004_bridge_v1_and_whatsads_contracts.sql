@@ -211,8 +211,6 @@ DECLARE
     'genuis_analytics_snapshots',
     'genuis_search_rankings',
     'genuis_seo_audits',
-    'sso_nonces',
-    'seo_alerts_outbox',
     'bot_hits_log',
     'site_settings',
     'auto_heal_events',
@@ -224,12 +222,24 @@ BEGIN
   FOREACH t IN ARRAY org_tables LOOP
     EXECUTE format('DROP POLICY IF EXISTS org_isolation_%I ON public.%I', t, t);
     EXECUTE format(
-      'CREATE POLICY org_isolation_%I ON public.%I FOR ALL USING (organization_id IN (SELECT public.genius_user_org_ids())) WITH CHECK (organization_id IN (SELECT public.genius_user_org_ids()))',
+      'CREATE POLICY org_isolation_%I ON public.%I FOR ALL TO authenticated USING (organization_id IN (SELECT public.genius_user_org_ids())) WITH CHECK (organization_id IN (SELECT public.genius_user_org_ids()))',
       t, t
     );
   END LOOP;
 END $$;
 
+DROP POLICY IF EXISTS org_isolation_sso_nonces ON public.sso_nonces;
+DROP POLICY IF EXISTS sso_nonces_service_only ON public.sso_nonces;
+CREATE POLICY sso_nonces_service_only ON public.sso_nonces
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS org_isolation_seo_alerts_outbox ON public.seo_alerts_outbox;
+DROP POLICY IF EXISTS seo_alerts_outbox_service_only ON public.seo_alerts_outbox;
+CREATE POLICY seo_alerts_outbox_service_only ON public.seo_alerts_outbox
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+
 DROP POLICY IF EXISTS bridge_replay_service_only ON public.bridge_replay_nonces;
 CREATE POLICY bridge_replay_service_only ON public.bridge_replay_nonces
-  FOR ALL USING (false) WITH CHECK (false);
+  FOR ALL TO service_role USING (true) WITH CHECK (true);
+
+REVOKE ALL ON TABLE public.sso_nonces, public.bridge_replay_nonces, public.seo_alerts_outbox FROM anon, authenticated;

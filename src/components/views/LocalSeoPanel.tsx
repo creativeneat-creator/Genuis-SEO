@@ -20,17 +20,20 @@ import type {
   LocalPageRecord,
   LocalReviewRecord,
   SiteRecord,
+  Lang,
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 
 interface LocalSeoPanelProps {
   activeSite: SiteRecord;
   onNotify: (msg: string, isError?: boolean) => void;
+  lang?: Lang;
 }
 
 type LocalTab = 'branches' | 'pages' | 'reviews' | 'citations' | 'geogrid';
 
-export const LocalSeoPanel: React.FC<LocalSeoPanelProps> = ({ activeSite, onNotify }) => {
+export const LocalSeoPanel: React.FC<LocalSeoPanelProps> = ({ activeSite, onNotify, lang = 'fr' }) => {
+  const isFr = lang === 'fr';
   const [tab, setTab] = useState<LocalTab>('branches');
   const [branches, setBranches] = useState<LocalBranchRecord[]>([]);
   const [pages, setPages] = useState<LocalPageRecord[]>([]);
@@ -113,8 +116,6 @@ export const LocalSeoPanel: React.FC<LocalSeoPanelProps> = ({ activeSite, onNoti
     const consistent = citations.filter((c) => c.napMatchStatus === 'consistent').length;
     return Math.round((consistent / citations.length) * 100);
   }, [citations]);
-
-  const geoGridFallbackPlaceholder = null;
 
   const geoGridPoints = useMemo(() => {
     const baseCity = branches[0]?.city || activeSite.localProfile?.city || 'Centre';

@@ -1,3 +1,5 @@
+import { buildSharedQrJsHelper } from './wordpressPluginExtras.js';
+
 export interface WpModuleParams {
   safeKey: string;
   safeAppUrl: string;
@@ -39,7 +41,8 @@ class Genuis_SEO_Sitemap_Llms {
     $tpl = trim((string) get_option('genuis_seo_rss_footer_text', ''));
     if ($tpl === '') {
       $tpl = sprintf(
-        '<p><em>Article publié initialement sur <a href="%s">%s</a> — <a href="%s">Lire l’article complet</a>.</em></p>',
+        /* translators: 1: home URL, 2: site name, 3: post permalink */
+        '<p><em>' . __('Article publié initialement sur <a href="%1$s">%2$s</a> — <a href="%3$s">Lire l’article complet</a>.', 'genuis-seo') . '</em></p>',
         esc_url(home_url('/')),
         esc_html(get_bloginfo('name')),
         esc_url(get_permalink($post->ID))
@@ -47,12 +50,16 @@ class Genuis_SEO_Sitemap_Llms {
       return $content . "\n" . $tpl;
     }
     $replaced = str_replace(
-      ['%%POSTLINK%%', '%%BLOGLINK%%', '%%BLOGNAME%%', '%%POSTTITLE%%'],
+      ['%%POSTLINK%%', '%%BLOGLINK%%', '%%BLOGNAME%%', '%%POSTTITLE%%', '%%permalink%%', '%%title%%', '%%sitename%%', '%%bloglink%%'],
       [
         '<a href="' . esc_url(get_permalink($post->ID)) . '">' . esc_html(get_the_title($post->ID)) . '</a>',
         '<a href="' . esc_url(home_url('/')) . '">' . esc_html(get_bloginfo('name')) . '</a>',
         esc_html(get_bloginfo('name')),
         esc_html(get_the_title($post->ID)),
+        '<a href="' . esc_url(get_permalink($post->ID)) . '">' . esc_html(get_the_title($post->ID)) . '</a>',
+        esc_html(get_the_title($post->ID)),
+        esc_html(get_bloginfo('name')),
+        '<a href="' . esc_url(home_url('/')) . '">' . esc_html(get_bloginfo('name')) . '</a>',
       ],
       $tpl
     );
@@ -240,9 +247,9 @@ class Genuis_SEO_Sitemap_Llms {
     foreach (['_elementor_data', '_bricks_page_content_2', '_fl_builder_data', 'ct_builder_shortcodes'] as $bkey) {
       $raw_builder = get_post_meta($post->ID, $bkey, true);
       if (is_string($raw_builder) && $raw_builder !== '') {
-        if (preg_match_all('/https?:\\\\?\\/\\\\?\\/[^"\\s\\\\]+\\.(?:jpg|jpeg|png|webp|avif|gif)/i', $raw_builder, $bm)) {
+        if (preg_match_all('/https?:\\\\\\\\?\\\\/\\\\\\\\?\\\\/(?:\\\\\\\\\\\\/|[^"\\\\s\\\\\\\\])+\\\\.(?:jpg|jpeg|png|webp|avif|gif)/i', $raw_builder, $bm)) {
           foreach (array_slice($bm[0], 0, 5) as $bu) {
-            $push_img(str_replace('\\/', '/', $bu));
+            $push_img(str_replace('\\\\/', '/', $bu));
           }
         }
       }
@@ -494,7 +501,7 @@ class Genuis_SEO_Sitemap_Llms {
 <style>body{font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a;margin:32px auto;max-width:960px;padding:0 16px}h1{font-size:20px;color:#0f766e}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}th,td{padding:10px 12px;border-bottom:1px solid #f1f5f9;text-align:left;font-size:13px}th{background:#f1f5f9;color:#475569}a{color:#0d9488;text-decoration:none}</style>
 </head><body>
 <h1><?php echo esc_html__('Plan de site XML', 'genuis-seo'); ?> — <?php echo esc_html(get_bloginfo('name')); ?></h1>
-<table><thead><tr><th>URL</th><th>Images / Médias</th><th><?php echo esc_html__('Dernière modification', 'genuis-seo'); ?></th></tr></thead><tbody>
+<table><thead><tr><th>URL</th><th><?php echo esc_html__('Images / Médias', 'genuis-seo'); ?></th><th><?php echo esc_html__('Dernière modification', 'genuis-seo'); ?></th></tr></thead><tbody>
 <xsl:for-each select="//sitemap:sitemap">
   <tr><td><a href="{sitemap:loc}"><xsl:value-of select="sitemap:loc"/></a></td><td>—</td><td><xsl:value-of select="sitemap:lastmod"/></td></tr>
 </xsl:for-each>
@@ -789,7 +796,7 @@ class Genuis_SEO_Sitemap_Llms {
       }
       $cats = get_terms(['taxonomy' => ['category', 'product_cat'], 'hide_empty' => true, 'number' => 10]);
       if (!is_wp_error($cats) && !empty($cats)) {
-        echo "\n## Catégories & Thématiques\n";
+        echo "\n## " . esc_html__('Catégories & Thématiques', 'genuis-seo') . "\n";
         foreach ($cats as $t) {
           if (get_term_meta($t->term_id, '_genuis_seo_term_noindex', true) === '1') continue;
           $tl = get_term_link($t);
@@ -798,7 +805,7 @@ class Genuis_SEO_Sitemap_Llms {
       }
       $locs = $this->get_geo_locations_for_kml();
       if (!empty($locs)) {
-        echo "\n## Établissements & Localisation\n";
+        echo "\n## " . esc_html__('Établissements & Localisation', 'genuis-seo') . "\n";
         foreach (array_slice($locs, 0, 10) as $loc) {
           $addr = trim(implode(', ', array_filter([$loc['address'] ?? '', $loc['postal'] ?? '', $loc['city'] ?? '', $loc['country'] ?? ''])));
           echo '- ' . sanitize_text_field($loc['name'] ?? get_bloginfo('name'));
@@ -855,6 +862,23 @@ class Genuis_SEO_Sitemap_Llms {
     }
     $html .= '</div>';
     return $html;
+  }
+
+  public static function flush_sitemap_caches() {
+    global $wpdb;
+    update_option('genuis_seo_needs_rewrite_flush', '1', false);
+    delete_transient('genuis_seo_img_health_60');
+    delete_transient('genuis_seo_migration_sim_cache');
+    if (class_exists('Genuis_SEO_Internal_Links') && method_exists('Genuis_SEO_Internal_Links', 'clear_caches')) {
+      Genuis_SEO_Internal_Links::clear_caches();
+    }
+    if (isset($wpdb) && !empty($wpdb->options)) {
+      $like = $wpdb->esc_like('_transient_genuis_seo_sitemap_') . '%';
+      $like_to = $wpdb->esc_like('_transient_timeout_genuis_seo_sitemap_') . '%';
+      $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s", $like, $like_to));
+    }
+    flush_rewrite_rules(false);
+    return true;
   }
 }
 `;
@@ -1413,6 +1437,27 @@ class Genuis_SEO_Social_Schema {
       $graph[] = ['@type' => 'BreadcrumbList', '@id' => esc_url_raw($current_url) . '#breadcrumbs', 'itemListElement' => $list];
     }
 
+    if (is_singular()) {
+      $custom_ld_raw = (string) get_post_meta(get_queried_object_id(), '_genuis_seo_custom_jsonld', true);
+      if ($custom_ld_raw !== '') {
+        $custom_ld = json_decode($custom_ld_raw, true);
+        if (is_array($custom_ld)) {
+          if (!empty($custom_ld['@graph']) && is_array($custom_ld['@graph'])) {
+            foreach ($custom_ld['@graph'] as $gn) {
+              if (is_array($gn)) $graph[] = $gn;
+            }
+          } elseif (isset($custom_ld[0]) && is_array($custom_ld[0])) {
+            foreach ($custom_ld as $gn) {
+              if (is_array($gn)) $graph[] = $gn;
+            }
+          } else {
+            unset($custom_ld['@context']);
+            $graph[] = $custom_ld;
+          }
+        }
+      }
+    }
+
     $payload = ['@context' => 'https://schema.org', '@graph' => $graph];
     $json = wp_json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     if ($json) echo '<script type="application/ld+json">' . $json . '</script>' . "\n";
@@ -1430,10 +1475,21 @@ class Genuis_SEO_Social_Schema {
     return reset($terms);
   }
 
+  private function is_breadcrumb_enabled() {
+    return get_option('genuis_seo_breadcrumb_enable', '1') === '1';
+  }
+
   private function build_breadcrumb_items($post = null) {
+    if (!$this->is_breadcrumb_enabled()) return [];
     $items = [];
     if (get_option('genuis_seo_breadcrumb_show_home', '1') === '1') {
-      $home_label = trim((string) get_option('genuis_seo_breadcrumb_home', '')) ?: __('Accueil', 'genuis-seo');
+      $home_label = trim((string) get_option('genuis_seo_breadcrumb_home_text', ''));
+      if ($home_label === '') {
+        $home_label = trim((string) get_option('genuis_seo_breadcrumb_home', ''));
+      }
+      if ($home_label === '') {
+        $home_label = __('Accueil', 'genuis-seo');
+      }
       $items[] = ['name' => $home_label, 'url' => home_url('/')];
     }
     if ($post || is_singular()) {
@@ -1471,6 +1527,23 @@ class Genuis_SEO_Social_Schema {
         $ancestors = array_reverse(get_post_ancestors($p->ID));
         foreach ($ancestors as $aid) {
           $items[] = ['name' => get_the_title($aid), 'url' => get_permalink($aid)];
+        }
+      } else {
+        $primary_tax = sanitize_key((string) get_option('genuis_seo_breadcrumb_primary_tax', ''));
+        if ($primary_tax !== '' && taxonomy_exists($primary_tax) && is_object_in_taxonomy($p->post_type, $primary_tax)) {
+          $pt_term = $this->pick_primary_term($p->ID, $primary_tax);
+          if ($pt_term) {
+            $anc = array_reverse(get_ancestors($pt_term->term_id, $primary_tax, 'taxonomy'));
+            foreach ($anc as $aid) {
+              $at = get_term($aid, $primary_tax);
+              if ($at && !is_wp_error($at)) {
+                $al = get_term_link($at);
+                if (!is_wp_error($al)) $items[] = ['name' => $at->name, 'url' => $al];
+              }
+            }
+            $tlink = get_term_link($pt_term);
+            if (!is_wp_error($tlink)) $items[] = ['name' => $pt_term->name, 'url' => $tlink];
+          }
         }
       }
       $items[] = ['name' => get_the_title($p->ID), 'url' => get_permalink($p->ID)];
@@ -1512,9 +1585,13 @@ class Genuis_SEO_Social_Schema {
   }
 
   public function shortcode_breadcrumbs() {
+    if (!$this->is_breadcrumb_enabled()) return '';
     $items = $this->build_breadcrumb_items();
     if (count($items) < 2) return '';
-    $sep = trim((string) get_option('genuis_seo_breadcrumb_sep', '›'));
+    $sep = trim((string) get_option('genuis_seo_breadcrumb_separator', ''));
+    if ($sep === '') {
+      $sep = trim((string) get_option('genuis_seo_breadcrumb_sep', '›'));
+    }
     if ($sep === '') $sep = '›';
     $parts = [];
     foreach ($items as $i => $item) {
@@ -1602,7 +1679,7 @@ class Genuis_SEO_Redirects_Pro {
       return $existing_id;
     }
     $row['hits'] = max(0, intval($data['hits'] ?? 0));
-    $row['created_at'] = current_time('mysql');
+    $row['created_at'] = current_time('mysql', true);
     $wpdb->insert($table, $row);
     return intval($wpdb->insert_id);
   }
@@ -1643,7 +1720,7 @@ class Genuis_SEO_Redirects_Pro {
   }
 
   public static function delimit_regex($pattern) {
-    $escaped = preg_replace('/(?<!\\\\)#/', '\\#', trim((string) $pattern));
+    $escaped = preg_replace('/(?<!\\\\\\\\)#/', '\\\\#', trim((string) $pattern));
     return '#' . $escaped . '#i';
   }
 
@@ -1662,7 +1739,7 @@ class Genuis_SEO_Redirects_Pro {
     if (!Genuis_SEO_DB_Schema::tables_ready()) return null;
     global $wpdb;
     $table = $wpdb->prefix . 'genuis_redirects';
-    $now = current_time('mysql');
+    $now = current_time('mysql', true);
     $rel_path = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::strip_base_path($uri_path) : $uri_path;
     $no_slash = ($rel_path === '/') ? '/' : rtrim($rel_path, '/');
     $with_slash = ($rel_path === '/') ? '/' : ($no_slash . '/');
@@ -1759,13 +1836,34 @@ class Genuis_SEO_Redirects_Pro {
         intval($exclude_id), $no_s, $with_s
       ));
       if ($hop) {
-        return 'Chaîne de redirection détectée : la cible ' . $dst_path . ' redirige déjà vers ' . $hop->target_url . '.';
+        return sprintf(__('Chaîne de redirection détectée : la cible %s redirige déjà vers %s.', 'genuis-seo'), $dst_path, $hop->target_url);
+      }
+      // Multi-hop DFS cycle detection (up to 16 hops)
+      $src_canon = ($src_norm === '/') ? '/' : rtrim($src_norm, '/');
+      $visited = [$src_canon => true];
+      $cur_dst = $dst_path;
+      for ($step = 0; $step < 16; $step++) {
+        $c_no = ($cur_dst === '/') ? '/' : rtrim($cur_dst, '/');
+        $c_with = ($cur_dst === '/') ? '/' : ($c_no . '/');
+        if (isset($visited[$c_no])) {
+          return sprintf(__('Boucle indirecte détectée : la chaîne de redirection revient vers %s.', 'genuis-seo'), $c_no);
+        }
+        $visited[$c_no] = true;
+        $next = $wpdb->get_row($wpdb->prepare(
+          "SELECT target_url FROM {$table} WHERE is_regex = 0 AND is_active = 1 AND id != %d AND source_path IN (%s, %s) LIMIT 1",
+          intval($exclude_id), $c_no, $c_with
+        ));
+        if (!$next || empty($next->target_url)) break;
+        $n_res = self::resolve_target($next->target_url);
+        $n_raw = wp_parse_url($n_res, PHP_URL_PATH) ?: '/';
+        $cur_dst = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::strip_base_path($n_raw) : $n_raw;
       }
     }
     return '';
   }
 
-  private static function csv_safe_cell($value) {
+  public static function csv_safe_cell($value) {
+    if (class_exists('Genuis_SEO_Config')) return Genuis_SEO_Config::csv_safe_cell($value);
     $s = (string) $value;
     if ($s !== '' && preg_match('/^[=+\\-@\\t\\r]/', $s)) {
       return "'" . $s;
@@ -1804,35 +1902,39 @@ class Genuis_SEO_Redirects_Pro {
     check_admin_referer('gs_admin_actions');
     global $wpdb;
     $rows = $wpdb->get_results("SELECT source_path, target_url, status_code, is_regex FROM {$wpdb->prefix}genuis_redirects WHERE is_active = 1 ORDER BY id ASC", ARRAY_A) ?: [];
-    $lines = ["# BEGIN Genuis SEO Redirects", "<IfModule mod_rewrite.c>", "RewriteEngine On"];
+    $esc_apache_dst = function ($u) {
+      $clean = str_replace(["\\r", "\\n", "\\0", '"'], '', (string) $u);
+      return str_replace(' ', '%20', $clean);
+    };
+    $lines = ['# BEGIN Genuis SEO Redirects', '<IfModule mod_rewrite.c>', 'RewriteEngine On'];
     foreach ($rows as $r) {
-      $src = str_replace(["\r", "\n"], '', (string) $r['source_path']);
-      $dst = str_replace(["\r", "\n"], '', (string) $r['target_url']);
+      $src = str_replace(["\\r", "\\n", "\\0"], '', (string) $r['source_path']);
+      $dst = $esc_apache_dst($r['target_url']);
       $code = intval($r['status_code']);
       if (empty($r['is_regex']) && strpos($src, '?') !== false) {
         list($src_path, $src_qs) = explode('?', $src, 2);
-        $pat = '^' . preg_quote(ltrim($src_path, '/'), '/') . '/?$';
-        $lines[] = 'RewriteCond %{QUERY_STRING} ^' . preg_quote($src_qs, '/') . '$ [NC]';
+        $pat = '^' . str_replace(' ', '\\\\ ', preg_quote(ltrim($src_path, '/'), '/')) . '/?$';
+        $lines[] = 'RewriteCond %{QUERY_STRING} ^' . str_replace(' ', '\\\\ ', preg_quote($src_qs, '/')) . '$ [NC]';
         if ($code === 410 || $code === 451) {
-          $lines[] = "RewriteRule {$pat} - [R={$code},L]";
+          $lines[] = 'RewriteRule "' . $pat . '" - [R=' . $code . ',L]';
         } elseif ($dst !== '') {
-          $lines[] = "RewriteRule {$pat} {$dst} [R={$code},L,NE,QSD]";
+          $lines[] = 'RewriteRule "' . $pat . '" "' . $dst . '" [R=' . $code . ',L,NE,QSD]';
         }
         continue;
       }
+      $pat_raw = !empty($r['is_regex']) ? str_replace('"', '\\\\"', ltrim($src, '^/')) : ('^' . preg_quote(ltrim($src, '/'), '/') . '/?$');
+      $pat = str_replace(' ', '\\\\ ', $pat_raw);
       if ($code === 410 || $code === 451) {
-        $pat = !empty($r['is_regex']) ? ltrim($src, '^/') : ('^' . preg_quote(ltrim($src, '/'), '/') . '/?$');
-        $lines[] = "RewriteRule {$pat} - [R={$code},L]";
+        $lines[] = 'RewriteRule "' . $pat . '" - [R=' . $code . ',L]';
       } elseif ($dst !== '') {
-        $pat = !empty($r['is_regex']) ? ltrim($src, '^/') : ('^' . preg_quote(ltrim($src, '/'), '/') . '/?$');
-        $lines[] = "RewriteRule {$pat} {$dst} [R={$code},L,NE]";
+        $lines[] = 'RewriteRule "' . $pat . '" "' . $dst . '" [R=' . $code . ',L,NE]';
       }
     }
-    $lines[] = "</IfModule>";
-    $lines[] = "# END Genuis SEO Redirects";
+    $lines[] = '</IfModule>';
+    $lines[] = '# END Genuis SEO Redirects';
     header('Content-Type: text/plain; charset=UTF-8');
     header('Content-Disposition: attachment; filename="genuis-redirects.htaccess.txt"');
-    echo implode("\n", $lines) . "\n";
+    echo implode("\\n", $lines) . "\\n";
     exit;
   }
 
@@ -1841,28 +1943,35 @@ class Genuis_SEO_Redirects_Pro {
     check_admin_referer('gs_admin_actions');
     global $wpdb;
     $rows = $wpdb->get_results("SELECT source_path, target_url, status_code, is_regex FROM {$wpdb->prefix}genuis_redirects WHERE is_active = 1 ORDER BY id ASC", ARRAY_A) ?: [];
-    $lines = ["# Genuis SEO Nginx Redirects"];
+    $esc_nginx_str = function ($s) {
+      $clean = str_replace(["\\r", "\\n", "\\0"], '', (string) $s);
+      return str_replace(['\\\\', '"', ';', '{', '}'], ['\\\\\\\\', '\\\\"', '\\\\;', '\\\\{', '\\\\}'], $clean);
+    };
+    $lines = ['# Genuis SEO Nginx Redirects'];
     foreach ($rows as $r) {
-      $src = str_replace(["\r", "\n", ';'], '', (string) $r['source_path']);
-      $dst = str_replace(["\r", "\n", ';'], '', (string) $r['target_url']);
+      $src = str_replace(["\\r", "\\n", "\\0"], '', (string) $r['source_path']);
+      $dst = str_replace(["\\r", "\\n", "\\0", ';', '{', '}', '"'], '', (string) $r['target_url']);
+      $dst = str_replace(' ', '%20', $dst);
       $code = intval($r['status_code']);
       if (empty($r['is_regex']) && strpos($src, '?') !== false) {
         list($src_path, $src_qs) = explode('?', $src, 2);
-        $lines[] = 'if ($request_uri ~* "^' . preg_quote($src_path, '/') . '\\?' . preg_quote($src_qs, '/') . '$") { return ' . $code . (($code === 410 || $code === 451) ? '' : (' ' . $dst)) . '; }';
+        $qpat = $esc_nginx_str('^' . preg_quote($src_path, '/') . '\\\\?' . preg_quote($src_qs, '/') . '$');
+        $lines[] = 'if ($request_uri ~* "' . $qpat . '") { return ' . $code . (($code === 410 || $code === 451) ? '' : (' "' . $dst . '"')) . '; }';
         continue;
       }
       if ($code === 410 || $code === 451) {
         $op = !empty($r['is_regex']) ? '~*' : '=';
-        $lines[] = "location {$op} {$src} { return {$code}; }";
+        $loc_src = $esc_nginx_str($src);
+        $lines[] = 'location ' . $op . ' "' . $loc_src . '" { return ' . $code . '; }';
       } elseif ($dst !== '') {
         $flag = $code === 301 ? 'permanent' : 'redirect';
-        $pat = !empty($r['is_regex']) ? $src : ('^' . preg_quote($src, '/') . '/?$');
-        $lines[] = "rewrite {$pat} {$dst} {$flag};";
+        $pat = $esc_nginx_str(!empty($r['is_regex']) ? $src : ('^' . preg_quote($src, '/') . '/?$'));
+        $lines[] = 'rewrite "' . $pat . '" "' . $dst . '" ' . $flag . ';';
       }
     }
     header('Content-Type: text/plain; charset=UTF-8');
     header('Content-Disposition: attachment; filename="genuis-redirects.nginx.conf"');
-    echo implode("\n", $lines) . "\n";
+    echo implode("\\n", $lines) . "\\n";
     exit;
   }
 
@@ -1924,7 +2033,8 @@ class Genuis_SEO_Redirects_Pro {
           $is_regex = !empty($row['regex']) ? 1 : 0;
           $code = in_array(intval($row['action_code'] ?? 301), [301, 302, 307, 410, 451], true) ? intval($row['action_code']) : 301;
           $raw_data = $row['action_data'] ?? '';
-          $dst_raw = is_serialized($raw_data) ? (@unserialize($raw_data)['url'] ?? '') : (string) $raw_data;
+          $parsed_data = is_serialized($raw_data) ? @unserialize((string) $raw_data, ['allowed_classes' => false]) : null;
+          $dst_raw = is_serialized($raw_data) ? (is_array($parsed_data) ? ($parsed_data['url'] ?? '') : '') : (string) $raw_data;
           $dst = self::normalize_target($dst_raw);
           if (!$src || (!in_array($code, [410, 451], true) && !$dst)) continue;
           if ($is_regex && !self::validate_safe_regex($src)) continue;
@@ -2010,6 +2120,9 @@ class Genuis_SEO_Redirects_Pro {
 if (!defined('ABSPATH')) exit;
 
 class Genuis_SEO_IndexNow {
+  private static $queued_pings = [];
+  private static $shutdown_registered = false;
+
   public function __construct() {
     add_action('transition_post_status', [$this, 'on_publish'], 10, 3);
     add_action('template_redirect', [$this, 'serve_key_file'], 0);
@@ -2046,15 +2159,33 @@ class Genuis_SEO_IndexNow {
     if (!$is_publish && !$is_trashed_pub) return;
     $allowed = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
     if (!in_array($post->post_type, $allowed, true)) return;
-    if (get_post_meta($post->ID, '_genuis_seo_noindex', true) === '1') return;
-    $url = get_permalink($post->ID);
-    if (!$url) return;
-    if (get_option('genuis_seo_indexnow_enabled', '1') === '1') {
-      self::ping_url($url, false);
+    // Defer ping until shutdown so metabox save_post writes _genuis_seo_noindex first.
+    self::$queued_pings[intval($post->ID)] = $is_trashed_pub ? 'URL_DELETED' : 'URL_UPDATED';
+    if (!self::$shutdown_registered) {
+      self::$shutdown_registered = true;
+      add_action('shutdown', [__CLASS__, 'flush_queued_pings'], 20);
     }
-    if (get_option('genuis_seo_google_indexing_enabled', '0') === '1' && trim((string) get_option('genuis_seo_google_indexing_sa_json', '')) !== '') {
-      self::ping_google_indexing($url, $is_trashed_pub ? 'URL_DELETED' : 'URL_UPDATED', false);
+  }
+
+  public static function flush_queued_pings() {
+    if (empty(self::$queued_pings)) return;
+    $queue = self::$queued_pings;
+    self::$queued_pings = [];
+    foreach ($queue as $post_id => $action_type) {
+      if (get_post_meta($post_id, '_genuis_seo_noindex', true) === '1') continue;
+      $url = get_permalink($post_id);
+      if (!$url) continue;
+      if (get_option('genuis_seo_indexnow_enabled', '1') === '1') {
+        self::ping_url($url, false);
+      }
+      if (get_option('genuis_seo_google_indexing_enabled', '0') === '1' && self::get_google_sa_json() !== '') {
+        self::ping_google_indexing($url, $action_type, false);
+      }
     }
+  }
+
+  public static function get_google_sa_json() {
+    return trim((string) get_option('genuis_seo_google_indexing_key', ''));
   }
 
   private static function append_log($url, $status, $engine = 'IndexNow') {
@@ -2062,7 +2193,7 @@ class Genuis_SEO_IndexNow {
     if (!is_array($log)) $log = [];
     array_unshift($log, [
       'url' => esc_url_raw($url),
-      'at' => current_time('mysql'),
+      'at' => current_time('mysql', true),
       'status' => $status,
       'engine' => $engine,
     ]);
@@ -2076,11 +2207,11 @@ class Genuis_SEO_IndexNow {
   private static function get_google_access_token() {
     $cached = get_transient('genuis_seo_gidx_token');
     if (is_string($cached) && $cached !== '') return $cached;
-    $raw_json = trim((string) get_option('genuis_seo_google_indexing_sa_json', ''));
-    if ($raw_json === '' || !function_exists('openssl_sign')) return new WP_Error('gidx_missing', 'Clé JSON Google ou OpenSSL manquante');
+    $raw_json = self::get_google_sa_json();
+    if ($raw_json === '' || !function_exists('openssl_sign')) return new WP_Error('gidx_missing', __('Clé JSON Google ou OpenSSL manquante', 'genuis-seo'));
     $sa = json_decode($raw_json, true);
     if (!is_array($sa) || empty($sa['client_email']) || empty($sa['private_key'])) {
-      return new WP_Error('gidx_invalid', 'JSON Compte de Service Google invalide');
+      return new WP_Error('gidx_invalid', __('JSON Compte de Service Google invalide', 'genuis-seo'));
     }
     $now = time();
     $header = self::b64url(wp_json_encode(['alg' => 'RS256', 'typ' => 'JWT']));
@@ -2093,7 +2224,7 @@ class Genuis_SEO_IndexNow {
     ]));
     $signature = '';
     if (!@openssl_sign($header . '.' . $claims, $signature, $sa['private_key'], OPENSSL_ALGO_SHA256)) {
-      return new WP_Error('gidx_sign', 'Signature RSA SHA-256 impossible');
+      return new WP_Error('gidx_sign', __('Signature RSA SHA-256 impossible', 'genuis-seo'));
     }
     $jwt = $header . '.' . $claims . '.' . self::b64url($signature);
     $tok_res = wp_remote_post('https://oauth2.googleapis.com/token', [
@@ -2145,6 +2276,10 @@ class Genuis_SEO_IndexNow {
     }
     self::append_log($url, $status, 'Google');
     return $ok;
+  }
+
+  public static function ping_google_indexing_api($url, $type = 'URL_UPDATED', $blocking = true) {
+    return self::ping_google_indexing($url, $type, $blocking);
   }
 
   public static function ping_url($url, $blocking = false) {
@@ -2220,8 +2355,9 @@ class Genuis_SEO_Image_SEO {
     if (get_option('genuis_seo_auto_image_alt', '1') !== '1' || is_admin() || is_feed()) return $content;
     $fallback = esc_attr(is_singular() ? get_the_title() : get_bloginfo('name'));
     $img_index = 0;
-    return preg_replace_callback('/<img\\b([^>]*)>/i', function ($m) use ($fallback, &$img_index) {
+    return preg_replace_callback('/<img\\b([^>]*?)(\\s*\\/?)>/i', function ($m) use ($fallback, &$img_index) {
       $attrs = $m[1];
+      $self_close = $m[2];
       if (!preg_match('/\\balt\\s*=/i', $attrs)) {
         $attrs .= ' alt="' . $fallback . '"';
       }
@@ -2234,7 +2370,7 @@ class Genuis_SEO_Image_SEO {
         $attrs .= ' loading="lazy"';
       }
       $img_index++;
-      return '<img' . $attrs . '>';
+      return '<img' . $attrs . $self_close . '>';
     }, $content);
   }
 
@@ -2323,7 +2459,6 @@ class Genuis_SEO_WooCommerce {
     add_filter('woocommerce_structured_data_product', [$this, 'maybe_suppress_native_schema'], 99, 2);
     add_action('add_meta_boxes', [$this, 'add_gtin_box']);
     add_action('save_post_product', [$this, 'save_gtin_box']);
-    add_action('admin_post_genuis_export_woo_csv', [$this, 'handle_export_woo_csv']);
   }
 
   private static function woo_active() {
@@ -2355,6 +2490,11 @@ class Genuis_SEO_WooCommerce {
     echo '<p><label>GTIN / EAN<br/><input type="text" name="genuis_woo_gtin" value="' . esc_attr($gtin) . '" class="widefat" /></label></p>';
     echo '<p><label>MPN<br/><input type="text" name="genuis_woo_mpn" value="' . esc_attr($mpn) . '" class="widefat" /></label></p>';
     echo '<p><label>' . esc_html__('Marque (laisser vide = taxonomie produit)', 'genuis-seo') . '<br/><input type="text" name="genuis_woo_brand" value="' . esc_attr($brand) . '" class="widefat" /></label></p>';
+    echo '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-top:8px;border-top:1px solid #e2e8f0;">';
+    $wa_attrs = class_exists('Genuis_SEO_Content_Score') ? Genuis_SEO_Content_Score::build_whatsads_boost_attrs($post->ID) : '';
+    echo '<button type="button" class="button" data-gseo-open-modal="whatsads"' . $wa_attrs . ' style="border-color:#0d9488;color:#0f766e;">WhatsAds</button>';
+    echo '<button type="button" class="button" data-gseo-open-modal="geniis" data-gseo-target-tab="campaigns"' . $wa_attrs . ' style="border-color:#312e81;color:#312e81;">Geniis IA</button>';
+    echo '</div>';
   }
 
   public function save_gtin_box($post_id) {
@@ -2399,6 +2539,11 @@ class Genuis_SEO_WooCommerce {
       $policy['returnMethod'] = 'https://schema.org/ReturnByMail';
       $policy['returnFees'] = $fee_url;
     }
+    $return_url_raw = trim((string) get_option('genuis_seo_woo_merchant_return_url', ''));
+    if ($return_url_raw !== '') {
+      $resolved_ret = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::resolve_local_url($return_url_raw) : esc_url_raw($return_url_raw);
+      if ($resolved_ret) $policy['merchantReturnLink'] = $resolved_ret;
+    }
     return $policy;
   }
 
@@ -2439,7 +2584,9 @@ class Genuis_SEO_WooCommerce {
     $brand = self::resolve_product_brand($post_id);
     $currency = function_exists('get_woocommerce_currency') ? get_woocommerce_currency() : 'EUR';
     $availability = $product->is_in_stock() ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock';
-    $country = function_exists('wc_get_base_location') ? (wc_get_base_location()['country'] ?? 'FR') : 'FR';
+    $custom_country = strtoupper(trim((string) get_option('genuis_seo_woo_shipping_country', '')));
+    $base_country = function_exists('wc_get_base_location') ? (wc_get_base_location()['country'] ?? 'FR') : 'FR';
+    $country = preg_match('/^[A-Z]{2}$/', $custom_country) ? $custom_country : $base_country;
     $merchant_enabled = get_option('genuis_seo_woo_merchant_schema', '0') === '1';
     $return_policy = $merchant_enabled ? self::build_merchant_return_policy($country) : null;
     $shipping_details = $merchant_enabled ? self::build_shipping_details($country, $currency) : null;
@@ -2573,9 +2720,14 @@ class Genuis_SEO_WooCommerce {
     return $schema;
   }
 
-  public function handle_export_woo_csv() {
+  public static function handle_export_woo_csv() {
     if (!current_user_can('manage_options') && !current_user_can('genuis_seo_manage_settings')) wp_die('Forbidden');
     check_admin_referer('gs_admin_actions');
+    $safe = function ($v) {
+      if (class_exists('Genuis_SEO_Config')) return Genuis_SEO_Config::csv_safe_cell($v);
+      $s = (string) $v;
+      return ($s !== '' && preg_match('/^[=+\\-@\\t\\r]/', $s)) ? ("'" . $s) : $s;
+    };
     $products = get_posts(['post_type' => 'product', 'post_status' => 'publish', 'posts_per_page' => 1000]);
     header('Content-Type: text/csv; charset=UTF-8');
     header('Content-Disposition: attachment; filename="genuis-woo-identifiers.csv"');
@@ -2586,7 +2738,7 @@ class Genuis_SEO_WooCommerce {
       $gtin = (string) get_post_meta($p->ID, '_genuis_woo_gtin', true);
       $mpn = (string) get_post_meta($p->ID, '_genuis_woo_mpn', true);
       $brand = (string) get_post_meta($p->ID, '_genuis_woo_brand', true);
-      fputcsv($out, [intval($p->ID), $p->post_title, $sku, $gtin, $mpn, $brand]);
+      fputcsv($out, [intval($p->ID), $safe($p->post_title), $safe($sku), $safe($gtin), $safe($mpn), $safe($brand)]);
     }
     fclose($out);
     exit;
@@ -2617,6 +2769,10 @@ class Genuis_SEO_WooCommerce {
     return $updated;
   }
 
+  public static function import_gtin_csv($csv_text) {
+    return self::import_woo_csv($csv_text);
+  }
+
   public function render_standalone_fallback() {
     if (class_exists('Genuis_SEO_Social_Schema')) return;
     if (!self::woo_active() || !function_exists('is_product') || !is_product()) return;
@@ -2640,10 +2796,27 @@ class Genuis_SEO_Multilingual_Roles {
     add_action('init', [$this, 'ensure_role_caps']);
     add_filter('option_page_capability_genuis_seo_group', [$this, 'settings_page_capability']);
     add_filter('option_page_capability_genuis_seo_cookie_group', [$this, 'settings_page_capability']);
+    add_filter('option_page_capability_genuis_seo_gidx_group', [$this, 'settings_page_capability']);
   }
 
   public function settings_page_capability($cap) {
     return current_user_can('manage_options') ? 'manage_options' : 'genuis_seo_manage_settings';
+  }
+
+  public static function get_multilingual_status() {
+    if (function_exists('pll_get_post_translations') || class_exists('PLL_Frontend_Filters_Links')) {
+      return ['active' => true, 'plugin' => 'Polylang', 'delegated' => class_exists('PLL_Frontend_Filters_Links')];
+    }
+    if (has_filter('wpml_element_trid') || has_action('wp_head', 'wpml_hreflang_head')) {
+      return ['active' => true, 'plugin' => 'WPML', 'delegated' => (bool) has_action('wp_head', 'wpml_hreflang_head')];
+    }
+    if (class_exists('TRP_Translate_Press')) {
+      return ['active' => true, 'plugin' => 'TranslatePress', 'delegated' => true];
+    }
+    if (function_exists('weglot_get_current_language')) {
+      return ['active' => true, 'plugin' => 'Weglot', 'delegated' => true];
+    }
+    return ['active' => false, 'plugin' => 'Standard', 'delegated' => false];
   }
 
   private function normalize_hreflang_code($raw) {
@@ -2652,7 +2825,8 @@ class Genuis_SEO_Multilingual_Roles {
   }
 
   public function render_hreflang_tags() {
-    if (class_exists('PLL_Frontend_Filters_Links') || has_action('wp_head', 'wpml_hreflang_head') || class_exists('TRP_Translate_Press') || function_exists('weglot_get_current_language')) return;
+    $ml = self::get_multilingual_status();
+    if ($ml['delegated']) return;
     $links = [];
     $default_lang = '';
 
@@ -2828,15 +3002,164 @@ class Genuis_SEO_Content_Score {
     add_action('quick_edit_custom_box', [$this, 'render_quick_edit_box'], 10, 2);
     add_action('bulk_edit_custom_box', [$this, 'render_bulk_edit_box'], 10, 2);
     add_action('admin_footer-edit.php', [$this, 'render_quick_bulk_js']);
+    add_action('init', [$this, 'register_gutenberg_meta']);
     add_action('enqueue_block_editor_assets', [$this, 'enqueue_gutenberg_sidebar']);
   }
 
+  public function register_gutenberg_meta() {
+    if (!function_exists('register_post_meta')) return;
+    $types = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
+    $keys = [
+      '_genuis_seo_title' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_desc' => ['type' => 'string', 'cb' => 'sanitize_textarea_field'],
+      '_genuis_seo_focus_keywords' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_canonical' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_noindex' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_nofollow' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_schema_type' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_og_title' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_og_desc' => ['type' => 'string', 'cb' => 'sanitize_textarea_field'],
+      '_genuis_seo_og_image' => ['type' => 'string', 'cb' => class_exists('Genuis_SEO_Config') ? ['Genuis_SEO_Config', 'normalize_local_url'] : 'esc_url_raw'],
+      '_genuis_seo_primary_cat' => ['type' => 'integer', 'cb' => 'absint'],
+      '_genuis_seo_faq_q' => ['type' => 'string', 'cb' => 'sanitize_text_field'],
+      '_genuis_seo_faq_a' => ['type' => 'string', 'cb' => 'sanitize_textarea_field'],
+    ];
+    foreach ($types as $pt) {
+      foreach ($keys as $meta_key => $cfg) {
+        register_post_meta($pt, $meta_key, [
+          'single' => true,
+          'type' => $cfg['type'],
+          'show_in_rest' => true,
+          'sanitize_callback' => $cfg['cb'],
+          'auth_callback' => function ($allowed, $key, $post_id) {
+            return current_user_can('edit_post', $post_id);
+          },
+        ]);
+      }
+      register_post_meta($pt, '_genuis_seo_faq_items', [
+        'single' => true,
+        'type' => 'array',
+        'show_in_rest' => [
+          'schema' => [
+            'type' => 'array',
+            'items' => [
+              'type' => 'object',
+              'properties' => [
+                'q' => ['type' => 'string'],
+                'a' => ['type' => 'string'],
+              ],
+            ],
+          ],
+        ],
+        'sanitize_callback' => function ($val) {
+          if (!is_array($val)) return [];
+          $out = [];
+          foreach (array_slice($val, 0, 30) as $it) {
+            if (!is_array($it)) continue;
+            $q = sanitize_text_field((string) ($it['q'] ?? ''));
+            $a = sanitize_textarea_field((string) ($it['a'] ?? ''));
+            if ($q !== '' && $a !== '') $out[] = ['q' => $q, 'a' => $a];
+          }
+          return $out;
+        },
+        'auth_callback' => function ($allowed, $key, $post_id) {
+          return current_user_can('edit_post', $post_id);
+        },
+      ]);
+      register_post_meta($pt, '_genuis_seo_schema_extra', [
+        'single' => true,
+        'type' => 'object',
+        'show_in_rest' => [
+          'schema' => [
+            'type' => 'object',
+            'additionalProperties' => ['type' => 'string'],
+          ],
+        ],
+        'sanitize_callback' => function ($val) {
+          if (!is_array($val)) return [];
+          $allowed = [
+            'event_start', 'event_end', 'event_location', 'event_price', 'event_currency',
+            'video_url', 'video_embed_url', 'video_duration', 'video_upload',
+            'howto_time', 'howto_steps', 'course_provider', 'app_category', 'app_os', 'app_price',
+            'service_type', 'service_area', 'service_price', 'service_currency',
+            'product_brand', 'product_sku', 'product_price', 'product_currency', 'product_rating', 'product_review_count',
+            'lb_phone', 'lb_address', 'lb_price_range', 'person_job',
+          ];
+          $clean = [];
+          foreach ($allowed as $ek) {
+            if (!isset($val[$ek])) continue;
+            $raw = (string) $val[$ek];
+            if ($ek === 'howto_steps') $clean[$ek] = sanitize_textarea_field($raw);
+            elseif (strpos($ek, '_url') !== false) $clean[$ek] = esc_url_raw($raw);
+            else $clean[$ek] = sanitize_text_field($raw);
+          }
+          return $clean;
+        },
+        'auth_callback' => function ($allowed, $key, $post_id) {
+          return current_user_can('edit_post', $post_id);
+        },
+      ]);
+    }
+  }
+
+  public static function get_supported_post_types() {
+    $all = get_post_types(['public' => true], 'names');
+    unset($all['attachment']);
+    $types = array_values($all);
+    if (empty($types)) {
+      $types = ['post', 'page', 'product'];
+    }
+    return apply_filters('genuis_seo_supported_post_types', $types);
+  }
+
   public function register_list_columns_and_bulk() {
-    $screens = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
+    $screens = self::get_supported_post_types();
     foreach ($screens as $pt) {
       add_filter("manage_{$pt}_posts_columns", [$this, 'add_seo_columns']);
       add_action("manage_{$pt}_posts_custom_column", [$this, 'render_seo_column'], 10, 2);
     }
+    add_filter('post_row_actions', [$this, 'add_whatsads_row_action'], 20, 2);
+    add_filter('page_row_actions', [$this, 'add_whatsads_row_action'], 20, 2);
+  }
+
+  public static function build_whatsads_boost_attrs($post_id) {
+    $post = get_post($post_id);
+    if (!$post) return '';
+    $title = (string) get_the_title($post_id);
+    $url = (string) get_permalink($post_id);
+    $excerpt = wp_trim_words(wp_strip_all_tags((string) ($post->post_excerpt ?: $post->post_content)), 24, '…');
+    $image = function_exists('get_the_post_thumbnail_url') ? (string) (get_the_post_thumbnail_url($post_id, 'large') ?: '') : '';
+    $kw = (string) get_post_meta($post_id, '_genuis_seo_focus_keywords', true);
+    $score = self::compute_php_score($post_id);
+    $price = '';
+    $currency = '';
+    if ($post->post_type === 'product' && function_exists('wc_get_product')) {
+      $prod = wc_get_product($post_id);
+      if ($prod) {
+        $price = wp_strip_all_tags((string) $prod->get_price_html());
+        if (function_exists('get_woocommerce_currency')) $currency = (string) get_woocommerce_currency();
+      }
+    }
+    return ' data-gseo-post-id="' . intval($post_id) . '"'
+      . ' data-gseo-post-type="' . esc_attr($post->post_type) . '"'
+      . ' data-gseo-title="' . esc_attr($title) . '"'
+      . ' data-gseo-url="' . esc_url($url) . '"'
+      . ' data-gseo-excerpt="' . esc_attr($excerpt) . '"'
+      . ' data-gseo-image="' . esc_url($image) . '"'
+      . ' data-gseo-price="' . esc_attr($price) . '"'
+      . ' data-gseo-currency="' . esc_attr($currency) . '"'
+      . ' data-gseo-score="' . intval($score) . '"'
+      . ' data-gseo-keyword="' . esc_attr($kw) . '"';
+  }
+
+  public function add_whatsads_row_action($actions, $post) {
+    if (!$post || !is_object($post) || !current_user_can('edit_post', $post->ID)) return $actions;
+    $allowed = self::get_supported_post_types();
+    if (!in_array($post->post_type, $allowed, true)) return $actions;
+    $attrs = self::build_whatsads_boost_attrs($post->ID);
+    $actions['genuis_whatsads_boost'] = '<a href="#" data-gseo-open-modal="whatsads"' . $attrs . ' style="color:#0f766e;font-weight:600;">' . esc_html__('Propulser avec WhatsAds', 'genuis-seo') . '</a>';
+    $actions['genuis_geniis_studio'] = '<a href="#" data-gseo-open-modal="geniis" data-gseo-target-tab="chat"' . $attrs . ' style="color:#312e81;font-weight:600;">' . esc_html__('GENIIS IA', 'genuis-seo') . '</a>';
+    return $actions;
   }
 
   public function add_seo_columns($cols) {
@@ -2881,6 +3204,13 @@ class Genuis_SEO_Content_Score {
       $color = $score >= 80 ? '#059669' : ($score >= 50 ? '#d97706' : '#dc2626');
       echo '<strong style="color:' . esc_attr($color) . ';font-size:13px;">' . intval($score) . '/100</strong><br/>';
       echo '<span style="font-size:11px;color:' . ($noindex ? '#b91c1c' : '#0f766e') . ';">' . ($noindex ? 'noindex' : 'index') . '</span>';
+      if (current_user_can('edit_post', $post_id)) {
+        $btn_attrs = self::build_whatsads_boost_attrs($post_id);
+        echo '<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;">';
+        echo '<button type="button" class="button button-small" data-gseo-open-modal="whatsads"' . $btn_attrs . ' style="font-size:10.5px;line-height:1.3;min-height:24px;padding:0 7px;color:#0f766e;border-color:#99f6e4;background:#f0fdfa;">' . esc_html__('Propulser avec WhatsAds', 'genuis-seo') . '</button>';
+        echo '<button type="button" class="button button-small" data-gseo-open-modal="geniis" data-gseo-target-tab="chat"' . $btn_attrs . ' style="font-size:10.5px;line-height:1.3;min-height:24px;padding:0 7px;color:#312e81;border-color:#c7d2fe;background:#eef2ff;">GENIIS IA</button>';
+        echo '</div>';
+      }
     } elseif ($col === 'genuis_seo_details') {
       $t = (string) get_post_meta($post_id, '_genuis_seo_title', true);
       $d = (string) get_post_meta($post_id, '_genuis_seo_desc', true);
@@ -2900,10 +3230,10 @@ class Genuis_SEO_Content_Score {
     ?>
     <fieldset class="inline-edit-col-right" style="margin-top:8px;border-top:1px solid #e2e8f0;padding-top:8px;">
       <div class="inline-edit-col">
-        <span class="title" style="width:auto;font-weight:700;color:#0f766e;">Genuis SEO (Modification rapide)</span>
-        <label><span class="title">Titre SEO</span><span class="input-text-wrap"><input type="text" name="genuis_seo_title" class="gseo-qe-title" value="" maxlength="70" /></span></label>
-        <label><span class="title">Méta Desc</span><span class="input-text-wrap"><input type="text" name="genuis_seo_desc" class="gseo-qe-desc" value="" maxlength="165" /></span></label>
-        <label><span class="title">Mots-clés</span><span class="input-text-wrap"><input type="text" name="genuis_seo_focus_keywords" class="gseo-qe-kw" value="" /></span></label>
+        <span class="title" style="width:auto;font-weight:700;color:#0f766e;"><?php echo esc_html__('Genuis SEO (Modification rapide)', 'genuis-seo'); ?></span>
+        <label><span class="title"><?php echo esc_html__('Titre SEO', 'genuis-seo'); ?></span><span class="input-text-wrap"><input type="text" name="genuis_seo_title" class="gseo-qe-title" value="" maxlength="70" /></span></label>
+        <label><span class="title"><?php echo esc_html__('Méta Desc', 'genuis-seo'); ?></span><span class="input-text-wrap"><input type="text" name="genuis_seo_desc" class="gseo-qe-desc" value="" maxlength="165" /></span></label>
+        <label><span class="title"><?php echo esc_html__('Mots-clés', 'genuis-seo'); ?></span><span class="input-text-wrap"><input type="text" name="genuis_seo_focus_keywords" class="gseo-qe-kw" value="" /></span></label>
         <label class="alignleft"><input type="checkbox" name="genuis_seo_noindex" class="gseo-qe-noindex" value="1" /> <span class="checkbox-title">Noindex</span></label>
       </div>
     </fieldset>
@@ -2915,15 +3245,15 @@ class Genuis_SEO_Content_Score {
     ?>
     <fieldset class="inline-edit-col-right">
       <div class="inline-edit-col">
-        <span class="title" style="width:auto;font-weight:700;color:#0f766e;">Genuis SEO (Édition en masse)</span>
-        <label><span class="title">Indexation</span>
+        <span class="title" style="width:auto;font-weight:700;color:#0f766e;"><?php echo esc_html__('Genuis SEO (Édition en masse)', 'genuis-seo'); ?></span>
+        <label><span class="title"><?php echo esc_html__('Indexation', 'genuis-seo'); ?></span>
           <select name="genuis_bulk_noindex">
-            <option value="">— Ne pas modifier —</option>
-            <option value="0">Autoriser l’indexation (index)</option>
-            <option value="1">Exclure (noindex)</option>
+            <option value=""><?php echo esc_html__('— Ne pas modifier —', 'genuis-seo'); ?></option>
+            <option value="0"><?php echo esc_html__('Autoriser l’indexation (index)', 'genuis-seo'); ?></option>
+            <option value="1"><?php echo esc_html__('Exclure (noindex)', 'genuis-seo'); ?></option>
           </select>
         </label>
-        <label><span class="title">Mot-clé</span><span class="input-text-wrap"><input type="text" name="genuis_bulk_focus_kw" value="" placeholder="Laisser vide pour conserver" /></span></label>
+        <label><span class="title"><?php echo esc_html__('Mot-clé', 'genuis-seo'); ?></span><span class="input-text-wrap"><input type="text" name="genuis_bulk_focus_kw" value="" placeholder="<?php esc_attr_e('Laisser vide pour conserver', 'genuis-seo'); ?>" /></span></label>
       </div>
     </fieldset>
     <?php
@@ -2959,7 +3289,7 @@ class Genuis_SEO_Content_Score {
   }
 
   public function add_score_metabox() {
-    $screens = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page', 'product'];
+    $screens = self::get_supported_post_types();
     if (empty($screens)) $screens = ['post', 'page'];
     foreach ($screens as $screen) {
       add_meta_box('genuis_content_score', __('Genuis SEO — Score On-Page (0–100), Schema & Anti-Cannibalisation', 'genuis-seo'), [$this, 'render_box'], $screen, 'normal', 'high');
@@ -2983,7 +3313,7 @@ class Genuis_SEO_Content_Score {
       <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:10px;">
         <div style="flex:1;min-width:220px;">
           <label><strong><?php echo esc_html__('Mots-clés cibles (jusqu’à 5, séparés par virgule)', 'genuis-seo'); ?></strong></label><br/>
-          <input type="text" id="gs-focus-kws" name="genuis_seo_focus_keywords" value="<?php echo esc_attr($kws); ?>" class="large-text" placeholder="ex: seo local cotonou, agence seo bénin" />
+          <input type="text" id="gs-focus-kws" name="genuis_seo_focus_keywords" value="<?php echo esc_attr($kws); ?>" class="large-text" placeholder="<?php esc_attr_e('ex: seo local, agence web', 'genuis-seo'); ?>" />
         </div>
         <div>
           <label><strong><?php echo esc_html__('Type Schema JSON-LD', 'genuis-seo'); ?></strong></label><br/>
@@ -3005,7 +3335,7 @@ class Genuis_SEO_Content_Score {
         </div>
         <?php endif; ?>
         <div style="text-align:center;min-width:90px;padding:8px 12px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;">
-          <div style="font-size:10px;color:#475569;">SCORE</div>
+          <div style="font-size:10px;color:#475569;"><?php echo esc_html__('SCORE', 'genuis-seo'); ?></div>
           <div id="gs-score-val" style="font-size:22px;font-weight:800;color:#0d9488;">--</div>
         </div>
       </div>
@@ -3013,51 +3343,51 @@ class Genuis_SEO_Content_Score {
       <!-- Dynamic Rich Schema Properties -->
       <div id="gs-schema-extra-wrap" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin-bottom:10px;display:none;">
         <div class="gs-schema-group" data-types="Event" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[event_start]" value="<?php echo esc_attr($extra['event_start'] ?? ''); ?>" placeholder="Date début (YYYY-MM-DDTHH:MM)" />
-          <input type="text" name="genuis_seo_schema_extra[event_end]" value="<?php echo esc_attr($extra['event_end'] ?? ''); ?>" placeholder="Date fin (YYYY-MM-DDTHH:MM)" />
-          <input type="text" name="genuis_seo_schema_extra[event_location]" value="<?php echo esc_attr($extra['event_location'] ?? ''); ?>" placeholder="Lieu de l’événement" class="regular-text" />
-          <input type="text" name="genuis_seo_schema_extra[event_price]" value="<?php echo esc_attr($extra['event_price'] ?? ''); ?>" placeholder="Prix billet (ex: 25 ou 0)" />
-          <input type="text" name="genuis_seo_schema_extra[event_currency]" value="<?php echo esc_attr($extra['event_currency'] ?? 'EUR'); ?>" placeholder="Devise (EUR)" style="width:80px;" />
+          <input type="text" name="genuis_seo_schema_extra[event_start]" value="<?php echo esc_attr($extra['event_start'] ?? ''); ?>" placeholder="<?php esc_attr_e('Début (YYYY-MM-DDTHH:MM)', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[event_end]" value="<?php echo esc_attr($extra['event_end'] ?? ''); ?>" placeholder="<?php esc_attr_e('Fin (YYYY-MM-DDTHH:MM)', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[event_location]" value="<?php echo esc_attr($extra['event_location'] ?? ''); ?>" placeholder="<?php esc_attr_e('Lieu', 'genuis-seo'); ?>" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[event_price]" value="<?php echo esc_attr($extra['event_price'] ?? ''); ?>" placeholder="<?php esc_attr_e('Prix', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[event_currency]" value="<?php echo esc_attr($extra['event_currency'] ?? 'EUR'); ?>" placeholder="<?php esc_attr_e('Devise (EUR)', 'genuis-seo'); ?>" style="width:80px;" />
         </div>
         <div class="gs-schema-group" data-types="VideoObject" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="url" name="genuis_seo_schema_extra[video_url]" value="<?php echo esc_attr($extra['video_url'] ?? ''); ?>" placeholder="URL vidéo MP4" class="regular-text" />
-          <input type="url" name="genuis_seo_schema_extra[video_embed_url]" value="<?php echo esc_attr($extra['video_embed_url'] ?? ''); ?>" placeholder="URL Embed (YouTube/Vimeo)" class="regular-text" />
-          <input type="text" name="genuis_seo_schema_extra[video_duration]" value="<?php echo esc_attr($extra['video_duration'] ?? ''); ?>" placeholder="Durée ISO (ex: PT3M20S)" />
-          <input type="text" name="genuis_seo_schema_extra[video_upload]" value="<?php echo esc_attr($extra['video_upload'] ?? ''); ?>" placeholder="Date publication (YYYY-MM-DD)" />
+          <input type="url" name="genuis_seo_schema_extra[video_url]" value="<?php echo esc_attr($extra['video_url'] ?? ''); ?>" placeholder="<?php esc_attr_e('URL vidéo MP4', 'genuis-seo'); ?>" class="regular-text" />
+          <input type="url" name="genuis_seo_schema_extra[video_embed_url]" value="<?php echo esc_attr($extra['video_embed_url'] ?? ''); ?>" placeholder="<?php esc_attr_e('URL Embed', 'genuis-seo'); ?>" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[video_duration]" value="<?php echo esc_attr($extra['video_duration'] ?? ''); ?>" placeholder="<?php esc_attr_e('Durée ISO (PT3M20S)', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[video_upload]" value="<?php echo esc_attr($extra['video_upload'] ?? ''); ?>" placeholder="<?php esc_attr_e('Date (YYYY-MM-DD)', 'genuis-seo'); ?>" />
         </div>
         <div class="gs-schema-group" data-types="HowTo" style="display:none;flex-direction:column;gap:6px;">
-          <input type="text" name="genuis_seo_schema_extra[howto_time]" value="<?php echo esc_attr($extra['howto_time'] ?? ''); ?>" placeholder="Temps total estimé (ex: PT20M)" />
-          <textarea name="genuis_seo_schema_extra[howto_steps]" rows="3" class="large-text" placeholder="Étapes HowTo (1 étape par ligne)"><?php echo esc_textarea($extra['howto_steps'] ?? ''); ?></textarea>
+          <input type="text" name="genuis_seo_schema_extra[howto_time]" value="<?php echo esc_attr($extra['howto_time'] ?? ''); ?>" placeholder="<?php esc_attr_e('Temps estimé (PT20M)', 'genuis-seo'); ?>" />
+          <textarea name="genuis_seo_schema_extra[howto_steps]" rows="3" class="large-text" placeholder="<?php esc_attr_e('Étapes (1/ligne)', 'genuis-seo'); ?>"><?php echo esc_textarea($extra['howto_steps'] ?? ''); ?></textarea>
         </div>
         <div class="gs-schema-group" data-types="Course" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[course_provider]" value="<?php echo esc_attr($extra['course_provider'] ?? ''); ?>" placeholder="Organisme formateur / Provider" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[course_provider]" value="<?php echo esc_attr($extra['course_provider'] ?? ''); ?>" placeholder="<?php esc_attr_e('Organisme / Provider', 'genuis-seo'); ?>" class="regular-text" />
         </div>
         <div class="gs-schema-group" data-types="SoftwareApplication" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[app_category]" value="<?php echo esc_attr($extra['app_category'] ?? ''); ?>" placeholder="Catégorie (ex: BusinessApplication)" />
-          <input type="text" name="genuis_seo_schema_extra[app_os]" value="<?php echo esc_attr($extra['app_os'] ?? ''); ?>" placeholder="OS (ex: Web, iOS, Android)" />
-          <input type="text" name="genuis_seo_schema_extra[app_price]" value="<?php echo esc_attr($extra['app_price'] ?? ''); ?>" placeholder="Prix EUR (0 si gratuit)" />
+          <input type="text" name="genuis_seo_schema_extra[app_category]" value="<?php echo esc_attr($extra['app_category'] ?? ''); ?>" placeholder="<?php esc_attr_e('Catégorie app', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[app_os]" value="<?php echo esc_attr($extra['app_os'] ?? ''); ?>" placeholder="<?php esc_attr_e('OS (Web, iOS...)', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[app_price]" value="<?php echo esc_attr($extra['app_price'] ?? ''); ?>" placeholder="<?php esc_attr_e('Prix EUR', 'genuis-seo'); ?>" />
         </div>
         <div class="gs-schema-group" data-types="Service" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[service_type]" value="<?php echo esc_attr($extra['service_type'] ?? ''); ?>" placeholder="Nom du service (ex: Audit SEO)" class="regular-text" />
-          <input type="text" name="genuis_seo_schema_extra[service_area]" value="<?php echo esc_attr($extra['service_area'] ?? ''); ?>" placeholder="Zone desservie (ex: France, Bénin)" />
-          <input type="text" name="genuis_seo_schema_extra[service_price]" value="<?php echo esc_attr($extra['service_price'] ?? ''); ?>" placeholder="Tarif indicatif" />
-          <input type="text" name="genuis_seo_schema_extra[service_currency]" value="<?php echo esc_attr($extra['service_currency'] ?? 'EUR'); ?>" placeholder="EUR" style="width:70px;" />
+          <input type="text" name="genuis_seo_schema_extra[service_type]" value="<?php echo esc_attr($extra['service_type'] ?? ''); ?>" placeholder="<?php esc_attr_e('Type de service', 'genuis-seo'); ?>" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[service_area]" value="<?php echo esc_attr($extra['service_area'] ?? ''); ?>" placeholder="<?php esc_attr_e('Zone desservie', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[service_price]" value="<?php echo esc_attr($extra['service_price'] ?? ''); ?>" placeholder="<?php esc_attr_e('Tarif', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[service_currency]" value="<?php echo esc_attr($extra['service_currency'] ?? 'EUR'); ?>" placeholder="<?php esc_attr_e('Devise', 'genuis-seo'); ?>" style="width:70px;" />
         </div>
         <div class="gs-schema-group" data-types="Product" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[product_brand]" value="<?php echo esc_attr($extra['product_brand'] ?? ''); ?>" placeholder="Marque du produit" />
+          <input type="text" name="genuis_seo_schema_extra[product_brand]" value="<?php echo esc_attr($extra['product_brand'] ?? ''); ?>" placeholder="<?php esc_attr_e('Marque', 'genuis-seo'); ?>" />
           <input type="text" name="genuis_seo_schema_extra[product_sku]" value="<?php echo esc_attr($extra['product_sku'] ?? ''); ?>" placeholder="SKU" />
-          <input type="text" name="genuis_seo_schema_extra[product_price]" value="<?php echo esc_attr($extra['product_price'] ?? ''); ?>" placeholder="Prix" />
-          <input type="text" name="genuis_seo_schema_extra[product_currency]" value="<?php echo esc_attr($extra['product_currency'] ?? 'EUR'); ?>" placeholder="EUR" style="width:70px;" />
-          <input type="text" name="genuis_seo_schema_extra[product_rating]" value="<?php echo esc_attr($extra['product_rating'] ?? ''); ?>" placeholder="Note (ex: 4.8)" style="width:80px;" />
-          <input type="text" name="genuis_seo_schema_extra[product_review_count]" value="<?php echo esc_attr($extra['product_review_count'] ?? ''); ?>" placeholder="Nb avis" style="width:80px;" />
+          <input type="text" name="genuis_seo_schema_extra[product_price]" value="<?php echo esc_attr($extra['product_price'] ?? ''); ?>" placeholder="<?php esc_attr_e('Prix', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[product_currency]" value="<?php echo esc_attr($extra['product_currency'] ?? 'EUR'); ?>" placeholder="<?php esc_attr_e('Devise', 'genuis-seo'); ?>" style="width:70px;" />
+          <input type="text" name="genuis_seo_schema_extra[product_rating]" value="<?php echo esc_attr($extra['product_rating'] ?? ''); ?>" placeholder="<?php esc_attr_e('Note (4.8)', 'genuis-seo'); ?>" style="width:80px;" />
+          <input type="text" name="genuis_seo_schema_extra[product_review_count]" value="<?php echo esc_attr($extra['product_review_count'] ?? ''); ?>" placeholder="<?php esc_attr_e('Nb avis', 'genuis-seo'); ?>" style="width:80px;" />
         </div>
         <div class="gs-schema-group" data-types="LocalBusiness" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[lb_phone]" value="<?php echo esc_attr($extra['lb_phone'] ?? ''); ?>" placeholder="Téléphone établissement" />
-          <input type="text" name="genuis_seo_schema_extra[lb_address]" value="<?php echo esc_attr($extra['lb_address'] ?? ''); ?>" placeholder="Adresse complète" class="regular-text" />
-          <input type="text" name="genuis_seo_schema_extra[lb_price_range]" value="<?php echo esc_attr($extra['lb_price_range'] ?? ''); ?>" placeholder="Gamme prix (€€)" />
+          <input type="text" name="genuis_seo_schema_extra[lb_phone]" value="<?php echo esc_attr($extra['lb_phone'] ?? ''); ?>" placeholder="<?php esc_attr_e('Téléphone', 'genuis-seo'); ?>" />
+          <input type="text" name="genuis_seo_schema_extra[lb_address]" value="<?php echo esc_attr($extra['lb_address'] ?? ''); ?>" placeholder="<?php esc_attr_e('Adresse complète', 'genuis-seo'); ?>" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[lb_price_range]" value="<?php echo esc_attr($extra['lb_price_range'] ?? ''); ?>" placeholder="<?php esc_attr_e('Gamme prix (€€)', 'genuis-seo'); ?>" />
         </div>
         <div class="gs-schema-group" data-types="Person" style="display:none;gap:8px;flex-wrap:wrap;">
-          <input type="text" name="genuis_seo_schema_extra[person_job]" value="<?php echo esc_attr($extra['person_job'] ?? ''); ?>" placeholder="Intitulé de poste / Fonction" class="regular-text" />
+          <input type="text" name="genuis_seo_schema_extra[person_job]" value="<?php echo esc_attr($extra['person_job'] ?? ''); ?>" placeholder="<?php esc_attr_e('Intitulé de poste', 'genuis-seo'); ?>" class="regular-text" />
         </div>
       </div>
 
@@ -3065,11 +3395,32 @@ class Genuis_SEO_Content_Score {
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <button type="button" class="button" id="gs-recalc-score"><?php echo esc_html__('Recalculer le score', 'genuis-seo'); ?></button>
         <button type="button" class="button" id="gs-check-cannibal"><?php echo esc_html__('Vérifier la cannibalisation locale', 'genuis-seo'); ?></button>
+        <button type="button" class="button" data-gseo-open-modal="whatsads"<?php echo self::build_whatsads_boost_attrs($post->ID); ?> style="border-color:#0d9488;color:#0f766e;">WhatsAds</button>
+        <button type="button" class="button" data-gseo-open-modal="geniis" data-gseo-target-tab="chat"<?php echo self::build_whatsads_boost_attrs($post->ID); ?> style="border-color:#312e81;color:#312e81;">Geniis IA</button>
         <span id="gs-cannibal-out" style="color:#475569;"></span>
       </div>
     </div>
+    <?php
+    $score_i18n = [
+      'kw_defined' => __('Mot-clé principal défini', 'genuis-seo'),
+      'kw_title' => __('Mot-clé présent dans le titre', 'genuis-seo'),
+      'title_len' => __('Longueur titre idéale (30–65 car.)', 'genuis-seo'),
+      'desc_len' => __('Meta description optimale (110–165 car.)', 'genuis-seo'),
+      'kw_desc' => __('Mot-clé dans la meta description', 'genuis-seo'),
+      'kw_intro' => __('Mot-clé dans l’introduction', 'genuis-seo'),
+      'words' => __('Volume contenu >= 450 mots', 'genuis-seo'),
+      'headings' => __('Sous-titres H2/H3 présents', 'genuis-seo'),
+      'internal_link' => __('Lien interne détecté', 'genuis-seo'),
+      'need_kw' => __('Saisissez au moins un mot-clé principal.', 'genuis-seo'),
+      'analyzing' => __('Analyse locale en cours...', 'genuis-seo'),
+      'err' => __('Erreur : ', 'genuis-seo'),
+      'no_conflict' => __('Aucune cannibalisation détectée pour :', 'genuis-seo'),
+      'conflict_alert' => __('Alerte : autre(s) page(s) ciblent déjà ce mot-clé :', 'genuis-seo'),
+    ];
+    ?>
     <script>
     (function(){
+      const si = <?php echo wp_json_encode($score_i18n); ?> || {};
       const builderFallbackText = <?php echo wp_json_encode($builder_plain); ?> || '';
       const stSel = document.getElementById('gs-schema-type-select');
       const extraWrap = document.getElementById('gs-schema-extra-wrap');
@@ -3101,14 +3452,14 @@ class Genuis_SEO_Content_Score {
               if (typeof c === 'string' && c.length > 0) base = c;
             }
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         if (!base) {
           try {
             if (window.tinymce && typeof window.tinymce.get === 'function') {
               const tmce = window.tinymce.get('content');
               if (tmce && !tmce.isHidden()) base = tmce.getContent() || '';
             }
-          } catch(e) {}
+          } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         }
         if (!base) base = document.getElementById('content')?.value || '';
         return builderFallbackText ? (base + ' ' + builderFallbackText) : base;
@@ -3124,7 +3475,7 @@ class Genuis_SEO_Content_Score {
               if (typeof t === 'string' && t.trim()) return t.trim();
             }
           }
-        } catch(e) {}
+        } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
         return (document.getElementById('title')?.value || document.querySelector('.editor-post-title__input')?.textContent || '').trim();
       }
       function computeScore(){
@@ -3142,15 +3493,15 @@ class Genuis_SEO_Content_Score {
         const hasHeading = /<h[2-3][^>]*>/i.test(rawHtml);
         const hasInternalLink = rawHtml.includes(window.location.hostname) || /href=["']\\/(?!\\/)/i.test(rawHtml);
         const checks = [
-          { ok: primary.length > 0, label: 'Mot-clé principal défini', pts: 10 },
-          { ok: primary && lowerTitle.includes(primary), label: 'Mot-clé présent dans le titre', pts: 15 },
-          { ok: title.length >= 30 && title.length <= 65, label: 'Longueur titre idéale (30–65 car.)', pts: 10 },
-          { ok: desc.length >= 110 && desc.length <= 165, label: 'Meta description optimale (110–165 car.)', pts: 10 },
-          { ok: primary && lowerDesc.includes(primary), label: 'Mot-clé dans la meta description', pts: 10 },
-          { ok: primary && first150.includes(primary), label: 'Mot-clé dans l’introduction', pts: 10 },
-          { ok: words >= 450, label: 'Volume contenu >= 450 mots (' + words + ')', pts: 15 },
-          { ok: hasHeading, label: 'Sous-titres H2/H3 présents', pts: 10 },
-          { ok: hasInternalLink, label: 'Lien interne détecté', pts: 10 },
+          { ok: primary.length > 0, label: si.kw_defined || 'Focus keyword', pts: 10 },
+          { ok: primary && lowerTitle.includes(primary), label: si.kw_title || 'Keyword in title', pts: 15 },
+          { ok: title.length >= 30 && title.length <= 65, label: si.title_len || 'Title length (30-65)', pts: 10 },
+          { ok: desc.length >= 110 && desc.length <= 165, label: si.desc_len || 'Meta length (110-165)', pts: 10 },
+          { ok: primary && lowerDesc.includes(primary), label: si.kw_desc || 'Keyword in meta', pts: 10 },
+          { ok: primary && first150.includes(primary), label: si.kw_intro || 'Keyword in intro', pts: 10 },
+          { ok: words >= 450, label: (si.words || 'Words >= 450') + ' (' + words + ')', pts: 15 },
+          { ok: hasHeading, label: si.headings || 'H2/H3 headings', pts: 10 },
+          { ok: hasInternalLink, label: si.internal_link || 'Internal link', pts: 10 },
         ];
         let score = 0;
         checks.forEach(c => { if (c.ok) score += c.pts; });
@@ -3183,12 +3534,12 @@ class Genuis_SEO_Content_Score {
             t = setTimeout(computeScore, 600);
           });
         }
-      } catch(e) {}
+      } catch(e) { if (window.console && console.debug) console.debug('[Genuis SEO]', e); }
       document.getElementById('gs-check-cannibal')?.addEventListener('click', async () => {
         const out = document.getElementById('gs-cannibal-out');
         const kw = (document.getElementById('gs-focus-kws')?.value || '').split(',')[0].trim();
-        if (!kw) { out.textContent = 'Saisissez au moins un mot-clé principal.'; return; }
-        out.textContent = 'Analyse locale en cours...';
+        if (!kw) { out.textContent = si.need_kw || 'Keyword required.'; return; }
+        out.textContent = si.analyzing || '...';
         const fd = new FormData();
         fd.append('action', 'genuis_check_cannibalization');
         fd.append('nonce', '<?php echo esc_js($nonce); ?>');
@@ -3196,13 +3547,13 @@ class Genuis_SEO_Content_Score {
         fd.append('keyword', kw);
         const r = await fetch(ajaxurl, { method: 'POST', body: fd });
         const j = await r.json();
-        if (!j.success) { out.textContent = 'Erreur : ' + j.data; return; }
+        if (!j.success) { out.textContent = (si.err || 'Error: ') + j.data; return; }
         if (!j.data.conflicts.length) {
           out.style.color = '#059669';
-          out.textContent = 'Aucune cannibalisation détectée pour « ' + kw + ' ».';
+          out.textContent = (si.no_conflict || '') + ' ' + kw;
         } else {
           out.style.color = '#b45309';
-          out.textContent = 'Alerte : ' + j.data.conflicts.length + ' autre(s) page(s) ciblent déjà ce mot-clé : ' + j.data.conflicts.map(c => c.title).join(', ');
+          out.textContent = j.data.conflicts.length + ' ' + (si.conflict_alert || '') + ' ' + j.data.conflicts.map(c => c.title).join(', ');
         }
       });
       computeScore();
@@ -3278,7 +3629,7 @@ class Genuis_SEO_Content_Score {
           $clean_extra[$key] = sanitize_text_field($ev);
         }
       }
-      update_post_meta($post_id, '_genuis_seo_schema_extra', $clean_extra);
+      update_post_meta($post_id, '_genuis_seo_schema_extra', wp_slash($clean_extra));
     }
   }
 
@@ -3310,7 +3661,11 @@ class Genuis_SEO_Content_Score {
   public function ajax_get_post_links() {
     check_ajax_referer('genuis_gutenberg_nonce', 'nonce');
     $post_id = intval($_POST['post_id'] ?? 0);
-    if ($post_id > 0 && !current_user_can('edit_post', $post_id)) wp_send_json_error('forbidden', 403);
+    if ($post_id > 0) {
+      if (!current_user_can('edit_post', $post_id)) wp_send_json_error('forbidden', 403);
+    } elseif (!current_user_can('edit_posts') && !current_user_can('edit_products') && !current_user_can('genuis_seo_edit')) {
+      wp_send_json_error('forbidden', 403);
+    }
     $links = class_exists('Genuis_SEO_Internal_Links') ? Genuis_SEO_Internal_Links::suggest_links_for_post($post_id, 8) : [];
     wp_send_json_success(['links' => $links]);
   }
@@ -3323,146 +3678,65 @@ class Genuis_SEO_Content_Score {
     $types = class_exists('Genuis_SEO_Sitemap_Llms') ? Genuis_SEO_Sitemap_Llms::get_sitemap_post_types() : ['post', 'page'];
     if (!in_array($post->post_type, $types, true)) return;
 
+    $tax_name = ($post->post_type === 'product' && taxonomy_exists('product_cat')) ? 'product_cat' : 'category';
+    $terms = taxonomy_exists($tax_name) ? get_the_terms($post_id, $tax_name) : [];
+    if (is_wp_error($terms) || !is_array($terms)) $terms = [];
+    $cats = [];
+    foreach ($terms as $t) {
+      $cats[] = ['id' => intval($t->term_id), 'name' => (string) $t->name];
+    }
+    $schema_types = class_exists('Genuis_SEO_Social_Schema') ? Genuis_SEO_Social_Schema::get_supported_schema_types() : ['Article', 'BlogPosting', 'WebPage', 'Product', 'FAQPage'];
+
+    $raw_faq_items = get_post_meta($post_id, '_genuis_seo_faq_items', true);
+    $faq_items = [];
+    if (is_array($raw_faq_items)) {
+      foreach ($raw_faq_items as $it) {
+        if (is_array($it) && (!empty($it['q']) || !empty($it['a']))) {
+          $faq_items[] = ['q' => (string) ($it['q'] ?? ''), 'a' => (string) ($it['a'] ?? '')];
+        }
+      }
+    }
+    if (empty($faq_items)) {
+      $fq0 = (string) get_post_meta($post_id, '_genuis_seo_faq_q', true);
+      $fa0 = (string) get_post_meta($post_id, '_genuis_seo_faq_a', true);
+      if ($fq0 !== '' || $fa0 !== '') $faq_items[] = ['q' => $fq0, 'a' => $fa0];
+    }
+    $schema_extra = get_post_meta($post_id, '_genuis_seo_schema_extra', true);
+    if (!is_array($schema_extra)) $schema_extra = new stdClass();
+
     $meta = [
       'title' => (string) get_post_meta($post_id, '_genuis_seo_title', true),
       'desc' => (string) get_post_meta($post_id, '_genuis_seo_desc', true),
       'kws' => (string) get_post_meta($post_id, '_genuis_seo_focus_keywords', true),
       'canonical' => (string) get_post_meta($post_id, '_genuis_seo_canonical', true),
       'noindex' => get_post_meta($post_id, '_genuis_seo_noindex', true) === '1',
+      'nofollow' => get_post_meta($post_id, '_genuis_seo_nofollow', true) === '1',
+      'schemaType' => (string) (get_post_meta($post_id, '_genuis_seo_schema_type', true) ?: ($post->post_type === 'post' ? 'Article' : 'WebPage')),
+      'schemaTypes' => array_values($schema_types),
+      'schemaExtra' => $schema_extra,
+      'ogTitle' => (string) get_post_meta($post_id, '_genuis_seo_og_title', true),
+      'ogDesc' => (string) get_post_meta($post_id, '_genuis_seo_og_desc', true),
+      'ogImage' => (string) get_post_meta($post_id, '_genuis_seo_og_image', true),
+      'primaryCat' => intval(get_post_meta($post_id, '_genuis_seo_primary_cat', true)),
+      'categories' => $cats,
+      'faqQ' => (string) ($faq_items[0]['q'] ?? ''),
+      'faqA' => (string) ($faq_items[0]['a'] ?? ''),
+      'faqItems' => $faq_items,
       'permalink' => get_permalink($post_id),
       'siteName' => get_bloginfo('name'),
       'siteUrl' => home_url('/'),
       'nonce' => wp_create_nonce('genuis_gutenberg_nonce'),
       'postId' => $post_id,
+      'i18n' => class_exists('Genuis_SEO_Auto_Translator') ? Genuis_SEO_Auto_Translator::get_active_js_dictionary() : [],
     ];
 
-    $js = '
-    (function(wp){
-      if(!wp||!wp.plugins||!wp.editPost||!wp.element)return;
-      var el=wp.element.createElement;
-      var useState=wp.element.useState;
-      var useEffect=wp.element.useEffect;
-      var PluginDocumentSettingPanel=wp.editPost.PluginDocumentSettingPanel;
-      var data=' . wp_json_encode($meta) . ';
-
-      function GenuisSidebar() {
-        var _s=useState(data.title||""), seoTitle=_s[0], setSeoTitle=_s[1];
-        var _d=useState(data.desc||""), seoDesc=_d[0], setSeoDesc=_d[1];
-        var _k=useState(data.kws||""), seoKws=_k[0], setSeoKws=_k[1];
-        var _v=useState("google"), previewTab=_v[0], setPreviewTab=_v[1];
-        var _l=useState([]), links=_l[0], setLinks=_l[1];
-        var _ld=useState(false), loadingLinks=_ld[0], setLoadingLinks=_ld[1];
-
-        var primaryKw = (seoKws.split(",")[0]||"").trim().toLowerCase();
-        var dispTitle = seoTitle || (wp.data.select("core/editor") ? wp.data.select("core/editor").getEditedPostAttribute("title") : "") || "Sans titre";
-        var dispDesc = seoDesc || "Ajoutez une méta-description pour inciter les utilisateurs à cliquer depuis les résultats Google.";
-
-        var tLen = seoTitle.length;
-        var dLen = seoDesc.length;
-        var tColor = (tLen>=30&&tLen<=65) ? "#059669" : (tLen>65 ? "#dc2626" : "#d97706");
-        var dColor = (dLen>=110&&dLen<=165) ? "#059669" : (dLen>165 ? "#dc2626" : "#d97706");
-
-        function syncInputs(name, val) {
-          var input = document.querySelector(\'[name="\' + name + \'"]\');
-          if(input) { input.value = val; input.dispatchEvent(new Event("input", {bubbles:true})); }
-        }
-
-        function loadLinks() {
-          setLoadingLinks(true);
-          var fd = new FormData();
-          fd.append("action", "genuis_get_post_links");
-          fd.append("nonce", data.nonce);
-          fd.append("post_id", String(data.postId));
-          fetch(ajaxurl, {method:"POST", body:fd}).then(function(r){return r.json();}).then(function(res){
-            setLoadingLinks(false);
-            if(res.success && res.data && res.data.links) setLinks(res.data.links);
-          }).catch(function(){ setLoadingLinks(false); });
-        }
-
-        return el(PluginDocumentSettingPanel, {
-          name: "genuis-seo-panel",
-          title: "Genuis SEO Pro+",
-          icon: "search"
-        }, [
-          el("div", {style:{display:"flex",gap:"6px",marginBottom:"12px"}}, [
-            el("button", {
-              type:"button",
-              onClick:function(){setPreviewTab("google");},
-              style:{padding:"4px 8px",fontSize:"11px",borderRadius:"4px",border:"1px solid " + (previewTab==="google"?"#0d9488":"#cbd5e1"),background:previewTab==="google"?"#0d9488":"#fff",color:previewTab==="google"?"#fff":"#334155"}
-            }, "Aperçu Google"),
-            el("button", {
-              type:"button",
-              onClick:function(){setPreviewTab("social");},
-              style:{padding:"4px 8px",fontSize:"11px",borderRadius:"4px",border:"1px solid " + (previewTab==="social"?"#0d9488":"#cbd5e1"),background:previewTab==="social"?"#0d9488":"#fff",color:previewTab==="social"?"#fff":"#334155"}
-            }, "Aperçu Réseaux")
-          ]),
-
-          previewTab==="google" ? el("div", {style:{padding:"10px",background:"#f8fafc",border:"1px solid #e2e8f0",borderRadius:"8px",marginBottom:"12px",fontFamily:"arial,sans-serif"}}, [
-            el("div", {style:{fontSize:"11px",color:"#202124"}}, data.siteUrl + " › " + (data.permalink ? data.permalink.replace(data.siteUrl, "") : "")),
-            el("div", {style:{fontSize:"15px",color:"#1a0dab",fontWeight:"500",lineHeight:"1.3",marginTop:"2px"}}, dispTitle),
-            el("div", {style:{fontSize:"12px",color:"#4d5156",lineHeight:"1.4",marginTop:"4px"}}, dispDesc)
-          ]) : el("div", {style:{padding:"10px",background:"#0f172a",color:"#fff",borderRadius:"8px",marginBottom:"12px"}}, [
-            el("div", {style:{fontSize:"10px",color:"#94a3b8",textTransform:"uppercase"}}, data.siteName),
-            el("div", {style:{fontSize:"13px",fontWeight:"700",marginTop:"2px"}}, dispTitle),
-            el("div", {style:{fontSize:"11px",color:"#cbd5e1",marginTop:"2px"}}, dispDesc)
-          ]),
-
-          el("div", {style:{marginBottom:"10px"}}, [
-            el("label", {style:{fontSize:"11px",fontWeight:"700",color:"#475569"}}, "Titre SEO (" + tLen + "/65 car.)"),
-            el("input", {
-              type:"text",
-              value:seoTitle,
-              onChange:function(e){ setSeoTitle(e.target.value); syncInputs("genuis_seo_title", e.target.value); },
-              style:{width:"100%",padding:"6px",fontSize:"12px",borderRadius:"6px",border:"1px solid " + tColor,marginTop:"3px"}
-            })
-          ]),
-
-          el("div", {style:{marginBottom:"10px"}}, [
-            el("label", {style:{fontSize:"11px",fontWeight:"700",color:"#475569"}}, "Meta Description (" + dLen + "/165 car.)"),
-            el("textarea", {
-              rows:3,
-              value:seoDesc,
-              onChange:function(e){ setSeoDesc(e.target.value); syncInputs("genuis_seo_desc", e.target.value); },
-              style:{width:"100%",padding:"6px",fontSize:"12px",borderRadius:"6px",border:"1px solid " + dColor,marginTop:"3px"}
-            })
-          ]),
-
-          el("div", {style:{marginBottom:"12px"}}, [
-            el("label", {style:{fontSize:"11px",fontWeight:"700",color:"#475569"}}, "Mots-clés cibles (séparés par virgule)"),
-            el("input", {
-              type:"text",
-              value:seoKws,
-              onChange:function(e){ setSeoKws(e.target.value); syncInputs("genuis_seo_focus_keywords", e.target.value); },
-              placeholder:"ex: seo local, agence web",
-              style:{width:"100%",padding:"6px",fontSize:"12px",borderRadius:"6px",border:"1px solid #cbd5e1",marginTop:"3px"}
-            })
-          ]),
-
-          el("div", {style:{borderTop:"1px solid #e2e8f0",paddingTop:"10px",marginBottom:"12px"}}, [
-            el("div", {style:{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"6px"}}, [
-              el("strong", {style:{fontSize:"11px",color:"#0f766e"}}, "Maillage interne intelligent"),
-              el("button", {
-                type:"button",
-                onClick:loadLinks,
-                style:{fontSize:"11px",padding:"2px 6px",borderRadius:"4px",border:"1px solid #cbd5e1",background:"#fff",cursor:"pointer"}
-              }, loadingLinks ? "Scan..." : "Suggérer")
-            ]),
-            links.length > 0 ? el("div", {style:{fontSize:"11px",display:"flex",flexDirection:"column",gap:"4px"}}, links.map(function(l){
-              return el("div", {style:{padding:"4px 6px",background:"#f1f5f9",borderRadius:"4px",display:"flex",justifyContent:"space-between",alignItems:"center"}}, [
-                el("span", {style:{maxWidth:"160px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}, l.title),
-                el("a", {href:l.url, target:"_blank", style:{color:"#0d9488",textDecoration:"none"}}, "Lien ↗")
-              ]);
-            })) : (loadingLinks ? el("div", {style:{fontSize:"11px",color:"#64748b"}}, "Calcul des liens contextuels...") : null)
-          ])
-        ]);
-      }
-
-      wp.plugins.registerPlugin("genuis-seo-gutenberg", {
-        render: GenuisSidebar
-      });
-    })(window.wp);
-    ';
-    wp_add_inline_script('wp-edit-post', $js);
+    $ver = defined('GENUIS_SEO_VERSION') ? GENUIS_SEO_VERSION : '1.0.0';
+    $base_url = plugin_dir_url(GENUIS_SEO_PLUGIN_FILE);
+    wp_enqueue_script('genuis-seo-gutenberg', $base_url . 'assets/js/genuis-gutenberg.js', ['wp-plugins', 'wp-element', 'wp-data', 'wp-i18n'], $ver, true);
+    wp_localize_script('genuis-seo-gutenberg', 'GenuisGutenbergMeta', $meta);
+    if (function_exists('wp_set_script_translations')) {
+      wp_set_script_translations('genuis-seo-gutenberg', 'genuis-seo', dirname(GENUIS_SEO_PLUGIN_FILE) . '/languages');
+    }
   }
 }
 `;
@@ -3767,11 +4041,13 @@ class Genuis_SEO_Internal_Links {
     $a = shortcode_atts([
       'type' => 'whatsapp',
       'target' => '',
+      'url' => '',
       'label' => 'Nous contacter',
       'class' => 'genuis-tracked-cta',
       'size' => '132',
     ], $atts);
-    $url = esc_url($a['target'], ['http', 'https', 'tel', 'mailto']);
+    $raw_target = trim((string) ($a['target'] !== '' ? $a['target'] : $a['url']));
+    $url = esc_url($raw_target, ['http', 'https', 'tel', 'mailto']);
     if (!$url) return '';
     $type = sanitize_key($a['type']) ?: 'whatsapp';
     $goal = ($type === 'qr') ? 'qr_scan' : ($type . '_click');
@@ -3785,42 +4061,11 @@ class Genuis_SEO_Internal_Links {
       $out .= $link_html . '</div>';
       if (!self::$qr_script_rendered) {
         self::$qr_script_rendered = true;
-        // Pure ISO/IEC 18004 QR Code Byte Generator (Versions 1-4 with Reed-Solomon GF(256))
+        // Pure ISO/IEC 18004 QR Code Byte Generator (Versions 1-10, ECC-L, Mask-0, Reed-Solomon GF(256))
+        $too_long_msg = esc_js(__('URL trop longue pour QR inline (>271 octets).', 'genuis-seo'));
         $out .= '<script>(function(){if(window.gseoQrInit)return;window.gseoQrInit=true;
-function makeQrSvg(text,size){
-  var expTable=new Uint8Array(512),logTable=new Uint8Array(256);
-  for(var i=0,x=1;i<255;i++){expTable[i]=x;expTable[i+255]=x;logTable[x]=i;x=(x<<1)^(x>=128?0x11d:0);}
-  function gfMul(a,b){return(a===0||b===0)?0:expTable[logTable[a]+logTable[b]];}
-  function rsPoly(deg){var p=[1];for(var i=0;i<deg;i++){var np=new Array(p.length+1);np[0]=gfMul(p[0],expTable[i]);for(var j=1;j<p.length;j++){np[j]=gfMul(p[j],expTable[i])^p[j-1];}np[p.length]=p[p.length-1];p=np;}return p.reverse();}
-  var enc=new TextEncoder();var raw=enc.encode(text);var len=raw.length;
-  var ver=1,totalData=19,ecCount=7,n=21;
-  if(len>17&&len<=32){ver=2;totalData=34;ecCount=10;n=25;}
-  else if(len>32&&len<=53){ver=3;totalData=55;ecCount=15;n=29;}
-  else if(len>53){ver=4;totalData=78;ecCount=20;n=33;}
-  var buf=[];buf.push(0x40|(len>>4));buf.push(((len&0x0F)<<4)|(raw.length>0?(raw[0]>>4):0));
-  for(var i=0;i<raw.length;i++){var b1=(raw[i]&0x0F)<<4;var b2=(i+1<raw.length)?(raw[i+1]>>4):0;if(buf.length<totalData)buf.push(b1|b2);}
-  var pad=[0xEC,0x11];var pi=0;while(buf.length<totalData){buf.push(pad[pi%2]);pi++;}
-  var gen=rsPoly(ecCount);var ec=new Array(ecCount).fill(0);
-  for(var i=0;i<buf.length;i++){var lead=buf[i]^ec[0];for(var j=0;j<ecCount-1;j++){ec[j]=ec[j+1]^gfMul(lead,gen[j+1]);}ec[ecCount-1]=gfMul(lead,gen[ecCount]);}
-  var allBytes=buf.concat(ec);var bits=[];
-  for(var i=0;i<allBytes.length;i++){for(var b=7;b>=0;b--)bits.push((allBytes[i]>>b)&1);}
-  var mat=[];var reserved=[];for(var r=0;r<n;r++){mat[r]=new Uint8Array(n);reserved[r]=new Uint8Array(n);}
-  function putFinder(ox,oy){for(var y=-1;y<=7;y++)for(var x=-1;x<=7;x++){var px=ox+x,py=oy+y;if(px>=0&&px<n&&py>=0&&py<n){reserved[py][px]=1;if(x>=0&&x<=6&&y>=0&&y<=6){mat[py][px]=(x===0||x===6||y===0||y===6||(x>=2&&x<=4&&y>=2&&y<=4))?1:0;}else{mat[py][px]=0;}}}}
-  putFinder(0,0);putFinder(n-7,0);putFinder(0,n-7);
-  for(var i=8;i<n-8;i++){reserved[6][i]=1;mat[6][i]=(i%2===0)?1:0;reserved[i][6]=1;mat[i][6]=(i%2===0)?1:0;}
-  reserved[4*ver+9][8]=1;mat[4*ver+9][8]=1;
-  for(var i=0;i<9;i++){reserved[8][i]=1;reserved[i][8]=1;}
-  for(var i=n-8;i<n;i++){reserved[8][i]=1;reserved[i][8]=1;}
-  var bitIdx=0;var dir=-1;var col=n-1;
-  while(col>0){if(col===6)col--;for(var row=0;row<n;row++){var r=(dir===-1)?(n-1-row):row;for(var c=0;c<2;c++){var x=col-c;if(!reserved[r][x]){var val=(bitIdx<bits.length)?bits[bitIdx]:0;bitIdx++;if((r+x)%2===0)val^=1;mat[r][x]=val;}}}dir=-dir;col-=2;}
-  var fmt=0x7eec;var fbits=[];for(var b=14;b>=0;b--)fbits.push((fmt>>b)&1);
-  var fpos=[[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
-  for(var i=0;i<15;i++){mat[fpos[i][1]][fpos[i][0]]=fbits[i];}
-  var svg=\'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 \'+(n+4)+\' \'+(n+4)+\'" width="\'+size+\'" height="\'+size+\'" shape-rendering="crispEdges"><rect width="\'+(n+4)+\'" height="\'+(n+4)+\'" fill="#fff"/>\';
-  for(var y=0;y<n;y++)for(var x=0;x<n;x++){if(mat[y][x])svg+=\'<rect x="\'+(x+2)+\'" y="\'+(y+2)+\'" width="1" height="1" fill="#0f172a"/>\';}
-  return svg+\'</svg>\';
-}
-document.querySelectorAll("[data-gseo-qr]").forEach(function(el){var t=el.getAttribute("data-gseo-qr")||"";var s=Number(el.getAttribute("data-size")||132);el.innerHTML=makeQrSvg(t,s);});})();</script>';
+if(typeof window.gseoMakeQrSvg!=="function"){' . buildSharedQrJsHelper() . '}
+document.querySelectorAll("[data-gseo-qr]").forEach(function(el){var t=el.getAttribute("data-gseo-qr")||"";var s=Number(el.getAttribute("data-size")||132);var svg=window.gseoMakeQrSvg(t,s);if(svg.indexOf("QR &gt;271")!==-1){el.innerHTML=\'<div style="font-size:11px;color:#b45309;text-align:center;padding:8px;">\'+\'' . $too_long_msg . '\'+\'</div>\';}else{el.innerHTML=svg;}});})();</script>';
       }
       return $out;
     }

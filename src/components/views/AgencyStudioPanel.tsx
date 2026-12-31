@@ -46,6 +46,7 @@ import type {
   AgencyClient,
   AgencyDocumentLine,
   AgencyInvoiceRecord,
+  AgencyPayoutRecord,
   AgencyProfileConfig,
   AgencyQuoteRecord,
   AgencyTeamMember,
@@ -91,6 +92,7 @@ interface AgencyStudioPanelProps {
   quotes: AgencyQuoteRecord[];
   invoices: AgencyInvoiceRecord[];
   team: AgencyTeamMember[];
+  payouts?: AgencyPayoutRecord[];
   sites: SiteRecord[];
   isAdmin?: boolean;
   onRefresh: () => void;
@@ -128,6 +130,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
   quotes,
   invoices,
   team,
+  payouts = [],
   sites,
   isAdmin = false,
   onRefresh,
@@ -187,6 +190,18 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
   const [memberName, setMemberName] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState<AgencyTeamMember['role']>('seo_lead');
+  const [memberSalary, setMemberSalary] = useState<string>('');
+  const [memberCommission, setMemberCommission] = useState<string>('');
+  const [memberPayoutMethod, setMemberPayoutMethod] = useState<string>('Mobile Money');
+
+  // Team payroll creator state
+  const [payoutMemberId, setPayoutMemberId] = useState<string>('');
+  const [payoutPeriod, setPayoutPeriod] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [payoutBase, setPayoutBase] = useState<string>('');
+  const [payoutCommission, setPayoutCommission] = useState<string>('0');
+  const [payoutBonus, setPayoutBonus] = useState<string>('0');
+  const [payoutNotes, setPayoutNotes] = useState<string>('');
+  const [busyPayoutId, setBusyPayoutId] = useState<string | null>(null);
 
   // Client notes draft state
   const [clientNotesDraft, setClientNotesDraft] = useState<string>('');
@@ -407,7 +422,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       setProfile((prev) => ({ ...prev, [field]: nextUrl }));
       await api.updateAgencyProfile({ [field]: nextUrl });
       onRefresh();
-      onNotify('Visuel agence téléversé sur Backblaze B2 et enregistré.');
+      onNotify('Visuel agence téléversé dans le cloud et enregistré.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Téléversement impossible.', true);
     } finally {
@@ -634,25 +649,83 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
 
   const addTeamMember = async () => {
     if (!memberName.trim() || !memberEmail.trim()) {
-      onNotify('Nom et e-mail requis pour le collaborateur.', true);
+      onNotify(lang === 'fr' ? 'Nom et e-mail requis pour le collaborateur.' : 'Name and email are required for the team member.', true);
       return;
     }
     setSaving(true);
     try {
+      const salaryVal = Number(memberSalary);
+      const commissionVal = Number(memberCommission);
       await api.createAgencyTeamMember({
         fullName: memberName,
         email: memberEmail,
         role: memberRole,
         assignedClientIds: clients.map((c) => c.id),
+        salaryMonthlyUsd: Number.isFinite(salaryVal) && salaryVal > 0 ? salaryVal : undefined,
+        commissionRatePct: Number.isFinite(commissionVal) && commissionVal > 0 ? commissionVal : undefined,
+        payoutMethod: memberPayoutMethod.trim() || undefined,
       });
       setMemberName('');
       setMemberEmail('');
-      onNotify('Collaborateur ajouté à votre équipe agence.');
+      setMemberSalary('');
+      setMemberCommission('');
+      onNotify(lang === 'fr' ? 'Collaborateur ajouté à votre équipe agence.' : 'Team member added to your agency.');
       onRefresh();
     } catch (e) {
       onNotify(e instanceof Error ? e.message : 'Erreur équipe', true);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const createTeamPayout = async () => {
+    const targetMemberId = payoutMemberId || team[0]?.id || '';
+    if (!targetMemberId) {
+      onNotify(lang === 'fr' ? 'Sélectionnez un collaborateur à rémunérer.' : 'Select a team member to pay.', true);
+      return;
+    }
+    const baseSalaryUsd = Number(payoutBase || 0);
+    const commissionUsd = Number(payoutCommission || 0);
+    const bonusUsd = Number(payoutBonus || 0);
+    if (baseSalaryUsd + commissionUsd + bonusUsd <= 0) {
+      onNotify(lang === 'fr' ? 'Saisissez un montant positif (salaire, commission ou prime).' : 'Enter a positive amount (salary, commission, or bonus).', true);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.createAgencyPayout({
+        memberId: targetMemberId,
+        periodLabel: payoutPeriod.trim() || new Date().toISOString().slice(0, 7),
+        baseSalaryUsd,
+        commissionUsd,
+        bonusUsd,
+        currency: 'USD',
+        status: 'scheduled',
+        notes: payoutNotes.trim() || undefined,
+      });
+      setPayoutBase('');
+      setPayoutCommission('0');
+      setPayoutBonus('0');
+      setPayoutNotes('');
+      onNotify(lang === 'fr' ? 'Fiche de paie / commission programmée.' : 'Payroll / commission entry scheduled.');
+      onRefresh();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : 'Erreur paie', true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const markTeamPayoutPaid = async (id: string) => {
+    setBusyPayoutId(id);
+    try {
+      await api.updateAgencyPayoutStatus(id, 'paid');
+      onNotify(lang === 'fr' ? 'Versement marqué comme payé.' : 'Payout marked as paid.');
+      onRefresh();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : 'Erreur mise à jour', true);
+    } finally {
+      setBusyPayoutId(null);
     }
   };
 
@@ -664,8 +737,9 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
       } else if (type === 'quote') await api.deleteAgencyQuote(id);
       else if (type === 'invoice') await api.deleteAgencyInvoice(id);
       else if (type === 'team') await api.deleteAgencyTeamMember(id);
+      else if (type === 'payout') await api.deleteAgencyPayout(id);
       setConfirmDelete(null);
-      onNotify('Élément supprimé.');
+      onNotify(lang === 'fr' ? 'Élément supprimé.' : 'Item deleted.');
       onRefresh();
     } catch (e) {
       onNotify(e instanceof Error ? e.message : 'Suppression impossible', true);
@@ -1348,11 +1422,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                               {q.number} · {q.clientName}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(convertCurrency(q.estimatedMargin, q.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}
+                              Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(q.estimatedMargin, q.currency || fallbackCurrency, lang)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(convertCurrency(q.total, q.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</div>
+                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(q.total, q.currency || fallbackCurrency, lang)}</div>
                             <span className="text-[10px] font-bold uppercase text-indigo-600">{q.status}</span>
                           </div>
                         </div>
@@ -1410,11 +1484,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                               {inv.number} · {inv.clientName}
                             </div>
                             <div className="text-[11px] text-slate-500">
-                              Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(convertCurrency(inv.estimatedMargin, inv.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}
+                              Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(inv.estimatedMargin, inv.currency || fallbackCurrency, lang)}
                             </div>
                           </div>
                           <div className="text-right">
-                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(convertCurrency(inv.total, inv.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</div>
+                            <div className="font-mono font-extrabold text-sm">{formatDirectMoney(inv.total, inv.currency || fallbackCurrency, lang)}</div>
                             <span
                               className={`text-[10px] font-bold uppercase ${
                                 inv.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
@@ -1508,9 +1582,9 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                 <div className="md:col-span-2 grid sm:grid-cols-3 gap-3">
                   {(
                     [
-                      { field: 'logoLightUrl', purpose: 'logo_light', label: 'Logo clair (Backblaze B2)' },
-                      { field: 'logoDarkUrl', purpose: 'logo_dark', label: 'Logo sombre (Backblaze B2)' },
-                      { field: 'faviconUrl', purpose: 'favicon', label: 'Favicon onglet (B2)' },
+                      { field: 'logoLightUrl', purpose: 'logo_light', label: 'Logo clair (Cloud)' },
+                      { field: 'logoDarkUrl', purpose: 'logo_dark', label: 'Logo sombre (Cloud)' },
+                      { field: 'faviconUrl', purpose: 'favicon', label: 'Favicon onglet (Cloud)' },
                     ] as const
                   ).map((item) => (
                     <div
@@ -1528,7 +1602,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                       />
                       <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
                         <Upload className="w-3.5 h-3.5" />
-                        <span>{uploadingField === item.field ? 'Téléversement…' : 'Téléverser vers B2'}</span>
+                        <span>{uploadingField === item.field ? 'Téléversement…' : 'Téléverser dans le cloud'}</span>
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon"
@@ -1652,92 +1726,291 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
             </div>
           )}
 
-          {/* TAB: TEAM */}
+          {/* TAB: TEAM & PAYROLL */}
           {tab === 'team' && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Collaborateurs de votre agence ({team.length})
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Attribuez des rôles opérationnels non-admin pour gérer vos clients en équipe.
-                  </p>
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      {lang === 'fr' ? `Collaborateurs de votre agence (${team.length})` : `Agency team members (${team.length})`}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'fr'
+                        ? 'Attribuez des rôles opérationnels, salaires mensuels et taux de commission pour votre équipe.'
+                        : 'Assign operational roles, monthly salaries, and commission rates for your team.'}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="grid md:grid-cols-4 gap-2 text-xs">
-                <input
-                  value={memberName}
-                  onChange={(e) => setMemberName(e.target.value)}
-                  placeholder="Nom & prénom"
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
-                />
-                <input
-                  value={memberEmail}
-                  onChange={(e) => setMemberEmail(e.target.value)}
-                  placeholder="consultant@agence.com"
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
-                />
-                <select
-                  value={memberRole}
-                  onChange={(e) => setMemberRole(e.target.value as AgencyTeamMember['role'])}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
-                >
-                  <option value="manager">Manager Agence</option>
-                  <option value="seo_lead">Consultant SEO Principal</option>
-                  <option value="editor">Rédacteur de contenu</option>
-                  <option value="analyst">Analyste Technique</option>
-                  <option value="viewer">Lecteur rapports</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={addTeamMember}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-white px-3 py-2 font-semibold shadow-sm"
-                >
-                  <UserPlus className="w-3.5 h-3.5" /> Ajouter membre
-                </button>
-              </div>
-              <div className="gseo-scroll max-h-[380px] pr-1.5 space-y-2">
-                {team.map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs bg-slate-50/50 dark:bg-slate-800/30"
+                <div className="grid md:grid-cols-6 gap-2 text-xs">
+                  <input
+                    value={memberName}
+                    onChange={(e) => setMemberName(e.target.value)}
+                    placeholder={lang === 'fr' ? 'Nom & prénom' : 'Full name'}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                  />
+                  <input
+                    value={memberEmail}
+                    onChange={(e) => setMemberEmail(e.target.value)}
+                    placeholder="consultant@agence.com"
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                  />
+                  <select
+                    value={memberRole}
+                    onChange={(e) => setMemberRole(e.target.value as AgencyTeamMember['role'])}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
                   >
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-white">{m.fullName}</div>
-                      <div className="text-slate-500">
-                        {m.email} · Rôle : <span className="font-semibold text-indigo-600">{m.role}</span>
+                    <option value="manager">{lang === 'fr' ? 'Manager Agence' : 'Agency Manager'}</option>
+                    <option value="seo_lead">{lang === 'fr' ? 'Consultant SEO Principal' : 'Lead SEO Consultant'}</option>
+                    <option value="editor">{lang === 'fr' ? 'Rédacteur de contenu' : 'Content Editor'}</option>
+                    <option value="analyst">{lang === 'fr' ? 'Analyste Technique' : 'Technical Analyst'}</option>
+                    <option value="viewer">{lang === 'fr' ? 'Lecteur rapports' : 'Report Viewer'}</option>
+                  </select>
+                  <input
+                    type="number"
+                    min="0"
+                    value={memberSalary}
+                    onChange={(e) => setMemberSalary(e.target.value)}
+                    placeholder={lang === 'fr' ? 'Salaire / mois ($)' : 'Salary / mo ($)'}
+                    className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      value={memberCommission}
+                      onChange={(e) => setMemberCommission(e.target.value)}
+                      placeholder="Comm. %"
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-2"
+                    />
+                    <input
+                      value={memberPayoutMethod}
+                      onChange={(e) => setMemberPayoutMethod(e.target.value)}
+                      placeholder={lang === 'fr' ? 'Moyen paie' : 'Method'}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-2.5 py-2"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={addTeamMember}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-white px-3 py-2 font-semibold shadow-sm disabled:opacity-50"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Ajouter' : 'Add'}
+                  </button>
+                </div>
+                <div className="gseo-scroll max-h-[340px] pr-1.5 space-y-2">
+                  {team.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs bg-slate-50/50 dark:bg-slate-800/30"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-900 dark:text-white">{m.fullName}</div>
+                        <div className="text-slate-500">
+                          {m.email} · {lang === 'fr' ? 'Rôle :' : 'Role:'}{' '}
+                          <span className="font-semibold text-indigo-600">{m.role}</span>
+                          {typeof m.salaryMonthlyUsd === 'number' && m.salaryMonthlyUsd > 0 && (
+                            <> · {lang === 'fr' ? 'Base' : 'Base'}: <b>${m.salaryMonthlyUsd}/mo</b></>
+                          )}
+                          {typeof m.commissionRatePct === 'number' && m.commissionRatePct > 0 && (
+                            <> · {lang === 'fr' ? 'Commission' : 'Commission'}: <b>{m.commissionRatePct}%</b></>
+                          )}
+                          {m.payoutMethod && <> · {m.payoutMethod}</>}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                            {lang === 'fr' ? 'Versé :' : 'Paid:'} ${Number(m.totalPaidOutUsd || 0).toFixed(0)}
+                          </div>
+                          {m.lastPayoutAt && (
+                            <div className="text-[10px] text-slate-400">
+                              {new Date(m.lastPayoutAt).toLocaleDateString(lang === 'fr' ? 'fr-FR' : 'en-US')}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayoutMemberId(m.id);
+                            setPayoutBase(String(m.salaryMonthlyUsd || 0));
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
+                        >
+                          {lang === 'fr' ? 'Préparer paie' : 'Pay'}
+                        </button>
+                        {confirmDelete?.type === 'team' && confirmDelete.id === m.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => executeDelete('team', m.id)}
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold"
+                            >
+                              {lang === 'fr' ? 'Confirmer' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(null)}
+                              className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px]"
+                            >
+                              {lang === 'fr' ? 'Annuler' : 'Cancel'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete({ type: 'team', id: m.id })}
+                            className="text-slate-400 hover:text-rose-600 p-1"
+                            title={lang === 'fr' ? 'Retirer' : 'Remove'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
-                    {confirmDelete?.type === 'team' && confirmDelete.id === m.id ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => executeDelete('team', m.id)}
-                          className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold"
-                        >
-                          Confirmer
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDelete(null)}
-                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[10px]"
-                        >
-                          Annuler
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete({ type: 'team', id: m.id })}
-                        className="text-slate-400 hover:text-rose-600 p-1"
-                        title="Retirer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+                  ))}
+                </div>
+              </div>
+
+              {/* Paie & Commissions équipe */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Wallet className="w-4 h-4 text-emerald-600" />
+                      <span>{lang === 'fr' ? `Paie & Commissions équipe (${payouts.length})` : `Team Payroll & Commissions (${payouts.length})`}</span>
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {lang === 'fr'
+                        ? 'Programmez, suivez et validez les salaires et commissions de vos collaborateurs.'
+                        : 'Schedule, track, and validate salaries and commissions for your team.'}
+                    </p>
                   </div>
-                ))}
+                </div>
+                {team.length > 0 && (
+                  <div className="grid md:grid-cols-6 gap-2 text-xs">
+                    <select
+                      value={payoutMemberId || team[0]?.id || ''}
+                      onChange={(e) => {
+                        const mid = e.target.value;
+                        setPayoutMemberId(mid);
+                        const found = team.find((t) => t.id === mid);
+                        if (found?.salaryMonthlyUsd) setPayoutBase(String(found.salaryMonthlyUsd));
+                      }}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                    >
+                      {team.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.fullName}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      value={payoutPeriod}
+                      onChange={(e) => setPayoutPeriod(e.target.value)}
+                      placeholder="2026-12"
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={payoutBase}
+                      onChange={(e) => setPayoutBase(e.target.value)}
+                      placeholder={lang === 'fr' ? 'Salaire ($)' : 'Salary ($)'}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={payoutCommission}
+                      onChange={(e) => setPayoutCommission(e.target.value)}
+                      placeholder={lang === 'fr' ? 'Commission ($)' : 'Commission ($)'}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      value={payoutBonus}
+                      onChange={(e) => setPayoutBonus(e.target.value)}
+                      placeholder={lang === 'fr' ? 'Prime ($)' : 'Bonus ($)'}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-transparent px-3 py-2"
+                    />
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={createTeamPayout}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 font-semibold shadow-sm disabled:opacity-50"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> {lang === 'fr' ? 'Programmer paie' : 'Schedule payout'}
+                    </button>
+                  </div>
+                )}
+                {payouts.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center py-4">
+                    {lang === 'fr' ? 'Aucun versement enregistré pour le moment.' : 'No payroll entries recorded yet.'}
+                  </p>
+                ) : (
+                  <div className="gseo-scroll max-h-[300px] pr-1.5 space-y-2">
+                    {payouts.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs"
+                      >
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {p.memberName} · <span className="text-indigo-600">{p.periodLabel}</span>
+                          </div>
+                          <div className="text-slate-500">
+                            Base: ${p.baseAmountUsd} · Comm.: ${p.commissionAmountUsd} · Bonus: ${p.bonusAmountUsd} · {p.paymentMethod}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <div className="text-right">
+                            <div className="font-mono font-extrabold text-sm text-slate-900 dark:text-white">
+                              ${p.totalAmountUsd}
+                            </div>
+                            <span
+                              className={`text-[10px] font-bold uppercase ${
+                                p.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
+                              }`}
+                            >
+                              {p.status === 'paid' ? (lang === 'fr' ? 'Payé' : 'Paid') : (lang === 'fr' ? 'Programmé' : 'Scheduled')}
+                            </span>
+                          </div>
+                          {p.status !== 'paid' && (
+                            <button
+                              type="button"
+                              disabled={busyPayoutId === p.id}
+                              onClick={() => markTeamPayoutPaid(p.id)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold disabled:opacity-50"
+                            >
+                              {busyPayoutId === p.id ? '…' : lang === 'fr' ? 'Marquer payé' : 'Mark paid'}
+                            </button>
+                          )}
+                          {confirmDelete?.type === 'payout' && confirmDelete.id === p.id ? (
+                            <button
+                              type="button"
+                              onClick={() => executeDelete('payout', p.id)}
+                              className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold"
+                            >
+                              {lang === 'fr' ? 'Confirmer' : 'Confirm'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete({ type: 'payout', id: p.id })}
+                              className="text-slate-400 hover:text-rose-600 p-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -1981,7 +2254,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                           <div>
                             <span className="text-slate-400 block text-[10px]">Visiteurs/m</span>
                             <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                              {s.monthlyVisitors.toLocaleString('fr-FR')}
+                              {s.monthlyVisitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                             </strong>
                           </div>
                           <div>
@@ -2138,7 +2411,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                            {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString('fr-FR') : '—'}
+                            {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                             {kw.difficulty > 0 ? `${kw.difficulty}/100` : '—'}
@@ -2272,11 +2545,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             <div>
                               <div className="font-bold text-xs text-slate-900 dark:text-white">{q.number}</div>
                               <div className="text-[11px] text-slate-500">
-                                Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(convertCurrency(q.estimatedMargin, q.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}
+                                Valide jusqu’au {q.validUntil} · Marge : +{formatDirectMoney(q.estimatedMargin, q.currency || fallbackCurrency, lang)}
                               </div>
                             </div>
                             <div className="text-right">
-                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(convertCurrency(q.total, q.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</div>
+                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(q.total, q.currency || fallbackCurrency, lang)}</div>
                               <span className="text-[10px] font-bold uppercase text-indigo-600">{q.status}</span>
                             </div>
                           </div>
@@ -2319,11 +2592,11 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             <div>
                               <div className="font-bold text-xs text-slate-900 dark:text-white">{inv.number}</div>
                               <div className="text-[11px] text-slate-500">
-                                Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(convertCurrency(inv.estimatedMargin, inv.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}
+                                Échéance : {inv.dueDate} · Marge : +{formatDirectMoney(inv.estimatedMargin, inv.currency || fallbackCurrency, lang)}
                               </div>
                             </div>
                             <div className="text-right">
-                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(convertCurrency(inv.total, inv.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</div>
+                              <div className="font-mono font-extrabold text-sm">{formatDirectMoney(inv.total, inv.currency || fallbackCurrency, lang)}</div>
                               <span
                                 className={`text-[10px] font-bold uppercase ${
                                   inv.status === 'paid' ? 'text-emerald-600' : 'text-amber-600'
@@ -2564,7 +2837,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                   <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 space-y-1">
                     <span className="text-xs text-slate-500 block">Visiteurs mensuels</span>
                     <div className="text-2xl font-black font-mono text-slate-900">
-                      {totalVisitors.toLocaleString('fr-FR')}
+                      {totalVisitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                     </div>
                     <span className="text-[11px] text-slate-400">Audience organique</span>
                   </div>
@@ -2637,7 +2910,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
                             #{kw.positionObserved ?? '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono">
-                            {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString('fr-FR') : '—'}
+                            {kw.volumeEst > 0 ? kw.volumeEst.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US') : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right capitalize text-slate-500">{kw.intent}</td>
                         </tr>
@@ -3094,14 +3367,14 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
               </thead>
               <tbody className="divide-y">
                 {previewDoc.doc.lines.map((l) => {
-                  const unitConverted = convertCurrency(l.unitPrice, previewDoc.doc.currency || 'EUR', fallbackCurrency);
+                  const docCurrency = previewDoc.doc.currency || fallbackCurrency;
                   return (
                     <tr key={l.id}>
                       <td className="py-2">{l.description}</td>
                       <td className="py-2 text-right">{l.quantity}</td>
-                      <td className="py-2 text-right font-mono">{formatDirectMoney(unitConverted, fallbackCurrency, lang)}</td>
+                      <td className="py-2 text-right font-mono">{formatDirectMoney(l.unitPrice, docCurrency, lang)}</td>
                       <td className="py-2 text-right">{l.taxPct ?? 0}%</td>
-                      <td className="py-2 text-right font-mono">{formatDirectMoney(l.quantity * unitConverted, fallbackCurrency, lang)}</td>
+                      <td className="py-2 text-right font-mono">{formatDirectMoney(l.quantity * l.unitPrice, docCurrency, lang)}</td>
                     </tr>
                   );
                 })}
@@ -3109,13 +3382,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
             </table>
             <div className="text-right text-sm space-y-1 border-t pt-3">
               <div>
-                Sous-total HT : <b>{formatDirectMoney(convertCurrency(previewDoc.doc.subtotal, previewDoc.doc.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</b>
+                Sous-total HT : <b>{formatDirectMoney(previewDoc.doc.subtotal, previewDoc.doc.currency || fallbackCurrency, lang)}</b>
               </div>
               <div>
-                TVA : <b>{formatDirectMoney(convertCurrency(previewDoc.doc.taxTotal, previewDoc.doc.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}</b>
+                TVA : <b>{formatDirectMoney(previewDoc.doc.taxTotal, previewDoc.doc.currency || fallbackCurrency, lang)}</b>
               </div>
               <div className="text-lg font-extrabold">
-                Total TTC : {formatDirectMoney(convertCurrency(previewDoc.doc.total, previewDoc.doc.currency || 'EUR', fallbackCurrency), fallbackCurrency, lang)}
+                Total TTC : {formatDirectMoney(previewDoc.doc.total, previewDoc.doc.currency || fallbackCurrency, lang)}
               </div>
             </div>
             <div className="text-[11px] text-slate-500 bg-slate-50 rounded-xl p-3 space-y-1">

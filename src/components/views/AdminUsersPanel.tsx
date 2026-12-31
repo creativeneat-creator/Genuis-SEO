@@ -86,7 +86,7 @@ const PERMISSION_META: Array<{ key: keyof UserModulePermissions; label: string; 
   { key: 'analytics', label: 'Analytics & Trafic', desc: 'Accès aux tableaux de bord et courbes.' },
   { key: 'searchControl', label: 'Search Control', desc: 'Indexation, GSC et couvertures.' },
   { key: 'audits', label: 'Audits & Crawler', desc: 'Lancement d’audits et rapports SEO.' },
-  { key: 'mediaStudio', label: 'Studio & Médias B2', desc: 'Upload, compression et alt-text.' },
+  { key: 'mediaStudio', label: 'Studio & Médias Cloud', desc: 'Upload, compression et alt-text.' },
   { key: 'wordpress', label: 'WordPress & Connecteurs', desc: 'Synchro CMS et webhooks.' },
   { key: 'competitors', label: 'Veille & Concurrents', desc: 'Analyse concurrentielle et SERP.' },
   { key: 'exports', label: 'Exports CSV / PDF', desc: 'Téléchargement des données.' },
@@ -319,7 +319,7 @@ export function AdminUsersPanel({
   const handleSaveDetail = async () => {
     if (!draft || !activeUserId) return;
     if (draft.avatarUrl && (/^data:/i.test(draft.avatarUrl.trim()) || draft.avatarUrl.includes(';base64,'))) {
-      onNotify('Les images base64 sont interdites. Utilisez une URL ou un fichier Backblaze B2.', true);
+      onNotify('Les images base64 sont interdites. Utilisez une URL ou un fichier stocké dans le cloud.', true);
       return;
     }
     setSavingDetail(true);
@@ -1142,7 +1142,7 @@ export function AdminUsersPanel({
                     />
                   </div>
                   <div>
-                    <label className="font-semibold text-slate-700 dark:text-slate-300">URL Avatar (B2 / HTTPS)</label>
+                    <label className="font-semibold text-slate-700 dark:text-slate-300">URL Avatar (Cloud / HTTPS)</label>
                     <input
                       value={draft.avatarUrl || ''}
                       onChange={(e) => setDraft({ ...draft, avatarUrl: e.target.value })}
@@ -1474,7 +1474,7 @@ export function AdminUsersPanel({
                       />
                     </div>
                     <div>
-                      <label className="font-semibold text-slate-700 dark:text-slate-300">Stockage B2 (Mo)</label>
+                      <label className="font-semibold text-slate-700 dark:text-slate-300">Stockage cloud (Mo)</label>
                       <input
                         type="number"
                         min={0}

@@ -24,7 +24,8 @@ import { DEFAULT_CREDIT_PACKS, getEffectivePlanPricing, type BillingCycle } from
 import { formatMoneyConverted } from '../../../shared/worldData';
 import { FeexPayModal } from '../FeexPayModal';
 import { AdminPricingMatrixPanel } from '../admin/AdminPricingMatrixPanel';
-import type { DynamicPricingMatrixConfig } from '../../../shared/types';
+import { AdminFeatureStudioPanel } from '../admin/AdminFeatureStudioPanel';
+import type { DynamicPricingMatrixConfig, PlanFeatureCatalogItem } from '../../../shared/types';
 
 interface AdminInfraViewProps {
   lang: Lang;
@@ -35,6 +36,7 @@ interface AdminInfraViewProps {
   creditPacks?: CreditPackConfig[];
   paidServices?: PaidServiceConfig[];
   pricingMatrix?: DynamicPricingMatrixConfig;
+  planFeatureCatalog?: PlanFeatureCatalogItem[];
   featureFlags: Record<string, boolean>;
   creditTransactions: CreditTransaction[];
   paymentTransactions: PaymentTransactionRecord[];
@@ -58,6 +60,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   creditPacks,
   paidServices,
   pricingMatrix,
+  planFeatureCatalog,
   featureFlags,
   creditTransactions,
   paymentTransactions,
@@ -149,11 +152,12 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [payLoading, setPayLoading] = useState(false);
   const [feexPayOpen, setFeexPayOpen] = useState(false);
   const [feexPayDefaults, setFeexPayDefaults] = useState<{
-    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: BillingCycle;
     creditsAmount?: number;
     serviceId?: string;
+    addonId?: string;
     mission?: { id: string; title: string; priceUsd: number };
   }>({ kind: 'credits_pack', creditsAmount: 1500 });
   const [packsDraft, setPacksDraft] = useState<CreditPackConfig[]>(() =>
@@ -314,14 +318,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       const res = await api.runSupabaseMigrations();
       if (res.ok) {
         setPruneMsg(
-          `Migrations SQL OK (${res.migration.newlyApplied} appliquée(s)) et synchronisation Supabase active !`
+          `Initialisation OK (${res.migration.newlyApplied} étape(s) appliquée(s)) et synchronisation cloud active !`
         );
       } else {
         setPruneMsg(
           res.sync?.error ||
             res.migration?.error ||
             res.error ||
-            'Migration impossible — vérifiez DATABASE_URL ou utilisez le Pack complet SQL.'
+            'Initialisation impossible — vérifiez la configuration serveur ou téléchargez le script.'
         );
       }
       await Promise.resolve(onRefresh());
@@ -329,7 +333,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       setPruneMsg(
         err instanceof Error
           ? err.message
-          : 'DATABASE_URL manquant : téléchargez « Pack complet SQL (001→006) » et exécutez-le dans Supabase SQL Editor.'
+          : 'Connexion directe manquante : téléchargez le script complet et appliquez-le sur votre base.'
       );
     } finally {
       setMigrating(false);
@@ -349,8 +353,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       }
       setFlagMsg(
         res.syncWarning
-          ? `Flag « ${key} » enregistré localement, mais sync Supabase : ${res.syncWarning}`
-          : `Flag « ${key} » mis à jour et synchronisé.`
+          ? `Option « ${key} » enregistrée localement (${res.syncWarning}).`
+          : `Option « ${key} » mise à jour et synchronisée.`
       );
       await Promise.resolve(onRefresh());
     } catch (err) {
@@ -420,8 +424,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       }
       setBillingMsg(
         res.syncWarning
-          ? `Plan ${editingPlan} enregistré localement, mais synchronisation Supabase : ${res.syncWarning}`
-          : `Plan ${editingPlan} mis à jour, journalisé et synchronisé avec Supabase.`
+          ? `Plan ${editingPlan} enregistré localement (${res.syncWarning}).`
+          : `Plan ${editingPlan} mis à jour, journalisé et synchronisé.`
       );
       await Promise.resolve(onRefresh());
     } catch (err) {
@@ -435,7 +439,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       const res = await api.setOrganizationPlan(planCode);
       setBillingMsg(
         res.syncWarning
-          ? `Organisation basculée vers ${planCode} localement, mais sync Supabase : ${res.syncWarning}`
+          ? `Organisation basculée vers ${planCode} localement (${res.syncWarning}).`
           : `Organisation basculée vers le plan ${planCode}.`
       );
       await Promise.resolve(onRefresh());
@@ -453,7 +457,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       const res = await api.adjustCredits(delta, creditReason.trim() || 'Ajustement admin');
       setBillingMsg(
         res.syncWarning
-          ? `Solde mis à jour (${res.organization.creditsBalance}), mais sync Supabase : ${res.syncWarning}`
+          ? `Solde mis à jour (${res.organization.creditsBalance}) (${res.syncWarning}).`
           : `Solde Genuis Credits mis à jour : ${res.organization.creditsBalance}.`
       );
       await Promise.resolve(onRefresh());
@@ -476,8 +480,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       setPacksDraft(res.creditPacks);
       setCatalogMsg(
         res.syncWarning
-          ? `Packs enregistrés localement, mais sync Supabase : ${res.syncWarning}`
-          : 'Packs de crédits enregistrés et synchronisés avec Supabase.'
+          ? `Packs enregistrés localement (${res.syncWarning}).`
+          : 'Packs de crédits enregistrés et synchronisés.'
       );
       await Promise.resolve(onRefresh());
     } catch (err) {
@@ -511,8 +515,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       );
       setCatalogMsg(
         res.syncWarning
-          ? `Service « ${service.labelFr} » enregistré localement, mais sync Supabase : ${res.syncWarning}`
-          : `Service « ${service.labelFr} » mis à jour, appliqué et synchronisé Supabase.`
+          ? `Service « ${service.labelFr} » enregistré localement (${res.syncWarning}).`
+          : `Service « ${service.labelFr} » mis à jour, appliqué et synchronisé.`
       );
       await Promise.resolve(onRefresh());
     } catch (err) {
@@ -523,11 +527,12 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   };
 
   const openFeexPayWith = (opts: {
-    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission';
+    kind: 'subscription' | 'credits_pack' | 'service_purchase' | 'expert_mission' | 'addon_purchase';
     planCode?: PlanCode;
     billingCycle?: BillingCycle;
     creditsAmount?: number;
     serviceId?: string;
+    addonId?: string;
     mission?: { id: string; title: string; priceUsd: number };
   }) => {
     setFeexPayDefaults(opts);
@@ -619,8 +624,8 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
             {lang === 'fr'
-              ? 'Protection disque 500 Mo / egress Supabase · 16 métriques coûts · Backblaze B2 · Render'
-              : 'Supabase 500 MB disk / egress guard · 16 unit cost metrics · Backblaze B2 · Render'}
+              ? 'Protection stockage 500 Mo / trafic · 16 métriques coûts · Stockage cloud · Hébergement'
+              : '500 MB storage / traffic guard · 16 unit cost metrics · Cloud storage · Hosting'}
           </p>
         </div>
         <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit flex-wrap">
@@ -651,7 +656,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-slate-900 dark:text-white">Supabase PostgreSQL & Auth</span>
+                <span className="text-sm font-semibold text-slate-900 dark:text-white">Base de données Cloud & Authentification</span>
                 <Database className="w-4 h-4 text-teal-500" />
               </div>
               <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -664,21 +669,21 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                 />
               </div>
               <p className="text-xs text-slate-500">
-                DB :{' '}
+                Base :{' '}
                 {infra.supabase.configured
                   ? infra.supabase.synced === false
                     ? 'Configuré (Sync en erreur)'
                     : 'Live & Synchronisé'
-                  : 'Sandbox local'}{' '}
-                · Cache hit {rc.cacheHitRatioPct}% · Egress économisé {infra.supabase.egressSavedPct ?? 0}%
+                  : 'Mode local'}{' '}
+                · Cache hit {rc.cacheHitRatioPct}% · Bande passante économisée {infra.supabase.egressSavedPct ?? 0}%
               </p>
               {infra.supabase.lastSyncAt && (
                 <p className="text-[11px] text-slate-500">
-                  Dernière sync : {new Date(infra.supabase.lastSyncAt).toLocaleString('fr-FR')}
+                  Dernière sync : {new Date(infra.supabase.lastSyncAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                 </p>
               )}
               <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-                0 média &amp; 0 base64 en DB · {infra.supabase.base64BlockedCount ?? 0} tentative(s) base64 bloquée(s)
+                0 média lourd en base · {infra.supabase.base64BlockedCount ?? 0} tentative(s) image brute bloquée(s)
               </p>
               {(!infra.supabase.configured || infra.supabase.synced === false || Boolean(infra.supabase.lastSyncError)) &&
                 infra.supabase.diagnosticHint && (
@@ -689,16 +694,16 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <span className="text-sm font-semibold text-slate-900 dark:text-white">Backblaze B2 Storage (Auto-compressé)</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">Stockage Médias Cloud (Auto-compressé)</span>
               <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
                 {infra.backblazeB2.totalMb} Mo
               </p>
               <p className="text-xs text-slate-500">
-                {infra.backblazeB2.totalAssets} objets · Gain compression : -{infra.backblazeB2.savedPct ?? 0}% ({infra.supabase.compressionSavingsMb ?? 0} Mo économisés avant envoi B2)
+                {infra.backblazeB2.totalAssets} objets · Gain compression : -{infra.backblazeB2.savedPct ?? 0}% ({infra.supabase.compressionSavingsMb ?? 0} Mo économisés avant envoi)
               </p>
               <p className="text-[11px] text-teal-600 dark:text-teal-400">
-                {infra.backblazeB2.configured ? 'Bucket B2 privé + proxy public permanent actif' : 'Mode coffre local + B2 privé prêt'}
-                {infra.backblazeB2.cdnActive ? ' · CDN actif' : ''}
+                {infra.backblazeB2.configured ? 'Coffre cloud privé + diffusion publique active' : 'Mode coffre local + stockage cloud prêt'}
+                {infra.backblazeB2.cdnActive ? ' · Diffusion accélérée active' : ''}
               </p>
               {!infra.backblazeB2.configured && infra.backblazeB2.diagnosticHint && (
                 <p className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug">
@@ -708,14 +713,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <span className="text-sm font-semibold text-slate-900 dark:text-white">Serveur Render</span>
+              <span className="text-sm font-semibold text-slate-900 dark:text-white">Serveur Applicatif</span>
               <p className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
                 {infra.render.memoryMb} Mo RAM
               </p>
               <p className="text-xs text-slate-500">
-                Node {infra.render.nodeVersion} · Région {infra.render.region} · Uptime {infra.render.uptimeSeconds}s
+                Moteur {infra.render.nodeVersion} · Région {infra.render.region} · Disponibilité {infra.render.uptimeSeconds}s
               </p>
-              <p className="text-[11px] text-slate-500">Blueprint : render.yaml · Health : /api/health</p>
+              <p className="text-[11px] text-slate-500">Service principal · État : en ligne</p>
             </div>
           </div>
 
@@ -723,12 +728,12 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div>
                 <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                  {lang === 'fr' ? 'Cache & Anti-Egress Genuis Copilot' : 'Genuis Copilot Cache & Anti-Egress'}
+                  {lang === 'fr' ? 'Cache & Optimisation Genuis Copilot' : 'Genuis Copilot Cache & Optimization'}
                 </span>
                 <p className="text-[11px] text-slate-500">
                   {lang === 'fr'
-                    ? 'Stockage éclaté NDJSON + Delta Supabase par propriétaire · ETag 304 · Compaction froide'
-                    : 'Split NDJSON + per-owner Supabase delta sync · ETag 304 · Cold compaction'}
+                    ? 'Stockage segmenté par compte + synchronisation différentielle · Compactage automatique'
+                    : 'Per-account segmented storage + differential sync · Automatic compaction'}
                 </p>
               </div>
               <button
@@ -744,21 +749,21 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             {copilotCache ? (
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
-                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Hit Rate Global</p>
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Efficacité cache</p>
                   <p className="font-mono text-lg font-semibold text-emerald-600 dark:text-emerald-400">
                     {copilotCache.hitRatePct}%
                   </p>
                   <p className="text-[10px] text-slate-500">
-                    {copilotCache.totalHits} hits / {copilotCache.totalMisses} misses
+                    {copilotCache.totalHits} succès / {copilotCache.totalMisses} manqués
                   </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
-                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Réponses &amp; Snapshots</p>
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Réponses &amp; Captures</p>
                   <p className="font-mono text-lg font-semibold text-slate-900 dark:text-white">
                     {copilotCache.repliesCached ?? 0} / {copilotCache.snapshotsCached}
                   </p>
                   <p className="text-[10px] text-slate-500">
-                    ETags {copilotCache.etagsCached} · Briefs {copilotCache.briefingsCached}
+                    Empreintes {copilotCache.etagsCached} · Briefs {copilotCache.briefingsCached}
                   </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
@@ -771,12 +776,12 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
-                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Stockage éclaté</p>
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wide">Stockage segmenté</p>
                   <p className="font-mono text-sm font-semibold text-teal-600 dark:text-teal-400 truncate">
-                    {copilotCache.splitStorageMode === 'supabase_split_threads' ? 'Supabase Delta' : 'NDJSON Local'}
+                    {copilotCache.splitStorageMode === 'supabase_split_threads' ? 'Sync Cloud' : 'Fichier Local'}
                   </p>
                   <p className="text-[10px] text-slate-500">
-                    NDJSON {copilotCache.ndjsonAppends ?? 0} · Cloud {copilotCache.supabaseOwnerRowsSynced ?? 0}
+                    Local {copilotCache.ndjsonAppends ?? 0} · Cloud {copilotCache.supabaseOwnerRowsSynced ?? 0}
                   </p>
                 </div>
                 <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 p-3">
@@ -871,11 +876,19 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_007.sql', 'all_migrations_001_007.sql')}
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/008_security_rls_hardening.sql', '008_security_rls_hardening.sql')}
+              className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-rose-500/40 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-500/10"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Migration 008 (RLS Hardening)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => api.downloadProtectedFile('/api/admin/supabase-schema/all_migrations_001_008.sql', 'all_migrations_001_008.sql')}
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-emerald-600/50 bg-emerald-500/10 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Pack complet SQL (001→007)</span>
+              <span>Pack complet SQL (001→008)</span>
             </button>
             <button
               type="button"
@@ -884,7 +897,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 disabled:opacity-50"
             >
               <Database className="w-3.5 h-3.5" />
-              <span>{migrating ? 'Migration…' : 'Migrer & Sync Supabase'}</span>
+              <span>{migrating ? 'Initialisation…' : 'Initialiser & Sync Cloud'}</span>
             </button>
             <button
               type="button"
@@ -899,7 +912,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Empreinte estimée par table Supabase</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Empreinte estimée par table cloud</h2>
             </div>
             <div className="overflow-x-auto gseo-scroll max-h-[420px]">
               <table className="w-full text-left text-xs">
@@ -927,7 +940,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">8 Adaptateurs obligatoires (§3.4)</h2>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-white">Connecteurs & Services Actifs</h2>
               <ul className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                 <li className="py-2 flex justify-between"><span>IdentityProviderAdapter</span><span className="font-mono text-teal-600 dark:text-teal-400">{adaptersStatus.identity}</span></li>
                 <li className="py-2 flex justify-between"><span>WhatsAdsIntegrationAdapter</span><span className="font-mono text-slate-500">{adaptersStatus.whatsads ? 'connecté' : 'mode local'}</span></li>
@@ -978,7 +991,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       {subTab === 'costs' && (
         <div className="space-y-5">
           <p className="text-xs text-slate-500">
-            Les 16 métriques du Resource Control Center (§29 du cahier des charges V1.0). Estimations unitaires calculées côté serveur.
+            Indicateurs de coûts et ressources calculés côté serveur en temps réel.
           </p>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
@@ -990,11 +1003,11 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               { label: 'Coût / rapport', val: `$${rc.costPerReportUsd}` },
               { label: 'Coût / site', val: `$${rc.costPerSiteUsd}` },
               { label: 'Coût / tenant', val: `$${rc.costPerTenantUsd}` },
-              { label: 'Compute Render', val: `$${rc.computeUsd}` },
-              { label: 'Stockage Backblaze B2', val: `$${rc.storageB2Usd}` },
-              { label: 'Bande passante (egress)', val: `$${rc.bandwidthUsd}` },
+              { label: 'Calcul serveur', val: `$${rc.computeUsd}` },
+              { label: 'Stockage cloud', val: `$${rc.storageB2Usd}` },
+              { label: 'Bande passante (trafic)', val: `$${rc.bandwidthUsd}` },
               { label: 'Tokens IA (30j)', val: rc.tokensUsed30d.toLocaleString('fr-FR') },
-              { label: 'Taux cache Render', val: `${rc.cacheHitRatioPct}%` },
+              { label: 'Taux de cache serveur', val: `${rc.cacheHitRatioPct}%` },
               { label: 'Coût fournisseurs', val: `$${rc.providerTotalUsd}` },
               { label: 'Marge estimée', val: `${rc.estimatedMarginPct}%` },
               { label: 'Seuil alerte budget', val: `${rc.budgetAlertPct}%` },
@@ -1015,7 +1028,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                   <KeyRound className="w-4 h-4 text-teal-500" />
-                  <span>Vérification de propriété du site (§6.3)</span>
+                  <span>Vérification de propriété du site</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-1">
                   Une URL transmise par WhatsAds ou Geniis ne prouve pas à elle seule la propriété technique du domaine.
@@ -1073,7 +1086,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                   <Users className="w-4 h-4 text-teal-500" />
-                  <span>Membres, Rôles RBAC & Dissociation de comptes (§6.2 / §30)</span>
+                  <span>Membres, Rôles &amp; Dissociation de comptes</span>
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Les comptes WhatsAds, Geniis et Genuis SEO restent autonomes. La dissociation supprime uniquement le lien externe.
@@ -1092,7 +1105,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             </div>
             {securityMsg && <p className="text-xs text-teal-600 dark:text-teal-400">{securityMsg}</p>}
             {memberships.length === 0 ? (
-              <p className="text-xs text-slate-500">Aucun membership Supabase chargé (créez un utilisateur Supabase Auth pour gérer ses droits RBAC).</p>
+              <p className="text-xs text-slate-500">Aucun accès membre supplémentaire enregistré pour cet espace.</p>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs gseo-scroll max-h-[380px] pr-1">
                 {memberships.map((m) => (
@@ -1117,7 +1130,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Journal d’audit administrateur (§30)</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Journal d’audit administrateur</h2>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs gseo-scroll max-h-[380px] pr-1">
               {adminAuditLogs.map((entry) => (
@@ -1165,7 +1178,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                     <li>{p.sitesLimit} sites</li>
                     <li>{p.crawlUrlsPerMonth.toLocaleString('fr-FR')} URL crawl/mois</li>
                     <li>{p.eventsPerMonth.toLocaleString('fr-FR')} events/mois</li>
-                    <li>{p.storageB2Gb} Go Backblaze B2</li>
+                    <li>{p.storageB2Gb} Go de stockage cloud</li>
                     <li>{p.creditsIncluded} crédits IA/mois</li>
                     <li>{p.competitorsLimit ?? 5} concurrents suivis</li>
                     <li className={p.competitiveWatchEnabled === false ? 'text-rose-500' : 'text-teal-600 dark:text-teal-400'}>
@@ -1194,7 +1207,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onSubmit={handleSavePlanConfig} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3 text-xs">
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Administration dynamique des tarifs & quotas (§28)
+                Administration dynamique des tarifs & quotas
               </h2>
               <div className="grid grid-cols-2 gap-2.5">
                 <select
@@ -1379,10 +1392,10 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Catalogue dynamique : Packs de crédits &amp; Services payants (synchronisé Supabase)
+                  Catalogue dynamique : Packs de crédits &amp; Services payants
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Toute modification tarifaire ou bascule vers paiement direct s’applique immédiatement aux services, à la page Prix et au modal FeexPay.
+                  Toute modification tarifaire ou bascule vers paiement direct s’applique immédiatement aux services, à la page Prix et au paiement FeexPay.
                 </p>
               </div>
               {catalogMsg && (
@@ -1403,7 +1416,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   onClick={handleSavePacks}
                   className="min-h-[34px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  {savingPacks ? 'Synchronisation…' : 'Enregistrer les packs (Supabase)'}
+                  {savingPacks ? 'Synchronisation…' : 'Enregistrer les packs'}
                 </button>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
@@ -1593,6 +1606,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
               </div>
             </div>
           </div>
+
+          <AdminFeatureStudioPanel
+            lang={lang}
+            plans={plans}
+            initialCatalog={planFeatureCatalog}
+            featureFlags={featureFlags}
+            onSaved={() => onRefresh()}
+          />
 
           <AdminPricingMatrixPanel
             lang={lang}
@@ -1857,27 +1878,27 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             <FileText className="w-5 h-5 text-teal-500 shrink-0 mt-0.5" />
             <div>
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Rapport complet — Genuis SEO V1.0 (Supabase + Backblaze B2 + Render)
+                Rapport complet — Architecture Genuis SEO V1.1
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Architecture unifiée : 5 innovations GEO/Proof-of-Index/Zero-Party/Give-to-Get/Diff-Guard, 8 adaptateurs, 10 outils Geniis et WhatsAds PKCE.
+                Architecture unifiée : 5 innovations GEO/Proof-of-Index/Zero-Party/Give-to-Get/Diff-Guard, connecteurs officiels, 10 outils Geniis et WhatsAds sécurisé.
               </p>
             </div>
           </div>
 
           <section className="space-y-2">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">1. Stratégie anti-saturation Supabase (500 Mo) & anti-egress</h3>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">1. Stratégie performance &amp; économie de bande passante</h3>
             <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm">
-              <li><strong>Zéro fichier binaire & zéro HTML brut dans Supabase :</strong> médias, PDF et exports d’audit passent vers Backblaze B2 via URL signées directes.</li>
-              <li><strong>Rollups journaliers & purge pg_cron 7j :</strong> la table <code className="font-mono">analytics_daily_rollups</code> condense chaque journée en 1 ligne/site.</li>
-              <li><strong>Cache serveur Render & Cloudflare CDN :</strong> cache en mémoire côté serveur (<code className="font-mono">X-Cache: HIT</code>) + en-têtes <code className="font-mono">Cache-Control</code>.</li>
+              <li><strong>Médias optimisés hors base principale :</strong> médias, PDF et exports d’audit sont stockés dans le coffre médias dédié avec liens sécurisés.</li>
+              <li><strong>Agrégations journalières &amp; purge automatique 7j :</strong> les statistiques sont consolidées chaque jour pour garder une consultation instantanée.</li>
+              <li><strong>Cache serveur &amp; diffusion accélérée :</strong> cache en mémoire côté serveur et mise en cache intelligente des réponses fréquentes.</li>
             </ul>
           </section>
 
           <section className="space-y-2">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">2. Sécurité & séparation stricte de l’écosystème</h3>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">2. Sécurité &amp; séparation stricte de l’écosystème</h3>
             <p className="text-xs sm:text-sm">
-              Les 3 plateformes (Genuis SEO, WhatsAds, Geniis) restent indépendantes avec vérification HMAC-SHA256 anti-rejeu 5 minutes, anti-SSRF DNS, 10 outils Geniis contrôlés (HTTP 403 sans validation humaine) et journalisation sans fuite de jeton.
+              Les 3 plateformes (Genuis SEO, WhatsAds, Geniis) restent indépendantes avec vérification cryptographique anti-rejeu, protection SSRF, 10 outils Geniis contrôlés (validation humaine requise) et journalisation sans fuite de jeton.
             </p>
           </section>
         </article>
