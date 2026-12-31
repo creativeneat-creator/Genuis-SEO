@@ -238,6 +238,12 @@ export interface BootstrapPayload {
   appUrl: string;
 }
 
+const bootstrapEtagCache = new Map<string, { etag: string; payload: BootstrapPayload }>();
+
+export function clearBootstrapCache() {
+  bootstrapEtagCache.clear();
+}
+
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getInMemoryAccessToken();
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
@@ -744,8 +750,39 @@ export const api = {
       body: JSON.stringify({ url, ...(opts || {}) }),
     }),
 
-  bootstrap: (siteId?: string) =>
-    apiJson<BootstrapPayload>(siteId ? `/api/bootstrap?siteId=${encodeURIComponent(siteId)}` : '/api/bootstrap'),
+  bootstrap: async (siteId?: string): Promise<BootstrapPayload> => {
+    const url = siteId ? `/api/bootstrap?siteId=${encodeURIComponent(siteId)}` : '/api/bootstrap';
+    const token = getInMemoryAccessToken();
+    const cacheKey = `${token ? token.slice(-12) : 'anon'}|${url}`;
+    const cached = bootstrapEtagCache.get(cacheKey);
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'fetch',
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (cached?.etag) headers['If-None-Match'] = cached.etag;
+    const res = await fetch(url, { cache: 'no-cache', headers });
+    if (res.status === 304 && cached?.payload) {
+      return cached.payload;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errPayload = data as { error?: string; message?: string };
+      throw new Error(errPayload.message || errPayload.error || `HTTP ${res.status}`);
+    }
+    const payload = data as BootstrapPayload;
+    const etag = res.headers.get('ETag');
+    if (etag) {
+      while (bootstrapEtagCache.size >= 12 && !bootstrapEtagCache.has(cacheKey)) {
+        const oldestKey = bootstrapEtagCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        bootstrapEtagCache.delete(oldestKey);
+      }
+      bootstrapEtagCache.delete(cacheKey);
+      bootstrapEtagCache.set(cacheKey, { etag, payload });
+    }
+    return payload;
+  },
 
   createSite: (payload: {
     siteName: string;
@@ -2718,10 +2755,19 @@ export const api = {
     let activeController: AbortController | null = null;
     let retryTimer: number | null = null;
 
+    let retryAttempt = 0;
+
+    const scheduleReconnect = () => {
+      const base = Math.min(60_000, 10_000 * Math.pow(2, Math.min(retryAttempt, 3)));
+      const jitter = Math.floor(Math.random() * 2_500);
+      retryAttempt += 1;
+      retryTimer = window.setTimeout(connect, base + jitter);
+    };
+
     const connect = async () => {
       if (aborted || typeof window === 'undefined') return;
       if (typeof document !== 'undefined' && document.hidden) {
-        retryTimer = window.setTimeout(connect, 10_000);
+        retryTimer = window.setTimeout(connect, 15_000);
         return;
       }
       const controller = new AbortController();
@@ -2737,6 +2783,7 @@ export const api = {
         if (!res.ok || !res.body) {
           throw new Error(`sse_status_${res.status}`);
         }
+        retryAttempt = 0;
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -2771,7 +2818,7 @@ export const api = {
         // reconnect gracefully unless aborted
       }
       if (!aborted) {
-        retryTimer = window.setTimeout(connect, 10_000);
+        scheduleReconnect();
       }
     };
 

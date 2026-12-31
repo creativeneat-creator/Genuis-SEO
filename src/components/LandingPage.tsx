@@ -77,7 +77,7 @@ import {
 } from './AuditVisualComponents';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import { CleanProgressRow, RadialScoreGauge } from './ui/DashboardPrimitives';
-import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
+import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.webp';
 import {
   AgencyWhiteLabelPreview,
   AudienceComparatorPreview,
@@ -648,7 +648,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       'wordpress',
     ];
     const id = window.setInterval(() => {
-      setHeroSpotlight((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      if (document.visibilityState === 'visible') {
+        setHeroSpotlight((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      }
     }, 5200);
     return () => window.clearInterval(id);
   }, [heroSpotlightPaused]);

@@ -156,7 +156,8 @@ class Genuis_SEO_DB_Schema {
       hits INT UNSIGNED NOT NULL DEFAULT 1,
       last_seen DATETIME NOT NULL,
       PRIMARY KEY  (id),
-      UNIQUE KEY path_idx (request_path)
+      UNIQUE KEY path_idx (request_path),
+      KEY last_seen_idx (last_seen)
     ) $charset;";
 
     $sql_bots = "CREATE TABLE {$wpdb->prefix}genuis_bot_stats (
@@ -169,7 +170,8 @@ class Genuis_SEO_DB_Schema {
       observed_at DATETIME NOT NULL,
       PRIMARY KEY  (id),
       KEY bot_idx (bot_family, observed_at),
-      KEY kind_idx (bot_kind, observed_at)
+      KEY kind_idx (bot_kind, observed_at),
+      KEY obs_idx (observed_at)
     ) $charset;";
 
     $sql_snapshots = "CREATE TABLE {$wpdb->prefix}genuis_snapshots (
@@ -183,7 +185,8 @@ class Genuis_SEO_DB_Schema {
       rolled_back TINYINT(1) DEFAULT 0,
       PRIMARY KEY  (id),
       UNIQUE KEY uid_idx (snapshot_uid),
-      KEY post_idx (post_id)
+      KEY post_idx (post_id),
+      KEY created_idx (created_at)
     ) $charset;";
 
     $sql_redirects = "CREATE TABLE {$wpdb->prefix}genuis_redirects (
@@ -230,7 +233,7 @@ class Genuis_SEO_DB_Schema {
     dbDelta($sql_redirects);
     dbDelta($sql_rate_limits);
     dbDelta($sql_consent_log);
-    update_option('genuis_seo_db_version', GENUIS_SEO_DB_VERSION);
+    update_option('genuis_seo_db_version', GENUIS_SEO_DB_VERSION, false);
   }
 
   public static function maybe_upgrade() {
@@ -1929,6 +1932,9 @@ class Genuis_SEO_Bot_Shield_404 {
     if (Genuis_SEO_DB_Schema::table_exists('genuis_consent_log')) {
       $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->prefix}genuis_consent_log WHERE recorded_at < %s", gmdate('Y-m-d H:i:s', time() - 180 * 86400)));
     }
+    if (Genuis_SEO_DB_Schema::table_exists('genuis_snapshots')) {
+      $wpdb->query($wpdb->prepare("DELETE FROM {$wpdb->prefix}genuis_snapshots WHERE created_at < %s", gmdate('Y-m-d H:i:s', time() - 90 * 86400)));
+    }
   }
 
   public function inspect_crawler_visit() {
@@ -2756,7 +2762,7 @@ class Genuis_SEO_Audit_Dashboard {
 if (!defined('ABSPATH')) exit;
 
 define('GENUIS_SEO_VERSION', '1.1.0');
-define('GENUIS_SEO_DB_VERSION', '1.5.0');
+define('GENUIS_SEO_DB_VERSION', '1.5.1');
 define('GENUIS_SEO_DEFAULT_SAAS_URL', '${safeAppUrl}');
 define('GENUIS_SEO_DEFAULT_SITE_KEY', '${safeKey}');
 define('GENUIS_SEO_DEFAULT_WHATSADS_URL', '${safeWhatsAdsUrl}');
@@ -3894,8 +3900,8 @@ class GenuisSeoConnector {
     }
     if ($can_settings && isset($_POST['gs_revoke_hmac']) && check_admin_referer('gs_admin_actions')) {
       $this->allow_clear_secret = true;
-      update_option('genuis_seo_bridge_secret', '');
-      update_option('genuis_seo_key_id', '');
+      update_option('genuis_seo_bridge_secret', '', false);
+      update_option('genuis_seo_key_id', '', false);
       $this->allow_clear_secret = false;
       $notice = __('Secret Bridge V1 HMAC révoqué et effacé de WordPress.', 'genuis-seo');
     }
@@ -5821,6 +5827,8 @@ Compatible tous thèmes WordPress, Gutenberg, Classic Editor, Elementor, Divi, B
   // Dynamically generate languages/genuis-seo.pot and all bundled world locale .po / .mo / Jed .json catalogs
   // directly from the actual generated PHP and JS files so gettext catalogs can never drift out of sync.
   const collectedMsgIds = new Set<string>();
+  const jsAllMsgIds = new Set<string>();
+  const jsMsgIdsByFile: Record<string, Set<string>> = {};
   const gettextRe = /(?:__|esc_html__|esc_attr__|_e|esc_html_e|esc_attr_e)\(\s*'((?:\\'|[^'])+)'\s*,\s*'genuis-seo'\s*\)/g;
   const jsTrRe = /\btr\(\s*(['"])((?:\\.|(?!\1).)+)\1\s*\)/g;
   for (const [entryPath, entryObj] of Object.entries(zip.files)) {
@@ -5834,21 +5842,31 @@ Compatible tous thèmes WordPress, Gutenberg, Classic Editor, Elementor, Divi, B
       }
     } else if (entryPath.includes('/assets/js/') && entryPath.endsWith('.js')) {
       const jsSrc = await entryObj.async('string');
+      const fileSet = new Set<string>();
       let jm: RegExpExecArray | null;
       jsTrRe.lastIndex = 0;
       while ((jm = jsTrRe.exec(jsSrc)) !== null) {
-        collectedMsgIds.add(jm[2].replace(/\\([\\"'])/g, '$1'));
+        const decoded = jm[2].replace(/\\([\\"'])/g, '$1');
+        collectedMsgIds.add(decoded);
+        jsAllMsgIds.add(decoded);
+        fileSet.add(decoded);
       }
+      const baseName = entryPath.split('/').pop() || entryPath;
+      jsMsgIdsByFile[baseName] = fileSet;
     }
   }
   const sortedMsgIds = Array.from(collectedMsgIds).sort((a, b) => a.localeCompare(b, 'fr'));
+  // Keep JS union in gutenberg JSON because PHP get_active_js_dictionary() reads it for all JS handles
+  const sortedJsUnion = Array.from(jsAllMsgIds).sort((a, b) => a.localeCompare(b, 'fr'));
+  const sortedModalsJs = Array.from(jsMsgIdsByFile['genuis-modals.js'] || []).sort((a, b) => a.localeCompare(b, 'fr'));
+  const sortedCookieJs = Array.from(jsMsgIdsByFile['genuis-cookie-banner.js'] || []).sort((a, b) => a.localeCompare(b, 'fr'));
   root.file('languages/genuis-seo.pot', buildGettextPot(sortedMsgIds));
   for (const { code, dict } of BUNDLED_LOCALES) {
     root.file(`languages/genuis-seo-${code}.po`, buildGettextPo(sortedMsgIds, code, dict));
     root.file(`languages/genuis-seo-${code}.mo`, buildGettextMo(sortedMsgIds, code, dict));
-    root.file(`languages/genuis-seo-${code}-genuis-seo-gutenberg.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
-    root.file(`languages/genuis-seo-${code}-genuis-seo-modals.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
-    root.file(`languages/genuis-seo-${code}-genuis-seo-cookie-banner.json`, buildJedJson(sortedMsgIds, code, dict, 'genuis-seo'));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-gutenberg.json`, buildJedJson(sortedJsUnion, code, dict, 'genuis-seo'));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-modals.json`, buildJedJson(sortedModalsJs, code, dict, 'genuis-seo'));
+    root.file(`languages/genuis-seo-${code}-genuis-seo-cookie-banner.json`, buildJedJson(sortedCookieJs, code, dict, 'genuis-seo'));
   }
 
   // Force deterministic timestamps on every ZIP entry so SHA-256 stays stable across cache expirations.

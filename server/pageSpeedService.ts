@@ -10,6 +10,22 @@ import { safeFetchWithRedirectGuard } from './crawlerService.js';
 
 const psiCache = new Map<string, { expiresAt: number; data: PageSpeedStrategyResult }>();
 const PSI_CACHE_TTL_MS = 10 * 60 * 1000;
+const PSI_CACHE_MAX_ENTRIES = 100;
+
+function setPsiCache(key: string, data: PageSpeedStrategyResult) {
+  const now = Date.now();
+  if (psiCache.size >= PSI_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of psiCache.entries()) {
+      if (v.expiresAt <= now) psiCache.delete(k);
+    }
+    while (psiCache.size >= PSI_CACHE_MAX_ENTRIES) {
+      const oldest = psiCache.keys().next().value;
+      if (oldest === undefined) break;
+      psiCache.delete(oldest);
+    }
+  }
+  psiCache.set(key, { expiresAt: now + PSI_CACHE_TTL_MS, data });
+}
 
 function extractMetric(audits: Record<string, any>, id: string): number | null {
   const val = audits?.[id]?.numericValue;
@@ -157,7 +173,7 @@ export async function runOfficialPageSpeedAudit(
       diagnosticsCount,
     };
 
-    psiCache.set(cacheKey, { expiresAt: Date.now() + PSI_CACHE_TTL_MS, data: result });
+    setPsiCache(cacheKey, result);
     return result;
   } catch (err) {
     return {

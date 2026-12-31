@@ -598,6 +598,23 @@ app.post('/api/public/platform-telemetry', async (req, res) => {
 });
 
 const ipGeoCache = new Map<string, { countryCode: string; expiresAt: number }>();
+const IP_GEO_CACHE_MAX_ENTRIES = 500;
+
+function setIpGeoCache(ip: string, entry: { countryCode: string; expiresAt: number }) {
+  const now = Date.now();
+  if (ipGeoCache.size >= IP_GEO_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of ipGeoCache) {
+      if (v.expiresAt <= now) ipGeoCache.delete(k);
+    }
+  }
+  while (ipGeoCache.size >= IP_GEO_CACHE_MAX_ENTRIES && !ipGeoCache.has(ip)) {
+    const oldestKey = ipGeoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    ipGeoCache.delete(oldestKey);
+  }
+  ipGeoCache.delete(ip);
+  ipGeoCache.set(ip, entry);
+}
 
 function extractClientPublicIp(req: express.Request): string {
   const fwd = String(req.header('x-forwarded-for') || '')
@@ -625,7 +642,7 @@ async function lookupCountryByIp(ip: string): Promise<string> {
     const data = (await r.json()) as { success?: boolean; country_code?: string };
     const code = data?.success && typeof data.country_code === 'string' ? data.country_code.trim().toUpperCase() : '';
     const valid = /^[A-Z]{2}$/.test(code) ? code : '';
-    ipGeoCache.set(ip, { countryCode: valid, expiresAt: Date.now() + 60 * 60 * 1000 });
+    setIpGeoCache(ip, { countryCode: valid, expiresAt: Date.now() + 60 * 60 * 1000 });
     return valid;
   } catch {
     return '';
@@ -1377,16 +1394,50 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
       actorPermissions: getActorEffectivePermissions(req.actor),
       testAccounts: getTestAccountsAvailability(),
     };
-    const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(full)).digest('hex')}"`;
+    const fullSerialized = JSON.stringify(full);
+    const etag = `W/"${crypto.createHash('sha1').update(fullSerialized).digest('hex')}"`;
     res.setHeader('ETag', etag);
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Cache-Control', 'private, no-cache');
     if (req.headers['if-none-match'] === etag) {
       res.setHeader('X-Cache', 'HIT-304');
       return res.status(304).end();
     }
     res.setHeader('X-Cache', 'HIT');
-    return res.json(full);
+    const rawBytes = Buffer.byteLength(fullSerialized, 'utf8');
+    const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+    if (rawBytes > 1024 && acceptEnc.includes('br')) {
+      return zlib.brotliCompress(
+        fullSerialized,
+        { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
+        (err, compressed) => {
+          if (err || res.headersSent) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            return res.send(fullSerialized);
+          }
+          store.trackEgress(compressed.length, rawBytes);
+          res.setHeader('Content-Encoding', 'br');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.send(compressed);
+        }
+      );
+    }
+    if (rawBytes > 1024 && acceptEnc.includes('gzip')) {
+      return zlib.gzip(fullSerialized, { level: 6 }, (err, compressed) => {
+        if (err || res.headersSent) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.send(fullSerialized);
+        }
+        store.trackEgress(compressed.length, rawBytes);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.send(compressed);
+      });
+    }
+    store.trackEgress(rawBytes, rawBytes);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.send(fullSerialized);
   }
 
   const allowedSiteIds = getActorAllowedSiteIds(req.actor);
@@ -1504,12 +1555,50 @@ app.get('/api/bootstrap', requireApiActor('viewer'), async (req: AuthenticatedRe
     actorPermissions: getActorEffectivePermissions(req.actor),
     testAccounts: getTestAccountsAvailability(),
   };
-  const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(full)).digest('hex')}"`;
-  res.setHeader('X-Cache', 'MISS');
+  const fullSerialized = JSON.stringify(full);
+  const etag = `W/"${crypto.createHash('sha1').update(fullSerialized).digest('hex')}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  res.setHeader('Pragma', 'no-cache');
-  return res.json(full);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  if (req.headers['if-none-match'] === etag) {
+    res.setHeader('X-Cache', 'MISS-304');
+    return res.status(304).end();
+  }
+  res.setHeader('X-Cache', 'MISS');
+  const rawBytes = Buffer.byteLength(fullSerialized, 'utf8');
+  const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+  if (rawBytes > 1024 && acceptEnc.includes('br')) {
+    return zlib.brotliCompress(
+      fullSerialized,
+      { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
+      (err, compressed) => {
+        if (err || res.headersSent) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.send(fullSerialized);
+        }
+        store.trackEgress(compressed.length, rawBytes);
+        res.setHeader('Content-Encoding', 'br');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.send(compressed);
+      }
+    );
+  }
+  if (rawBytes > 1024 && acceptEnc.includes('gzip')) {
+    return zlib.gzip(fullSerialized, { level: 6 }, (err, compressed) => {
+      if (err || res.headersSent) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        return res.send(fullSerialized);
+      }
+      store.trackEgress(compressed.length, rawBytes);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(compressed);
+    });
+  }
+  store.trackEgress(rawBytes, rawBytes);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  return res.send(fullSerialized);
 });
 
 // ==============================================================================
@@ -6686,11 +6775,22 @@ app.post('/api/integrations/wordpress/whatsads-event', bridgeLimiter, async (req
   });
 });
 
-app.post('/api/wordpress/translate-catalog', auditLimiter, async (req, res) => {
+app.post('/api/wordpress/translate-catalog', auditLimiter, async (req: RawBodyRequest, res) => {
+  // Require either a signed WordPress Bridge V1 request or an authenticated SaaS actor
+  const hasWpSig = Boolean(req.header('X-Genuis-Signature') || req.header('X-Genuis-Key-Id') || req.header('X-Genuis-Site-Key'));
+  if (hasWpSig) {
+    const authedSite = requireWordPressBridgeAuth(req, res);
+    if (!authedSite) return;
+  } else {
+    const actorRes = await resolveApiActor(req);
+    if (!actorRes.ok) {
+      return res.status(401).json({ ok: false, error: 'auth_required_for_translation' });
+    }
+  }
   const schema = z.object({
     locale: z.string().min(2).max(20).regex(/^[A-Za-z0-9_-]+$/),
     languageName: z.string().max(80).optional(),
-    strings: z.array(z.string().min(1).max(500)).min(1).max(1000),
+    strings: z.array(z.string().min(1).max(500)).min(1).max(500),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -6709,26 +6809,31 @@ app.post('/api/wordpress/translate-catalog', auditLimiter, async (req, res) => {
     return res.json({ ok: true, locale, source: `${cached.source}_cached`, translations: cached.translations });
   }
 
-  const out = await translatePluginCatalog({
-    targetLocale: locale,
-    targetLanguageName: languageName,
-    strings: parsed.data.strings,
-  });
+  try {
+    const out = await translatePluginCatalog({
+      targetLocale: locale,
+      targetLanguageName: languageName,
+      strings: parsed.data.strings,
+    });
 
-  if (out.source === 'gemini') {
-    if (wpCatalogTranslationCache.size > 120) {
-      const oldest = wpCatalogTranslationCache.keys().next().value;
-      if (oldest) wpCatalogTranslationCache.delete(oldest);
+    if (out.source === 'gemini') {
+      if (wpCatalogTranslationCache.size > 120) {
+        const oldest = wpCatalogTranslationCache.keys().next().value;
+        if (oldest) wpCatalogTranslationCache.delete(oldest);
+      }
+      wpCatalogTranslationCache.set(catalogHash, { translations: out.translations, source: out.source, ts: Date.now() });
     }
-    wpCatalogTranslationCache.set(catalogHash, { translations: out.translations, source: out.source, ts: Date.now() });
-  }
 
-  return res.json({
-    ok: true,
-    locale,
-    source: out.source,
-    translations: out.translations,
-  });
+    return res.json({
+      ok: true,
+      locale,
+      source: out.source,
+      translations: out.translations,
+    });
+  } catch (err) {
+    console.warn('[WP Translate Catalog Error]', err instanceof Error ? err.message : err);
+    return res.status(502).json({ ok: false, error: 'translation_service_unavailable' });
+  }
 });
 
 app.post('/api/integrations/wordpress/audit', auditLimiter, async (req: RawBodyRequest, res) => {
@@ -8230,7 +8335,7 @@ app.patch('/api/admin/feature-flags/:flag', requireApiActor('admin'), async (req
 });
 
 app.post('/api/admin/prune', requireApiActor('admin'), async (_req, res) => {
-  const result = store.pruneOldData();
+  const result = store.pruneOldData(true);
   const supabase = store.getSupabaseClient();
   if (supabase) {
     try {
@@ -10041,6 +10146,17 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
   const prevFail = loginFailuresByEmail.get(info.canonical);
   const nowFail = Date.now();
   const nextCount = prevFail && prevFail.resetAt > nowFail ? prevFail.count + 1 : 1;
+  if (loginFailuresByEmail.size >= 1000) {
+    for (const [k, v] of loginFailuresByEmail) {
+      if (v.resetAt <= nowFail && v.lockedUntil <= nowFail) loginFailuresByEmail.delete(k);
+    }
+    while (loginFailuresByEmail.size >= 1000 && !loginFailuresByEmail.has(info.canonical)) {
+      const oldestKey = loginFailuresByEmail.keys().next().value;
+      if (oldestKey === undefined) break;
+      loginFailuresByEmail.delete(oldestKey);
+    }
+  }
+  loginFailuresByEmail.delete(info.canonical);
   loginFailuresByEmail.set(info.canonical, {
     count: nextCount,
     resetAt: nowFail + 15 * 60_000,
@@ -13136,13 +13252,38 @@ setInterval(() => {
   }
 }, SIX_HOURS_MS).unref();
 
-setInterval(() => {
-  store.pruneOldData();
+function runDailyStoragePrune() {
+  const now = Date.now();
+  for (const [k, v] of loginFailuresByEmail) {
+    if (v.resetAt <= now && v.lockedUntil <= now) loginFailuresByEmail.delete(k);
+  }
+  for (const [k, v] of ipGeoCache) {
+    if (v.expiresAt <= now) ipGeoCache.delete(k);
+  }
+  store.pruneOldData(false);
+  void store.flushBotHitsBatch();
   const sb = store.getSupabaseClient();
   if (sb) {
-    sb.rpc('prune_genius_seo_storage').then(() => {}, () => {});
+    Promise.resolve(sb.rpc('prune_genius_seo_storage'))
+      .then(({ error }) => {
+        if (error) console.warn('[Supabase prune_genius_seo_storage warning]', error.message);
+      })
+      .catch((err) => {
+        console.warn('[Supabase prune_genius_seo_storage error]', err instanceof Error ? err.message : String(err));
+      });
+    Promise.resolve(sb.rpc('prune_copilot_split_threads'))
+      .then(({ error }) => {
+        if (error) console.warn('[Supabase prune_copilot_split_threads warning]', error.message);
+      })
+      .catch((err) => {
+        console.warn('[Supabase prune_copilot_split_threads error]', err instanceof Error ? err.message : String(err));
+      });
   }
-}, DAY_MS).unref();
+}
+
+// Run one delayed retention pass 2 minutes after boot so ephemeral containers still prune
+setTimeout(runDailyStoragePrune, 2 * 60_000).unref();
+setInterval(runDailyStoragePrune, DAY_MS).unref();
 
 // Background 30-second Scheduled Audits runner
 let scheduledRunnerBusy = false;
@@ -13180,7 +13321,9 @@ async function ensureDatabaseMigrations(): Promise<{
   }
   try {
     const { Client } = await import('pg');
-    const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } });
+    const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+    const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
+    const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized } });
     await client.connect();
     try {
       await client.query(`
@@ -13366,6 +13509,21 @@ async function startServer() {
   app.all('/v1/*', (_req, res) => {
     return res.status(404).json({ ok: false, error: 'not_found' });
   });
+  app.use((err: unknown, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) {
+      return next(err);
+    }
+    const statusCandidate =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status?: unknown }).status)
+        : 500;
+    const status = Number.isInteger(statusCandidate) && statusCandidate >= 400 && statusCandidate < 600 ? statusCandidate : 500;
+    console.error(`[Express Error] ${req.method} ${req.path} -> HTTP ${status}:`, err instanceof Error ? err.message : err);
+    return res.status(status).json({
+      ok: false,
+      error: status >= 500 ? 'internal_server_error' : 'request_error',
+    });
+  });
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -13376,7 +13534,27 @@ async function startServer() {
     const distPath = path.resolve(__dirname, '../dist');
     const fallbackDist = path.resolve(process.cwd(), 'dist');
     const staticDir = fs.existsSync(path.join(distPath, 'index.html')) ? distPath : fallbackDist;
-    app.use(express.static(staticDir));
+    const htmlPath = path.join(staticDir, 'index.html');
+    const cachedIndexHtml = fs.existsSync(htmlPath) ? fs.readFileSync(htmlPath, 'utf8') : '';
+    app.use(
+      '/assets',
+      express.static(path.join(staticDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+        etag: true,
+      })
+    );
+    app.use(
+      express.static(staticDir, {
+        maxAge: '1h',
+        etag: true,
+        setHeaders: (res, filePath) => {
+          if (/\.(html|webmanifest)$/i.test(filePath) || /sw\.js$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (req, res) => {
       const bot = detectBotFamily(String(req.headers['user-agent'] || ''));
       if (bot && !req.path.startsWith('/assets/')) {
@@ -13388,15 +13566,25 @@ async function startServer() {
         return res.send(seoCfg.indexNowKey);
       }
       try {
-        const htmlPath = path.join(staticDir, 'index.html');
-        const raw = fs.readFileSync(htmlPath, 'utf8');
+        const raw = cachedIndexHtml || fs.readFileSync(htmlPath, 'utf8');
         const seoHead = buildPublicSeoHead(seoCfg, getEffectiveAppUrl(req));
         const faqs = store.getPlatformFaqs().filter((f) => f.published);
         const injected = injectSeoHeadIntoHtml(raw, seoHead, faqs, store.getSiteIdentity());
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();
+        const rawBytes = Buffer.byteLength(injected, 'utf8');
+        if (rawBytes > 1024 && acceptEnc.includes('gzip')) {
+          return zlib.gzip(injected, { level: 6 }, (err, gz) => {
+            if (err || res.headersSent) return res.send(injected);
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            return res.send(gz);
+          });
+        }
         return res.send(injected);
       } catch {
-        return res.sendFile(path.join(staticDir, 'index.html'));
+        return res.sendFile(htmlPath);
       }
     });
   }
@@ -13412,8 +13600,15 @@ async function handleGracefulShutdown(signal: string) {
   shuttingDown = true;
   console.log(`[Genuis SEO] Received ${signal}, flushing split chat & store state...`);
   try {
-    await store.flushCopilotPersistNow();
-    store.flushSupabaseNow();
+    store.flushLocalWriteSync();
+    await Promise.race([
+      Promise.allSettled([
+        store.flushCopilotPersistNow(),
+        store.flushBotHitsBatch(),
+        store.persistNow(),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 4500)),
+    ]);
   } catch {
     // ignore shutdown flush errors
   }
@@ -13425,6 +13620,9 @@ process.on('SIGTERM', () => {
 });
 process.on('SIGINT', () => {
   void handleGracefulShutdown('SIGINT');
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[GENIUS SEO] Unhandled promise rejection:', reason instanceof Error ? reason.message : reason);
 });
 
 startServer().catch((err) => {

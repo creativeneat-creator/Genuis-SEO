@@ -387,14 +387,18 @@ export async function requestGeniisEmbedSession(params: {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(safeTarget.normalizedUrl, {
-      method: 'POST',
-      redirect: 'manual',
-      headers,
-      body: rawBody,
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
+    let resp: Response;
+    try {
+      resp = await fetch(safeTarget.normalizedUrl, {
+        method: 'POST',
+        redirect: 'manual',
+        headers,
+        body: rawBody,
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const allowedGeniisOrigins = getGeniisAllowedOrigins();
     const requireHttps = process.env.NODE_ENV === 'production';
@@ -526,14 +530,18 @@ export async function requestGeniisFullLaunchUrl(params: {
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(safeTarget.normalizedUrl, {
-      method: 'POST',
-      redirect: 'manual',
-      headers,
-      body: rawBody,
-      signal: ctrl.signal,
-    });
-    clearTimeout(timer);
+    let resp: Response;
+    try {
+      resp = await fetch(safeTarget.normalizedUrl, {
+        method: 'POST',
+        redirect: 'manual',
+        headers,
+        body: rawBody,
+        signal: ctrl.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
     const json = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
     if (resp.ok && typeof json.launchUrl === 'string' && json.launchUrl) {
       const checkedLaunch = isAllowedRedirectUrl(json.launchUrl, getGeniisAllowedOrigins(), {

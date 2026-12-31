@@ -18,7 +18,7 @@ import {
 import type { Lang, SiteIdentityConfig, WordPressPackageInfo } from '../../shared/types';
 import { api } from '../lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
-import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.jpg';
+import wpEcosystemImg from '../assets/images/wordpress_plugin_ecosystem_1797967468851.webp';
 
 interface PublicWordPressPageProps {
   lang: Lang;

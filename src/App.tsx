@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Bot,
@@ -52,7 +52,7 @@ import type {
 } from '../shared/types';
 import type { BillingCycle } from '../shared/pricing';
 import { WORLD_CURRENCIES } from '../shared/worldData';
-import { api, setInMemoryAdminVaultToken, type BootstrapPayload } from './lib/api';
+import { api, clearBootstrapCache, setInMemoryAdminVaultToken, type BootstrapPayload } from './lib/api';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from './lib/branding';
 import { getDict, type ViewId } from './lib/i18n';
 import { useLocale } from './lib/locale';
@@ -75,25 +75,42 @@ import { FeexPayModal } from './components/FeexPayModal';
 import { WhatsAdsStudioModal } from './components/WhatsAdsStudioModal';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
-import { AnalyticsView } from './components/views/AnalyticsView';
 import { SearchControlView } from './components/views/SearchControlView';
-import { ComparatorView } from './components/views/ComparatorView';
 import { InnovationsView } from './components/views/InnovationsView';
-import { CompetitorsView } from './components/views/CompetitorsView';
-import { SurveillanceView } from './components/views/SurveillanceView';
 import { SearchKeywordsView } from './components/views/SearchKeywordsView';
 import { MediaContentView } from './components/views/MediaContentView';
-import { IntelligenceHubView } from './components/views/IntelligenceHubView';
 import { SpecialtyAgencyView } from './components/views/SpecialtyAgencyView';
-import { SiteToolkitView } from './components/views/SiteToolkitView';
 import { IntegrationsView } from './components/views/IntegrationsView';
 import { PricingView } from './components/views/PricingView';
-import { AdminControlCenter } from './components/views/AdminControlCenter';
 import { AdminWarRoomView } from './components/views/AdminWarRoomView';
 import { AdminConfigurationView, type AdminConfigTab } from './components/views/AdminConfigurationView';
 import { ProfileView } from './components/views/ProfileView';
-import { AgencyStudioPanel } from './components/views/AgencyStudioPanel';
 import { PublicClientPortal } from './components/views/PublicClientPortal';
+
+const AnalyticsView = lazy(() =>
+  import('./components/views/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const ComparatorView = lazy(() =>
+  import('./components/views/ComparatorView').then((m) => ({ default: m.ComparatorView }))
+);
+const CompetitorsView = lazy(() =>
+  import('./components/views/CompetitorsView').then((m) => ({ default: m.CompetitorsView }))
+);
+const SurveillanceView = lazy(() =>
+  import('./components/views/SurveillanceView').then((m) => ({ default: m.SurveillanceView }))
+);
+const IntelligenceHubView = lazy(() =>
+  import('./components/views/IntelligenceHubView').then((m) => ({ default: m.IntelligenceHubView }))
+);
+const SiteToolkitView = lazy(() =>
+  import('./components/views/SiteToolkitView').then((m) => ({ default: m.SiteToolkitView }))
+);
+const AdminControlCenter = lazy(() =>
+  import('./components/views/AdminControlCenter').then((m) => ({ default: m.AdminControlCenter }))
+);
+const AgencyStudioPanel = lazy(() =>
+  import('./components/views/AgencyStudioPanel').then((m) => ({ default: m.AgencyStudioPanel }))
+);
 import { AgencyClientSwitcher } from './components/agency/AgencyClientSwitcher';
 import { AgencyContextBanner } from './components/agency/AgencyContextBanner';
 import { AgencyHomeView } from './components/agency/AgencyHomeView';
@@ -1204,6 +1221,7 @@ export default function App() {
     if (supabase) await supabase.auth.signOut().catch(() => {});
     setInMemoryAccessToken(null);
     setInMemoryAdminVaultToken(null);
+    clearBootstrapCache();
     setAuthUser(null);
     setData(null);
     setActiveSiteId(undefined);
@@ -1218,14 +1236,14 @@ export default function App() {
   const activeSiteForPolling = data?.sites.find((s) => s.id === activeSiteId) || data?.sites[0];
   const isPollingAuthorized = Boolean(data) && isSiteTrackingAuthorized(activeSiteForPolling);
 
-  // Lightweight live activity polling (20s) when workspace is visible and active site is authorized
+  // Lightweight live activity polling (45s) when workspace is visible and active site is authorized
   useEffect(() => {
     if (surface !== 'workspace' || !activeSiteId || !isPollingAuthorized) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadBootstrap(activeSiteId, { silent: true });
       }
-    }, 20_000);
+    }, 45_000);
     return () => window.clearInterval(timer);
   }, [surface, activeSiteId, isPollingAuthorized, loadBootstrap]);
 
@@ -2290,6 +2308,13 @@ export default function App() {
         </div>
 
         <main className="flex-1 px-4 lg:px-8 py-4 pb-24 lg:pb-12 max-w-7xl w-full mx-auto">
+          <Suspense
+            fallback={
+              <div className="flex items-center justify-center py-24 text-sm text-slate-500 dark:text-slate-400">
+                {lang === 'fr' ? 'Chargement du module…' : 'Loading module…'}
+              </div>
+            }
+          >
           {/* Persistent Admin Context Banner when Admin inspects a specific account */}
           {isAdminRole && activeAdminAccount && !isAdminGlobalView && (
             <AdminContextBanner
@@ -2872,6 +2897,7 @@ export default function App() {
             </>
             );
           })()}
+          </Suspense>
         </main>
       </div>
 

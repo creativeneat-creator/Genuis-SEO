@@ -116,12 +116,12 @@ export function getGeniisAllowedOrigins(): string[] {
 }
 
 export function getWhatsAdsBridgeSecret(): string {
-  return process.env.WHATSADS_BRIDGE_SECRET || process.env.GENIIS_BRIDGE_SECRET || process.env.GENUIS_BRIDGE_SECRET || process.env.GENIUS_BRIDGE_SECRET || '';
+  return String(process.env.WHATSADS_BRIDGE_SECRET || '').trim();
 }
 
 export function getSessionSecret(): string {
   return getOrCreateRuntimeSecret(
-    ['SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET', 'OTP_MASTER_SECRET', 'SUPABASE_SERVICE_ROLE_KEY'],
+    ['SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET'],
     'session_signing'
   );
 }

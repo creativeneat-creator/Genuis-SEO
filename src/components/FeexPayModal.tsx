@@ -159,27 +159,41 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
       clearPoller();
       return;
     }
+    let expired = false;
+    const deadlineMs = Date.now() + Math.max(0, countdown) * 1000;
     const tickCountdown = window.setInterval(() => {
-      setCountdown((prev) => (prev > 0 ? prev - 1 : 0));
+      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      setCountdown(remaining);
+      if (remaining <= 0) {
+        expired = true;
+        window.clearInterval(tickCountdown);
+        clearPoller();
+      }
     }, 1000);
 
-    pollTimerRef.current = window.setInterval(() => {
-      api
-        .checkFeexPayPaymentStatus(tx.id)
-        .then((res) => {
-          setTx(res.transaction);
-          if (res.remoteStatus === 'SUCCESSFUL' || res.transaction.status === 'confirmed') {
-            clearPoller();
-            setStep('confirmed');
-            onSuccess?.(res.transaction);
-          } else if (res.remoteStatus === 'FAILED' || res.remoteStatus === 'CANCELLED' || res.transaction.status === 'failed') {
-            clearPoller();
-            setErrorMsg(res.reason || res.transaction.failureReason || (isFr ? 'Transaction refusée ou annulée.' : 'Payment declined or cancelled.'));
-            setStep('failed');
-          }
-        })
-        .catch(() => {});
-    }, 3500);
+    if (deadlineMs > Date.now()) {
+      pollTimerRef.current = window.setInterval(() => {
+        if (expired || Date.now() >= deadlineMs) {
+          clearPoller();
+          return;
+        }
+        api
+          .checkFeexPayPaymentStatus(tx.id)
+          .then((res) => {
+            setTx(res.transaction);
+            if (res.remoteStatus === 'SUCCESSFUL' || res.transaction.status === 'confirmed') {
+              clearPoller();
+              setStep('confirmed');
+              onSuccess?.(res.transaction);
+            } else if (res.remoteStatus === 'FAILED' || res.remoteStatus === 'CANCELLED' || res.transaction.status === 'failed') {
+              clearPoller();
+              setErrorMsg(res.reason || res.transaction.failureReason || (isFr ? 'Transaction refusée ou annulée.' : 'Payment declined or cancelled.'));
+              setStep('failed');
+            }
+          })
+          .catch(() => {});
+      }, 3500);
+    }
 
     return () => {
       window.clearInterval(tickCountdown);

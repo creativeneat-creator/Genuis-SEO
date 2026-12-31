@@ -30,6 +30,23 @@ export interface CachedVisualXrayResult {
 }
 
 const xrayCache = new Map<string, CachedVisualXrayResult>();
+const XRAY_CACHE_MAX_ENTRIES = 30;
+
+function setXrayCache(key: string, value: CachedVisualXrayResult) {
+  const now = Date.now();
+  if (xrayCache.size >= XRAY_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of xrayCache) {
+      if (v.expiresAt <= now) xrayCache.delete(k);
+    }
+  }
+  while (xrayCache.size >= XRAY_CACHE_MAX_ENTRIES && !xrayCache.has(key)) {
+    const oldestKey = xrayCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    xrayCache.delete(oldestKey);
+  }
+  xrayCache.delete(key);
+  xrayCache.set(key, value);
+}
 
 function cleanEnv(raw?: string): string {
   return String(raw || '').trim().replace(/^['"]|['"]$/g, '');
@@ -560,7 +577,7 @@ export async function ingestExtensionVisualXray(params: {
     capturedAt: new Date().toISOString(),
   };
 
-  xrayCache.set(key, next);
+  setXrayCache(key, next);
   return { ok: true, cached: next, storedInB2 };
 }
 
@@ -660,7 +677,7 @@ export async function runVisualXrayScan(params: {
         annotations: [...(desktopRes?.annotations || []), ...(mobileRes?.annotations || [])],
         capturedAt: new Date().toISOString(),
       };
-      xrayCache.set(key, result);
+      setXrayCache(key, result);
       return result;
     }
   }
@@ -714,6 +731,6 @@ export async function runVisualXrayScan(params: {
     annotations: [],
     capturedAt: new Date().toISOString(),
   };
-  xrayCache.set(key, fallback);
+  setXrayCache(key, fallback);
   return fallback;
 }

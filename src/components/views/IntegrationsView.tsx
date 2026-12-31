@@ -193,8 +193,10 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
   useEffect(() => {
     if (!liveAutoRefresh) return;
     const id = window.setInterval(() => {
-      loadWpLive(true);
-    }, 12_000);
+      if (document.visibilityState === 'visible') {
+        loadWpLive(true);
+      }
+    }, 35_000);
     return () => window.clearInterval(id);
   }, [liveAutoRefresh, loadWpLive]);
 

@@ -55,8 +55,8 @@ export async function generateLaravelSdkZip(params: {
 return [
     'base_url' => env('GENUIS_SEO_URL', env('GENIUS_SEO_URL', '${safeAppUrl}')),
     'site_key' => env('GENUIS_SEO_SITE_KEY', env('GENIUS_SEO_SITE_KEY', '${safeKey}')),
-    'bridge_key_id' => env('GENUIS_BRIDGE_KEY_ID', 'geniis-prod-v1'),
-    'bridge_secret' => env('GENUIS_BRIDGE_SECRET', ''),
+    'bridge_key_id' => env('GENUIS_BRIDGE_KEY_ID', env('GENIUS_BRIDGE_KEY_ID', 'geniis-prod-v1')),
+    'bridge_secret' => env('GENUIS_BRIDGE_SECRET', env('GENIUS_BRIDGE_SECRET', '')),
     'timeout_seconds' => (int) env('GENIUS_SEO_TIMEOUT', 5),
 ];
 `
@@ -152,12 +152,16 @@ class TrackAiBots
 
     public function handle(Request $request, Closure $next)
     {
-        $response = $next($request);
+        return $next($request);
+    }
+
+    public function terminate(Request $request, $response): void
+    {
         $ua = (string) $request->userAgent();
         if ($ua !== '' && preg_match(self::BOT_PATTERN, $ua)) {
-            $this->client->trackBotHit($ua, '/' . ltrim($request->path(), '/'), $response->getStatusCode());
+            $status = method_exists($response, 'getStatusCode') ? $response->getStatusCode() : 200;
+            $this->client->trackBotHit($ua, '/' . ltrim($request->path(), '/'), $status);
         }
-        return $response;
     }
 }
 `
@@ -203,9 +207,9 @@ class GeniusSeoServiceProvider extends ServiceProvider
     `# GENIUS SEO Laravel / Composer SDK V1.0
 
 1. Ajoutez le package dans votre projet Laravel et publiez \`config/genius-seo.php\`.
-2. Configurez \`GENIUS_SEO_URL=${safeAppUrl}\` et \`GENIUS_SEO_SITE_KEY=${safeKey || 'gs_...'}\` dans votre \`.env\`.
+2. Configurez \`GENUIS_SEO_URL=${safeAppUrl}\` et \`GENUIS_SEO_SITE_KEY=${safeKey || 'gs_...'}\` (ainsi que \`GENUIS_BRIDGE_SECRET\` si vous utilisez le Bridge V1 HMAC) dans votre \`.env\`. Les alias \`GENIUS_*\` sont également reconnus.
 3. Ajoutez \`app(GeniusSeoClient::class)->trackerScriptTag()\` dans votre layout Blade (\`<head>\`).
-4. Enregistrez \`\\GenuisBox\\GeniusSeo\\Http\\Middleware\\TrackAiBots::class\` pour remonter les passages GPTBot, ClaudeBot, PerplexityBot, Googlebot et Bingbot vers \`/v1/collect/bot\`.
+4. Enregistrez \`\\GenuisBox\\GeniusSeo\\Http\\Middleware\\TrackAiBots::class\` (middleware *terminable* non bloquant) pour remonter les passages GPTBot, ClaudeBot, PerplexityBot, Googlebot et Bingbot vers \`/v1/collect/bot\`.
 `
   );
 

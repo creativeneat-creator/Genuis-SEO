@@ -159,9 +159,14 @@ export async function generateBrowserExtensionZip(params: {
 
   if (browserTarget === 'firefox') {
     manifestBase.background = { scripts: ['background.js'] };
+    let geckoHost = 'genuis-seo.app';
+    try {
+      const h = new URL(safeAppUrl).hostname.toLowerCase();
+      if (h && h !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(h)) geckoHost = h;
+    } catch { /* fallback */ }
     manifestBase.browser_specific_settings = {
       gecko: {
-        id: 'genuis-seo@genuisbox.local',
+        id: `genuis-seo@${geckoHost}`,
         strict_min_version: '109.0',
       },
     };
@@ -221,21 +226,28 @@ function storageGet(keys, cb) {
   }
 }
 
+function resolveAppUrl(customUrl) {
+  const cleaned = String(customUrl || '').trim().replace(/\\/+$/, '');
+  if (/^https?:\\/\\//i.test(cleaned)) return cleaned;
+  return GSEO_APP_URL;
+}
+
 function getOrCreateMeta(cb) {
-  storageGet(['gseo_instance_id', 'gseo_email'], (res) => {
+  storageGet(['gseo_instance_id', 'gseo_email', 'gseo_app_url'], (res) => {
     const instanceId = res.gseo_instance_id || makeInstanceId();
     const browserName = detectBrowserName();
     const linkedEmail = res.gseo_email || ${JSON.stringify(safeEmail)} || '';
+    const appUrl = resolveAppUrl(res.gseo_app_url);
     if (!res.gseo_instance_id) {
       Promise.resolve(api.storage.local.set({ gseo_instance_id: instanceId, gseo_email: linkedEmail })).catch(() => {});
     }
-    cb({ instanceId, browserName, linkedEmail });
+    cb({ instanceId, browserName, linkedEmail, appUrl });
   });
 }
 
 function configureUninstallUrl(meta) {
   try {
-    const u = new URL(GSEO_APP_URL + '/?page=extension-feedback');
+    const u = new URL(resolveAppUrl(meta.appUrl) + '/?page=extension-feedback');
     u.searchParams.set('extId', meta.instanceId);
     u.searchParams.set('browser', meta.browserName);
     u.searchParams.set('v', GSEO_VERSION);
@@ -245,12 +257,20 @@ function configureUninstallUrl(meta) {
   } catch (_) {}
 }
 
-function sendLifecycle(payload) {
-  fetch(GSEO_APP_URL + '/api/telemetry/lifecycle', {
+function sendLifecycle(payload, targetAppUrl) {
+  fetch(resolveAppUrl(targetAppUrl) + '/api/telemetry/lifecycle', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   }).catch(() => {});
+}
+
+if (api.storage && api.storage.onChanged) {
+  api.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && (changes.gseo_app_url || changes.gseo_email)) {
+      getOrCreateMeta(configureUninstallUrl);
+    }
+  });
 }
 
 api.runtime.onInstalled.addListener((details) => {
@@ -267,7 +287,7 @@ api.runtime.onInstalled.addListener((details) => {
         pluginVersion: GSEO_VERSION,
         source: 'browser_ext',
         actionName: 'extension_installed'
-      });
+      }, meta.appUrl);
     } else if (details.reason === 'update') {
       sendLifecycle({
         product: 'browser_extension',
@@ -278,7 +298,7 @@ api.runtime.onInstalled.addListener((details) => {
         pluginVersion: GSEO_VERSION,
         source: 'browser_ext',
         actionName: 'extension_updated'
-      });
+      }, meta.appUrl);
     }
   });
 });
@@ -1657,12 +1677,14 @@ document.addEventListener('DOMContentLoaded', () => {
         statusEl.textContent = t.badEmail;
         return;
       }
+      let permissionDenied = false;
       if (rawUrl) {
         try {
           const parsed = new URL(rawUrl);
           if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('proto');
           if (api.permissions && api.permissions.request && parsed.origin !== new URL(cfg.appUrl).origin) {
-            await api.permissions.request({ origins: [parsed.origin + '/*'] }).catch(() => false);
+            const granted = await api.permissions.request({ origins: [parsed.origin + '/*'] }).catch(() => false);
+            if (!granted) permissionDenied = true;
           }
         } catch (_) {
           statusEl.className = 'gseo-err';
@@ -1671,8 +1693,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       }
       storageSet({ gseo_email: email, gseo_app_url: rawUrl, gseo_site_key: siteKey, gseo_api_token: apiToken }, () => {
-        statusEl.className = 'gseo-ok';
-        statusEl.textContent = t.saved;
+        statusEl.className = permissionDenied ? 'gseo-err' : 'gseo-ok';
+        statusEl.textContent = permissionDenied ? (t.saved + ' (⚠ permission refusée pour ce domaine)') : t.saved;
       });
     });
   });
@@ -1722,6 +1744,8 @@ const extensionInfoCache = new Map<string, { expiresAt: number; payload: {
   firefox: { filename: string; sizeBytes: number; sha256: string; downloadUrl: string };
   features: string[];
 } }>();
+const EXTENSION_INFO_CACHE_MAX_ENTRIES = 16;
+const EXTENSION_INFO_CACHE_TTL_MS = 30 * 60_000;
 
 export async function getBrowserExtensionInfo(params: { appUrl: string }) {
   const cacheKey = `${params.appUrl.trim().replace(/\/+$/, '')}|${EXTENSION_VERSION}`;
@@ -1756,6 +1780,18 @@ export async function getBrowserExtensionInfo(params: { appUrl: string }) {
       'Aperçu Google SERP intégré & mode Studio Vidéo automatique sur YouTube',
     ],
   };
-  extensionInfoCache.set(cacheKey, { expiresAt: Date.now() + 5 * 60_000, payload });
+  const now = Date.now();
+  if (extensionInfoCache.size >= EXTENSION_INFO_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of extensionInfoCache) {
+      if (v.expiresAt <= now) extensionInfoCache.delete(k);
+    }
+  }
+  while (extensionInfoCache.size >= EXTENSION_INFO_CACHE_MAX_ENTRIES && !extensionInfoCache.has(cacheKey)) {
+    const oldestKey = extensionInfoCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    extensionInfoCache.delete(oldestKey);
+  }
+  extensionInfoCache.delete(cacheKey);
+  extensionInfoCache.set(cacheKey, { expiresAt: now + EXTENSION_INFO_CACHE_TTL_MS, payload });
   return payload;
 }

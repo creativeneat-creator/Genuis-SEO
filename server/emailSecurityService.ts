@@ -96,6 +96,23 @@ interface MxCacheEntry {
 }
 
 const mxCache = new Map<string, MxCacheEntry>();
+const MX_CACHE_MAX_ENTRIES = 500;
+
+function setMxCache(domain: string, entry: MxCacheEntry) {
+  const now = Date.now();
+  if (mxCache.size >= MX_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of mxCache) {
+      if (v.expiresAt <= now) mxCache.delete(k);
+    }
+  }
+  while (mxCache.size >= MX_CACHE_MAX_ENTRIES && !mxCache.has(domain)) {
+    const oldestKey = mxCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    mxCache.delete(oldestKey);
+  }
+  mxCache.delete(domain);
+  mxCache.set(domain, entry);
+}
 
 function isPrivateOrLoopbackIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
@@ -207,7 +224,7 @@ export async function verifyDomainMxHealth(domain: string): Promise<{
     // RFC 7505 Null MX check: priority 0 and empty or '.' exchange explicitly means domain rejects mail
     if (sorted.length === 1 && (!sorted[0].exchange || sorted[0].exchange === '.')) {
       result = { ok: false, reason: 'null_mx_domain', mxHosts: [], expiresAt: Date.now() + 10 * 60_000 };
-      mxCache.set(clean, result);
+      setMxCache(clean, result);
       return result;
     }
     const hosts = sorted.map((r) => String(r.exchange || '').replace(/\.$/, '').toLowerCase()).filter(Boolean);
@@ -217,7 +234,7 @@ export async function verifyDomainMxHealth(domain: string): Promise<{
         const ips = await resolveWithTimeout(dns.resolve4(hosts[0]), 2500);
         if (ips.some(isPrivateOrLoopbackIp)) {
           result = { ok: false, reason: 'mx_private_ip', mxHosts: hosts, expiresAt: Date.now() + 10 * 60_000 };
-          mxCache.set(clean, result);
+          setMxCache(clean, result);
           return result;
         }
       } catch {
@@ -225,11 +242,11 @@ export async function verifyDomainMxHealth(domain: string): Promise<{
       }
       if (isDisposableEmailDomain(hosts[0])) {
         result = { ok: false, reason: 'disposable_mx_relay', mxHosts: hosts, expiresAt: Date.now() + 10 * 60_000 };
-        mxCache.set(clean, result);
+        setMxCache(clean, result);
         return result;
       }
       result = { ok: true, mxHosts: hosts.slice(0, 5), expiresAt: Date.now() + 10 * 60_000 };
-      mxCache.set(clean, result);
+      setMxCache(clean, result);
       return result;
     }
   } catch {
@@ -238,7 +255,7 @@ export async function verifyDomainMxHealth(domain: string): Promise<{
       const ips = await resolveWithTimeout(dns.resolve4(clean), 2500);
       if (ips.length > 0 && !ips.some(isPrivateOrLoopbackIp)) {
         result = { ok: true, mxHosts: [clean], expiresAt: Date.now() + 5 * 60_000 };
-        mxCache.set(clean, result);
+        setMxCache(clean, result);
         return result;
       }
     } catch {
@@ -247,7 +264,7 @@ export async function verifyDomainMxHealth(domain: string): Promise<{
   }
 
   result = { ok: false, reason: 'mx_missing_or_unreachable', mxHosts: [], expiresAt: Date.now() + 5 * 60_000 };
-  mxCache.set(clean, result);
+  setMxCache(clean, result);
   return result;
 }
 

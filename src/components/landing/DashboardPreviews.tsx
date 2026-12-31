@@ -47,11 +47,11 @@ import {
 import type { Lang } from '../../../shared/types';
 import { formatMoneyConverted } from '../../../shared/worldData';
 import { useLocale } from '../../lib/locale';
-import localBakeryImg from '../../assets/images/local_bakery_people_1798270444809.jpg';
-import localClinicImg from '../../assets/images/local_clinic_people_1798270443685.jpg';
-import localBoutiqueImg from '../../assets/images/local_boutique_people_1798270444984.jpg';
-import agencyTeamImg from '../../assets/images/agency_team_collab_1798270445122.jpg';
-import merchantHeroImg from '../../assets/images/merchant_phone_hero_1798270445675.jpg';
+import localBakeryImg from '../../assets/images/local_bakery_people_1798270444809.webp';
+import localClinicImg from '../../assets/images/local_clinic_people_1798270443685.webp';
+import localBoutiqueImg from '../../assets/images/local_boutique_people_1798270444984.webp';
+import agencyTeamImg from '../../assets/images/agency_team_collab_1798270445122.webp';
+import merchantHeroImg from '../../assets/images/merchant_phone_hero_1798270445675.webp';
 
 export type PreviewXrayLens = 'speed' | 'structure' | 'links' | 'schema' | 'mobile';
 export type SpotlightModuleKey =
@@ -169,7 +169,9 @@ function useCycleIndex(length: number, intervalMs: number, active: boolean): num
   useEffect(() => {
     if (!active || reduced || length <= 1) return;
     const id = window.setInterval(() => {
-      setIndex((prev) => (prev + 1) % length);
+      if (document.visibilityState === 'visible') {
+        setIndex((prev) => (prev + 1) % length);
+      }
     }, intervalMs);
     return () => window.clearInterval(id);
   }, [length, intervalMs, active, reduced]);

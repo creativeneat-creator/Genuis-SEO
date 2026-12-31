@@ -980,8 +980,8 @@ class WhatsAdsBridgeService {
             url: safeUrl.normalizedUrl,
           };
 
-      sb.from('integrated_properties')
-        .upsert(
+      Promise.resolve(
+        sb.from('integrated_properties').upsert(
           {
             id: site.id,
             canonical_site_id: asset.canonical_site_id,
@@ -999,7 +999,13 @@ class WhatsAdsBridgeService {
           },
           { onConflict: 'canonical_site_id' }
         )
-        .then(() => {});
+      )
+        .then(({ error }) => {
+          if (error) console.warn(`[Supabase upsert warning] integrated_properties: ${error.message}`);
+        })
+        .catch((err) => {
+          console.warn('[Supabase upsert error] integrated_properties:', err instanceof Error ? err.message : String(err));
+        });
     }
 
     return site;

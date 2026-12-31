@@ -74,7 +74,7 @@ fd.append('context_json',JSON.stringify(S.ctx||{}));fd.append('target_tab',Strin
 fd.append('parent_origin',w.location.origin);
 return fetch(wp.ajaxUrl,{method:'POST',body:fd}).then(function(r){return r.json();}).then(function(j){return(j&&j.success&&j.data)?j.data:{ok:false,status:'unreachable',message:(j&&j.data)||'WP error'};});
 }
-var hd={'Content-Type':'application/json'},tk=w.__GSEO_TOKEN__||(w.sessionStorage&&sessionStorage.getItem('gseo_token'));
+var hd={'Content-Type':'application/json'},tk=w.__GSEO_TOKEN__||null;
 if(tk)hd['Authorization']='Bearer '+tk;
 return fetch(path==='embed'?'/api/geniis/embed-session':'/api/geniis/full-launch-url',{method:'POST',credentials:'include',headers:hd,body:JSON.stringify(pl)})
 .then(function(r){return r.json().catch(function(){return{ok:false,status:'unreachable'};});});

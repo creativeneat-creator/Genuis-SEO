@@ -259,8 +259,6 @@ class Genuis_SEO_Auto_Translator {
       'ru' => 'ru_RU',
       'tr' => 'tr_TR',
       'pl' => 'pl_PL',
-      'ko' => 'ko_KR',
-      'hi' => 'hi_IN',
     ];
     if (isset($lang_map[$lang]) && in_array($lang_map[$lang], self::$bundled_locales, true)) {
       return $lang_map[$lang];
@@ -359,41 +357,32 @@ class Genuis_SEO_Auto_Translator {
     if (empty($strings)) {
       return new WP_Error('gseo_empty_pot', 'Catalogue vide.');
     }
-    $candidates = class_exists('Genuis_SEO_Config') ? Genuis_SEO_Config::get_candidate_saas_urls() : [];
-    if (empty($candidates)) {
-      return new WP_Error('gseo_no_saas', 'URL SaaS Genuis SEO non configurée.');
+    if (!class_exists('Genuis_SEO_Assistant') || !method_exists('Genuis_SEO_Assistant', 'signed_saas_post')) {
+      return new WP_Error('gseo_i18n_unpaired', 'Connectez le plugin via Bridge V1 HMAC pour activer la traduction automatique.');
     }
     $chunks = array_chunk(array_slice($strings, 0, 1000), 400);
     $merged = [];
     $used_source = 'saas';
     foreach ($chunks as $chunk) {
-      $body = wp_json_encode([
+      $chunk_ok = false;
+      $payload = [
         'locale' => $loc,
         'languageName' => $loc,
         'strings' => $chunk,
-      ]);
-      $chunk_ok = false;
-      foreach ($candidates as $base_url) {
-        $res = wp_remote_post(rtrim($base_url, '/') . '/api/wordpress/translate-catalog', [
-          'timeout' => 30,
-          'headers' => ['Content-Type' => 'application/json'],
-          'body' => $body,
-        ]);
-        if (is_wp_error($res)) continue;
-        if (intval(wp_remote_retrieve_response_code($res)) === 200) {
-          $data = json_decode((string) wp_remote_retrieve_body($res), true);
-          if (!empty($data['ok']) && is_array($data['translations'] ?? null)) {
-            foreach ($data['translations'] as $k => $v) {
-              if (is_string($k) && is_string($v) && $v !== '') $merged[$k] = wp_strip_all_tags($v, false);
-            }
-            if (!empty($data['source'])) $used_source = (string) $data['source'];
-            $chunk_ok = true;
-            break;
+      ];
+      $res = Genuis_SEO_Assistant::signed_saas_post('/api/wordpress/translate-catalog', $payload, 30);
+      if (!is_wp_error($res) && intval(wp_remote_retrieve_response_code($res)) === 200) {
+        $data = json_decode((string) wp_remote_retrieve_body($res), true);
+        if (!empty($data['ok']) && is_array($data['translations'] ?? null)) {
+          foreach ($data['translations'] as $k => $v) {
+            if (is_string($k) && is_string($v) && $v !== '') $merged[$k] = wp_strip_all_tags($v, false);
           }
+          if (!empty($data['source'])) $used_source = (string) $data['source'];
+          $chunk_ok = true;
         }
       }
       if (!$chunk_ok) {
-        return new WP_Error('gseo_i18n_sync_failed', 'Serveur de traduction indisponible.');
+        return new WP_Error('gseo_i18n_sync_failed', 'Serveur de traduction indisponible ou clé Bridge non appairée.');
       }
     }
     update_option('genuis_seo_i18n_cache_' . sanitize_key($loc), $merged, false);

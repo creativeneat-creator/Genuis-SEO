@@ -27,10 +27,10 @@ import type {
 import { interpolateLegalText } from '../../shared/legalTemplate';
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import { LocaleSwitcher } from './LocaleSwitcher';
-import aboutEditorialImg from '../assets/images/page_about_editorial_1798215434048.jpg';
-import privacyShieldImg from '../assets/images/page_privacy_shield_1798215434119.jpg';
-import legalNoticeImg from '../assets/images/page_legal_notice_1798215436749.jpg';
-import termsTransparencyImg from '../assets/images/page_terms_transparency_1798215435853.jpg';
+import aboutEditorialImg from '../assets/images/page_about_editorial_1798215434048.webp';
+import privacyShieldImg from '../assets/images/page_privacy_shield_1798215434119.webp';
+import legalNoticeImg from '../assets/images/page_legal_notice_1798215436749.webp';
+import termsTransparencyImg from '../assets/images/page_terms_transparency_1798215435853.webp';
 
 interface PublicInfoPageProps {
   slug: PublicPageSlug;

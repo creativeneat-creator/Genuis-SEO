@@ -1,14 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let clientPromise: Promise<SupabaseClient | null> | null = null;
-const SESSION_TOKEN_KEY = 'gseo_session_token';
-let cachedAccessToken: string | null = (() => {
-  try {
-    return typeof window !== 'undefined' ? window.sessionStorage.getItem(SESSION_TOKEN_KEY) : null;
-  } catch {
-    return null;
-  }
-})();
+let cachedAccessToken: string | null = null;
 
 export function getInMemoryAccessToken(): string | null {
   return cachedAccessToken;
@@ -16,13 +9,8 @@ export function getInMemoryAccessToken(): string | null {
 
 export function setInMemoryAccessToken(token: string | null) {
   cachedAccessToken = token;
-  try {
-    if (typeof window !== 'undefined') {
-      if (token) window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
-      else window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Fallback to memory only if storage is blocked
+  if (typeof window !== 'undefined') {
+    window.__GSEO_TOKEN__ = token;
   }
 }
 

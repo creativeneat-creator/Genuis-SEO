@@ -304,7 +304,13 @@ async function loadOtpChallenge(challengeId: string): Promise<OtpChallengeRecord
   const supabase = store.getSupabaseClient();
   if (!supabase) return null;
   try {
-    const { data } = await supabase.from('auth_otp_challenges').select('*').eq('id', challengeId).maybeSingle();
+    const { data } = await supabase
+      .from('auth_otp_challenges')
+      .select(
+        'id, email_canonical, email_raw, purpose, salt_hex, otp_hmac_hex, pending_payload, ip_hash, user_agent_hash, attempts, max_attempts, resend_count, locked_until, expires_at, used_at, created_at'
+      )
+      .eq('id', challengeId)
+      .maybeSingle();
     if (!data) return null;
     const rawPayload = (data.pending_payload && typeof data.pending_payload === 'object'
       ? { ...(data.pending_payload as Record<string, unknown>) }
@@ -334,9 +340,7 @@ async function loadOtpChallenge(challengeId: string): Promise<OtpChallengeRecord
       lastSentAtMs:
         typeof otpMeta?.lastSentAtMs === 'number' && Number.isFinite(otpMeta.lastSentAtMs)
           ? otpMeta.lastSentAtMs
-          : data.last_sent_at
-            ? new Date(String(data.last_sent_at)).getTime()
-            : new Date(String(data.created_at)).getTime(),
+          : new Date(String(data.created_at)).getTime(),
       lockedUntilMs: data.locked_until ? new Date(String(data.locked_until)).getTime() : undefined,
       expiresAtMs: new Date(String(data.expires_at)).getTime(),
       usedAtMs: data.used_at ? new Date(String(data.used_at)).getTime() : undefined,
@@ -519,7 +523,11 @@ export async function requestSignupOtp(params: {
     challengesMap.delete(challengeId);
     const sb = store.getSupabaseClient();
     if (sb) {
-      sb.from('auth_otp_challenges').delete().eq('id', challengeId).then(() => {}, () => {});
+      Promise.resolve(sb.from('auth_otp_challenges').delete().eq('id', challengeId))
+        .then(({ error }) => {
+          if (error) console.warn('[OTP delete warning]', error.message);
+        })
+        .catch((err) => console.warn('[OTP delete error]', err instanceof Error ? err.message : String(err)));
     }
     return {
       ok: false,
@@ -932,7 +940,11 @@ export async function requestPasswordResetOtp(params: {
       challengesMap.delete(challengeId);
       const sb = store.getSupabaseClient();
       if (sb) {
-        sb.from('auth_otp_challenges').delete().eq('id', challengeId).then(() => {}, () => {});
+        Promise.resolve(sb.from('auth_otp_challenges').delete().eq('id', challengeId))
+          .then(({ error }) => {
+            if (error) console.warn('[OTP delete warning]', error.message);
+          })
+          .catch((err) => console.warn('[OTP delete error]', err instanceof Error ? err.message : String(err)));
       }
       return {
         ok: false,
@@ -1379,7 +1391,11 @@ export async function requestAdminVaultOtp(params: {
     challengesMap.delete(challengeId);
     const sb = store.getSupabaseClient();
     if (sb) {
-      sb.from('auth_otp_challenges').delete().eq('id', challengeId).then(() => {}, () => {});
+      Promise.resolve(sb.from('auth_otp_challenges').delete().eq('id', challengeId))
+        .then(({ error }) => {
+          if (error) console.warn('[OTP delete warning]', error.message);
+        })
+        .catch((err) => console.warn('[OTP delete error]', err instanceof Error ? err.message : String(err)));
     }
     return {
       ok: false,

@@ -465,10 +465,25 @@ export async function initiateFeexPayPayment(params: {
     };
   }
 
-  const amountInt = Math.max(
-    params.operator.minAmount,
-    Math.min(params.operator.maxAmount, Math.round(params.amountXof))
-  );
+  if (!Number.isFinite(params.amountXof)) {
+    return {
+      ok: false,
+      configured: true,
+      mode: cfg.mode,
+      error: 'invalid_amount',
+      message: 'Montant de paiement invalide.',
+    };
+  }
+  const amountInt = Math.round(params.amountXof);
+  if (amountInt < params.operator.minAmount || amountInt > params.operator.maxAmount) {
+    return {
+      ok: false,
+      configured: true,
+      mode: cfg.mode,
+      error: 'amount_out_of_range',
+      message: `Montant hors limites pour ${params.operator.name} (${params.operator.minAmount}–${params.operator.maxAmount} ${params.operator.currency}).`,
+    };
+  }
   const safeDesc = params.description.replace(/[\r\n]/g, ' ').trim().slice(0, 40);
   const phoneDigits = sanitizePhoneDigits(params.phoneNumber || '');
   const cleanEmail = params.customerEmail?.trim().slice(0, 120) || undefined;
@@ -686,18 +701,29 @@ export function verifyFeexPayWebhookSignature(params: {
   timestampHeader?: string;
 }): boolean {
   if (!params.secret || !params.signatureHeader) return false;
-  const sig = params.signatureHeader.trim().replace(/^sha256=/i, '');
-  const ts = String(params.timestampHeader || '').trim();
-  const candidates = ts
-    ? [
-        crypto.createHmac('sha256', params.secret).update(`${ts}.${params.rawBody}`).digest('hex'),
-        crypto.createHmac('sha256', params.secret).update(params.rawBody).digest('hex'),
-      ]
-    : [crypto.createHmac('sha256', params.secret).update(params.rawBody).digest('hex')];
+  const sig = params.signatureHeader.trim().replace(/^sha256=/i, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sig)) return false;
 
-  const sigBuf = Buffer.from(sig, 'utf8');
+  const ts = String(params.timestampHeader || '').trim();
+  const candidates: string[] = [];
+  if (ts) {
+    const tsNum = Number(ts);
+    const parsedMs = Number.isFinite(tsNum) ? (tsNum < 1e12 ? tsNum * 1000 : tsNum) : Date.parse(ts);
+    if (!Number.isFinite(parsedMs) || Math.abs(Date.now() - parsedMs) > 5 * 60 * 1000) {
+      return false;
+    }
+    candidates.push(
+      crypto.createHmac('sha256', params.secret).update(`${ts}.${params.rawBody}`).digest('hex').toLowerCase()
+    );
+  } else {
+    candidates.push(
+      crypto.createHmac('sha256', params.secret).update(params.rawBody).digest('hex').toLowerCase()
+    );
+  }
+
+  const sigBuf = Buffer.from(sig, 'hex');
   return candidates.some((expected) => {
-    const expBuf = Buffer.from(expected, 'utf8');
+    const expBuf = Buffer.from(expected, 'hex');
     return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
   });
 }

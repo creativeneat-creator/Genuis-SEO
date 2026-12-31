@@ -31,7 +31,7 @@ import { getBrandDisplayFlags, resolveBrandAssetUrl } from '../lib/branding';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
 import { LocaleSwitcher } from './LocaleSwitcher';
 import type { AuthSessionUser } from './AuthModal';
-import authWelcomeImg from '../assets/images/auth_seo_workspace_1798241049981.jpg';
+import authWelcomeImg from '../assets/images/auth_seo_workspace_1798241049981.webp';
 
 export type AuthPageMode = 'login' | 'signup' | 'forgot' | 'otp_signup' | 'otp_reset';
 

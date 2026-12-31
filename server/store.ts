@@ -564,6 +564,65 @@ class GeniusSeoStore {
   private ndjsonLinesSinceCompact = 0;
   private lastCopilotOwnerHashes = new Map<string, string>();
   private copilotSplitTableAvailable = false;
+  private localWriteTimer: NodeJS.Timeout | null = null;
+  private localWritePending = false;
+  private localWriteSeq = 0;
+  private localWriteChain: Promise<void> = Promise.resolve();
+  private tableSyncHashes = new Map<string, string>();
+  private pendingBotHitsBatch: Array<Record<string, unknown>> = [];
+  private botHitsFlushTimer: NodeJS.Timeout | null = null;
+  private supabaseStatusCache: { value: Record<string, unknown>; expiresAt: number } | null = null;
+
+  private shouldSyncTable(tableKey: string, rows: unknown): { changed: boolean; hash: string } {
+    const hash = crypto.createHash('sha1').update(JSON.stringify(rows)).digest('hex');
+    if (this.tableSyncHashes.get(tableKey) === hash) {
+      return { changed: false, hash };
+    }
+    return { changed: true, hash };
+  }
+
+  private markTableSynced(tableKey: string, hash: string) {
+    this.tableSyncHashes.set(tableKey, hash);
+  }
+
+  private scheduleBotHitsFlush(delayMs = 30_000) {
+    if (this.botHitsFlushTimer || !this.supabase) return;
+    this.botHitsFlushTimer = setTimeout(() => {
+      this.botHitsFlushTimer = null;
+      void this.flushBotHitsBatch();
+    }, delayMs);
+    this.botHitsFlushTimer.unref?.();
+  }
+
+  public async flushBotHitsBatch(): Promise<void> {
+    if (!this.supabase || this.pendingBotHitsBatch.length === 0) return;
+    const batch = this.pendingBotHitsBatch.splice(0, 100);
+    let retryableFailure = false;
+    try {
+      const { error } = await this.supabase.from('bot_hits_log').insert(batch);
+      if (error) {
+        const code = String((error as { code?: string }).code || '');
+        if (code !== '42P01' && code !== 'PGRST205') {
+          console.warn('[Supabase bot_hits_log batch warning]', error.message);
+          retryableFailure = true;
+        }
+      }
+    } catch (err) {
+      console.warn('[Supabase bot_hits_log batch error]', err instanceof Error ? err.message : String(err));
+      retryableFailure = true;
+    }
+    if (retryableFailure) {
+      const room = Math.max(0, 500 - this.pendingBotHitsBatch.length);
+      if (room > 0) {
+        this.pendingBotHitsBatch.unshift(...batch.slice(0, room));
+      }
+      if (this.pendingBotHitsBatch.length > 0) {
+        this.scheduleBotHitsFlush(30_000);
+      }
+    } else if (this.pendingBotHitsBatch.length > 0) {
+      this.scheduleBotHitsFlush(5_000);
+    }
+  }
 
   public setMigrationRunner(
     runner: () => Promise<{ ok: boolean; dbConfigured: boolean; newlyApplied: number; error?: string }>
@@ -1083,10 +1142,8 @@ class GeniusSeoStore {
     return clean;
   }
 
-  private writeLocalOnly() {
-    try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const tmpPath = `${STORE_PATH}.${process.pid}.tmp`;
+  private writeLocalOnly(sync = false) {
+    const buildSerialized = () => {
       // Split chat persistence: omit copilotSessions & copilotPermissionsByUser from store.json
       // because COPILOT_SESSIONS_PATH + COPILOT_NDJSON_PATH are authoritative and avoid double disk rewrites.
       const stateWithoutSplitChat: StoreState = {
@@ -1094,10 +1151,55 @@ class GeniusSeoStore {
         copilotSessions: [],
         copilotPermissionsByUser: {},
       };
-      fs.writeFileSync(tmpPath, JSON.stringify(stateWithoutSplitChat), 'utf8');
-      fs.renameSync(tmpPath, STORE_PATH);
-    } catch (err) {
-      console.warn('[Store writeLocal warning]', err instanceof Error ? err.message : String(err));
+      return JSON.stringify(stateWithoutSplitChat);
+    };
+    const writeNow = () => {
+      const tmpPath = `${STORE_PATH}.${process.pid}.${++this.localWriteSeq}.tmp`;
+      try {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+        fs.writeFileSync(tmpPath, buildSerialized(), 'utf8');
+        fs.renameSync(tmpPath, STORE_PATH);
+        this.localWritePending = false;
+      } catch (err) {
+        try {
+          if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore cleanup failure
+        }
+        console.warn('[Store writeLocal warning]', err instanceof Error ? err.message : String(err));
+      }
+    };
+    if (sync) {
+      if (this.localWriteTimer) {
+        clearTimeout(this.localWriteTimer);
+        this.localWriteTimer = null;
+      }
+      writeNow();
+      return;
+    }
+    this.localWritePending = true;
+    if (this.localWriteTimer) return;
+    this.localWriteTimer = setTimeout(() => {
+      this.localWriteTimer = null;
+      if (!this.localWritePending) return;
+      this.localWritePending = false;
+      const tmpPath = `${STORE_PATH}.${process.pid}.${++this.localWriteSeq}.tmp`;
+      const serialized = buildSerialized();
+      this.localWriteChain = this.localWriteChain
+        .then(() => fs.promises.mkdir(DATA_DIR, { recursive: true }))
+        .then(() => fs.promises.writeFile(tmpPath, serialized, 'utf8'))
+        .then(() => fs.promises.rename(tmpPath, STORE_PATH))
+        .catch(async (err) => {
+          await fs.promises.unlink(tmpPath).catch(() => {});
+          console.warn('[Store async writeLocal warning]', err instanceof Error ? err.message : String(err));
+        });
+    }, 350);
+    this.localWriteTimer.unref?.();
+  }
+
+  public flushLocalWriteSync() {
+    if (this.localWritePending || this.localWriteTimer) {
+      this.writeLocalOnly(true);
     }
   }
 
@@ -1106,7 +1208,7 @@ class GeniusSeoStore {
     if (this.responseCache) {
       this.invalidateCache('bootstrap');
     }
-    this.writeLocalOnly();
+    this.writeLocalOnly(false);
     this.scheduleSupabasePersist();
   }
 
@@ -1280,6 +1382,17 @@ class GeniusSeoStore {
       })),
       crawlJobs: this.state.crawlJobs.slice(0, 20),
       aiTasks: this.state.aiTasks.slice(0, 60),
+      autopilotRuns: this.state.autopilotRuns.slice(0, 50),
+      outbox: this.state.outbox.slice(0, 120),
+      dlq: this.state.dlq.slice(0, 60),
+      contentDrafts: this.state.contentDrafts.slice(0, 120),
+      geoMentions: this.state.geoMentions.slice(0, 200),
+      socialComments: this.state.socialComments.slice(0, 200),
+      keywords: this.state.keywords.slice(0, 2000),
+      competitors: this.state.competitors.slice(0, 200),
+      agencyQuotes: (this.state.agencyQuotes || []).slice(0, 500),
+      agencyInvoices: (this.state.agencyInvoices || []).slice(0, 500),
+      localReviews: (this.state.localReviews || []).slice(0, 500),
       auditLogs: this.state.auditLogs.slice(0, 80),
       adminAuditLogs: this.state.adminAuditLogs.slice(0, 100),
       serpObservations: this.state.serpObservations.slice(0, 150),
@@ -1508,7 +1621,9 @@ class GeniusSeoStore {
       } else {
         await this.pushStateToSupabase({ force: true });
       }
-      await this.initCopilotSplitThreadsSupabase().catch(() => {});
+      await this.initCopilotSplitThreadsSupabase().catch((err) => {
+        console.warn('[Copilot split init warning]', err instanceof Error ? err.message : String(err));
+      });
       this.supabaseSynced = true;
       this.lastSupabaseSyncError = null;
       this.lastMigrationError = null;
@@ -1563,25 +1678,32 @@ class GeniusSeoStore {
     this.lastSupabaseSyncAt = new Date().toISOString();
     this.lastSupabaseSyncError = null;
 
-    // 2. Normalized relational core mirrors (best-effort; warnings logged without discarding snapshot persistence)
+    // 2. Normalized relational core mirrors with per-table SHA-1 delta guards (slashes Supabase egress & IOPS)
     try {
       const org = compactPayload.organization;
-      const { error: orgErr } = await this.supabase.from('seo_organizations').upsert(
-        {
-          id: DEFAULT_ORG_UUID,
-          name: org.name,
-          plan_code: org.planCode,
-          credits_balance: Math.max(0, org.creditsBalance),
-          data_network_opt_in: org.dataNetworkOptIn,
-          data_network_scopes: org.dataNetworkScopes,
-        },
-        { onConflict: 'id' }
-      );
-      if (orgErr) {
-        console.warn(`[Supabase mirror warning] seo_organizations: ${orgErr.message}`);
-      } else if (compactPayload.sites.length > 0) {
+      const orgRow = {
+        id: DEFAULT_ORG_UUID,
+        name: org.name,
+        plan_code: org.planCode,
+        credits_balance: Math.max(0, org.creditsBalance),
+        data_network_opt_in: org.dataNetworkOptIn,
+        data_network_scopes: org.dataNetworkScopes,
+      };
+      const orgCheck = this.shouldSyncTable('seo_organizations', orgRow);
+      let orgReady = !orgCheck.changed;
+      if (orgCheck.changed || opts?.force) {
+        const { error: orgErr } = await this.supabase.from('seo_organizations').upsert(orgRow, { onConflict: 'id' });
+        if (orgErr) {
+          console.warn(`[Supabase mirror warning] seo_organizations: ${orgErr.message}`);
+        } else {
+          this.markTableSynced('seo_organizations', orgCheck.hash);
+          orgReady = true;
+        }
+      }
+
+      if (orgReady && compactPayload.sites.length > 0) {
         const seenDomains = new Set<string>();
-        const siteRows = compactPayload.sites
+        const siteRowsBase = compactPayload.sites
           .filter((s) => {
             const dom = String(s.normalizedDomain || '').toLowerCase();
             if (!dom || seenDomains.has(dom)) return false;
@@ -1609,21 +1731,26 @@ class GeniusSeoStore {
             critical_issues_count: s.criticalIssuesCount,
             estimated_traffic_upside_pct: s.estimatedTrafficUpsidePercent,
             last_audit_at: s.lastAuditAt || null,
-            updated_at: new Date().toISOString(),
           }));
-        if (siteRows.length > 0) {
+        const sitesCheck = this.shouldSyncTable('seo_sites', siteRowsBase);
+        if (siteRowsBase.length > 0 && (sitesCheck.changed || opts?.force)) {
+          const siteRows = siteRowsBase.map((r) => ({ ...r, updated_at: new Date().toISOString() }));
           const { error: siteErr } = await this.supabase.from('seo_sites').upsert(siteRows, { onConflict: 'genuis_site_key' });
           if (siteErr) console.warn(`[Supabase mirror warning] seo_sites: ${siteErr.message}`);
+          else this.markTableSynced('seo_sites', sitesCheck.hash);
         }
       }
 
-      const flagRows = Object.entries(compactPayload.featureFlags).map(([flag_key, enabled]) => ({
+      const flagRowsBase = Object.entries(compactPayload.featureFlags).map(([flag_key, enabled]) => ({
         flag_key,
         enabled,
-        updated_at: new Date().toISOString(),
       }));
-      if (flagRows.length > 0) {
-        await this.safeUpsertOptionalTable('feature_flags', flagRows, 'flag_key');
+      const flagCheck = this.shouldSyncTable('feature_flags', flagRowsBase);
+      if (flagRowsBase.length > 0 && (flagCheck.changed || opts?.force)) {
+        const flagRows = flagRowsBase.map((r) => ({ ...r, updated_at: new Date().toISOString() }));
+        if (await this.safeUpsertOptionalTable('feature_flags', flagRows, 'flag_key')) {
+          this.markTableSynced('feature_flags', flagCheck.hash);
+        }
       }
 
       const planRows = compactPayload.plans.map((p) => ({
@@ -1648,7 +1775,12 @@ class GeniusSeoStore {
         },
         active: true,
       }));
-      await this.safeUpsertOptionalTable('plan_definitions', planRows, 'code,version');
+      const planCheck = this.shouldSyncTable('plan_definitions', planRows);
+      if (planRows.length > 0 && (planCheck.changed || opts?.force)) {
+        if (await this.safeUpsertOptionalTable('plan_definitions', planRows, 'code,version')) {
+          this.markTableSynced('plan_definitions', planCheck.hash);
+        }
+      }
 
       if (!opts?.skipB2MediaTable && compactPayload.b2Assets.length > 0) {
         const mediaMetaRows = compactPayload.b2Assets.map((a) => ({
@@ -1663,32 +1795,48 @@ class GeniusSeoStore {
           alt_text: (a.altText || '').slice(0, 255),
           seo_status: a.seoStatus,
         }));
-        await this.safeUpsertOptionalTable('b2_media_assets', mediaMetaRows, 'b2_object_key');
+        const mediaCheck = this.shouldSyncTable('b2_media_assets', mediaMetaRows);
+        if (mediaCheck.changed || opts?.force) {
+          if (await this.safeUpsertOptionalTable('b2_media_assets', mediaMetaRows, 'b2_object_key')) {
+            this.markTableSynced('b2_media_assets', mediaCheck.hash);
+          }
+        }
       }
 
       // Sync relational tables from migration 005 with explicit error checking & encrypted secrets
       await this.syncExtendedRelationalTablesToSupabase(
         compactPayload,
         this.state.userCredentials || {},
-        this.state.googleOAuthTokens || {}
+        this.state.googleOAuthTokens || {},
+        Boolean(opts?.force)
       );
     } catch (mirrorErr) {
       console.warn('[Supabase relational mirror warning]', mirrorErr instanceof Error ? mirrorErr.message : mirrorErr);
     }
 
-    // Sync normalized dynamic billing tables from migration 006 (best-effort if table not yet migrated)
-    const packs = (compactPayload.creditPacks || DEFAULT_CREDIT_PACKS).map((p) => ({
+    // Sync normalized dynamic billing tables from migration 006 (per-table delta guarded)
+    const packsBase = (compactPayload.creditPacks || DEFAULT_CREDIT_PACKS).map((p) => ({
       id: p.id,
       credits: Math.max(1, Math.round(p.credits)),
       price_usd: Math.max(0, Number(p.priceUsd.toFixed(2))),
       bonus_label: p.bonusLabel || null,
       enabled: Boolean(p.enabled),
       highlighted: Boolean(p.highlighted),
-      updated_at: new Date().toISOString(),
     }));
-    await this.safeUpsertOptionalTable('billing_credit_packs', packs, 'id');
+    const packsCheck = this.shouldSyncTable('billing_credit_packs', packsBase);
+    if (packsCheck.changed || opts?.force) {
+      if (
+        await this.safeUpsertOptionalTable(
+          'billing_credit_packs',
+          packsBase.map((p) => ({ ...p, updated_at: new Date().toISOString() })),
+          'id'
+        )
+      ) {
+        this.markTableSynced('billing_credit_packs', packsCheck.hash);
+      }
+    }
 
-    const services = (compactPayload.paidServices || DEFAULT_PAID_SERVICES).map((s) => ({
+    const servicesBase = (compactPayload.paidServices || DEFAULT_PAID_SERVICES).map((s) => ({
       id: s.id,
       label_fr: s.labelFr,
       label_en: s.labelEn,
@@ -1699,9 +1847,19 @@ class GeniusSeoStore {
       price_usd: Math.max(0, Number(s.priceUsd.toFixed(2))),
       credits_cost: Math.max(0, Math.round(s.creditsCost)),
       enabled: Boolean(s.enabled),
-      updated_at: new Date().toISOString(),
     }));
-    await this.safeUpsertOptionalTable('billing_paid_services', services, 'id');
+    const servicesCheck = this.shouldSyncTable('billing_paid_services', servicesBase);
+    if (servicesCheck.changed || opts?.force) {
+      if (
+        await this.safeUpsertOptionalTable(
+          'billing_paid_services',
+          servicesBase.map((s) => ({ ...s, updated_at: new Date().toISOString() })),
+          'id'
+        )
+      ) {
+        this.markTableSynced('billing_paid_services', servicesCheck.hash);
+      }
+    }
 
     if (compactPayload.paymentTransactions.length > 0) {
       const payRows = compactPayload.paymentTransactions.slice(0, 200).map((t) => ({
@@ -1727,12 +1885,17 @@ class GeniusSeoStore {
         created_at: t.createdAt,
         updated_at: t.updatedAt,
       }));
-      await this.safeUpsertOptionalTable('payment_transactions', payRows, 'id');
+      const payCheck = this.shouldSyncTable('payment_transactions', payRows);
+      if (payCheck.changed || opts?.force) {
+        if (await this.safeUpsertOptionalTable('payment_transactions', payRows, 'id')) {
+          this.markTableSynced('payment_transactions', payCheck.hash);
+        }
+      }
     }
   }
 
-  private async safeUpsertOptionalTable(table: string, rows: Record<string, unknown>[], onConflict: string) {
-    if (!this.supabase || rows.length === 0) return;
+  private async safeUpsertOptionalTable(table: string, rows: Record<string, unknown>[], onConflict: string): Promise<boolean> {
+    if (!this.supabase || rows.length === 0) return false;
     const { error } = await this.supabase.from(table).upsert(rows, { onConflict });
     if (error) {
       const code = String((error as { code?: string }).code || '');
@@ -1740,10 +1903,21 @@ class GeniusSeoStore {
       if (code !== '42P01' && code !== 'PGRST205') {
         console.warn(`[Supabase upsert warning] ${table}: ${error.message}`);
       }
+      return false;
     }
+    return true;
   }
 
-  public async getSupabaseManagementStatus() {
+  public async getSupabaseManagementStatus(forceRefresh = false) {
+    if (!forceRefresh && this.supabaseStatusCache && Date.now() < this.supabaseStatusCache.expiresAt) {
+      return this.supabaseStatusCache.value as Awaited<ReturnType<GeniusSeoStore['computeSupabaseManagementStatus']>>;
+    }
+    const result = await this.computeSupabaseManagementStatus();
+    this.supabaseStatusCache = { value: result, expiresAt: Date.now() + 60_000 };
+    return result;
+  }
+
+  private async computeSupabaseManagementStatus() {
     const rawUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
     const rawDb = (process.env.DATABASE_URL || '').trim();
     let projectRef = '';
@@ -1771,22 +1945,48 @@ class GeniusSeoStore {
       'seo_keywords',
       'b2_media_assets',
     ];
-    const tableChecks = await Promise.all(
-      tablesToCheck.map(async (table) => {
-        if (!this.supabase) {
-          return { table, exists: false, error: 'supabase_not_configured' };
-        }
-        try {
-          const { count, error } = await this.supabase.from(table).select('*', { count: 'exact', head: true });
-          if (error) {
-            return { table, exists: false, error: error.message };
+    const estimateMap = new Map<string, number>();
+    let usedRowEstimatesRpc = false;
+    if (this.supabase) {
+      try {
+        const rpcRes = (await this.supabase.rpc('genius_seo_table_row_estimates')) as {
+          data: Array<{ table_name?: string; row_estimate?: number }> | null;
+          error: { message: string } | null;
+        };
+        if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+          usedRowEstimatesRpc = true;
+          for (const row of rpcRes.data) {
+            if (row?.table_name) {
+              estimateMap.set(String(row.table_name), Math.max(0, Number(row.row_estimate || 0)));
+            }
           }
-          return { table, exists: true, rowsCount: count ?? 0 };
-        } catch (err) {
-          return { table, exists: false, error: err instanceof Error ? err.message : String(err) };
         }
-      })
-    );
+      } catch {
+        // Fallback to head count checks below
+      }
+    }
+    const tableChecks = usedRowEstimatesRpc
+      ? tablesToCheck.map((table) =>
+          estimateMap.has(table)
+            ? { table, exists: true, rowsCount: estimateMap.get(table) ?? 0 }
+            : { table, exists: false, error: 'table_not_found' }
+        )
+      : await Promise.all(
+          tablesToCheck.map(async (table) => {
+            if (!this.supabase) {
+              return { table, exists: false, error: 'supabase_not_configured' };
+            }
+            try {
+              const { count, error } = await this.supabase.from(table).select('*', { count: 'estimated', head: true });
+              if (error) {
+                return { table, exists: false, error: error.message };
+              }
+              return { table, exists: true, rowsCount: count ?? 0 };
+            } catch (err) {
+              return { table, exists: false, error: err instanceof Error ? err.message : String(err) };
+            }
+          })
+        );
 
     const compactNoMedia = this.buildCompactSupabaseSnapshot({ excludeB2AssetsInSnapshot: true });
     const approxPayloadBytes = Buffer.byteLength(JSON.stringify(compactNoMedia), 'utf8');
@@ -1934,211 +2134,237 @@ class GeniusSeoStore {
   private async syncExtendedRelationalTablesToSupabase(
     compact: StoreState,
     userCredentials: NonNullable<StoreState['userCredentials']>,
-    googleOAuthTokens: NonNullable<StoreState['googleOAuthTokens']>
+    googleOAuthTokens: NonNullable<StoreState['googleOAuthTokens']>,
+    force = false
   ): Promise<void> {
     if (!this.supabase) return;
     const nowIso = new Date().toISOString();
 
     if (compact.managedUsers?.length) {
-      await this.safeUpsertOptionalTable(
-        'managed_users',
-        compact.managedUsers.map((u) => {
-          const cred = userCredentials[u.id];
-          const canon = normalizeCanonicalEmail(u.email).canonical;
-          return {
-            id: u.id,
-            organization_id: DEFAULT_ORG_UUID,
-            email: u.email.toLowerCase(),
-            canonical_email: canon,
-            full_name: u.fullName,
-            role: u.role,
-            status: u.status,
-            plan_code: u.planCode,
-            country_code: u.countryCode || 'FR',
-            auth_provider: cred?.authProvider || 'email',
-            email_verified: u.emailVerified !== false,
-            password_hash: cred?.passwordHash || null,
-            payload: u,
-            updated_at: nowIso,
-          };
-        }),
-        'id'
-      );
+      const rowsBase = compact.managedUsers.map((u) => {
+        const cred = userCredentials[u.id];
+        const canon = normalizeCanonicalEmail(u.email).canonical;
+        return {
+          id: u.id,
+          organization_id: DEFAULT_ORG_UUID,
+          email: u.email.toLowerCase(),
+          canonical_email: canon,
+          full_name: u.fullName,
+          role: u.role,
+          status: u.status,
+          plan_code: u.planCode,
+          country_code: u.countryCode || 'FR',
+          auth_provider: cred?.authProvider || 'email',
+          email_verified: u.emailVerified !== false,
+          password_hash: cred?.passwordHash || null,
+          payload: u,
+        };
+      });
+      const chk = this.shouldSyncTable('managed_users', rowsBase);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('managed_users', rowsBase.map((r) => ({ ...r, updated_at: nowIso })), 'id')) {
+          this.markTableSynced('managed_users', chk.hash);
+        }
+      }
     }
 
     if (compact.blockedEmailDomains?.length) {
-      await this.safeUpsertOptionalTable(
-        'blocked_email_domains',
-        compact.blockedEmailDomains.map((domain) => ({ domain: domain.toLowerCase(), reason: 'admin_blocked' })),
-        'domain'
-      );
+      const rows = compact.blockedEmailDomains.map((domain) => ({ domain: domain.toLowerCase(), reason: 'admin_blocked' }));
+      const chk = this.shouldSyncTable('blocked_email_domains', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('blocked_email_domains', rows, 'domain')) {
+          this.markTableSynced('blocked_email_domains', chk.hash);
+        }
+      }
     }
 
     if (compact.agencyProfile) {
-      await this.safeUpsertOptionalTable(
-        'agency_profiles',
-        [
-          {
-            organization_id: DEFAULT_ORG_UUID,
-            agency_name: compact.agencyProfile.agencyName,
-            default_currency: compact.agencyProfile.defaultCurrency,
-            default_markup_pct: compact.agencyProfile.defaultMarkupPct,
-            admin_wholesale_discount_pct: compact.agencyProfile.adminWholesaleDiscountPct,
-            payload: compact.agencyProfile,
-            updated_at: nowIso,
-          },
-        ],
-        'organization_id'
-      );
+      const rowsBase = [
+        {
+          organization_id: DEFAULT_ORG_UUID,
+          agency_name: compact.agencyProfile.agencyName,
+          default_currency: compact.agencyProfile.defaultCurrency,
+          default_markup_pct: compact.agencyProfile.defaultMarkupPct,
+          admin_wholesale_discount_pct: compact.agencyProfile.adminWholesaleDiscountPct,
+          payload: compact.agencyProfile,
+        },
+      ];
+      const chk = this.shouldSyncTable('agency_profiles', rowsBase);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('agency_profiles', rowsBase.map((r) => ({ ...r, updated_at: nowIso })), 'organization_id')) {
+          this.markTableSynced('agency_profiles', chk.hash);
+        }
+      }
     }
 
     if (compact.agencyQuotes?.length) {
-      await this.safeUpsertOptionalTable(
-        'agency_quotes',
-        compact.agencyQuotes.map((q) => ({
-          id: q.id,
-          organization_id: DEFAULT_ORG_UUID,
-          number: q.number,
-          client_id: q.clientId,
-          client_name: q.clientName,
-          currency: q.currency,
-          status: q.status,
-          total: q.total,
-          payload: q,
-        })),
-        'id'
-      );
+      const rows = compact.agencyQuotes.map((q) => ({
+        id: q.id,
+        organization_id: DEFAULT_ORG_UUID,
+        number: q.number,
+        client_id: q.clientId,
+        client_name: q.clientName,
+        currency: q.currency,
+        status: q.status,
+        total: q.total,
+        payload: q,
+      }));
+      const chk = this.shouldSyncTable('agency_quotes', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('agency_quotes', rows, 'id')) {
+          this.markTableSynced('agency_quotes', chk.hash);
+        }
+      }
     }
 
     if (compact.agencyInvoices?.length) {
-      await this.safeUpsertOptionalTable(
-        'agency_invoices',
-        compact.agencyInvoices.map((inv) => ({
-          id: inv.id,
-          organization_id: DEFAULT_ORG_UUID,
-          number: inv.number,
-          client_id: inv.clientId,
-          client_name: inv.clientName,
-          currency: inv.currency,
-          status: inv.status,
-          total: inv.total,
-          payload: inv,
-        })),
-        'id'
-      );
+      const rows = compact.agencyInvoices.map((inv) => ({
+        id: inv.id,
+        organization_id: DEFAULT_ORG_UUID,
+        number: inv.number,
+        client_id: inv.clientId,
+        client_name: inv.clientName,
+        currency: inv.currency,
+        status: inv.status,
+        total: inv.total,
+        payload: inv,
+      }));
+      const chk = this.shouldSyncTable('agency_invoices', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('agency_invoices', rows, 'id')) {
+          this.markTableSynced('agency_invoices', chk.hash);
+        }
+      }
     }
 
     if (compact.agencyTeam?.length) {
-      await this.safeUpsertOptionalTable(
-        'agency_team',
-        compact.agencyTeam.map((m) => ({
-          id: m.id,
-          organization_id: DEFAULT_ORG_UUID,
-          full_name: m.fullName,
-          email: m.email,
-          role: m.role,
-          status: m.status,
-          payload: m,
-        })),
-        'id'
-      );
+      const rows = compact.agencyTeam.map((m) => ({
+        id: m.id,
+        organization_id: DEFAULT_ORG_UUID,
+        full_name: m.fullName,
+        email: m.email,
+        role: m.role,
+        status: m.status,
+        payload: m,
+      }));
+      const chk = this.shouldSyncTable('agency_team', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('agency_team', rows, 'id')) {
+          this.markTableSynced('agency_team', chk.hash);
+        }
+      }
     }
 
     if (compact.localBranches?.length) {
-      await this.safeUpsertOptionalTable(
-        'local_branches',
-        compact.localBranches.map((b) => ({
-          id: b.id,
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: b.siteId,
-          name: b.name,
-          city: b.city,
-          country_code: b.countryCode,
-          payload: b,
-          updated_at: nowIso,
-        })),
-        'id'
-      );
+      const rowsBase = compact.localBranches.map((b) => ({
+        id: b.id,
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: b.siteId,
+        name: b.name,
+        city: b.city,
+        country_code: b.countryCode,
+        payload: b,
+      }));
+      const chk = this.shouldSyncTable('local_branches', rowsBase);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('local_branches', rowsBase.map((r) => ({ ...r, updated_at: nowIso })), 'id')) {
+          this.markTableSynced('local_branches', chk.hash);
+        }
+      }
     }
 
     if (compact.localPages?.length) {
-      await this.safeUpsertOptionalTable(
-        'local_seo_pages',
-        compact.localPages.map((p) => ({
-          id: p.id,
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: p.siteId,
-          slug: p.slug,
-          city: p.city,
-          target_keyword: p.targetKeyword,
-          status: p.status,
-          payload: p,
-        })),
-        'id'
-      );
+      const rows = compact.localPages.map((p) => ({
+        id: p.id,
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: p.siteId,
+        slug: p.slug,
+        city: p.city,
+        target_keyword: p.targetKeyword,
+        status: p.status,
+        payload: p,
+      }));
+      const chk = this.shouldSyncTable('local_seo_pages', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('local_seo_pages', rows, 'id')) {
+          this.markTableSynced('local_seo_pages', chk.hash);
+        }
+      }
     }
 
     if (compact.localReviews?.length) {
-      await this.safeUpsertOptionalTable(
-        'local_reviews',
-        compact.localReviews.map((r) => ({
-          id: r.id,
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: r.siteId,
-          branch_id: r.branchId,
-          rating: r.rating,
-          source: r.source,
-          payload: r,
-        })),
-        'id'
-      );
+      const rows = compact.localReviews.map((r) => ({
+        id: r.id,
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: r.siteId,
+        branch_id: r.branchId,
+        rating: r.rating,
+        source: r.source,
+        payload: r,
+      }));
+      const chk = this.shouldSyncTable('local_reviews', rows);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('local_reviews', rows, 'id')) {
+          this.markTableSynced('local_reviews', chk.hash);
+        }
+      }
     }
 
     if (compact.localCitations?.length) {
-      await this.safeUpsertOptionalTable(
-        'local_citations',
-        compact.localCitations.map((c) => ({
-          id: c.id,
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: c.siteId,
-          branch_id: c.branchId,
-          directory_name: c.directoryName,
-          nap_match_status: c.napMatchStatus,
-          payload: c,
-          last_checked_at: nowIso,
-        })),
-        'id'
-      );
+      const rowsBase = compact.localCitations.map((c) => ({
+        id: c.id,
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: c.siteId,
+        branch_id: c.branchId,
+        directory_name: c.directoryName,
+        nap_match_status: c.napMatchStatus,
+        payload: c,
+      }));
+      const chk = this.shouldSyncTable('local_citations', rowsBase);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('local_citations', rowsBase.map((r) => ({ ...r, last_checked_at: nowIso })), 'id')) {
+          this.markTableSynced('local_citations', chk.hash);
+        }
+      }
     }
 
     if (compact.scheduledAudits?.length) {
-      await this.safeUpsertOptionalTable(
-        'scheduled_audits',
-        compact.scheduledAudits.map((s) => ({
-          id: s.id,
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: s.siteId,
-          frequency: s.frequency,
-          status: s.status,
-          next_run_at: s.scheduledAt,
-          payload: s,
-          updated_at: nowIso,
-        })),
-        'id'
-      );
+      const rowsBase = compact.scheduledAudits.map((s) => ({
+        id: s.id,
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: s.siteId,
+        frequency: s.frequency,
+        status: s.status,
+        next_run_at: s.scheduledAt,
+        payload: s,
+      }));
+      const chk = this.shouldSyncTable('scheduled_audits', rowsBase);
+      if (chk.changed || force) {
+        if (await this.safeUpsertOptionalTable('scheduled_audits', rowsBase.map((r) => ({ ...r, updated_at: nowIso })), 'id')) {
+          this.markTableSynced('scheduled_audits', chk.hash);
+        }
+      }
     }
 
     if (googleOAuthTokens && Object.keys(googleOAuthTokens).length > 0) {
-      await this.safeUpsertOptionalTable(
-        'google_oauth_tokens',
-        Object.entries(googleOAuthTokens).map(([service, tok]) => ({
-          service,
-          organization_id: DEFAULT_ORG_UUID,
-          encrypted_payload: this.encryptSecretBlob(JSON.stringify(tok)),
-          updated_at: nowIso,
-        })),
-        'service'
-      );
+      const tokenDigest = Object.entries(googleOAuthTokens).map(([service, tok]) => ({ service, tok }));
+      const chk = this.shouldSyncTable('google_oauth_tokens', tokenDigest);
+      if (chk.changed || force) {
+        if (
+          await this.safeUpsertOptionalTable(
+            'google_oauth_tokens',
+            Object.entries(googleOAuthTokens).map(([service, tok]) => ({
+              service,
+              organization_id: DEFAULT_ORG_UUID,
+              encrypted_payload: this.encryptSecretBlob(JSON.stringify(tok)),
+              updated_at: nowIso,
+            })),
+            'service'
+          )
+        ) {
+          this.markTableSynced('google_oauth_tokens', chk.hash);
+        }
+      }
     }
   }
 
@@ -2301,7 +2527,7 @@ class GeniusSeoStore {
       actor
     );
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return plan;
   }
@@ -2519,7 +2745,7 @@ class GeniusSeoStore {
       this.syncLegacyPlanFieldsFromFeature(updated);
       this.logAdminAction('plan_feature.updated', 'plan', `${updated.key} (${updated.labelFr.slice(0, 50)})`, actor);
       this.saveLocal();
-      this.flushSupabaseNow();
+      this.scheduleSupabasePersist();
       this.invalidateCache('bootstrap');
       return updated;
     }
@@ -2575,7 +2801,7 @@ class GeniusSeoStore {
     this.syncLegacyPlanFieldsFromFeature(created);
     this.logAdminAction('plan_feature.created', 'plan', `${created.key} (${created.labelFr.slice(0, 50)})`, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return created;
   }
@@ -2642,7 +2868,7 @@ class GeniusSeoStore {
 
     this.state.planFeatureCatalog = catalog;
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return this.getPlanFeatureCatalog(true);
   }
@@ -2657,7 +2883,7 @@ class GeniusSeoStore {
     this.state.dismissedPlanFeatureIds = Array.from(dismissed);
     this.logAdminAction('plan_feature.deleted', 'plan', id, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return true;
   }
@@ -2688,7 +2914,7 @@ class GeniusSeoStore {
       this.state.dismissedPlanFeatureIds = Array.from(dismissed);
       this.logAdminAction('plan_feature.presets_imported', 'plan', `${importedCount} option(s) importée(s)`, actor);
       this.saveLocal();
-      this.flushSupabaseNow();
+      this.scheduleSupabasePersist();
       this.invalidateCache('bootstrap');
     }
 
@@ -2713,7 +2939,7 @@ class GeniusSeoStore {
     this.state.planFeatureCatalog = catalog;
     this.logAdminAction('plan_feature.cloned', 'plan', `${sourcePlan} -> ${targetPlan}`, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return this.getPlanFeatureCatalog(true);
   }
@@ -2741,7 +2967,7 @@ class GeniusSeoStore {
     this.state.creditPacks = sanitized;
     this.logAdminAction('billing.packs_updated', 'billing', `${sanitized.length} pack(s) mis à jour`, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return this.state.creditPacks;
   }
@@ -2791,7 +3017,7 @@ class GeniusSeoStore {
       actor
     );
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return target;
   }
@@ -2818,7 +3044,7 @@ class GeniusSeoStore {
       actor
     );
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return merged;
   }
@@ -2830,7 +3056,7 @@ class GeniusSeoStore {
     this.state.organization.planCode = code;
     this.logAdminAction('organization.plan_changed', 'organization', `${prev} -> ${code}`, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return this.state.organization;
   }
@@ -2859,7 +3085,7 @@ class GeniusSeoStore {
     this.state.creditTransactions.unshift(tx);
     this.logAdminAction('credits.adjusted', 'organization', `${safeDelta >= 0 ? `+${safeDelta}` : safeDelta} (${reason})`, actor);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     this.invalidateCache('bootstrap');
     return { organization: this.state.organization, tx };
   }
@@ -3034,7 +3260,7 @@ class GeniusSeoStore {
       `${site.normalizedDomain} (${keyId})${actorEmail ? ` par ${actorEmail}` : ''}`
     );
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return { siteKey: site.genuisSiteKey, keyId, secret, updatedAt };
   }
 
@@ -3053,7 +3279,7 @@ class GeniusSeoStore {
       `${site.normalizedDomain}${actorEmail ? ` par ${actorEmail}` : ''}`
     );
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return true;
   }
 
@@ -3079,7 +3305,7 @@ class GeniusSeoStore {
     );
     this.saveLocal();
     this.invalidateCache('bootstrap');
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return site;
   }
 
@@ -3663,18 +3889,23 @@ class GeniusSeoStore {
       this.state.botHits = this.state.botHits.slice(0, 200);
     }
     if (this.supabase) {
-      this.supabase
-        .from('bot_hits_log')
-        .insert({
-          organization_id: DEFAULT_ORG_UUID,
-          site_id: site.id,
-          bot_family: hit.botFamily,
-          user_agent: hit.userAgent,
-          path: hit.path,
-          status_code: hit.statusCode,
-          source: hit.source,
-        })
-        .then(() => {});
+      if (this.pendingBotHitsBatch.length >= 500) {
+        this.pendingBotHitsBatch.splice(0, this.pendingBotHitsBatch.length - 499);
+      }
+      this.pendingBotHitsBatch.push({
+        organization_id: DEFAULT_ORG_UUID,
+        site_id: site.id,
+        bot_family: hit.botFamily,
+        user_agent: hit.userAgent,
+        path: hit.path,
+        status_code: hit.statusCode,
+        source: hit.source,
+      });
+      if (this.pendingBotHitsBatch.length >= 25) {
+        void this.flushBotHitsBatch();
+      } else {
+        this.scheduleBotHitsFlush();
+      }
     }
     this.saveLocal();
     return hit;
@@ -3891,7 +4122,17 @@ class GeniusSeoStore {
     if (idx === -1) return null;
     const [removed] = this.state.b2Assets.splice(idx, 1);
     if (this.supabase) {
-      this.supabase.from('b2_media_assets').delete().eq('b2_object_key', removed.b2ObjectKey).then(() => {});
+      Promise.resolve(
+        this.supabase.from('b2_media_assets').delete().eq('b2_object_key', removed.b2ObjectKey)
+      )
+        .then(({ error }) => {
+          if (error) {
+            console.warn(`[Supabase delete warning] b2_media_assets: ${error.message}`);
+          }
+        })
+        .catch((err) => {
+          console.warn('[Supabase delete exception] b2_media_assets:', err instanceof Error ? err.message : err);
+        });
     }
     this.saveLocal();
     return removed;
@@ -3946,6 +4187,9 @@ class GeniusSeoStore {
   public addIdeaAnalysis(item: Omit<IdeaAnalysis, 'id' | 'createdAt'>): IdeaAnalysis {
     const rec: IdeaAnalysis = { ...item, id: `idea_${crypto.randomBytes(4).toString('hex')}`, createdAt: new Date().toISOString() };
     this.state.ideaAnalyses.unshift(rec);
+    if (this.state.ideaAnalyses.length > 120) {
+      this.state.ideaAnalyses = this.state.ideaAnalyses.slice(0, 120);
+    }
     this.saveLocal();
     return rec;
   }
@@ -4222,6 +4466,9 @@ class GeniusSeoStore {
       },
     ];
     this.state.semanticOpportunities.unshift(...generated);
+    if (this.state.semanticOpportunities.length > 200) {
+      this.state.semanticOpportunities = this.state.semanticOpportunities.slice(0, 200);
+    }
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return this.getSemanticOpportunities(site.id);
@@ -4418,6 +4665,9 @@ class GeniusSeoStore {
     };
     comment.convertedToOpportunityId = opp.id;
     this.state.semanticOpportunities.unshift(opp);
+    if (this.state.semanticOpportunities.length > 200) {
+      this.state.semanticOpportunities = this.state.semanticOpportunities.slice(0, 200);
+    }
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return opp;
@@ -4463,6 +4713,9 @@ class GeniusSeoStore {
         detectedAt: new Date().toISOString(),
       };
       this.state.recoveryIncidents.unshift(incident);
+      if (this.state.recoveryIncidents.length > 120) {
+        this.state.recoveryIncidents = this.state.recoveryIncidents.slice(0, 120);
+      }
       this.saveLocal();
       return {
         status: 'incident_detected',
@@ -4807,21 +5060,86 @@ class GeniusSeoStore {
     return this.state.featureFlags;
   }
 
-  public pruneOldData() {
+  public pruneOldData(force = false) {
     const retentionDays = Number(process.env.RAW_EVENT_RETENTION_DAYS || 7);
     const cutoff = Date.now() - retentionDays * 86_400_000;
+    const uxCutoff = Date.now() - 48 * 3_600_000;
     const beforeEvents = this.state.eventsBuffer.length;
     const beforeTokens = this.state.ssoTokens.length;
+    const beforeBotHits = this.state.botHits.length;
+    const beforeAuditLogs = this.state.auditLogs.length;
+    const beforeAdminAuditLogs = this.state.adminAuditLogs.length;
+    const beforeAiTasks = this.state.aiTasks.length;
+    const beforeCrawlJobs = this.state.crawlJobs.length;
+    const beforeAutopilotRuns = this.state.autopilotRuns.length;
+    const beforeSerpObs = this.state.serpObservations.length;
+    const beforeLifecycle = (this.state.lifecycleEvents || []).length;
+    const beforeOutbox = this.state.outbox.length;
+    const beforeDlq = this.state.dlq.length;
     this.state.eventsBuffer = this.state.eventsBuffer.filter((e) => Date.parse(e.occurredAt) >= cutoff);
+    this.state.botHits = this.state.botHits.filter((b) => !b.observedAt || Date.parse(b.observedAt) >= cutoff).slice(0, 200);
     this.state.ssoTokens = this.state.ssoTokens.filter((t) => Date.parse(t.expiresAt) >= Date.now() - 3_600_000);
     this.state.auditLogs = this.state.auditLogs.slice(0, 50);
-    this.state.lastPruneAt = new Date().toISOString();
-    this.logAdminAction('storage.prune', 'database', `events=${beforeEvents - this.state.eventsBuffer.length}`);
-    this.saveLocal();
+    this.state.adminAuditLogs = this.state.adminAuditLogs.slice(0, 120);
+    this.state.aiTasks = this.state.aiTasks.slice(0, 80);
+    this.state.crawlJobs = this.state.crawlJobs.slice(0, 30);
+    this.state.autopilotRuns = this.state.autopilotRuns.slice(0, 60);
+    this.state.serpObservations = this.state.serpObservations.slice(0, 200);
+    this.state.lifecycleEvents = (this.state.lifecycleEvents || []).slice(0, 300);
+    this.state.outbox = this.state.outbox.slice(0, 120);
+    this.state.dlq = this.state.dlq.slice(0, 60);
+    let removedSignals = 0;
+    if (this.state.siteUxTelemetry) {
+      for (const ux of Object.values(this.state.siteUxTelemetry)) {
+        const before = (ux.recentSignals || []).length;
+        ux.recentSignals = (ux.recentSignals || [])
+          .filter((s) => !s.lastSeenAt || Date.parse(s.lastSeenAt) >= uxCutoff)
+          .slice(0, 20);
+        removedSignals += before - ux.recentSignals.length;
+      }
+    }
+    if (this.state.platformWarRoom) {
+      const bCrawls = (this.state.platformWarRoom.botCrawls || []).length;
+      const bSessions = (this.state.platformWarRoom.visitorSessions || []).length;
+      this.state.platformWarRoom.botCrawls = (this.state.platformWarRoom.botCrawls || [])
+        .filter((b) => !b.observedAt || Date.parse(b.observedAt) >= cutoff)
+        .slice(0, 100);
+      this.state.platformWarRoom.visitorSessions = (this.state.platformWarRoom.visitorSessions || [])
+        .filter((s) => !s.lastSeenAt || Date.parse(s.lastSeenAt) >= cutoff)
+        .slice(0, 80);
+      removedSignals += (bCrawls - this.state.platformWarRoom.botCrawls.length) + (bSessions - this.state.platformWarRoom.visitorSessions.length);
+    }
+    const removedEvents = beforeEvents - this.state.eventsBuffer.length;
+    const removedTokens = beforeTokens - this.state.ssoTokens.length;
+    const removedBotHits = beforeBotHits - this.state.botHits.length;
+    const totalRemoved =
+      removedEvents +
+      removedTokens +
+      removedBotHits +
+      removedSignals +
+      (beforeAuditLogs - this.state.auditLogs.length) +
+      (beforeAdminAuditLogs - this.state.adminAuditLogs.length) +
+      (beforeAiTasks - this.state.aiTasks.length) +
+      (beforeCrawlJobs - this.state.crawlJobs.length) +
+      (beforeAutopilotRuns - this.state.autopilotRuns.length) +
+      (beforeSerpObs - this.state.serpObservations.length) +
+      (beforeLifecycle - this.state.lifecycleEvents.length) +
+      (beforeOutbox - this.state.outbox.length) +
+      (beforeDlq - this.state.dlq.length);
+
+    if (force || totalRemoved > 0) {
+      this.state.lastPruneAt = new Date().toISOString();
+      this.logAdminAction(
+        'storage.prune',
+        'database',
+        `events=${removedEvents}, botHits=${removedBotHits}, tokens=${removedTokens}`
+      );
+      this.saveLocal();
+    }
     return {
-      removedEvents: beforeEvents - this.state.eventsBuffer.length,
-      removedExpiredTokens: beforeTokens - this.state.ssoTokens.length,
-      prunedAt: this.state.lastPruneAt,
+      removedEvents,
+      removedExpiredTokens: removedTokens,
+      prunedAt: this.state.lastPruneAt || new Date().toISOString(),
     };
   }
 
@@ -4839,9 +5157,12 @@ class GeniusSeoStore {
     const auditsKb = Math.max(1, Math.round(jsonBytes(this.state.audits) / 1024));
     const kwKb = Math.max(1, Math.round(jsonBytes(this.state.keywords) / 1024));
     const b2MetaKb = Math.max(1, Math.round(jsonBytes(this.state.b2Assets) / 1024));
-    const logsKb = Math.max(1, Math.round(jsonBytes(this.state.auditLogs) / 1024));
-
-    const totalKb = sitesKb + rollupsKb + eventsKb + auditsKb + kwKb + b2MetaKb + logsKb;
+    const logsKb = Math.max(1, Math.round((jsonBytes(this.state.auditLogs) + jsonBytes(this.state.adminAuditLogs)) / 1024));
+    const fullLocalBytes = jsonBytes({ ...this.state, copilotSessions: [], copilotPermissionsByUser: {} });
+    const totalKb = Math.max(
+      Math.round(fullLocalBytes / 1024),
+      sitesKb + rollupsKb + eventsKb + auditsKb + kwKb + b2MetaKb + logsKb
+    );
     const totalBytes = this.liveDbBytes ?? totalKb * 1024;
     const estimatedDiskMb = Number((totalBytes / (1024 * 1024)).toFixed(2));
     const b2TotalBytes = this.state.b2Assets.reduce((sum, a) => sum + a.sizeBytes, 0);
@@ -5213,6 +5534,9 @@ class GeniusSeoStore {
       updatedAt: now,
     };
     this.state.seoDiffGuards.unshift(rec);
+    if (this.state.seoDiffGuards.length > 120) {
+      this.state.seoDiffGuards = this.state.seoDiffGuards.slice(0, 120);
+    }
     this.saveLocal();
     this.invalidateCache('bootstrap');
     return rec;
@@ -6117,7 +6441,7 @@ class GeniusSeoStore {
     }
     this.logAdminAction('agency.profile_updated', 'agency_profile', next.agencyName, ownerEmail);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return next;
   }
 
@@ -6884,7 +7208,7 @@ class GeniusSeoStore {
       },
     };
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return saved;
   }
 
@@ -6928,14 +7252,15 @@ class GeniusSeoStore {
     this.state.blockedEmailDomains = (this.state.blockedEmailDomains || []).filter((d) => d.toLowerCase() !== clean);
     this.saveLocal();
     if (this.supabase) {
-      this.supabase
-        .from('blocked_email_domains')
-        .delete()
-        .eq('domain', clean)
-        .then(
-          () => {},
-          () => {}
-        );
+      Promise.resolve(
+        this.supabase.from('blocked_email_domains').delete().eq('domain', clean)
+      )
+        .then(({ error }) => {
+          if (error) console.warn(`[Supabase delete warning] blocked_email_domains: ${error.message}`);
+        })
+        .catch((err) => {
+          console.warn('[Supabase delete exception] blocked_email_domains:', err instanceof Error ? err.message : err);
+        });
     }
     return this.state.blockedEmailDomains;
   }
@@ -7142,7 +7467,7 @@ class GeniusSeoStore {
     this.state.expertMissions = [mission, ...(this.state.expertMissions || [])].slice(0, 200);
     this.logAdminAction('expert_mission.requested', 'mission', `${mission.siteName} — ${mission.scopeLabel} ($${mission.quotedPriceUsd})`, mission.createdBy);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return mission;
   }
 
@@ -7157,7 +7482,7 @@ class GeniusSeoStore {
     list[idx] = updated;
     this.state.expertMissions = list;
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return updated;
   }
 
@@ -7203,7 +7528,7 @@ class GeniusSeoStore {
     };
     this.state.linkProspects = [record, ...(this.state.linkProspects || [])].slice(0, 500);
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return record;
   }
 
@@ -7223,7 +7548,7 @@ class GeniusSeoStore {
     if (typeof patch.pageUrl === 'string') found.pageUrl = patch.pageUrl;
     found.updatedAt = new Date().toISOString();
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return found;
   }
 
@@ -7233,7 +7558,7 @@ class GeniusSeoStore {
     const removed = (this.state.linkProspects || []).length < before;
     if (removed) {
       this.saveLocal();
-      this.flushSupabaseNow();
+      this.scheduleSupabasePersist();
     }
     return removed;
   }
@@ -7244,7 +7569,7 @@ class GeniusSeoStore {
       id: `lce_${crypto.randomBytes(6).toString('hex')}`,
       createdAt: new Date().toISOString(),
     };
-    this.state.lifecycleEvents = [record, ...(this.state.lifecycleEvents || [])].slice(0, 5000);
+    this.state.lifecycleEvents = [record, ...(this.state.lifecycleEvents || [])].slice(0, 500);
     this.saveLocal();
     return record;
   }
@@ -7581,9 +7906,10 @@ class GeniusSeoStore {
 
   private async initCopilotSplitThreadsSupabase(): Promise<void> {
     if (!this.supabase) return;
-    const { data, error } = await this.supabase
+    // Hash-first fetch: read lightweight metadata first so unchanged owner histories cost ~0 egress
+    const { data: metaRows, error } = await this.supabase
       .from('genius_copilot_threads')
-      .select('owner_key, sessions_json, permissions_json, payload_hash');
+      .select('owner_key, payload_hash');
     if (error) return;
     this.copilotSplitTableAvailable = true;
     recordCopilotStorageMetric({ splitStorageMode: 'supabase_split_threads' });
@@ -7594,29 +7920,79 @@ class GeniusSeoStore {
     }
     if (!this.state.copilotPermissionsByUser) this.state.copilotPermissionsByUser = {};
 
-    if (Array.isArray(data)) {
-      for (const row of data as Array<{
-        owner_key?: string;
-        sessions_json?: unknown;
-        permissions_json?: unknown;
-        payload_hash?: string;
-      }>) {
-        const ok = String(row.owner_key || '').trim().toLowerCase();
+    const localOwnerHashes = new Map<string, string>();
+    const localOwners = new Set<string>([
+      ...(this.state.copilotSessions || []).map((s) => String(s.ownerKey || '').trim().toLowerCase()).filter(Boolean),
+      ...Object.keys(this.state.copilotPermissionsByUser || {}).map((k) => k.trim().toLowerCase()).filter(Boolean),
+    ]);
+    for (const ok of localOwners) {
+      const ownerSessions = this.compactCopilotSessionsPerUser(
+        (this.state.copilotSessions || []).filter((s) => s.ownerKey.toLowerCase() === ok)
+      );
+      const ownerPerms = this.state.copilotPermissionsByUser?.[ok] || null;
+      const hash = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({ sessions: ownerSessions, permissions: ownerPerms }))
+        .digest('hex');
+      localOwnerHashes.set(ok, hash);
+    }
+
+    const ownersToDownload: string[] = [];
+    if (Array.isArray(metaRows)) {
+      for (const meta of metaRows as Array<{ owner_key?: string; payload_hash?: string }>) {
+        const ok = String(meta.owner_key || '').trim().toLowerCase();
         if (!ok) continue;
-        if (typeof row.payload_hash === 'string' && row.payload_hash) {
-          this.lastCopilotOwnerHashes.set(ok, row.payload_hash);
+        const remoteHash = typeof meta.payload_hash === 'string' ? meta.payload_hash : '';
+        if (remoteHash) {
+          this.lastCopilotOwnerHashes.set(ok, remoteHash);
         }
-        if (Array.isArray(row.sessions_json)) {
-          for (const cs of row.sessions_json as CopilotSession[]) {
-            if (!cs?.id) continue;
-            const local = byId.get(cs.id);
-            if (!local || (cs.updatedAt || '') > (local.updatedAt || '')) {
-              byId.set(cs.id, cs);
+        if (!remoteHash || localOwnerHashes.get(ok) !== remoteHash) {
+          ownersToDownload.push(ok);
+        }
+      }
+    }
+
+    if (ownersToDownload.length > 0) {
+      const BATCH_SIZE = 200;
+      for (let i = 0; i < ownersToDownload.length; i += BATCH_SIZE) {
+        const batch = ownersToDownload.slice(i, i + BATCH_SIZE);
+        const batchRes = (await this.supabase
+          .from('genius_copilot_threads')
+          .select('owner_key, sessions_json, permissions_json, payload_hash')
+          .in('owner_key', batch)) as {
+          data: Array<{
+            owner_key?: string;
+            sessions_json?: unknown;
+            permissions_json?: unknown;
+            payload_hash?: string;
+          }> | null;
+          error: { message: string } | null;
+        };
+        if (batchRes.error) {
+          console.warn('[Copilot split hydration warning]', batchRes.error.message);
+          continue;
+        }
+        const batchRows = batchRes.data;
+        if (Array.isArray(batchRows)) {
+          for (const row of batchRows) {
+            const ok = String(row.owner_key || '').trim().toLowerCase();
+            if (!ok) continue;
+            if (typeof row.payload_hash === 'string' && row.payload_hash) {
+              this.lastCopilotOwnerHashes.set(ok, row.payload_hash);
+            }
+            if (Array.isArray(row.sessions_json)) {
+              for (const cs of row.sessions_json as CopilotSession[]) {
+                if (!cs?.id) continue;
+                const local = byId.get(cs.id);
+                if (!local || (cs.updatedAt || '') > (local.updatedAt || '')) {
+                  byId.set(cs.id, cs);
+                }
+              }
+            }
+            if (row.permissions_json && typeof row.permissions_json === 'object' && !this.state.copilotPermissionsByUser[ok]) {
+              this.state.copilotPermissionsByUser[ok] = row.permissions_json as CopilotPermissionSettings;
             }
           }
-        }
-        if (row.permissions_json && typeof row.permissions_json === 'object' && !this.state.copilotPermissionsByUser[ok]) {
-          this.state.copilotPermissionsByUser[ok] = row.permissions_json as CopilotPermissionSettings;
         }
       }
     }
@@ -7644,7 +8020,13 @@ class GeniusSeoStore {
       await this.syncDirtyCopilotOwnersToSupabase();
     }
     // Best-effort DB retention cleanup via SQL helper (safe if migration 007 RPC is installed)
-    void Promise.resolve(this.supabase.rpc('prune_copilot_split_threads')).catch(() => {});
+    Promise.resolve(this.supabase.rpc('prune_copilot_split_threads'))
+      .then(({ error }) => {
+        if (error) console.warn('[Supabase prune_copilot_split_threads warning]', error.message);
+      })
+      .catch((err) => {
+        console.warn('[Supabase prune_copilot_split_threads error]', err instanceof Error ? err.message : String(err));
+      });
   }
 
   private async syncDirtyCopilotOwnersToSupabase(): Promise<void> {
@@ -7750,23 +8132,32 @@ class GeniusSeoStore {
     }
     if (this.supabase && this.supabaseSynced && this.dirtyCopilotOwners.size > 0) {
       if (this.copilotSplitTableAvailable) {
-        await this.syncDirtyCopilotOwnersToSupabase().catch(() => {});
+        await this.syncDirtyCopilotOwnersToSupabase().catch((err) => {
+          console.warn('[Copilot split sync warning]', err instanceof Error ? err.message : String(err));
+        });
       } else {
-        await this.pushStateToSupabase().catch(() => {});
+        await this.pushStateToSupabase().catch((err) => {
+          console.warn('[Supabase push warning]', err instanceof Error ? err.message : String(err));
+        });
       }
     }
   }
 
   private async compactCopilotSplitDisk(): Promise<void> {
-    const tmpPath = `${COPILOT_SESSIONS_PATH}.${process.pid}.tmp`;
+    const tmpPath = `${COPILOT_SESSIONS_PATH}.${process.pid}.${++this.localWriteSeq}.tmp`;
     const payload = JSON.stringify({
       sessions: this.state.copilotSessions || [],
       permissionsByUser: this.state.copilotPermissionsByUser || {},
       updatedAt: new Date().toISOString(),
     });
     await fs.promises.mkdir(DATA_DIR, { recursive: true });
-    await fs.promises.writeFile(tmpPath, payload, 'utf8');
-    await fs.promises.rename(tmpPath, COPILOT_SESSIONS_PATH);
+    try {
+      await fs.promises.writeFile(tmpPath, payload, 'utf8');
+      await fs.promises.rename(tmpPath, COPILOT_SESSIONS_PATH);
+    } catch (err) {
+      await fs.promises.unlink(tmpPath).catch(() => {});
+      throw err;
+    }
     await fs.promises.writeFile(COPILOT_NDJSON_PATH, '', 'utf8');
     this.ndjsonLinesSinceCompact = 0;
     recordCopilotStorageMetric({ ndjsonCompactionsDelta: 1 });
@@ -8084,7 +8475,7 @@ class GeniusSeoStore {
     if (!this.state.agencyCopilotConfigByOwner) this.state.agencyCopilotConfigByOwner = {};
     this.state.agencyCopilotConfigByOwner[key] = next;
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return next;
   }
 
@@ -8224,7 +8615,7 @@ class GeniusSeoStore {
     this.state.siteToolkits[siteId] = next;
     this.saveLocal();
     this.invalidateCache('bootstrap');
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return next;
   }
 
@@ -8265,7 +8656,7 @@ class GeniusSeoStore {
     site.updatedAt = new Date().toISOString();
     this.saveLocal();
     this.invalidateCache('bootstrap');
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return site;
   }
 
@@ -8277,7 +8668,7 @@ class GeniusSeoStore {
     if (!this.state.siteHealthReports) this.state.siteHealthReports = {};
     this.state.siteHealthReports[report.siteId] = report;
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return report;
   }
 
@@ -8303,7 +8694,7 @@ class GeniusSeoStore {
       this.state.siteLeads = this.state.siteLeads.filter((l) => l.siteId !== input.siteId || keepIds.has(l.id));
     }
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return record;
   }
 
@@ -8316,7 +8707,7 @@ class GeniusSeoStore {
     if (!lead) return undefined;
     lead.status = status;
     this.saveLocal();
-    this.flushSupabaseNow();
+    this.scheduleSupabasePersist();
     return lead;
   }
 

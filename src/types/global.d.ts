@@ -36,5 +36,6 @@ export interface GeniisModalApi {
 declare global {
   interface Window {
     GeniisModal?: GeniisModalApi;
+    __GSEO_TOKEN__?: string | null;
   }
 }

@@ -2984,7 +2984,7 @@ class Genuis_SEO_Multilingual_Roles {
       $editor->add_cap('genuis_seo_edit');
       update_option('genuis_seo_roles_init', '1', false);
     }
-    update_option('genuis_seo_roles_version', GENUIS_SEO_DB_VERSION, true);
+    update_option('genuis_seo_roles_version', GENUIS_SEO_DB_VERSION, false);
   }
 }
 `;

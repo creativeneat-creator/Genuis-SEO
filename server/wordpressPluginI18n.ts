@@ -260,18 +260,14 @@ export function buildJedJson(
     messages[id] = [tr];
   }
   return (
-    JSON.stringify(
-      {
-        'translation-revision-date': '2026-12-29 00:00:00+0000',
-        generator: 'Genuis SEO Connector',
-        source: 'assets/js',
-        domain: 'messages',
-        locale_data: {
-          messages,
-        },
+    JSON.stringify({
+      'translation-revision-date': '2026-12-29 00:00:00+0000',
+      generator: 'Genuis SEO Connector',
+      source: 'assets/js',
+      domain: 'messages',
+      locale_data: {
+        messages,
       },
-      null,
-      2
-    ) + '\n'
+    }) + '\n'
   );
 }

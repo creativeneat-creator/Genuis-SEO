@@ -12,10 +12,29 @@ import { validateSafePublicUrl } from './security.js';
 import { safeFetchWithRedirectGuard } from './crawlerService.js';
 
 const SCREENSHOT_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const SCREENSHOT_CACHE_MAX_ENTRIES = 40;
 const screenshotCache = new Map<
   string,
   { expiresAt: number; desktop?: string; mobile?: string; source: 'pagespeed_live' | 'unavailable' }
 >();
+
+function setScreenshotCache(
+  key: string,
+  entry: { desktop?: string; mobile?: string; source: 'pagespeed_live' | 'unavailable' }
+) {
+  const now = Date.now();
+  if (screenshotCache.size >= SCREENSHOT_CACHE_MAX_ENTRIES) {
+    for (const [k, v] of screenshotCache.entries()) {
+      if (v.expiresAt <= now) screenshotCache.delete(k);
+    }
+    while (screenshotCache.size >= SCREENSHOT_CACHE_MAX_ENTRIES) {
+      const oldest = screenshotCache.keys().next().value;
+      if (oldest === undefined) break;
+      screenshotCache.delete(oldest);
+    }
+  }
+  screenshotCache.set(key, { expiresAt: now + SCREENSHOT_CACHE_TTL_MS, ...entry });
+}
 
 const LANG_LABELS: Record<string, string> = {
   fr: 'Français',
@@ -363,12 +382,7 @@ export async function fetchPageSpeedScreenshots(rawUrl: string): Promise<{ deskt
 
   const [mobile, desktop] = await Promise.all([runStrategy('mobile'), runStrategy('desktop')]);
   const source: 'pagespeed_live' | 'unavailable' = mobile || desktop ? 'pagespeed_live' : 'unavailable';
-  screenshotCache.set(cacheKey, {
-    expiresAt: Date.now() + SCREENSHOT_CACHE_TTL_MS,
-    mobile,
-    desktop,
-    source,
-  });
+  setScreenshotCache(cacheKey, { mobile, desktop, source });
   return { mobile, desktop, source };
 }
 
