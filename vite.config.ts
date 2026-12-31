@@ -48,10 +48,31 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/vendor-geo-*.js',
+            '**/vendor-charts-*.js',
+            '**/AdminControlCenter-*.js',
+            '**/AgencyStudioPanel-*.js',
+            '**/AnalyticsView-*.js',
+            '**/ComparatorView-*.js',
+            '**/CompetitorsView-*.js',
+            '**/IntelligenceHubView-*.js',
+            '**/SiteToolkitView-*.js',
+            '**/SurveillanceView-*.js',
+          ],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/assets\/.*\.(?:js|css)$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'lazy-app-chunks-cache',
+                expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                cacheableResponse: { statuses: [0, 200] },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
