@@ -543,7 +543,7 @@ app.get('/api/public/site-config', (req, res) => {
   };
   const etag = `W/"${crypto.createHash('sha1').update(JSON.stringify(body)).digest('hex')}"`;
   res.setHeader('ETag', etag);
-  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
   if (req.headers['if-none-match'] === etag) {
     return res.status(304).end();
   }
@@ -13934,6 +13934,16 @@ function isDefaultBrandUrl(url?: string): boolean {
 }
 
 async function autoRecoverBrandingFromB2() {
+  if (store.getSupabaseClient() && (!store.isSupabaseHydrated() || store.hasStartupReadFailed())) {
+    lastBrandingRecovery = {
+      status: 'skipped',
+      foundCount: 0,
+      recoveredFields: [],
+      error: 'supabase_not_hydrated',
+    };
+    console.warn('[B2 Auto-Recovery] Différé : attente de la lecture initiale Supabase pour éviter d’écraser les réglages cloud.');
+    return;
+  }
   const cfg = getB2Config();
   if (!cfg.configured) {
     lastBrandingRecovery = { status: 'skipped', foundCount: 0, recoveredFields: [], error: 'b2_not_configured' };
@@ -14021,7 +14031,7 @@ async function autoRecoverBrandingFromB2() {
 
   if (recoveredFields.length > 0) {
     store.updateSiteIdentity(patch, 'system:b2-auto-recovery');
-    if (store.getSupabaseClient()) {
+    if (store.getSupabaseClient() && store.isSupabaseHydrated() && !store.hasStartupReadFailed()) {
       try {
         await store.pushStateToSupabase();
       } catch (syncErr) {
@@ -14141,10 +14151,16 @@ async function bootstrapAdminAccountFromEnv(): Promise<void> {
       nextPasswordHash,
       'email'
     );
-    await store.pushStateToSupabase({ force: true }).catch((err) => {
-      console.warn('[Bootstrap Admin Supabase Sync Warning]', err instanceof Error ? err.message : err);
-    });
-    console.log(`[Bootstrap Admin] Administrateur synchronisé (${emailInfo.normalized}, role=admin).`);
+    if (!store.getSupabaseClient() || (store.isSupabaseHydrated() && !store.hasStartupReadFailed())) {
+      await store.pushStateToSupabase({ force: true }).catch((err) => {
+        console.warn('[Bootstrap Admin Supabase Sync Warning]', err instanceof Error ? err.message : err);
+      });
+      console.log(`[Bootstrap Admin] Administrateur synchronisé (${emailInfo.normalized}, role=admin).`);
+    } else {
+      console.warn(
+        `[Bootstrap Admin] Synchronisation cloud différée (${emailInfo.normalized}) : lecture initiale Supabase incomplète, snapshot existant protégé.`
+      );
+    }
   }
 }
 
@@ -14224,7 +14240,11 @@ async function startServer() {
         const raw = cachedIndexHtml || fs.readFileSync(htmlPath, 'utf8');
         const seoHead = buildPublicSeoHead(seoCfg, getEffectiveAppUrl(req));
         const faqs = store.getPlatformFaqs().filter((f) => f.published);
-        const injected = injectSeoHeadIntoHtml(raw, seoHead, faqs, store.getSiteIdentity());
+        const identity = store.getSiteIdentity();
+        const favMatch = String(identity.faviconUrl || '').match(/\/api\/storage\/b2\/public\/([^/?#]+)/);
+        const favAssetId = favMatch ? decodeURIComponent(favMatch[1]) : '';
+        const favAsset = favAssetId ? store.getB2Assets().find((a) => a.id === favAssetId) : undefined;
+        const injected = injectSeoHeadIntoHtml(raw, seoHead, faqs, identity, favAsset?.mimeType);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();

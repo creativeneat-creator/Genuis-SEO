@@ -861,7 +861,8 @@ export function injectSeoHeadIntoHtml(
   rawHtml: string,
   seoHead: PlatformPublicSeoHead,
   publishedFaqs: PlatformFaqItem[],
-  identity: SiteIdentityConfig
+  identity: SiteIdentityConfig,
+  faviconMimeTypeOverride?: string
 ): string {
   let out = rawHtml;
   const safeTitle = escapeHtmlAttr(seoHead.metaTitle || identity.siteName || 'Genuis SEO');
@@ -882,6 +883,48 @@ export function injectSeoHeadIntoHtml(
   );
 
   const extraHead: string[] = [];
+  const rawFavicon = String(identity.faviconUrl || '').trim();
+  if (rawFavicon && !/^data:/i.test(rawFavicon)) {
+    const cleanFavPath = rawFavicon.toLowerCase().split('?')[0];
+    const isDefaultIcon = cleanFavPath === '/icon.svg';
+    const versionedFavicon =
+      !isDefaultIcon && identity.updatedAt
+        ? `${rawFavicon}${rawFavicon.includes('?') ? '&' : '?'}v=${encodeURIComponent(identity.updatedAt)}`
+        : rawFavicon;
+    const safeFavicon = escapeHtmlAttr(versionedFavicon);
+    const mimeType =
+      (faviconMimeTypeOverride || '').trim() ||
+      (cleanFavPath.endsWith('.svg')
+        ? 'image/svg+xml'
+        : cleanFavPath.endsWith('.ico')
+          ? 'image/x-icon'
+          : cleanFavPath.endsWith('.webp')
+            ? 'image/webp'
+            : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
+              ? 'image/jpeg'
+              : 'image/png');
+    const iconTag = `<link rel="icon" type="${escapeHtmlAttr(mimeType)}" href="${safeFavicon}" />`;
+    if (/<link\s+rel=["']icon["'][^>]*>/i.test(out)) {
+      out = out.replace(/<link\s+rel=["']icon["'][^>]*>/i, iconTag);
+    } else {
+      extraHead.push(iconTag);
+    }
+    const shortcutTag = `<link rel="shortcut icon" type="${escapeHtmlAttr(mimeType)}" href="${safeFavicon}" />`;
+    if (/<link\s+rel=["']shortcut icon["'][^>]*>/i.test(out)) {
+      out = out.replace(/<link\s+rel=["']shortcut icon["'][^>]*>/i, shortcutTag);
+    } else {
+      extraHead.push(shortcutTag);
+    }
+    if (mimeType !== 'image/x-icon' && !cleanFavPath.endsWith('.ico') && !isDefaultIcon) {
+      const appleTag = `<link rel="apple-touch-icon" href="${safeFavicon}" />`;
+      if (/<link\s+rel=["']apple-touch-icon["'][^>]*>/i.test(out)) {
+        out = out.replace(/<link\s+rel=["']apple-touch-icon["'][^>]*>/i, appleTag);
+      } else {
+        extraHead.push(appleTag);
+      }
+    }
+  }
+
   if (seoHead.canonicalUrl) {
     extraHead.push(`<link rel="canonical" href="${escapeHtmlAttr(seoHead.canonicalUrl)}/" />`);
   }

@@ -554,6 +554,8 @@ class GeniusSeoStore {
   private syncTimer: NodeJS.Timeout | null = null;
   private supabaseSynced = false;
   private supabaseStartupReadFailed = false;
+  private supabaseRetryTimer: NodeJS.Timeout | null = null;
+  private supabaseInitInFlight: Promise<void> | null = null;
   private lastSupabaseSyncAt: string | null = null;
   private lastSupabaseSyncError: string | null = null;
   private lastMigrationError: string | null = null;
@@ -1218,8 +1220,27 @@ class GeniusSeoStore {
     this.scheduleSupabasePersist();
   }
 
+  public isSupabaseHydrated(): boolean {
+    return this.supabaseSynced;
+  }
+
+  public hasStartupReadFailed(): boolean {
+    return this.supabaseStartupReadFailed;
+  }
+
+  private scheduleSupabaseInitRetry(delayMs = 15_000) {
+    if (!this.supabase || this.supabaseRetryTimer || this.supabaseSynced) return;
+    this.supabaseRetryTimer = setTimeout(() => {
+      this.supabaseRetryTimer = null;
+      if (!this.supabaseSynced && this.supabaseStartupReadFailed) {
+        void this.initSupabaseSync();
+      }
+    }, delayMs);
+    this.supabaseRetryTimer.unref?.();
+  }
+
   private scheduleSupabasePersist() {
-    if (!this.supabase || !this.supabaseSynced) return;
+    if (!this.supabase || !this.supabaseSynced || this.supabaseStartupReadFailed) return;
     if (this.syncTimer) clearTimeout(this.syncTimer);
     // Debounce 3s to slash redundant Supabase writes & egress
     this.syncTimer = setTimeout(() => {
@@ -1230,7 +1251,7 @@ class GeniusSeoStore {
   }
 
   public flushSupabaseNow() {
-    if (!this.supabase) return;
+    if (!this.supabase || !this.supabaseSynced || this.supabaseStartupReadFailed) return;
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
@@ -1288,7 +1309,7 @@ class GeniusSeoStore {
       return false;
     };
 
-    if (!this.supabaseSynced && this.supabaseStartupReadFailed) {
+    if (!this.supabaseSynced) {
       try {
         const { data: snap, error: snapErr } = await this.supabase
           .from('genius_seo_state_snapshot')
@@ -1300,14 +1321,26 @@ class GeniusSeoStore {
           if (!recovered) {
             const errMsg = this.formatSupabaseSyncError(snapErr.message);
             this.lastSupabaseSyncError = errMsg;
+            this.supabaseStartupReadFailed = true;
+            this.scheduleSupabaseInitRetry(15_000);
             return { synced: false, error: errMsg };
           }
           this.supabaseStartupReadFailed = false;
-        } else {
+          this.supabaseSynced = true;
+        } else if (!snap) {
+          // Verified the cloud snapshot table is genuinely empty: safe to push initial state
           this.supabaseStartupReadFailed = false;
-          if (!snap) {
-            this.supabaseSynced = true;
-          }
+          this.supabaseSynced = true;
+        } else {
+          // CRITICAL GUARD: A cloud snapshot ALREADY exists while this process is unhydrated.
+          // Refuse to overwrite cloud configuration with empty defaults; trigger re-hydration instead.
+          const guardMsg =
+            'Lecture initiale Supabase différée : écriture cloud suspendue pour protéger vos réglages existants.';
+          this.lastSupabaseSyncError = guardMsg;
+          this.supabaseStartupReadFailed = true;
+          console.warn('[Supabase Guard]', guardMsg);
+          this.scheduleSupabaseInitRetry(1_000);
+          return { synced: false, error: guardMsg };
         }
       } catch (err) {
         const rawMsg = err instanceof Error ? err.message : String(err);
@@ -1315,13 +1348,16 @@ class GeniusSeoStore {
         if (!recovered) {
           const msg = this.formatSupabaseSyncError(rawMsg);
           this.lastSupabaseSyncError = msg;
+          this.supabaseStartupReadFailed = true;
+          this.scheduleSupabaseInitRetry(15_000);
           return { synced: false, error: msg };
         }
         this.supabaseStartupReadFailed = false;
+        this.supabaseSynced = true;
       }
     }
     try {
-      await this.pushStateToSupabase({ force: !this.supabaseSynced });
+      await this.pushStateToSupabase({ force: true });
       this.supabaseSynced = true;
       return { synced: true };
     } catch (err) {
@@ -1464,11 +1500,14 @@ class GeniusSeoStore {
 
   public async initSupabaseSync(): Promise<void> {
     if (!this.supabase) return;
+    if (this.supabaseInitInFlight) return this.supabaseInitInFlight;
+    const run = async (): Promise<void> => {
     try {
       let snap: { payload?: unknown } | null = null;
       let snapErr: { message: string } | null = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const res = await this.supabase
+      const retryDelays = [500, 1000, 2000, 3000];
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        const res = await this.supabase!
           .from('genius_seo_state_snapshot')
           .select('payload')
           .eq('organization_id', DEFAULT_ORG_UUID)
@@ -1476,20 +1515,25 @@ class GeniusSeoStore {
         snap = res.data;
         snapErr = res.error;
         if (!snapErr) break;
-        if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        if (attempt < retryDelays.length) {
+          await new Promise((r) => setTimeout(r, retryDelays[attempt]));
         }
       }
 
-      // CRITICAL GUARD: Never overwrite Supabase with local demo seed on a transient read error
+      // CRITICAL GUARD: Never overwrite Supabase with local demo/empty seed on a transient read error
       if (snapErr) {
         this.supabaseStartupReadFailed = true;
         this.lastSupabaseSyncError = snapErr.message;
         console.error(
-          '[Supabase init warning] Snapshot read failed; refusing to overwrite cloud state:',
+          '[Supabase init warning] Snapshot read failed; refusing to overwrite cloud state (will retry):',
           snapErr.message
         );
+        this.scheduleSupabaseInitRetry(15_000);
         return;
+      }
+      if (this.supabaseRetryTimer) {
+        clearTimeout(this.supabaseRetryTimer);
+        this.supabaseRetryTimer = null;
       }
       this.supabaseStartupReadFailed = false;
 
@@ -1499,7 +1543,8 @@ class GeniusSeoStore {
           this.state = this.scrubSeedSnapshotKeepingRealConfig(snapPayload);
           await this.hydrateManagedUsersFromSupabaseRelational();
           this.writeLocalOnly();
-          await this.pushStateToSupabase({ force: true });
+          this.supabaseSynced = true;
+          await this.pushStateToSupabase({ force: true, allowOverwriteWhenUnhydrated: true });
         } else {
           // Restore encrypted vault credentials/tokens safely and merge with local secrets
           const preservedCreds = this.state.userCredentials || {};
@@ -1630,24 +1675,34 @@ class GeniusSeoStore {
       } else {
         await this.hydrateManagedUsersFromSupabaseRelational();
         this.writeLocalOnly();
-        await this.pushStateToSupabase({ force: true });
+        this.supabaseSynced = true;
+        await this.pushStateToSupabase({ force: true, allowOverwriteWhenUnhydrated: true });
       }
       await this.initCopilotSplitThreadsSupabase().catch((err) => {
         console.warn('[Copilot split init warning]', err instanceof Error ? err.message : String(err));
       });
       this.supabaseSynced = true;
+      this.supabaseStartupReadFailed = false;
       this.lastSupabaseSyncError = null;
       this.lastMigrationError = null;
       this.lastSupabaseSyncAt = new Date().toISOString();
+      this.invalidateCache('bootstrap');
       await this.refreshSupabaseDbMetrics().catch((err) => {
         console.warn('[Supabase metrics warning]', err instanceof Error ? err.message : String(err));
       });
       console.log('[Genuis SEO V1.0] Supabase PostgreSQL sync active (compact snapshot + 0 media/base64 guard).');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      this.supabaseStartupReadFailed = true;
       this.lastSupabaseSyncError = msg;
-      console.error('[Supabase init warning]', msg);
+      console.error('[Supabase init warning] Will retry hydration in background:', msg);
+      this.scheduleSupabaseInitRetry(15_000);
     }
+    };
+    this.supabaseInitInFlight = run().finally(() => {
+      this.supabaseInitInFlight = null;
+    });
+    return this.supabaseInitInFlight;
   }
 
   private mergeRelationalManagedUserRow(row: {
@@ -1855,8 +1910,16 @@ class GeniusSeoStore {
     force?: boolean;
     skipB2MediaTable?: boolean;
     excludeB2AssetsInSnapshot?: boolean;
+    allowOverwriteWhenUnhydrated?: boolean;
   }): Promise<void> {
     if (!this.supabase) return;
+    if (!opts?.allowOverwriteWhenUnhydrated && (!this.supabaseSynced || this.supabaseStartupReadFailed)) {
+      const reason = this.supabaseStartupReadFailed
+        ? 'supabase_startup_read_failed_refusing_overwrite'
+        : 'supabase_not_hydrated_refusing_overwrite';
+      console.warn(`[Supabase Guard] Skipping pushStateToSupabase (${reason}) to protect existing cloud configuration.`);
+      return;
+    }
     const compactPayload = this.buildCompactSupabaseSnapshot({
       excludeB2AssetsInSnapshot: opts?.excludeB2AssetsInSnapshot,
     });
@@ -2263,6 +2326,7 @@ class GeniusSeoStore {
       await this.pushStateToSupabase({
         force: true,
         skipB2MediaTable: excludeMedia,
+        allowOverwriteWhenUnhydrated: true,
       });
       this.supabaseSynced = true;
       this.supabaseStartupReadFailed = false;
