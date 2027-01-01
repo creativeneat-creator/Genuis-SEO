@@ -237,6 +237,7 @@ import {
 } from './server/otpAuthService.js';
 import {
   analyzePlatformCompetitor,
+  buildDynamicWebManifest,
   buildPlatformSitemapXml,
   buildPublicSeoHead,
   computePlatformWarRoomDecisions,
@@ -244,8 +245,10 @@ import {
   discoverRealGoogleSuggestKeywords,
   injectSeoHeadIntoHtml,
   maskIpAddress,
+  resolveSocialBrandMedia,
   runPlatformLiveAudit,
   validateRobotsTxt,
+  versionBrandAssetUrl,
 } from './server/platformSeoService.js';
 import {
   whatsAdsBridgeService,
@@ -577,6 +580,40 @@ app.get('/sitemap.xml', (req, res) => {
   res.setHeader('Cache-Control', 'public, max-age=300');
   if (req.headers['if-none-match'] === etag) return res.status(304).end();
   return res.send(xml);
+});
+
+// Dynamic PWA manifest & blind icon routes (/favicon.ico, /apple-touch-icon.png) synced with Admin Identity
+app.get('/manifest.webmanifest', (req, res) => {
+  const appUrl = getEffectiveAppUrl(req);
+  const seoCfg = store.getPlatformSeoConfig(appUrl);
+  const seoHead = buildPublicSeoHead(seoCfg, appUrl);
+  const manifest = buildDynamicWebManifest(store.getSiteIdentity(), seoHead, store.getB2Assets());
+  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  return res.json(manifest);
+});
+
+app.get('/favicon.ico', (_req, res, next) => {
+  const identity = store.getSiteIdentity();
+  const rawFavicon = String(identity.faviconUrl || '').trim();
+  const cleanPath = rawFavicon.toLowerCase().split('?')[0];
+  if (rawFavicon && !/^data:/i.test(rawFavicon) && cleanPath !== '/icon.svg') {
+    res.setHeader('Cache-Control', 'no-store, must-revalidate');
+    return res.redirect(302, versionBrandAssetUrl(rawFavicon, identity.updatedAt));
+  }
+  return next();
+});
+
+app.get('/apple-touch-icon.png', (_req, res, next) => {
+  const identity = store.getSiteIdentity();
+  const rawFavicon = String(identity.faviconUrl || '').trim();
+  const cleanPath = rawFavicon.toLowerCase().split('?')[0];
+  const isIco = cleanPath.endsWith('.ico');
+  if (rawFavicon && !/^data:/i.test(rawFavicon) && cleanPath !== '/icon.svg' && !isIco) {
+    res.setHeader('Cache-Control', 'no-store, must-revalidate');
+    return res.redirect(302, versionBrandAssetUrl(rawFavicon, identity.updatedAt));
+  }
+  return next();
 });
 
 // Real first-party telemetry for Genuis SEO itself (IP masked for GDPR, rolling 7-day cap)
@@ -14238,13 +14275,12 @@ async function startServer() {
       }
       try {
         const raw = cachedIndexHtml || fs.readFileSync(htmlPath, 'utf8');
-        const seoHead = buildPublicSeoHead(seoCfg, getEffectiveAppUrl(req));
+        const effectiveUrl = getEffectiveAppUrl(req);
+        const seoHead = buildPublicSeoHead(seoCfg, effectiveUrl);
         const faqs = store.getPlatformFaqs().filter((f) => f.published);
         const identity = store.getSiteIdentity();
-        const favMatch = String(identity.faviconUrl || '').match(/\/api\/storage\/b2\/public\/([^/?#]+)/);
-        const favAssetId = favMatch ? decodeURIComponent(favMatch[1]) : '';
-        const favAsset = favAssetId ? store.getB2Assets().find((a) => a.id === favAssetId) : undefined;
-        const injected = injectSeoHeadIntoHtml(raw, seoHead, faqs, identity, favAsset?.mimeType);
+        const mediaHints = resolveSocialBrandMedia(identity, store.getB2Assets(), seoHead.canonicalUrl || effectiveUrl);
+        const injected = injectSeoHeadIntoHtml(raw, seoHead, faqs, identity, mediaHints);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-cache');
         const acceptEnc = String(req.headers['accept-encoding'] || '').toLowerCase();

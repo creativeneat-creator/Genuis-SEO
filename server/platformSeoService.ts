@@ -857,16 +857,168 @@ function escapeHtmlAttr(val: string): string {
  * Injects real SEO meta tags, optional GA4 gtag.js, GSC meta verification,
  * and Google-compliant Organization + FAQPage JSON-LD (only visible published FAQs).
  */
+export interface SeoHtmlMediaHints {
+  faviconMimeType?: string;
+  ogImageUrl?: string;
+  ogImageMimeType?: string;
+  twitterCard?: 'summary' | 'summary_large_image';
+  requestUrl?: string;
+}
+
+export interface BrandAssetLookupItem {
+  id: string;
+  mimeType?: string;
+}
+
+export function inferBrandAssetMimeType(rawUrl: string, mimeTypeOverride?: string): string {
+  const override = String(mimeTypeOverride || '').trim();
+  if (override) return override;
+  const cleanFavPath = String(rawUrl || '').toLowerCase().split('?')[0];
+  if (cleanFavPath.endsWith('.svg')) return 'image/svg+xml';
+  if (cleanFavPath.endsWith('.ico')) return 'image/x-icon';
+  if (cleanFavPath.endsWith('.webp')) return 'image/webp';
+  if (cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')) return 'image/jpeg';
+  if (cleanFavPath.endsWith('.gif')) return 'image/gif';
+  return 'image/png';
+}
+
+export function versionBrandAssetUrl(rawUrl: string, updatedAt?: string): string {
+  const cleaned = String(rawUrl || '').trim();
+  if (!cleaned || /^data:/i.test(cleaned)) return '';
+  const cleanPath = cleaned.toLowerCase().split('?')[0];
+  if (cleanPath === '/icon.svg' || !updatedAt || /[?&]v=/.test(cleaned)) {
+    return cleaned;
+  }
+  return `${cleaned}${cleaned.includes('?') ? '&' : '?'}v=${encodeURIComponent(updatedAt)}`;
+}
+
+export function resolveAbsoluteBrandAssetUrl(rawUrl: string, baseUrl: string, updatedAt?: string): string {
+  const versioned = versionBrandAssetUrl(rawUrl, updatedAt);
+  if (!versioned) return '';
+  if (/^https?:\/\//i.test(versioned)) return versioned;
+  const cleanBase = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!cleanBase) return versioned;
+  return versioned.startsWith('/') ? `${cleanBase}${versioned}` : `${cleanBase}/${versioned}`;
+}
+
+function findAssetMimeType(rawUrl: string, assets?: BrandAssetLookupItem[]): string | undefined {
+  if (!assets || !rawUrl) return undefined;
+  const m = String(rawUrl).match(/\/api\/storage\/b2\/public\/([^/?#]+)/);
+  if (!m) return undefined;
+  const assetId = decodeURIComponent(m[1]);
+  return assets.find((a) => a.id === assetId)?.mimeType;
+}
+
+export function resolveSocialBrandMedia(
+  identity: SiteIdentityConfig,
+  assets: BrandAssetLookupItem[] | undefined,
+  baseUrl: string
+): SeoHtmlMediaHints {
+  const rawFavicon = String(identity.faviconUrl || '').trim();
+  const favMime = rawFavicon ? inferBrandAssetMimeType(rawFavicon, findAssetMimeType(rawFavicon, assets)) : undefined;
+
+  const candidates: Array<{ url: string; kind: 'logo' | 'favicon'; mime: string }> = [
+    { url: String(identity.logoLightUrl || '').trim(), kind: 'logo' as const },
+    { url: rawFavicon, kind: 'favicon' as const },
+    { url: String(identity.logoDarkUrl || '').trim(), kind: 'logo' as const },
+  ]
+    .filter((c) => {
+      if (!c.url || /^data:/i.test(c.url)) return false;
+      const cleanPath = c.url.toLowerCase().split('?')[0];
+      return cleanPath !== '/icon.svg';
+    })
+    .map((c) => ({
+      ...c,
+      mime: inferBrandAssetMimeType(c.url, findAssetMimeType(c.url, assets)),
+    }));
+
+  // Prefer PNG/JPEG for universal compatibility across WhatsApp, Facebook, iMessage, X & LinkedIn
+  const best =
+    candidates.find((c) => c.mime === 'image/png' || c.mime === 'image/jpeg') ||
+    candidates.find((c) => c.mime === 'image/webp' || c.mime === 'image/gif') ||
+    candidates[0];
+
+  const ogImageUrl = best ? resolveAbsoluteBrandAssetUrl(best.url, baseUrl, identity.updatedAt) : '';
+  return {
+    faviconMimeType: favMime,
+    ogImageUrl: ogImageUrl || undefined,
+    ogImageMimeType: best?.mime,
+    twitterCard: best?.kind === 'favicon' ? 'summary' : 'summary_large_image',
+    requestUrl: baseUrl,
+  };
+}
+
+export function buildDynamicWebManifest(
+  identity: SiteIdentityConfig,
+  seoHead: PlatformPublicSeoHead,
+  assets?: BrandAssetLookupItem[]
+): Record<string, unknown> {
+  const siteName = String(identity.siteName || 'Genuis SEO').trim() || 'Genuis SEO';
+  const rawFavicon = String(identity.faviconUrl || '').trim();
+  const cleanFavPath = rawFavicon.toLowerCase().split('?')[0];
+  const hasCustomFavicon = Boolean(rawFavicon && !/^data:/i.test(rawFavicon) && cleanFavPath !== '/icon.svg');
+
+  const icons: Array<{ src: string; sizes: string; type: string; purpose: string }> = [];
+  if (hasCustomFavicon) {
+    const versionedFav = versionBrandAssetUrl(rawFavicon, identity.updatedAt);
+    const mimeType = inferBrandAssetMimeType(rawFavicon, findAssetMimeType(rawFavicon, assets));
+    if (mimeType === 'image/svg+xml' || mimeType === 'image/x-icon') {
+      icons.push({ src: versionedFav, sizes: 'any', type: mimeType, purpose: 'any' });
+    } else {
+      icons.push(
+        { src: versionedFav, sizes: '192x192', type: mimeType, purpose: 'any' },
+        { src: versionedFav, sizes: '512x512', type: mimeType, purpose: 'any' }
+      );
+    }
+  } else {
+    icons.push(
+      { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    );
+  }
+
+  return {
+    id: '/',
+    name: identity.tagline ? `${siteName} — ${identity.tagline}` : siteName,
+    short_name: siteName,
+    description:
+      identity.shortDescription ||
+      seoHead.metaDescription ||
+      'Plateforme SaaS de référencement naturel, analytics, audit technique et IA.',
+    theme_color: '#0D9488',
+    background_color: '#090D16',
+    display: 'standalone',
+    orientation: 'portrait-primary',
+    start_url: '/',
+    scope: '/',
+    lang: 'fr',
+    icons,
+  };
+}
+
+/**
+ * Injects real SEO meta tags, OpenGraph/Twitter social preview images, favicon/touch icons,
+ * optional GA4 gtag.js, GSC meta verification, and Google-compliant Organization + FAQPage JSON-LD.
+ */
 export function injectSeoHeadIntoHtml(
   rawHtml: string,
   seoHead: PlatformPublicSeoHead,
   publishedFaqs: PlatformFaqItem[],
   identity: SiteIdentityConfig,
-  faviconMimeTypeOverride?: string
+  mediaHintsOrFaviconMime?: string | SeoHtmlMediaHints
 ): string {
+  const hints: SeoHtmlMediaHints =
+    typeof mediaHintsOrFaviconMime === 'string'
+      ? { faviconMimeType: mediaHintsOrFaviconMime }
+      : mediaHintsOrFaviconMime || {};
+
   let out = rawHtml;
-  const safeTitle = escapeHtmlAttr(seoHead.metaTitle || identity.siteName || 'Genuis SEO');
+  const siteName = identity.siteName || 'Genuis SEO';
+  const safeSiteName = escapeHtmlAttr(siteName);
+  const safeTitle = escapeHtmlAttr(seoHead.metaTitle || siteName);
   const safeDesc = escapeHtmlAttr(seoHead.metaDescription || identity.shortDescription || '');
+  const shareBaseUrl = String(seoHead.canonicalUrl || hints.requestUrl || '').trim().replace(/\/+$/, '');
 
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
   out = out.replace(
@@ -881,41 +1033,38 @@ export function injectSeoHeadIntoHtml(
     /<meta\s+property=["']og:description["'][^>]*>/i,
     `<meta property="og:description" content="${safeDesc}" />`
   );
+  out = out.replace(
+    /<meta\s+name=["']apple-mobile-web-app-title["'][^>]*>/i,
+    `<meta name="apple-mobile-web-app-title" content="${safeSiteName}" />`
+  );
 
   const extraHead: string[] = [];
   const rawFavicon = String(identity.faviconUrl || '').trim();
+  let resolvedFaviconMime = '';
+  let absoluteFaviconUrl = '';
+
   if (rawFavicon && !/^data:/i.test(rawFavicon)) {
     const cleanFavPath = rawFavicon.toLowerCase().split('?')[0];
     const isDefaultIcon = cleanFavPath === '/icon.svg';
-    const versionedFavicon =
-      !isDefaultIcon && identity.updatedAt
-        ? `${rawFavicon}${rawFavicon.includes('?') ? '&' : '?'}v=${encodeURIComponent(identity.updatedAt)}`
-        : rawFavicon;
+    const versionedFavicon = versionBrandAssetUrl(rawFavicon, identity.updatedAt);
+    absoluteFaviconUrl = resolveAbsoluteBrandAssetUrl(rawFavicon, shareBaseUrl, identity.updatedAt);
     const safeFavicon = escapeHtmlAttr(versionedFavicon);
-    const mimeType =
-      (faviconMimeTypeOverride || '').trim() ||
-      (cleanFavPath.endsWith('.svg')
-        ? 'image/svg+xml'
-        : cleanFavPath.endsWith('.ico')
-          ? 'image/x-icon'
-          : cleanFavPath.endsWith('.webp')
-            ? 'image/webp'
-            : cleanFavPath.endsWith('.jpg') || cleanFavPath.endsWith('.jpeg')
-              ? 'image/jpeg'
-              : 'image/png');
-    const iconTag = `<link rel="icon" type="${escapeHtmlAttr(mimeType)}" href="${safeFavicon}" />`;
+    resolvedFaviconMime = inferBrandAssetMimeType(rawFavicon, hints.faviconMimeType);
+    const safeMime = escapeHtmlAttr(resolvedFaviconMime);
+
+    const iconTag = `<link rel="icon" type="${safeMime}" href="${safeFavicon}" />`;
     if (/<link\s+rel=["']icon["'][^>]*>/i.test(out)) {
       out = out.replace(/<link\s+rel=["']icon["'][^>]*>/i, iconTag);
     } else {
       extraHead.push(iconTag);
     }
-    const shortcutTag = `<link rel="shortcut icon" type="${escapeHtmlAttr(mimeType)}" href="${safeFavicon}" />`;
+    const shortcutTag = `<link rel="shortcut icon" type="${safeMime}" href="${safeFavicon}" />`;
     if (/<link\s+rel=["']shortcut icon["'][^>]*>/i.test(out)) {
       out = out.replace(/<link\s+rel=["']shortcut icon["'][^>]*>/i, shortcutTag);
     } else {
       extraHead.push(shortcutTag);
     }
-    if (mimeType !== 'image/x-icon' && !cleanFavPath.endsWith('.ico') && !isDefaultIcon) {
+    if (resolvedFaviconMime !== 'image/x-icon' && !cleanFavPath.endsWith('.ico') && !isDefaultIcon) {
       const appleTag = `<link rel="apple-touch-icon" href="${safeFavicon}" />`;
       if (/<link\s+rel=["']apple-touch-icon["'][^>]*>/i.test(out)) {
         out = out.replace(/<link\s+rel=["']apple-touch-icon["'][^>]*>/i, appleTag);
@@ -923,6 +1072,43 @@ export function injectSeoHeadIntoHtml(
         extraHead.push(appleTag);
       }
     }
+  }
+
+  // OpenGraph & Twitter Card social preview metadata
+  const ogImageUrl = hints.ogImageUrl
+    ? resolveAbsoluteBrandAssetUrl(hints.ogImageUrl, shareBaseUrl, identity.updatedAt)
+    : (() => {
+        const cleanFavPath = rawFavicon.toLowerCase().split('?')[0];
+        return rawFavicon && !/^data:/i.test(rawFavicon) && cleanFavPath !== '/icon.svg'
+          ? absoluteFaviconUrl
+          : '';
+      })();
+  const ogImageMime = hints.ogImageMimeType || resolvedFaviconMime || '';
+  const twitterCard = hints.twitterCard || 'summary';
+
+  if (/<meta\s+name=["']twitter:card["'][^>]*>/i.test(out)) {
+    out = out.replace(
+      /<meta\s+name=["']twitter:card["'][^>]*>/i,
+      `<meta name="twitter:card" content="${escapeHtmlAttr(twitterCard)}" />`
+    );
+  } else {
+    extraHead.push(`<meta name="twitter:card" content="${escapeHtmlAttr(twitterCard)}" />`);
+  }
+  extraHead.push(`<meta property="og:site_name" content="${safeSiteName}" />`);
+  extraHead.push(`<meta name="twitter:title" content="${safeTitle}" />`);
+  extraHead.push(`<meta name="twitter:description" content="${safeDesc}" />`);
+
+  if (shareBaseUrl) {
+    extraHead.push(`<meta property="og:url" content="${escapeHtmlAttr(shareBaseUrl)}/" />`);
+  }
+  if (ogImageUrl) {
+    const safeOgImage = escapeHtmlAttr(ogImageUrl);
+    extraHead.push(`<meta property="og:image" content="${safeOgImage}" />`);
+    extraHead.push(`<meta property="og:image:alt" content="${safeSiteName}" />`);
+    if (ogImageMime) {
+      extraHead.push(`<meta property="og:image:type" content="${escapeHtmlAttr(ogImageMime)}" />`);
+    }
+    extraHead.push(`<meta name="twitter:image" content="${safeOgImage}" />`);
   }
 
   if (seoHead.canonicalUrl) {
@@ -944,8 +1130,9 @@ export function injectSeoHeadIntoHtml(
   const graph: Array<Record<string, unknown>> = [
     {
       '@type': 'Organization',
-      name: identity.companyLegalName || identity.siteName || 'Genuis SEO',
+      name: identity.companyLegalName || siteName,
       url: seoHead.canonicalUrl || undefined,
+      logo: ogImageUrl || undefined,
       email: identity.contactEmail || undefined,
       description: seoHead.metaDescription || undefined,
     },
