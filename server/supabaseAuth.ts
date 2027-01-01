@@ -89,10 +89,9 @@ export function getTestAccountsAvailability(): {
   const allowInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
   const reqUser = Boolean(String(process.env.TEST_USER_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_user'));
   const reqAgency = Boolean(String(process.env.TEST_AGENCY_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_agency'));
-  const reqAdmin = Boolean(String(process.env.TEST_ADMIN_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_admin'));
 
   const secPolicy = store.getSecurityPolicy();
-  const policyAccounts = secPolicy.testAccountsEnabled || { user: true, agency: true, admin: true };
+  const policyAccounts = secPolicy.testAccountsEnabled || { user: true, agency: true, admin: false };
   const managedUsers = store.getManagedUsers();
   const isNotSuspended = (userId: string, email: string) => {
     const m = managedUsers.find(
@@ -109,15 +108,11 @@ export function getTestAccountsAvailability(): {
     (!isProd || allowInProd || reqAgency) &&
     policyAccounts.agency !== false &&
     isNotSuspended('usr_test_agency', 'agence@genuis-seo.test');
-  const admin =
-    (!isProd || allowInProd || reqAdmin) &&
-    policyAccounts.admin !== false &&
-    isNotSuspended('usr_test_admin', 'admin@genuis-seo.test');
 
   return {
-    enabled: user || agency || admin,
-    accounts: { user, agency, admin },
-    requirePasswords: { user: reqUser, agency: reqAgency, admin: reqAdmin },
+    enabled: user || agency,
+    accounts: { user, agency, admin: false },
+    requirePasswords: { user: reqUser, agency: reqAgency, admin: false },
   };
 }
 
@@ -129,7 +124,7 @@ const getTestTokenSecret = () =>
 const TEST_TOKEN_PREFIX = 'gtest_v1.';
 const VALID_ACTOR_ROLES: ActorRole[] = ['owner', 'admin', 'agency', 'editor', 'analyst', 'viewer'];
 
-export type TestAccountType = 'user' | 'agency' | 'admin';
+export type TestAccountType = 'user' | 'agency';
 export type ActorRole = 'owner' | 'admin' | 'agency' | 'editor' | 'analyst' | 'viewer';
 
 export const ROLE_RANK: Record<ActorRole, number> = {
@@ -153,12 +148,6 @@ export const TEST_ACCOUNTS: Record<TestAccountType, { userId: string; email: str
     email: 'agence@genuis-seo.test',
     role: 'agency',
     envVar: 'TEST_AGENCY_PASSWORD',
-  },
-  admin: {
-    userId: 'usr_test_admin',
-    email: 'admin@genuis-seo.test',
-    role: 'admin',
-    envVar: 'TEST_ADMIN_PASSWORD',
   },
 };
 
@@ -195,11 +184,11 @@ export async function verifyTestAccountPasswordAsync(
   accountType: TestAccountType,
   suppliedPassword: string | undefined
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const meta = TEST_ACCOUNTS[accountType];
   const availability = getTestAccountsAvailability();
-  if (!availability.accounts[accountType]) {
+  if (!meta || !availability.accounts[accountType]) {
     return { ok: false, status: 403, error: 'test_account_disabled' };
   }
-  const meta = TEST_ACCOUNTS[accountType];
   const configuredPassword = String(process.env[meta.envVar] || '').trim();
   const storedHash = store.getUserPasswordHash(meta.userId);
   const isProd = process.env.NODE_ENV === 'production';
@@ -239,11 +228,11 @@ export function verifyTestAccountPassword(
   accountType: TestAccountType,
   suppliedPassword: string | undefined
 ): { ok: true } | { ok: false; status: number; error: string } {
+  const meta = TEST_ACCOUNTS[accountType];
   const availability = getTestAccountsAvailability();
-  if (!availability.accounts[accountType]) {
+  if (!meta || !availability.accounts[accountType]) {
     return { ok: false, status: 403, error: 'test_account_disabled' };
   }
-  const meta = TEST_ACCOUNTS[accountType];
   const configuredPassword = String(process.env[meta.envVar] || '').trim();
   const storedHash = store.getUserPasswordHash(meta.userId);
   const isProd = process.env.NODE_ENV === 'production';
@@ -393,15 +382,16 @@ export async function verifySupabaseBearerToken(req: Request): Promise<VerifiedA
 function applyManagedUserPolicy(
   actor: VerifiedActor
 ): { ok: true; actor: VerifiedActor } | { ok: false; status: number; error: string } {
+  if (actor.userId === 'usr_test_admin' || actor.email?.toLowerCase() === 'admin@genuis-seo.test') {
+    return { ok: false, status: 403, error: 'test_account_disabled' };
+  }
   const testTypeByUserId: Record<string, TestAccountType | undefined> = {
     usr_test_user: 'user',
     usr_test_agency: 'agency',
-    usr_test_admin: 'admin',
   };
   const testTypeByEmail: Record<string, TestAccountType | undefined> = {
     'user@genuis-seo.test': 'user',
     'agence@genuis-seo.test': 'agency',
-    'admin@genuis-seo.test': 'admin',
   };
   const inferredTestType =
     actor.testAccountType ||

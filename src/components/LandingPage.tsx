@@ -121,7 +121,7 @@ interface LandingPageProps {
   onOpenPublicPage?: (slug: PublicPageSlug) => void;
   publicPages?: Array<{ slug: PublicPageSlug; published: boolean }>;
   onOpenAuth?: (mode?: 'login' | 'signup') => void;
-  onDemoLogin?: (mode: 'user' | 'agency' | 'admin') => void;
+  onDemoLogin?: (mode: 'user' | 'agency') => void;
   isAuthenticated?: boolean;
   testAccountsEnabled?: boolean;
   testAccounts?: TestAccountsAvailability;
@@ -605,8 +605,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const showTestUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
   const showTestAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
-  const showTestAdmin = testAccounts ? testAccounts.accounts.admin : testAccountsEnabled;
-  const anyTestVisible = showTestUser || showTestAgency || showTestAdmin;
+  const anyTestVisible = showTestUser || showTestAgency;
   const { countryCode, currency: localeCurrency, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
   const { showLogo, showText } = getBrandDisplayFlags(identity);
@@ -1073,16 +1072,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   >
                     <span>Agence Pro</span>
                     {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
-                  </button>
-                )}
-                {showTestAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                    className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 font-semibold hover:border-indigo-500 transition-colors inline-flex items-center gap-1.5"
-                  >
-                    <span>Administrateur</span>
-                    {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80" />}
                   </button>
                 )}
               </div>
@@ -3652,16 +3641,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   <span>{lang === 'fr' ? 'Test Agence' : 'Test Agency'}</span>
                   {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
-                </button>
-              )}
-              {showTestAdmin && (
-                <button
-                  type="button"
-                  onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                  className="text-indigo-700 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
-                >
-                  <span>Test Admin</span>
-                  {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80" />}
                 </button>
               )}
             </div>

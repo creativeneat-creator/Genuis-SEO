@@ -44,7 +44,7 @@ interface AuthPageProps {
   onToggleTheme: () => void;
   onBackHome: () => void;
   onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin' | 'agencyHome') => void;
-  onQuickTestLogin: (accountType: 'user' | 'agency' | 'admin', password?: string) => Promise<void>;
+  onQuickTestLogin: (accountType: 'user' | 'agency', password?: string) => Promise<void>;
   testAccountsEnabled?: boolean;
   testAccounts?: TestAccountsAvailability;
   onTestAccountsSync?: (next: TestAccountsAvailability) => void;
@@ -675,16 +675,16 @@ export function AuthPage({
     }
   };
 
-  const [pendingTestShortcut, setPendingTestShortcut] = useState<'user' | 'agency' | 'admin' | null>(null);
+  const [pendingTestShortcut, setPendingTestShortcut] = useState<'user' | 'agency' | null>(null);
 
-  const handleTestShortcut = async (accountType: 'user' | 'agency' | 'admin') => {
+  const handleTestShortcut = async (accountType: 'user' | 'agency') => {
     const needsPwd = Boolean(testAccounts?.requirePasswords?.[accountType]);
     if (needsPwd && !testPassword.trim()) {
       setRequireTestPwd(true);
       setPendingTestShortcut(accountType);
       setError(
         isFr
-          ? `Mot de passe requis pour le compte test ${accountType === 'admin' ? 'Admin' : accountType === 'agency' ? 'Agence' : 'User'}.`
+          ? `Mot de passe requis pour le compte test ${accountType === 'agency' ? 'Agence' : 'User'}.`
           : `Password required for ${accountType} test account.`
       );
       return;
@@ -1565,10 +1565,9 @@ export function AuthPage({
             {(() => {
               const showUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
               const showAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
-              const showAdmin = testAccounts ? testAccounts.accounts.admin : testAccountsEnabled;
-              const count = [showUser, showAgency, showAdmin].filter(Boolean).length;
+              const count = [showUser, showAgency].filter(Boolean).length;
               if (count === 0) return null;
-              const gridCls = count === 3 ? 'grid-cols-3' : count === 2 ? 'grid-cols-2' : 'grid-cols-1';
+              const gridCls = count === 2 ? 'grid-cols-2' : 'grid-cols-1';
               return (
                 <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
                   <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -1627,18 +1626,6 @@ export function AuthPage({
                         <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                         <span>{isFr ? 'Agence' : 'Agency'}</span>
                         {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
-                      </button>
-                    )}
-                    {showAdmin && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleTestShortcut('admin')}
-                        className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20 hover:border-indigo-500 text-xs font-semibold text-indigo-800 dark:text-indigo-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                      >
-                        <Shield className="w-3.5 h-3.5 shrink-0" />
-                        <span>Admin</span>
-                        {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80 shrink-0" />}
                       </button>
                     )}
                   </div>

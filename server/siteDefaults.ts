@@ -353,20 +353,6 @@ export function buildDefaultManagedUsers(): ManagedUserRecord[] {
   const now = new Date().toISOString();
   return [
     {
-      id: 'usr_test_admin',
-      fullName: 'Compte Test Admin',
-      email: 'admin@genuis-seo.test',
-      role: 'admin',
-      status: 'active',
-      planCode: 'agency',
-      company: 'Groupe Genuis Box',
-      countryCode: 'BJ',
-      sitesCount: 0,
-      lastLoginAt: now,
-      createdAt: now,
-      notes: 'Compte test administrateur plateforme (tous droits, remises grossistes agence).',
-    },
-    {
       id: 'usr_test_agency',
       fullName: 'Compte Test Agence',
       email: 'agence@genuis-seo.test',

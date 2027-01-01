@@ -379,11 +379,11 @@ export const api = {
       '/api/public/locale-detect'
     ),
 
-  loginTestAccount: (accountType: 'user' | 'agency' | 'admin', password?: string) =>
+  loginTestAccount: (accountType: 'user' | 'agency', password?: string) =>
     apiJson<{
       ok: boolean;
       token: string;
-      actor: { userId: string; email: string; role: string; testAccountType?: 'user' | 'agency' | 'admin' };
+      actor: { userId: string; email: string; role: string; testAccountType?: 'user' | 'agency' };
     }>('/api/auth/test-login', {
       method: 'POST',
       body: JSON.stringify({ accountType, ...(password ? { password } : {}) }),

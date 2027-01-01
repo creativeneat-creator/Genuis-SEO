@@ -725,7 +725,7 @@ app.post('/api/auth/demo-session', (_req, res) => {
 
 app.post('/api/auth/test-login', authLimiter, async (req, res) => {
   const schema = z.object({
-    accountType: z.enum(['user', 'agency', 'admin']),
+    accountType: z.enum(['user', 'agency']),
     password: z.string().max(200).optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -9409,7 +9409,6 @@ app.get('/api/profile/me', requireApiActor(), (req: AuthenticatedRequest, res) =
   const testMap: Record<string, TestAccountType | undefined> = {
     usr_test_user: 'user',
     usr_test_agency: 'agency',
-    usr_test_admin: 'admin',
   };
   const testType = actor.testAccountType || testMap[rec.id];
   const hasEnvTestPwd = Boolean(testType && String(process.env[TEST_ACCOUNTS[testType].envVar] || '').trim());
@@ -9604,7 +9603,6 @@ app.post('/api/profile/me/password', requireApiActor(), otpLimiter, async (req: 
   const testMap: Record<string, TestAccountType | undefined> = {
     usr_test_user: 'user',
     usr_test_agency: 'agency',
-    usr_test_admin: 'admin',
   };
   const testType = actor.testAccountType || testMap[rec.id];
   if (existingHash) {
@@ -10223,9 +10221,15 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
   // 1. Check sovereign scrypt credential stored in our database
   if (managed) {
+    if (managed.id === 'usr_test_admin' || managed.email.toLowerCase() === 'admin@genuis-seo.test') {
+      return res.status(403).json({
+        ok: false,
+        error: 'test_account_disabled',
+        message: lang === 'en' ? 'This test account has been removed.' : 'Ce compte test a été supprimé.',
+      });
+    }
     const storedHash = store.getUserPasswordHash(managed.id);
     const testAccountMap: Record<string, TestAccountType | undefined> = {
-      usr_test_admin: 'admin',
       usr_test_agency: 'agency',
       usr_test_user: 'user',
     };
@@ -10242,13 +10246,11 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     }
     const validStored = Boolean(storedHash && (await verifyPasswordAgainstHashAsync(password, storedHash)));
     const testEnvVar =
-      testAccountType === 'admin'
-        ? process.env.TEST_ADMIN_PASSWORD
-        : testAccountType === 'agency'
-          ? process.env.TEST_AGENCY_PASSWORD
-          : testAccountType === 'user'
-            ? process.env.TEST_USER_PASSWORD
-            : '';
+      testAccountType === 'agency'
+        ? process.env.TEST_AGENCY_PASSWORD
+        : testAccountType === 'user'
+          ? process.env.TEST_USER_PASSWORD
+          : '';
     const validEnvTest =
       !validStored &&
       !storedHash &&
@@ -10296,25 +10298,38 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       if (sbRes.ok && sbData.access_token && sbData.user?.id) {
         loginFailuresByEmail.delete(info.canonical);
         const actor = await ensureUserMembership(sbData.user.id, sbData.user.email || info.normalized);
+        const existingManaged = store
+          .getManagedUsers()
+          .find(
+            (u) =>
+              u.id === actor.userId ||
+              u.email.toLowerCase() === actor.email.toLowerCase() ||
+              normalizeCanonicalEmail(u.email).canonical === info.canonical
+          );
+        const effectiveRole: ActorRole =
+          existingManaged && (ROLE_RANK[existingManaged.role as ActorRole] || 0) > (ROLE_RANK[actor.role] || 0)
+            ? (existingManaged.role as ActorRole)
+            : actor.role;
+        const effectiveActor = { ...actor, role: effectiveRole };
         store.upsertRegisteredManagedUser(
           {
-            id: actor.userId,
-            email: actor.email,
-            fullName: sbData.user.user_metadata?.full_name || actor.email.split('@')[0],
-            role: actor.role,
+            id: existingManaged?.id || effectiveActor.userId,
+            email: effectiveActor.email,
+            fullName: existingManaged?.fullName || sbData.user.user_metadata?.full_name || effectiveActor.email.split('@')[0],
+            role: effectiveRole,
             status: 'active',
-            planCode: 'free',
-            countryCode: 'FR',
-            sitesCount: 0,
+            planCode: existingManaged?.planCode || 'free',
+            countryCode: existingManaged?.countryCode || 'FR',
+            sitesCount: existingManaged?.sitesCount || 0,
             emailVerified: true,
-            createdAt: new Date().toISOString(),
+            createdAt: existingManaged?.createdAt || new Date().toISOString(),
             lastLoginAt: new Date().toISOString(),
           },
           undefined,
           'email'
         );
         store.flushSupabaseNow();
-        return res.json({ ok: true, token: sbData.access_token, actor, actorLocale: getActorLocalePrefs(actor) });
+        return res.json({ ok: true, token: sbData.access_token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
       }
     } catch {
       // Fall through to generic invalid_credentials response
@@ -10912,12 +10927,12 @@ app.patch('/api/admin/security-policy', requireApiActor('admin'), async (req: Au
     }
   }
 
-  const currentTest = current.testAccountsEnabled || { user: true, agency: true, admin: true };
+  const currentTest = current.testAccountsEnabled || { user: true, agency: true, admin: false };
   const mergedTestAccounts = data.testAccountsEnabled
     ? {
         user: data.testAccountsEnabled.user ?? currentTest.user,
         agency: data.testAccountsEnabled.agency ?? currentTest.agency,
-        admin: data.testAccountsEnabled.admin ?? currentTest.admin,
+        admin: false,
       }
     : undefined;
 
@@ -13699,10 +13714,109 @@ async function autoRecoverBrandingFromB2() {
   };
 }
 
+async function bootstrapAdminAccountFromEnv(): Promise<void> {
+  const rawEmail = String(process.env.BOOTSTRAP_ADMIN_EMAIL || '').trim();
+  if (!rawEmail) return;
+  const emailInfo = normalizeCanonicalEmail(rawEmail);
+  if (!emailInfo.domain) {
+    console.warn('[Bootstrap Admin] Invalid BOOTSTRAP_ADMIN_EMAIL ignored.');
+    return;
+  }
+  const bootstrapPassword = String(process.env.BOOTSTRAP_ADMIN_PASSWORD || '').trim();
+  const forcePassword = String(process.env.BOOTSTRAP_ADMIN_FORCE_PASSWORD || '').toLowerCase() === 'true';
+
+  const existingLocal = store
+    .getManagedUsers()
+    .find(
+      (u) =>
+        u.email.toLowerCase() === emailInfo.normalized ||
+        normalizeCanonicalEmail(u.email).canonical === emailInfo.canonical
+    );
+
+  // Check Supabase managed_users for an existing row ID to avoid unique-email conflicts
+  let supabaseUserId: string | undefined;
+  let supabasePasswordHash: string | undefined;
+  const sb = store.getSupabaseClient();
+  if (sb) {
+    try {
+      const { data: existingSbRow } = await sb
+        .from('managed_users')
+        .select('id, password_hash')
+        .or(`email.eq.${emailInfo.normalized},canonical_email.eq.${emailInfo.canonical}`)
+        .limit(1)
+        .maybeSingle();
+      if (existingSbRow?.id) {
+        supabaseUserId = String(existingSbRow.id);
+      }
+      if (existingSbRow?.password_hash) {
+        supabasePasswordHash = String(existingSbRow.password_hash);
+      }
+    } catch {
+      // Ignore if table not migrated yet
+    }
+  }
+
+  const userId =
+    existingLocal?.id ||
+    supabaseUserId ||
+    `usr_admin_${crypto.createHash('sha256').update(emailInfo.canonical).digest('hex').slice(0, 12)}`;
+
+  const existingHash = store.getUserPasswordHash(userId) || supabasePasswordHash || null;
+  let nextPasswordHash: string | undefined = existingHash || undefined;
+  let passwordUpdated = false;
+  if (bootstrapPassword && (!existingHash || forcePassword)) {
+    nextPasswordHash = await hashPasswordWithSaltAsync(bootstrapPassword);
+    passwordUpdated = true;
+  }
+
+  const needsRolePromotion =
+    !existingLocal ||
+    (existingLocal.role !== 'owner' && existingLocal.role !== 'admin') ||
+    existingLocal.status !== 'active' ||
+    existingLocal.emailVerified === false ||
+    existingLocal.id !== userId;
+
+  if (needsRolePromotion || passwordUpdated) {
+    const nowIso = new Date().toISOString();
+    store.upsertRegisteredManagedUser(
+      {
+        id: userId,
+        email: emailInfo.normalized,
+        fullName:
+          existingLocal?.fullName ||
+          String(process.env.BOOTSTRAP_ADMIN_NAME || '').trim() ||
+          emailInfo.localPart ||
+          'Administrateur',
+        role: existingLocal?.role === 'owner' ? 'owner' : 'admin',
+        status: 'active',
+        planCode: 'agency',
+        company: existingLocal?.company || store.getSiteIdentity().siteName || 'Genuis SEO',
+        countryCode: existingLocal?.countryCode || 'FR',
+        sitesCount: existingLocal?.sitesCount || 0,
+        emailVerified: true,
+        accountLocked: false,
+        forcePasswordReset: false,
+        lastLoginAt: existingLocal?.lastLoginAt || nowIso,
+        createdAt: existingLocal?.createdAt || nowIso,
+        notes: existingLocal?.notes || 'Compte administrateur synchronisé (bootstrap serveur / Supabase).',
+      },
+      nextPasswordHash,
+      'email'
+    );
+    await store.pushStateToSupabase({ force: true }).catch((err) => {
+      console.warn('[Bootstrap Admin Supabase Sync Warning]', err instanceof Error ? err.message : err);
+    });
+    console.log(`[Bootstrap Admin] Administrateur synchronisé (${emailInfo.normalized}, role=admin).`);
+  }
+}
+
 async function startServer() {
   store.setMigrationRunner(ensureDatabaseMigrations);
   await ensureDatabaseMigrations();
   await store.initSupabaseSync();
+  await bootstrapAdminAccountFromEnv().catch((err) => {
+    console.warn('[Bootstrap Admin Error]', err instanceof Error ? err.message : err);
+  });
   await autoRecoverBrandingFromB2().catch((err) => {
     console.warn('[B2 Auto-Recovery Error]', err instanceof Error ? err.message : err);
   });

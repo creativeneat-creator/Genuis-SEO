@@ -164,7 +164,7 @@ async function main() {
   });
 
   await test('Live SSRF protection blocks localhost, metadata, and private IP on POST /api/sites', async () => {
-    const { token } = createTestAccountToken('admin');
+    const { token } = createTestAccountToken('user');
     for (const badUrl of ['http://127.0.0.1:8080', 'http://169.254.169.254/latest/meta-data', 'http://10.0.0.1']) {
       const res = await fetch(`${DEV_BASE_URL}/api/sites`, {
         method: 'POST',

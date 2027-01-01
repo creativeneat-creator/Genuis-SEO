@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2, Lock, Shield, ShieldCheck, User } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, Lock, ShieldCheck, User } from 'lucide-react';
 import type { Lang, TestAccountsAvailability, TestAccountsEnabledMap } from '../../../shared/types';
 import { api, clearBootstrapCache } from '../../lib/api';
 
@@ -12,7 +12,7 @@ interface TestAccountsToggleCardProps {
   compact?: boolean;
 }
 
-const DEFAULT_MAP: TestAccountsEnabledMap = { user: true, agency: true, admin: true };
+const DEFAULT_MAP: TestAccountsEnabledMap = { user: true, agency: true, admin: false };
 
 export function TestAccountsToggleCard({
   lang,
@@ -51,7 +51,7 @@ export function TestAccountsToggleCard({
           setAccounts({
             user: map.user !== false,
             agency: map.agency !== false,
-            admin: map.admin !== false,
+            admin: false,
           });
         }
         if (res.testAccounts?.requirePasswords) {
@@ -107,17 +107,17 @@ export function TestAccountsToggleCard({
     };
   }, []);
 
-  const activeCount = [accounts.user, accounts.agency, accounts.admin].filter(Boolean).length;
-  const isUsingTestAdmin = (currentActorEmail || '').trim().toLowerCase() === 'admin@genuis-seo.test';
+  const activeCount = [accounts.user, accounts.agency].filter(Boolean).length;
 
   const commitChange = async (nextMap: TestAccountsEnabledMap) => {
+    const normalizedMap: TestAccountsEnabledMap = { ...nextMap, admin: false };
     setSaving(true);
     setPendingSelfAdminDisable(null);
     const prev = accounts;
-    setAccounts(nextMap);
+    setAccounts(normalizedMap);
     try {
-      const res = await api.adminUpdateSecurityPolicy({ testAccountsEnabled: nextMap });
-      const savedMap: TestAccountsEnabledMap = res.policy?.testAccountsEnabled || nextMap;
+      const res = await api.adminUpdateSecurityPolicy({ testAccountsEnabled: normalizedMap });
+      const savedMap: TestAccountsEnabledMap = { ...(res.policy?.testAccountsEnabled || normalizedMap), admin: false };
       setAccounts(savedMap);
       clearBootstrapCache();
       window.dispatchEvent(
@@ -135,18 +135,18 @@ export function TestAccountsToggleCard({
         }
       }
       onUpdated?.(savedMap, res.testAccounts);
-      const nextCount = [savedMap.user, savedMap.agency, savedMap.admin].filter(Boolean).length;
+      const nextCount = [savedMap.user, savedMap.agency].filter(Boolean).length;
       const msg = res.syncWarning
         ? isFr
-          ? `Comptes test enregistrés localement (${nextCount}/3 actifs), avertissement sync Supabase : ${res.syncWarning}`
-          : `Test accounts saved locally (${nextCount}/3 active), Supabase sync warning: ${res.syncWarning}`
+          ? `Comptes test enregistrés localement (${nextCount}/2 actifs), avertissement sync Supabase : ${res.syncWarning}`
+          : `Test accounts saved locally (${nextCount}/2 active), Supabase sync warning: ${res.syncWarning}`
         : nextCount === 0
           ? isFr
-            ? 'Les 3 comptes test sont maintenant désactivés et synchronisés partout.'
-            : 'All 3 test accounts are now disabled and synced everywhere.'
+            ? 'Les 2 comptes test sont maintenant désactivés et synchronisés partout.'
+            : 'Both test accounts are now disabled and synced everywhere.'
           : isFr
-            ? `Comptes test mis à jour (${nextCount}/3 actif(s)) et synchronisés partout.`
-            : `Test accounts updated (${nextCount}/3 active) and synced everywhere.`;
+            ? `Comptes test mis à jour (${nextCount}/2 actif(s)) et synchronisés partout.`
+            : `Test accounts updated (${nextCount}/2 active) and synced everywhere.`;
       onNotify?.(msg, !res.syncWarning);
     } catch (err) {
       setAccounts(prev);
@@ -161,11 +161,6 @@ export function TestAccountsToggleCard({
 
   const requestUpdate = (nextMap: TestAccountsEnabledMap) => {
     if (saving || loading) return;
-    const disablingAdminWhileUsingIt = isUsingTestAdmin && accounts.admin && !nextMap.admin;
-    if (disablingAdminWhileUsingIt) {
-      setPendingSelfAdminDisable(nextMap);
-      return;
-    }
     void commitChange(nextMap);
   };
 
@@ -200,14 +195,6 @@ export function TestAccountsToggleCard({
       icon: ShieldCheck,
       accent: 'text-amber-600 dark:text-amber-400',
     },
-    {
-      key: 'admin',
-      title: isFr ? 'Compte Test Admin' : 'Admin Test Account',
-      email: 'admin@genuis-seo.test',
-      desc: isFr ? 'Console administrateur globale' : 'Global platform admin console',
-      icon: Shield,
-      accent: 'text-indigo-600 dark:text-indigo-400',
-    },
   ];
 
   return (
@@ -220,37 +207,37 @@ export function TestAccountsToggleCard({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              {isFr ? 'Contrôle des 3 comptes test (Accès rapide)' : '3 Test Accounts Control (Quick Access)'}
+              {isFr ? 'Contrôle des comptes test (Accès rapide démo)' : 'Demo Test Accounts Control (Quick Access)'}
             </h2>
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
                 activeCount === 0
                   ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
-                  : activeCount === 3
+                  : activeCount === 2
                     ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                     : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
               }`}
             >
               {activeCount === 0
-                ? isFr ? '0 / 3 actifs (tous désactivés)' : '0 / 3 active (all disabled)'
-                : isFr ? `${activeCount} / 3 actif(s)` : `${activeCount} / 3 active`}
+                ? isFr ? '0 / 2 actifs (désactivés)' : '0 / 2 active (disabled)'
+                : isFr ? `${activeCount} / 2 actif(s)` : `${activeCount} / 2 active`}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {isFr
-              ? 'Désactivez 1, 2 ou les 3 comptes test ensemble. Synchronisé immédiatement sur l’accueil, la connexion, la barre latérale, l’API et Supabase.'
-              : 'Disable 1, 2, or all 3 test accounts together. Synced immediately across landing, login, sidebar, API, and Supabase.'}
+              ? 'Désactivez 1 ou les 2 comptes test (User / Agence). Le compte test Admin a été supprimé. Synchronisé partout.'
+              : 'Disable 1 or both demo test accounts (User / Agency). Admin test account has been removed. Synced everywhere.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            disabled={saving || loading || activeCount === 3}
-            onClick={() => requestUpdate({ user: true, agency: true, admin: true })}
+            disabled={saving || loading || activeCount === 2}
+            onClick={() => requestUpdate({ user: true, agency: true, admin: false })}
             className="min-h-[34px] px-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-45 transition-colors cursor-pointer"
           >
-            {isFr ? 'Tout activer (3)' : 'Enable all (3)'}
+            {isFr ? 'Tout activer (2)' : 'Enable all (2)'}
           </button>
           <button
             type="button"
@@ -258,7 +245,7 @@ export function TestAccountsToggleCard({
             onClick={() => requestUpdate({ user: false, agency: false, admin: false })}
             className="min-h-[34px] px-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 text-xs font-semibold hover:bg-rose-100 dark:hover:bg-rose-950/60 disabled:opacity-45 transition-colors cursor-pointer"
           >
-            {isFr ? 'Désactiver les 3' : 'Disable all 3'}
+            {isFr ? 'Désactiver les 2' : 'Disable all 2'}
           </button>
         </div>
       </div>
@@ -300,7 +287,7 @@ export function TestAccountsToggleCard({
           <span>{isFr ? 'Chargement de l’état des comptes test…' : 'Loading test account status…'}</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {items.map((item) => {
             const Icon = item.icon;
             const enabled = accounts[item.key];

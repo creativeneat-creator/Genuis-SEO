@@ -293,7 +293,7 @@ export default function App() {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const [pendingTestPwdAccount, setPendingTestPwdAccount] = useState<'user' | 'agency' | 'admin' | null>(null);
+  const [pendingTestPwdAccount, setPendingTestPwdAccount] = useState<'user' | 'agency' | null>(null);
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [activationSite, setActivationSite] = useState<SiteRecord | null>(null);
   const [agencySetupModalOpen, setAgencySetupModalOpen] = useState(false);
@@ -1076,7 +1076,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDemoLogin = async (accountType: 'user' | 'agency' | 'admin') => {
+  const handleDemoLogin = async (accountType: 'user' | 'agency') => {
     try {
       const res = await api.loginTestAccount(accountType);
       setInMemoryAccessToken(res.token);
@@ -1090,27 +1090,19 @@ export default function App() {
         setSelectedAgencyClientId(null);
         setSelectedAdminAccountId(null);
         setView('agencyHome');
-      } else if (accountType === 'admin') {
-        setSelectedAdminAccountId(null);
-        setSelectedAgencyClientId(null);
-        setView('adminHome');
       } else {
         setSelectedAdminAccountId(null);
         setSelectedAgencyClientId(null);
         setView('overview');
       }
       showToast(
-        accountType === 'admin'
+        accountType === 'agency'
           ? lang === 'fr'
-            ? 'Connecté : compte test Admin.'
-            : 'Signed in: Admin test account.'
-          : accountType === 'agency'
-            ? lang === 'fr'
-              ? 'Connecté : compte test Agence Pro (non-admin).'
-              : 'Signed in: Agency Pro test account (non-admin).'
-            : lang === 'fr'
-              ? 'Connecté : compte test User.'
-              : 'Signed in: User test account.'
+            ? 'Connecté : compte test Agence Pro (non-admin).'
+            : 'Signed in: Agency Pro test account (non-admin).'
+          : lang === 'fr'
+            ? 'Connecté : compte test User.'
+            : 'Signed in: User test account.'
       );
       await loadBootstrap(activeSiteId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1503,27 +1495,19 @@ export default function App() {
               setSelectedAgencyClientId(null);
               setSelectedAdminAccountId(null);
               setView('agencyHome');
-            } else if (accountType === 'admin') {
-              setSelectedAdminAccountId(null);
-              setSelectedAgencyClientId(null);
-              setView('adminHome');
             } else {
               setSelectedAdminAccountId(null);
               setSelectedAgencyClientId(null);
               setView('overview');
             }
             showToast(
-              accountType === 'admin'
+              accountType === 'agency'
                 ? lang === 'fr'
-                  ? 'Connecté : compte test Admin.'
-                  : 'Signed in: Admin test account.'
-                : accountType === 'agency'
-                  ? lang === 'fr'
-                    ? 'Connecté : compte test Agence Pro.'
-                    : 'Signed in: Agency Pro test account.'
-                  : lang === 'fr'
-                    ? 'Connecté : compte test User.'
-                    : 'Signed in: User test account.'
+                  ? 'Connecté : compte test Agence Pro.'
+                  : 'Signed in: Agency Pro test account.'
+                : lang === 'fr'
+                  ? 'Connecté : compte test User.'
+                  : 'Signed in: User test account.'
             );
             await loadBootstrap(activeSiteId);
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1822,15 +1806,6 @@ export default function App() {
                     {effectiveTestAccounts.requirePasswords.agency && <Lock className="w-3.5 h-3.5 opacity-75" />}
                   </button>
                 )}
-                {effectiveTestAccounts.accounts.admin && (
-                  <button
-                    onClick={() => handleDemoLogin('admin')}
-                    className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100 inline-flex items-center gap-1.5"
-                  >
-                    <span>Test Admin</span>
-                    {effectiveTestAccounts.requirePasswords.admin && <Lock className="w-3.5 h-3.5 opacity-80" />}
-                  </button>
-                )}
               </>
             )}
             <button
@@ -1963,10 +1938,9 @@ export default function App() {
             const count = [
               effectiveTestAccounts.accounts.user,
               effectiveTestAccounts.accounts.agency,
-              effectiveTestAccounts.accounts.admin,
             ].filter(Boolean).length;
             if (count === 0) return null;
-            const gridCls = count === 3 ? 'grid-cols-3' : count === 2 ? 'grid-cols-2' : 'grid-cols-1';
+            const gridCls = count === 2 ? 'grid-cols-2' : 'grid-cols-1';
             return (
               <div className={`grid ${gridCls} gap-1`}>
                 {effectiveTestAccounts.accounts.user && (
@@ -1995,20 +1969,6 @@ export default function App() {
                   >
                     <span>{lang === 'fr' ? 'Agence' : 'Agency'}</span>
                     {effectiveTestAccounts.requirePasswords.agency && <Lock className="w-2.5 h-2.5 opacity-75" />}
-                  </button>
-                )}
-                {effectiveTestAccounts.accounts.admin && (
-                  <button
-                    type="button"
-                    onClick={() => handleDemoLogin('admin')}
-                    className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors inline-flex items-center justify-center gap-1 ${
-                      isAdminRole
-                        ? 'bg-indigo-600 text-white border-indigo-600'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <span>Admin</span>
-                    {effectiveTestAccounts.requirePasswords.admin && <Lock className="w-2.5 h-2.5 opacity-80" />}
                   </button>
                 )}
               </div>

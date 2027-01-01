@@ -821,9 +821,10 @@ class GeniusSeoStore {
           'user.demo@genuis-seo.com',
           'nadia@atelier-kora.example.com',
           'marc@horizon-digital.example.com',
+          'admin@genuis-seo.test',
         ]);
         const filtered = (raw.managedUsers || []).filter(
-          (u) => !legacyEmails.has(String(u.email || '').toLowerCase())
+          (u) => u.id !== 'usr_test_admin' && !legacyEmails.has(String(u.email || '').toLowerCase())
         );
         const testDefaults = buildDefaultManagedUsers();
         const existingEmails = new Set(filtered.map((u) => String(u.email || '').toLowerCase()));
@@ -865,7 +866,11 @@ class GeniusSeoStore {
       securityPolicy: raw.securityPolicy,
       adminVaultPasscodeHash: raw.adminVaultPasscodeHash,
       adminVaultEpoch: typeof raw.adminVaultEpoch === 'number' ? raw.adminVaultEpoch : 1,
-      userCredentials: raw.userCredentials ?? {},
+      userCredentials: (() => {
+        const creds = { ...(raw.userCredentials ?? {}) };
+        delete creds.usr_test_admin;
+        return creds;
+      })(),
       googleOAuthTokens: raw.googleOAuthTokens || {},
       whatsadsOAuthTokens: raw.whatsadsOAuthTokens || {},
       whatsadsDrafts: raw.whatsadsDrafts || {},
@@ -1616,17 +1621,29 @@ class GeniusSeoStore {
           try {
             const { data: relUsers, error: relErr } = await this.supabase
               .from('managed_users')
-              .select('id, auth_provider, password_hash, updated_at');
+              .select('id, email, full_name, role, status, plan_code, country_code, auth_provider, email_verified, password_hash, payload, updated_at, created_at');
             if (!relErr && Array.isArray(relUsers) && relUsers.length > 0) {
               const nextCreds = { ...(this.state.userCredentials || {}) };
+              const nextUsers = [...(this.state.managedUsers || [])];
               let credsRecovered = false;
+              let usersMerged = false;
               for (const row of relUsers as Array<{
                 id?: string;
+                email?: string | null;
+                full_name?: string | null;
+                role?: string | null;
+                status?: string | null;
+                plan_code?: string | null;
+                country_code?: string | null;
                 auth_provider?: string | null;
+                email_verified?: boolean | null;
                 password_hash?: string | null;
+                payload?: Partial<ManagedUserRecord> | null;
                 updated_at?: string | null;
+                created_at?: string | null;
               }>) {
-                if (row?.id && row.password_hash && !nextCreds[row.id]?.passwordHash) {
+                if (!row?.id || row.id === 'usr_test_admin') continue;
+                if (row.password_hash && !nextCreds[row.id]?.passwordHash) {
                   const rawProvider = String(row.auth_provider || 'email');
                   const safeProvider: 'email' | 'google' | 'twitter' | 'facebook' =
                     rawProvider === 'google' || rawProvider === 'twitter' || rawProvider === 'facebook'
@@ -1639,11 +1656,52 @@ class GeniusSeoStore {
                   };
                   credsRecovered = true;
                 }
+                if (row.email) {
+                  const emailLower = row.email.trim().toLowerCase();
+                  if (emailLower === 'admin@genuis-seo.test') continue;
+                  const existingIdx = nextUsers.findIndex(
+                    (u) => u.id === row.id || u.email.trim().toLowerCase() === emailLower
+                  );
+                  const rowRole = (row.role || row.payload?.role || 'viewer') as ManagedUserRecord['role'];
+                  if (existingIdx < 0) {
+                    const nowIso = new Date().toISOString();
+                    nextUsers.unshift({
+                      ...(row.payload || {}),
+                      id: row.id,
+                      email: emailLower,
+                      fullName: row.full_name || row.payload?.fullName || emailLower.split('@')[0],
+                      role: rowRole,
+                      status: (row.status || row.payload?.status || 'active') as ManagedUserRecord['status'],
+                      planCode: (row.plan_code || row.payload?.planCode || 'free') as ManagedUserRecord['planCode'],
+                      countryCode: row.country_code || row.payload?.countryCode || 'FR',
+                      sitesCount: typeof row.payload?.sitesCount === 'number' ? row.payload.sitesCount : 0,
+                      emailVerified: row.email_verified !== false,
+                      lastLoginAt: row.payload?.lastLoginAt || row.updated_at || nowIso,
+                      createdAt: row.payload?.createdAt || row.created_at || nowIso,
+                    });
+                    usersMerged = true;
+                  } else if (
+                    (rowRole === 'owner' || rowRole === 'admin') &&
+                    nextUsers[existingIdx].role !== 'owner' &&
+                    nextUsers[existingIdx].role !== rowRole
+                  ) {
+                    nextUsers[existingIdx] = {
+                      ...nextUsers[existingIdx],
+                      role: rowRole,
+                      status: (row.status || nextUsers[existingIdx].status) as ManagedUserRecord['status'],
+                    };
+                    usersMerged = true;
+                  }
+                }
               }
               if (credsRecovered) {
                 this.state.userCredentials = nextCreds;
               }
+              if (usersMerged) {
+                this.state.managedUsers = nextUsers;
+              }
             }
+            await this.safeDeleteOptionalRow('managed_users', 'usr_test_admin');
           } catch {
             // Optional relational fallback; ignore if table does not exist yet
           }
@@ -6190,7 +6248,6 @@ class GeniusSeoStore {
     const testRoleById: Record<string, keyof TestAccountsEnabledMap | undefined> = {
       usr_test_user: 'user',
       usr_test_agency: 'agency',
-      usr_test_admin: 'admin',
     };
     const testKey = testRoleById[next.id];
     if (testKey && patch.status !== undefined) {
@@ -6200,7 +6257,8 @@ class GeniusSeoStore {
         this.state.securityPolicy = {
           ...curPol,
           testAccountsEnabled: {
-            ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: true }),
+            ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: false }),
+            admin: false,
             [testKey]: nextEnabled,
           },
           updatedAt: new Date().toISOString(),
@@ -6241,12 +6299,12 @@ class GeniusSeoStore {
         const testRoleById: Record<string, keyof TestAccountsEnabledMap | undefined> = {
           usr_test_user: 'user',
           usr_test_agency: 'agency',
-          usr_test_admin: 'admin',
         };
         let polChanged = false;
         const curPol = this.getSecurityPolicy();
         const nextMap: TestAccountsEnabledMap = {
-          ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: true }),
+          ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: false }),
+          admin: false,
         };
         for (const u of updated) {
           const k = testRoleById[u.id];
@@ -7374,7 +7432,7 @@ class GeniusSeoStore {
       testAccountsEnabled: {
         user: typeof cur?.testAccountsEnabled?.user === 'boolean' ? cur.testAccountsEnabled.user : true,
         agency: typeof cur?.testAccountsEnabled?.agency === 'boolean' ? cur.testAccountsEnabled.agency : true,
-        admin: typeof cur?.testAccountsEnabled?.admin === 'boolean' ? cur.testAccountsEnabled.admin : true,
+        admin: false,
       },
       updatedAt: cur?.updatedAt || new Date().toISOString(),
       updatedBy: cur?.updatedBy,
@@ -7383,11 +7441,11 @@ class GeniusSeoStore {
 
   public updateSecurityPolicy(patch: Partial<SecurityPolicyConfig>, actor = 'admin@genuis-seo.com'): SecurityPolicyConfig {
     const cur = this.getSecurityPolicy();
-    const curTest = cur.testAccountsEnabled || { user: true, agency: true, admin: true };
+    const curTest = cur.testAccountsEnabled || { user: true, agency: true, admin: false };
     const nextTest: TestAccountsEnabledMap = {
       user: typeof patch.testAccountsEnabled?.user === 'boolean' ? patch.testAccountsEnabled.user : curTest.user,
       agency: typeof patch.testAccountsEnabled?.agency === 'boolean' ? patch.testAccountsEnabled.agency : curTest.agency,
-      admin: typeof patch.testAccountsEnabled?.admin === 'boolean' ? patch.testAccountsEnabled.admin : curTest.admin,
+      admin: false,
     };
     const next: SecurityPolicyConfig = {
       ...cur,
@@ -7411,13 +7469,10 @@ class GeniusSeoStore {
     };
     this.state.securityPolicy = next;
 
-    // Keep test managedUsers status in sync when user/agency/admin quick-test visibility changes
+    // Keep test managedUsers status in sync when user/agency quick-test visibility changes
     if (patch.testAccountsEnabled) {
       const users = this.getManagedUsers();
       const nowIso = next.updatedAt;
-      const otherActiveAdmins = users.filter(
-        (u) => u.id !== 'usr_test_admin' && (u.role === 'admin' || u.role === 'owner') && u.status === 'active'
-      ).length;
       let usersChanged = false;
       const updatedUsers = users.map((u) => {
         if (u.id === 'usr_test_user') {
@@ -7432,15 +7487,6 @@ class GeniusSeoStore {
             usersChanged = true;
             return { ...u, status: desired, updatedAt: nowIso };
           }
-        } else if (u.id === 'usr_test_admin') {
-          if (nextTest.admin && u.status === 'suspended') {
-            usersChanged = true;
-            return { ...u, status: 'active' as ManagedUserStatus, updatedAt: nowIso };
-          }
-          if (!nextTest.admin && u.status !== 'suspended' && otherActiveAdmins > 0) {
-            usersChanged = true;
-            return { ...u, status: 'suspended' as ManagedUserStatus, updatedAt: nowIso };
-          }
         }
         return u;
       });
@@ -7452,7 +7498,7 @@ class GeniusSeoStore {
     this.logAdminAction(
       'security.policy_updated',
       'security',
-      `Politique OTP/Sécurité mise à jour (${next.otpLength} chiffres, ${next.otpTtlMinutes} min, verrou Serveurs: ${next.protectServersEnv ? 'ON' : 'OFF'}, comptes test U:${nextTest.user ? 'ON' : 'OFF'}/A:${nextTest.agency ? 'ON' : 'OFF'}/Adm:${nextTest.admin ? 'ON' : 'OFF'})`,
+      `Politique OTP/Sécurité mise à jour (${next.otpLength} chiffres, ${next.otpTtlMinutes} min, verrou Serveurs: ${next.protectServersEnv ? 'ON' : 'OFF'}, comptes test U:${nextTest.user ? 'ON' : 'OFF'}/A:${nextTest.agency ? 'ON' : 'OFF'})`,
       actor
     );
     this.saveLocal();
