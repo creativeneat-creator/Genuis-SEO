@@ -78,7 +78,17 @@ import {
 } from './server/copilotCache.js';
 import { translateTopicLine } from './server/copilotMultilingual.js';
 import { isRtlLang, normalizeCopilotLang } from './shared/copilotLang.js';
-import type { CopilotLang } from './shared/types.js';
+import {
+  emitNotificationEvent,
+  subscribeNotifications,
+  type NotificationStreamEvent,
+} from './server/notificationHub.js';
+import type {
+  AppNotificationCategory,
+  AppNotificationScope,
+  AppNotificationTone,
+  CopilotLang,
+} from './shared/types.js';
 import {
   analyzeIdeaIntelligence,
   generateStructuredContentBrief,
@@ -3438,6 +3448,207 @@ app.get('/api/copilot/events', requireApiActor('viewer'), (req: AuthenticatedReq
   });
 });
 
+// ==============================================================================
+// Unified Persistent & Real-Time Synchronized Notifications API
+// ==============================================================================
+const ALLOWED_NOTIFICATION_TONES = new Set<AppNotificationTone>(['success', 'info', 'warning', 'error']);
+const ALLOWED_NOTIFICATION_CATEGORIES = new Set<AppNotificationCategory>([
+  'system',
+  'admin',
+  'site',
+  'audit',
+  'seo',
+  'billing',
+  'agency',
+  'account',
+  'security',
+  'sync',
+]);
+
+function getNotificationActorKey(actor: AuthenticatedRequest['actor']): {
+  ownerKey: string;
+  role: string;
+  isAdmin: boolean;
+} {
+  const role = actor?.role || 'viewer';
+  const isAdmin = role === 'admin' || role === 'owner';
+  const ownerKey = String(actor?.email || actor?.userId || '').trim().toLowerCase();
+  return { ownerKey, role, isAdmin };
+}
+
+function recordServerNotification(input: {
+  ownerKey: string;
+  scope?: AppNotificationScope;
+  tone: AppNotificationTone;
+  category: AppNotificationCategory;
+  title: string;
+  message: string;
+  sourceAction?: string;
+  siteId?: string;
+  dedupeKey?: string;
+}) {
+  const { record, created } = store.addNotification(input);
+  if (created) {
+    emitNotificationEvent(
+      { type: 'notification:created', notification: record, ts: Date.now() },
+      { ownerKey: record.ownerKey, scope: record.scope }
+    );
+  }
+  return { record, created };
+}
+
+app.get('/api/notifications', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, role } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const limitRaw = Number(req.query.limit || 80);
+  const since = typeof req.query.since === 'string' ? req.query.since.trim() : undefined;
+  const { notifications, unreadCount } = store.getNotificationsForActor(ownerKey, role, {
+    limit: Number.isFinite(limitRaw) ? limitRaw : 80,
+    since,
+  });
+  const infra = store.getInfrastructureMetrics();
+  return res.json({
+    ok: true,
+    notifications,
+    unreadCount,
+    syncedAt: new Date().toISOString(),
+    storageMode: infra.storageMode,
+  });
+});
+
+app.get('/api/notifications/events', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, isAdmin } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  const unsubscribe = subscribeNotifications(ownerKey, isAdmin, (event: NotificationStreamEvent) => {
+    try {
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    } catch {
+      // socket closed
+    }
+  });
+  const keepalive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepalive);
+    }
+  }, 25_000);
+
+  req.on('close', () => {
+    clearInterval(keepalive);
+    unsubscribe();
+  });
+});
+
+app.post('/api/notifications', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, isAdmin } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const rawMessage = typeof body.message === 'string' ? body.message.trim() : '';
+  const rawTitle = typeof body.title === 'string' ? body.title.trim() : '';
+  if (!rawMessage) {
+    return res.status(400).json({ ok: false, error: 'message_required' });
+  }
+  const rawTone = typeof body.tone === 'string' ? (body.tone.trim().toLowerCase() as AppNotificationTone) : 'info';
+  const tone: AppNotificationTone = ALLOWED_NOTIFICATION_TONES.has(rawTone) ? rawTone : 'info';
+  const rawCat =
+    typeof body.category === 'string'
+      ? (body.category.trim().toLowerCase() as AppNotificationCategory)
+      : 'system';
+  const category: AppNotificationCategory = ALLOWED_NOTIFICATION_CATEGORIES.has(rawCat) ? rawCat : 'system';
+  const requestedScope =
+    typeof body.scope === 'string' ? (body.scope.trim().toLowerCase() as AppNotificationScope) : 'user';
+  const scope: AppNotificationScope =
+    isAdmin && (requestedScope === 'admin' || requestedScope === 'global') ? requestedScope : 'user';
+
+  const { record, created } = recordServerNotification({
+    ownerKey,
+    scope,
+    tone,
+    category,
+    title: rawTitle || (tone === 'success' ? 'Confirmation' : tone === 'error' ? 'Erreur' : tone === 'warning' ? 'Attention' : 'Information'),
+    message: rawMessage.slice(0, 400),
+    sourceAction: typeof body.sourceAction === 'string' ? body.sourceAction.slice(0, 80) : undefined,
+    siteId: typeof body.siteId === 'string' ? body.siteId.slice(0, 80) : undefined,
+    dedupeKey: typeof body.dedupeKey === 'string' ? body.dedupeKey.slice(0, 140) : undefined,
+  });
+
+  return res.status(created ? 201 : 200).json({ ok: true, notification: record, created });
+});
+
+app.patch('/api/notifications/:id/read', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, role } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const updated = store.markNotificationRead(id, ownerKey, role);
+  if (!updated) {
+    return res.status(404).json({ ok: false, error: 'notification_not_found' });
+  }
+  emitNotificationEvent(
+    { type: 'notification:read', id, ownerKey, ts: Date.now() },
+    { ownerKey, scope: 'user' }
+  );
+  return res.json({ ok: true, notification: updated });
+});
+
+app.post('/api/notifications/read-all', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, role } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const count = store.markAllNotificationsRead(ownerKey, role);
+  emitNotificationEvent(
+    { type: 'notification:all_read', ownerKey, ts: Date.now() },
+    { ownerKey, scope: 'user' }
+  );
+  return res.json({ ok: true, updatedCount: count });
+});
+
+app.delete('/api/notifications/:id', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, role } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const id = String(req.params.id || '').trim();
+  const ok = store.dismissNotification(id, ownerKey, role);
+  if (!ok) {
+    return res.status(404).json({ ok: false, error: 'notification_not_found' });
+  }
+  emitNotificationEvent(
+    { type: 'notification:deleted', id, ownerKey, ts: Date.now() },
+    { ownerKey, scope: 'user' }
+  );
+  return res.json({ ok: true });
+});
+
+app.delete('/api/notifications', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const { ownerKey, role } = getNotificationActorKey(req.actor);
+  if (!ownerKey) {
+    return res.status(401).json({ ok: false, error: 'auth_required' });
+  }
+  const count = store.clearNotifications(ownerKey, role);
+  emitNotificationEvent(
+    { type: 'notification:cleared', ownerKey, ts: Date.now() },
+    { ownerKey, scope: 'user' }
+  );
+  return res.json({ ok: true, clearedCount: count });
+});
+
 app.get('/api/copilot/state', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
   const info = buildCopilotActorInfo(req.actor);
   const lite = req.query.lite === '1' || req.query.lite === 'true';
@@ -4618,10 +4829,34 @@ app.get('/api/payments/feexpay/status/:txId', requireApiActor('viewer'), async (
   const check = await checkFeexPayStatus(rec.externalReference);
   if (check.ok) {
     if (check.status === 'SUCCESSFUL') {
-      store.updatePaymentStatus(rec.id, 'confirmed', 'feexpay_status_api');
+      const updated = store.updatePaymentStatus(rec.id, 'confirmed', 'feexpay_status_api');
+      if (updated) {
+        recordServerNotification({
+          ownerKey: (updated.actorEmail || req.actor?.email || 'system').toLowerCase(),
+          scope: updated.actorEmail ? 'user' : 'admin',
+          tone: 'success',
+          category: 'billing',
+          title: 'Paiement confirmé',
+          message: `Transaction ${updated.referenceCode} validée (${updated.kind}).`,
+          sourceAction: 'payment.confirmed',
+          dedupeKey: `pay:confirmed:${updated.id}`,
+        });
+      }
     } else if (check.status === 'FAILED' || check.status === 'CANCELLED') {
       store.attachPaymentMeta(rec.id, { failureReason: check.reason || check.status });
-      store.updatePaymentStatus(rec.id, 'failed', 'feexpay_status_api');
+      const updated = store.updatePaymentStatus(rec.id, 'failed', 'feexpay_status_api');
+      if (updated) {
+        recordServerNotification({
+          ownerKey: (updated.actorEmail || req.actor?.email || 'system').toLowerCase(),
+          scope: updated.actorEmail ? 'user' : 'admin',
+          tone: 'error',
+          category: 'billing',
+          title: 'Échec de paiement',
+          message: `Transaction ${updated.referenceCode} refusée ou annulée.`,
+          sourceAction: 'payment.failed',
+          dedupeKey: `pay:failed:${updated.id}`,
+        });
+      }
     }
   }
   return res.json({
@@ -4688,6 +4923,21 @@ app.post('/api/payments/webhook/:provider', bridgeLimiter, async (req: RawBodyRe
       nextStatus = incoming === 'SUCCESSFUL' ? 'confirmed' : incoming === 'FAILED' ? 'failed' : 'pending';
     }
     const transaction = store.updatePaymentStatus(rec.id, nextStatus, 'webhook:feexpay');
+    if (transaction && (nextStatus === 'confirmed' || nextStatus === 'failed')) {
+      recordServerNotification({
+        ownerKey: (transaction.actorEmail || 'admin').toLowerCase(),
+        scope: transaction.actorEmail ? 'user' : 'admin',
+        tone: nextStatus === 'confirmed' ? 'success' : 'error',
+        category: 'billing',
+        title: nextStatus === 'confirmed' ? 'Paiement confirmé' : 'Échec de paiement',
+        message:
+          nextStatus === 'confirmed'
+            ? `Paiement FeexPay ${transaction.referenceCode} confirmé.`
+            : `Paiement FeexPay ${transaction.referenceCode} échoué.`,
+        sourceAction: `payment.webhook.${nextStatus}`,
+        dedupeKey: `pay:${nextStatus}:${transaction.id}`,
+      });
+    }
     return res.json({ ok: true, duplicate: false, transaction });
   }
 
@@ -4712,6 +4962,18 @@ app.post('/api/admin/payments/:id/action', requireApiActor('admin'), (req: Authe
   const transaction = store.updatePaymentStatus(req.params.id, status, req.actor?.email);
   if (!transaction) return res.status(404).json({ ok: false, error: 'transaction_not_found' });
   store.invalidateCache('bootstrap');
+  if (transaction.actorEmail) {
+    recordServerNotification({
+      ownerKey: transaction.actorEmail.toLowerCase(),
+      scope: 'user',
+      tone: status === 'confirmed' ? 'success' : status === 'failed' || status === 'expired' ? 'error' : 'info',
+      category: 'billing',
+      title: status === 'confirmed' ? 'Paiement validé' : 'Statut de paiement mis à jour',
+      message: `Transaction ${transaction.referenceCode} : ${status}.`,
+      sourceAction: `payment.admin.${status}`,
+      dedupeKey: `pay:${status}:${transaction.id}`,
+    });
+  }
   store.flushSupabaseNow();
   return res.json({ ok: true, duplicate: false, transaction });
 });

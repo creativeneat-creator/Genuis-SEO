@@ -166,7 +166,7 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Unified Header matching LandingPage height & logo scale */}
-      <header className="sticky top-0 z-30 h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 h-24 sm:h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
           <button
             type="button"
@@ -181,7 +181,7 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                 }}
-                className={`${showText ? 'h-16 sm:h-[74px] max-w-[260px]' : 'h-[72px] sm:h-20 max-w-[300px]'} w-auto rounded-lg object-contain shrink-0`}
+                className={`${showText ? 'h-[72px] sm:h-[84px] max-w-[300px]' : 'h-20 sm:h-24 max-w-[340px]'} w-auto rounded-lg object-contain shrink-0`}
               />
             )}
             {showText && <span className="truncate text-lg sm:text-xl font-display font-bold">{identity.siteName}</span>}

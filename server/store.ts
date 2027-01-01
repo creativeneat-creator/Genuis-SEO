@@ -101,6 +101,10 @@ import type {
   TrackingEventBuffer,
   UserModulePermissions,
   UserNotificationPrefs,
+  AppNotificationCategory,
+  AppNotificationRecord,
+  AppNotificationScope,
+  AppNotificationTone,
   ZeroPartyIntentSignal,
   PlanFeatureAllocation,
   PlanFeatureBadge,
@@ -210,6 +214,7 @@ interface StoreState {
   dlq: DlqItem[];
   auditLogs: IntegrationAuditLog[];
   adminAuditLogs: AdminAuditEntry[];
+  appNotifications?: AppNotificationRecord[];
   ssoTokens: Array<{
     tokenHash: string;
     sourceProduct: string;
@@ -492,6 +497,7 @@ export function buildEmptyProductionState(): StoreState {
     dlq: [],
     auditLogs: [],
     adminAuditLogs: [],
+    appNotifications: [],
     ssoTokens: [],
     botHits: [],
     audienceSurveys: [],
@@ -743,6 +749,7 @@ class GeniusSeoStore {
       autopilotRuns: raw.autopilotRuns ?? base.autopilotRuns,
       dlq: raw.dlq ?? base.dlq,
       adminAuditLogs: raw.adminAuditLogs ?? base.adminAuditLogs,
+      appNotifications: Array.isArray(raw.appNotifications) ? raw.appNotifications.slice(0, 300) : [],
       plans: raw.plans?.length
         ? raw.plans.map((p) => {
             const def = PLAN_CATALOG.find((d) => d.code === p.code);
@@ -1438,6 +1445,7 @@ class GeniusSeoStore {
       localReviews: (this.state.localReviews || []).slice(0, 500),
       auditLogs: this.state.auditLogs.slice(0, 80),
       adminAuditLogs: this.state.adminAuditLogs.slice(0, 100),
+      appNotifications: (this.state.appNotifications || []).slice(0, 250),
       serpObservations: this.state.serpObservations.slice(0, 150),
       lifecycleEvents: (this.state.lifecycleEvents || []).slice(0, 150),
       linkProspects: (this.state.linkProspects || []).slice(0, 200),
@@ -5246,6 +5254,193 @@ class GeniusSeoStore {
 
   public getAdminAuditLogs(): AdminAuditEntry[] {
     return this.state.adminAuditLogs.slice(0, 30);
+  }
+
+  private isNotificationVisibleToActor(
+    n: AppNotificationRecord,
+    ownerKey: string,
+    isAdmin: boolean
+  ): boolean {
+    const key = ownerKey.trim().toLowerCase();
+    if (!key) return false;
+    if (Array.isArray(n.dismissedBy) && n.dismissedBy.includes(key)) return false;
+    if (n.scope === 'global') return true;
+    if (n.scope === 'admin') return isAdmin;
+    return n.ownerKey.trim().toLowerCase() === key;
+  }
+
+  public getNotificationsForActor(
+    ownerKey: string,
+    role: string,
+    opts?: { limit?: number; since?: string }
+  ): { notifications: AppNotificationRecord[]; unreadCount: number } {
+    const key = String(ownerKey || '').trim().toLowerCase();
+    if (!key) return { notifications: [], unreadCount: 0 };
+    const isAdmin = role === 'admin' || role === 'owner';
+    const sinceMs = opts?.since ? Date.parse(opts.since) : NaN;
+    const limit = Math.min(Math.max(opts?.limit ?? 80, 1), 200);
+    const list = (this.state.appNotifications || [])
+      .filter((n) => this.isNotificationVisibleToActor(n, key, isAdmin))
+      .filter((n) => (Number.isFinite(sinceMs) ? Date.parse(n.createdAt) >= sinceMs : true))
+      .map((n) => {
+        const read = Boolean(n.read && n.scope === 'user') || (Array.isArray(n.readBy) && n.readBy.includes(key));
+        return { ...n, read };
+      });
+    const unreadCount = list.reduce((sum, item) => sum + (item.read ? 0 : 1), 0);
+    return { notifications: list.slice(0, limit), unreadCount };
+  }
+
+  public addNotification(input: {
+    ownerKey: string;
+    scope?: AppNotificationScope;
+    tone: AppNotificationTone;
+    category: AppNotificationCategory;
+    title: string;
+    message: string;
+    sourceAction?: string;
+    siteId?: string;
+    dedupeKey?: string;
+  }): { record: AppNotificationRecord; created: boolean } {
+    if (!Array.isArray(this.state.appNotifications)) {
+      this.state.appNotifications = [];
+    }
+    const ownerKey = String(input.ownerKey || 'system').trim().toLowerCase();
+    const scope: AppNotificationScope = input.scope || 'user';
+    const title = String(input.title || '').trim().slice(0, 120);
+    const message = String(input.message || '').trim().slice(0, 400);
+    const dedupeKey = input.dedupeKey ? String(input.dedupeKey).trim().slice(0, 140) : undefined;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const duplicate = this.state.appNotifications.find((item) => {
+      if (dedupeKey && item.dedupeKey === dedupeKey && item.ownerKey === ownerKey) {
+        return true;
+      }
+      const ageMs = nowMs - Date.parse(item.createdAt || '');
+      if (!Number.isFinite(ageMs) || ageMs > 6000) return false;
+      return (
+        item.ownerKey === ownerKey &&
+        item.scope === scope &&
+        item.tone === input.tone &&
+        item.message === message
+      );
+    });
+
+    if (duplicate) {
+      return { record: { ...duplicate }, created: false };
+    }
+
+    const record: AppNotificationRecord = {
+      id: `ntf_${crypto.randomBytes(6).toString('hex')}`,
+      ownerKey,
+      scope,
+      tone: input.tone,
+      category: input.category,
+      title: title || 'Confirmation',
+      message,
+      ...(input.sourceAction ? { sourceAction: String(input.sourceAction).slice(0, 80) } : {}),
+      ...(input.siteId ? { siteId: String(input.siteId).slice(0, 80) } : {}),
+      ...(dedupeKey ? { dedupeKey } : {}),
+      read: false,
+      readBy: [],
+      dismissedBy: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    this.state.appNotifications.unshift(record);
+    if (this.state.appNotifications.length > 250) {
+      this.state.appNotifications = this.state.appNotifications.slice(0, 250);
+    }
+    this.saveLocal();
+    return { record: { ...record }, created: true };
+  }
+
+  public markNotificationRead(id: string, ownerKey: string, role: string): AppNotificationRecord | null {
+    if (!Array.isArray(this.state.appNotifications)) return null;
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const isAdmin = role === 'admin' || role === 'owner';
+    const item = this.state.appNotifications.find((n) => n.id === id);
+    if (!item || !this.isNotificationVisibleToActor(item, key, isAdmin)) return null;
+    const readBy = new Set(Array.isArray(item.readBy) ? item.readBy : []);
+    readBy.add(key);
+    item.readBy = Array.from(readBy);
+    if (item.scope === 'user') item.read = true;
+    item.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    return { ...item, read: true };
+  }
+
+  public markAllNotificationsRead(ownerKey: string, role: string): number {
+    if (!Array.isArray(this.state.appNotifications)) return 0;
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const isAdmin = role === 'admin' || role === 'owner';
+    const nowIso = new Date().toISOString();
+    let updated = 0;
+    for (const item of this.state.appNotifications) {
+      if (!this.isNotificationVisibleToActor(item, key, isAdmin)) continue;
+      const readBy = new Set(Array.isArray(item.readBy) ? item.readBy : []);
+      if (readBy.has(key) && (item.scope !== 'user' || item.read)) continue;
+      readBy.add(key);
+      item.readBy = Array.from(readBy);
+      if (item.scope === 'user') item.read = true;
+      item.updatedAt = nowIso;
+      updated += 1;
+    }
+    if (updated > 0) this.saveLocal();
+    return updated;
+  }
+
+  public dismissNotification(id: string, ownerKey: string, role: string): boolean {
+    if (!Array.isArray(this.state.appNotifications)) return false;
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const isAdmin = role === 'admin' || role === 'owner';
+    const idx = this.state.appNotifications.findIndex((n) => n.id === id);
+    if (idx === -1) return false;
+    const item = this.state.appNotifications[idx];
+    if (!this.isNotificationVisibleToActor(item, key, isAdmin)) return false;
+    if (item.scope === 'user') {
+      this.state.appNotifications.splice(idx, 1);
+    } else {
+      const dismissed = new Set(Array.isArray(item.dismissedBy) ? item.dismissedBy : []);
+      dismissed.add(key);
+      item.dismissedBy = Array.from(dismissed);
+      item.updatedAt = new Date().toISOString();
+    }
+    this.saveLocal();
+    return true;
+  }
+
+  public clearNotifications(ownerKey: string, role: string): number {
+    if (!Array.isArray(this.state.appNotifications)) return 0;
+    const key = String(ownerKey || '').trim().toLowerCase();
+    const isAdmin = role === 'admin' || role === 'owner';
+    const nowIso = new Date().toISOString();
+    let cleared = 0;
+    const remaining: AppNotificationRecord[] = [];
+    for (const item of this.state.appNotifications) {
+      if (!this.isNotificationVisibleToActor(item, key, isAdmin)) {
+        remaining.push(item);
+        continue;
+      }
+      if (item.scope === 'user') {
+        cleared += 1;
+        continue;
+      }
+      const dismissed = new Set(Array.isArray(item.dismissedBy) ? item.dismissedBy : []);
+      if (!dismissed.has(key)) {
+        dismissed.add(key);
+        item.dismissedBy = Array.from(dismissed);
+        item.updatedAt = nowIso;
+        cleared += 1;
+      }
+      remaining.push(item);
+    }
+    if (cleared > 0) {
+      this.state.appNotifications = remaining;
+      this.saveLocal();
+    }
+    return cleared;
   }
 
   public getActorCreditsBalance(actorEmail?: string): number {

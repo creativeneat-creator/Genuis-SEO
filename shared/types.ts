@@ -2916,3 +2916,46 @@ export interface GeniisFullLaunchResponse {
   expiresAt?: string;
   message?: string;
 }
+
+export type AppNotificationTone = 'success' | 'info' | 'warning' | 'error';
+
+export type AppNotificationCategory =
+  | 'system'
+  | 'admin'
+  | 'site'
+  | 'audit'
+  | 'seo'
+  | 'billing'
+  | 'agency'
+  | 'account'
+  | 'security'
+  | 'sync';
+
+export type AppNotificationScope = 'user' | 'admin' | 'global';
+
+export interface AppNotificationRecord {
+  id: string;
+  ownerKey: string;
+  scope: AppNotificationScope;
+  tone: AppNotificationTone;
+  category: AppNotificationCategory;
+  title: string;
+  message: string;
+  sourceAction?: string;
+  siteId?: string;
+  dedupeKey?: string;
+  read: boolean;
+  readBy?: string[];
+  dismissedBy?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AppNotificationListResponse {
+  ok: boolean;
+  notifications: AppNotificationRecord[];
+  unreadCount: number;
+  syncedAt: string;
+  storageMode: 'supabase_live' | 'local_store';
+}
+

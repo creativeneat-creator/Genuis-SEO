@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNotifications } from '../lib/notifications';
 import {
   AlertTriangle,
   Check,
@@ -46,7 +47,18 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [copiedKey, setCopiedKey] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const { notify } = useNotifications();
   const [feedback, setFeedback] = useState<{ kind: 'ok' | 'err'; title: string; detail: string } | null>(null);
+
+  useEffect(() => {
+    if (!feedback) return;
+    notify(feedback.detail || feedback.title, {
+      title: feedback.title,
+      tone: feedback.kind === 'ok' ? 'success' : 'error',
+      category: 'site',
+      siteId: site?.id,
+    });
+  }, [feedback, notify, site?.id]);
 
   const baseUrl = useMemo(() => (appUrl || window.location.origin).replace(/\/$/, ''), [appUrl]);
   const siteOrigin = useMemo(() => {
@@ -84,9 +96,21 @@ export const SiteActivationModal: React.FC<SiteActivationModalProps> = ({
       if (isKey) {
         setCopiedKey(true);
         setTimeout(() => setCopiedKey(false), 1800);
+        notify(
+          lang === 'fr'
+            ? 'Clé de suivi copiée dans le presse-papiers.'
+            : 'Tracking key copied to clipboard.',
+          { tone: 'success', category: 'site', persist: false }
+        );
       } else {
         setCopied(true);
         setTimeout(() => setCopied(false), 1800);
+        notify(
+          lang === 'fr'
+            ? 'Script de suivi copié dans le presse-papiers.'
+            : 'Tracking script copied to clipboard.',
+          { tone: 'success', category: 'site', persist: false }
+        );
       }
     } catch {
       // Clipboard fallback ignored

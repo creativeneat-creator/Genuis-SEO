@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import { Calculator, Percent, Save, SlidersHorizontal, Sparkles, Tag, Wrench } from 'lucide-react';
 import type { DynamicPricingMatrixConfig, FixCategory, Lang } from '../../../shared/types';
 import { applyQuoteDiscounts, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../../../shared/pricing';
@@ -34,7 +35,13 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
   );
   const [activeTab, setActiveTab] = useState<'fixes' | 'actions' | 'discounts' | 'simulator'>('fixes');
   const [saving, setSaving] = useState(false);
+  const { notifyLegacy } = useNotifications();
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!notice?.text) return;
+    notifyLegacy(notice.text, notice.isError, { category: 'billing', scope: 'admin' });
+  }, [notice, notifyLegacy]);
 
   // Live simulator controls
   const [simCategory, setSimCategory] = useState<FixCategory>('title_meta');

@@ -58,6 +58,8 @@ import { api, clearBootstrapCache, setInMemoryAdminVaultToken, type BootstrapPay
 import { getBrandDisplayFlags, resolveBrandAssetUrl } from './lib/branding';
 import { getDict, type ViewId } from './lib/i18n';
 import { useLocale } from './lib/locale';
+import { useNotifications } from './lib/notifications';
+import { NotificationBellButton } from './components/NotificationCenter';
 import {
   getInMemoryAccessToken,
   getSupabaseBrowserClient,
@@ -295,7 +297,11 @@ export default function App() {
     }
     return '';
   });
-  const [toast, setToast] = useState('');
+  const {
+    notify,
+    notifyLegacy,
+    setAuthContext: setNotificationAuthContext,
+  } = useNotifications();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -536,10 +542,11 @@ export default function App() {
       setData(null);
       setAuthInitialMode('login');
       setSurface('auth');
-      setToast(
+      notify(
         lang === 'fr'
           ? 'Ce compte test a été désactivé par l’administrateur.'
-          : 'This test account has been disabled by an administrator.'
+          : 'This test account has been disabled by an administrator.',
+        { tone: 'warning', category: 'security' }
       );
     };
     window.addEventListener('gseo:test-accounts-sync', onSyncEvent as EventListener);
@@ -879,10 +886,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 3800);
-  }, []);
+  useEffect(() => {
+    setNotificationAuthContext({
+      authenticated: Boolean(authUser),
+      ownerKey: (authUser?.email || authUser?.userId || '').trim().toLowerCase() || undefined,
+      role: authUser?.role,
+      lang: lang === 'en' ? 'en' : 'fr',
+    });
+  }, [authUser, lang, setNotificationAuthContext]);
+
+  const showToast = useCallback(
+    (msg: string, tone?: 'success' | 'info' | 'warning' | 'error') => {
+      notify(msg, tone ? { tone } : undefined);
+    },
+    [notify]
+  );
 
   const loadBootstrap = useCallback(async (siteId?: string, opts?: { silent?: boolean }) => {
     try {
@@ -1388,11 +1406,7 @@ export default function App() {
     }
   };
 
-  const toastNode = toast ? (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-3 text-xs font-medium shadow-xl">
-      {toast}
-    </div>
-  ) : null;
+  const toastNode: React.ReactNode = null;
 
   if (wpEmbedToken) {
     return (
@@ -1945,7 +1959,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 border-r rtl:border-r-0 rtl:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
-        <div className="h-24 px-3 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 overflow-hidden">
+        <div className="h-28 px-3 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             {showLogo && (
               <img
@@ -1955,7 +1969,7 @@ export default function App() {
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                 }}
-                className={`${showText ? 'h-14 max-w-[140px]' : 'h-20 max-w-[186px]'} w-auto rounded-lg object-contain object-left shrink-0`}
+                className={`${showText ? 'h-16 max-w-[152px]' : 'h-24 max-w-[208px]'} w-auto rounded-lg object-contain object-left shrink-0`}
               />
             )}
             {showText && (
@@ -2351,7 +2365,7 @@ export default function App() {
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                 }}
-                className="h-16 w-auto max-w-[200px] rounded-md object-contain lg:hidden shrink-0"
+                className="h-[72px] sm:h-20 w-auto max-w-[230px] rounded-md object-contain lg:hidden shrink-0"
               />
             )}
             <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">
@@ -2408,6 +2422,7 @@ export default function App() {
                 ⌘K
               </kbd>
             </button>
+            <NotificationBellButton compact />
             {!isAdminGlobalView && !isAgencyGlobalView && activeSite && (
               <button
                 onClick={() => handleRunAudit('express')}
@@ -2633,7 +2648,7 @@ export default function App() {
           {isAdminRole && view === 'adminWarRoom' && (
             <AdminWarRoomView
               lang={lang}
-              onNotify={(msg) => showToast(msg)}
+              onNotify={(msg, tone) => notify(msg, { tone: tone || undefined, category: 'seo' })}
               onNavigateConfig={(tab) => {
                 setAdminConfigTab(tab || 'seo');
                 go('adminConfig');
@@ -2645,7 +2660,7 @@ export default function App() {
             <AdminConfigurationView
               lang={lang}
               initialTab={adminConfigTab}
-              onNotify={(msg) => showToast(msg)}
+              onNotify={(msg, tone) => notify(msg, { tone: tone || undefined, category: 'admin' })}
               onOpenIdentity={() => go('adminIdentity')}
               onOpenPages={() => go('adminPages')}
               onOpenSettings={() => go('adminSettings')}
@@ -2660,7 +2675,7 @@ export default function App() {
           )}
 
           {view === 'profile' && (
-            <ProfileView lang={lang} onNotify={(msg) => showToast(msg)} />
+            <ProfileView lang={lang} onNotify={(msg, isError) => notifyLegacy(msg, isError, { category: 'account' })} />
           )}
 
           {/* Dedicated Agency Views */}
@@ -2715,7 +2730,7 @@ export default function App() {
                 autoOpenNewQuoteToken={agencyNewQuoteToken}
                 onOpenClientCockpit={handleSelectAgencyClient}
                 onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
-                onNotify={(msg) => showToast(msg)}
+                onNotify={(msg, isError) => notifyLegacy(msg, isError, { category: 'agency' })}
               />
             )}
 
@@ -2735,7 +2750,7 @@ export default function App() {
                   {lang === 'fr' ? 'Ouvrir Marque blanche' : 'Open White-label'}
                 </button>
               </div>
-              <ProfileView lang={lang} onNotify={(msg) => showToast(msg)} />
+              <ProfileView lang={lang} onNotify={(msg, isError) => notifyLegacy(msg, isError, { category: 'account' })} />
             </div>
           )}
 
@@ -3554,12 +3569,6 @@ export default function App() {
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {toast && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto z-50 max-w-sm rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 px-4 py-3 text-xs font-medium shadow-xl">
-          {toast}
         </div>
       )}
 

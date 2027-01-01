@@ -56,6 +56,7 @@ import { getBrandDisplayFlags, resolveBrandDisplayMode, resolveBrandAssetUrl } f
 import { compressImageInBrowser, formatBytes } from '../../lib/mediaCompression';
 import { formatMoneyConverted, WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
 import { useLocale } from '../../lib/locale';
+import { useNotifications } from '../../lib/notifications';
 import { AdminInfraView } from './AdminInfraView';
 import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
@@ -227,15 +228,12 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       // ignore storage/history errors
     }
   }, [controlledTab, tab]);
-  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { notifyOk, notifyLegacy } = useNotifications();
   const [identitySaveMsg, setIdentitySaveMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [brandModeSaving, setBrandModeSaving] = useState(false);
 
   const flash = (text: string, ok = true) => {
-    setToast({ ok, text });
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
+    notifyOk(text, ok, { category: 'admin', scope: 'admin' });
   };
 
   // Users CRUD state
@@ -762,30 +760,6 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       </div>
       )}
 
-      {/* Fixed Floating Feedback Toast (always visible regardless of scroll position) */}
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`fixed bottom-5 right-5 z-50 max-w-md rounded-xl border px-4 py-3 text-xs font-semibold shadow-2xl flex items-center gap-2.5 backdrop-blur-md ${
-            toast.ok
-              ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950/95 dark:text-emerald-100'
-              : 'border-rose-300 bg-rose-50/95 text-rose-950 dark:border-rose-700 dark:bg-rose-950/95 dark:text-rose-100'
-          }`}
-        >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span className="flex-1">{toast.text}</span>
-          <button
-            type="button"
-            onClick={() => setToast(null)}
-            aria-label="Fermer"
-            className="opacity-70 hover:opacity-100 p-0.5"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
-
       {/* Navigation Tabs (hidden when controlled from sidebar) */}
       {!controlledTab && (
       <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
@@ -910,7 +884,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           currentActorEmail={currentActorEmail}
           onTestAccountsUpdated={onTestAccountsUpdated}
           onRefresh={onRefresh}
-          onNotify={(msg, isError) => flash(msg, !isError)}
+          onNotify={(msg, isError) => notifyLegacy(msg, isError, { category: 'admin', scope: 'admin' })}
           onOpenAccountCockpit={onOpenAccountCockpit}
           autoOpenNewUserToken={autoOpenNewUserToken}
         />
@@ -1217,7 +1191,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                 const { showLogo, showText } = getBrandDisplayFlags(identityDraft);
                 return (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center gap-3 min-h-[124px]">
+                    <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center gap-3 min-h-[140px]">
                       <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mr-1 shrink-0">Clair</span>
                       {showLogo && (
                         <img
@@ -1227,7 +1201,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                           onError={(e) => {
                             if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                           }}
-                          className={`${showText ? 'h-20 max-w-[300px]' : 'h-24 max-w-[360px]'} w-auto object-contain shrink-0`}
+                          className={`${showText ? 'h-24 max-w-[340px]' : 'h-28 max-w-[400px]'} w-auto object-contain shrink-0`}
                         />
                       )}
                       {showText && (
@@ -1236,7 +1210,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                         </span>
                       )}
                     </div>
-                    <div className="rounded-lg border border-slate-800 bg-[#0B0F19] px-4 py-3 flex items-center gap-3 min-h-[124px]">
+                    <div className="rounded-lg border border-slate-800 bg-[#0B0F19] px-4 py-3 flex items-center gap-3 min-h-[140px]">
                       <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mr-1 shrink-0">Sombre</span>
                       {showLogo && (
                         <img
@@ -1246,7 +1220,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                           onError={(e) => {
                             if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                           }}
-                          className={`${showText ? 'h-20 max-w-[300px]' : 'h-24 max-w-[360px]'} w-auto object-contain shrink-0`}
+                          className={`${showText ? 'h-24 max-w-[340px]' : 'h-28 max-w-[400px]'} w-auto object-contain shrink-0`}
                         />
                       )}
                       {showText && (

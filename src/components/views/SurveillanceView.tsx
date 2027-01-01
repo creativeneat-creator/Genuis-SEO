@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import {
   CheckCircle2,
   Eye,
@@ -69,7 +70,13 @@ export const SurveillanceView: React.FC<SurveillanceViewProps> = ({
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [rollingBackId, setRollingBackId] = useState<string | null>(null);
   const [modalOpp, setModalOpp] = useState<SemanticSurveillanceOpportunity | null>(null);
+  const { notifyOk } = useNotifications();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!feedback?.text) return;
+    notifyOk(feedback.text, feedback.ok, { category: 'seo' });
+  }, [feedback, notifyOk]);
 
   const activePlan = plans.find((p) => p.code === organization.planCode);
   const watchEnabled = (activePlan?.competitiveWatchEnabled ?? true) && (featureFlags.competitiveWatchAuto ?? true);

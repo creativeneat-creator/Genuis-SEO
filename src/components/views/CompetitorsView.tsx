@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import {
   Area,
   AreaChart,
@@ -60,7 +61,13 @@ export const CompetitorsView: React.FC<CompetitorsViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [checkingId, setCheckingId] = useState<string | null>(null);
+  const { notifyOk } = useNotifications();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!feedback?.text) return;
+    notifyOk(feedback.text, feedback.ok, { category: 'seo' });
+  }, [feedback, notifyOk]);
   const [selectedCompetitor, setSelectedCompetitor] = useState<CompetitorRecord | null>(null);
 
   const activePlan = plans.find((p) => p.code === organization.planCode);

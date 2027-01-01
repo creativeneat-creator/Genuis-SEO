@@ -123,6 +123,11 @@ import type {
   PlanFeatureType,
   UserNotificationPrefs,
   UserProfileViewPayload,
+  AppNotificationCategory,
+  AppNotificationListResponse,
+  AppNotificationRecord,
+  AppNotificationScope,
+  AppNotificationTone,
   SiteToolkitLinks,
   SiteUxTelemetrySummary,
   TitleExperimentRecord,
@@ -2797,16 +2802,21 @@ export const api = {
         if (res.status === 401 || res.status === 403) {
           return; // stop retrying on auth failure
         }
+        if (res.status === 429) {
+          retryAttempt = Math.max(retryAttempt, 5);
+          throw new Error('sse_rate_limited');
+        }
         if (!res.ok || !res.body) {
           throw new Error(`sse_status_${res.status}`);
         }
-        retryAttempt = 0;
+        const connectedAt = Date.now();
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
         while (!aborted) {
           const { value, done } = await reader.read();
           if (done) break;
+          if (Date.now() - connectedAt > 15_000) retryAttempt = 0;
           buffer += decoder.decode(value, { stream: true });
           let nl = buffer.indexOf('\n');
           while (nl !== -1) {
@@ -3551,4 +3561,139 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  getNotifications: (opts?: { limit?: number; since?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    if (opts?.since) qs.set('since', opts.since);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiJson<AppNotificationListResponse>(`/api/notifications${suffix}`);
+  },
+
+  createNotification: (payload: {
+    title: string;
+    message: string;
+    tone: AppNotificationTone;
+    category: AppNotificationCategory;
+    scope?: AppNotificationScope;
+    sourceAction?: string;
+    siteId?: string;
+    dedupeKey?: string;
+  }) =>
+    apiJson<{ ok: boolean; notification: AppNotificationRecord; created: boolean }>('/api/notifications', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  markNotificationRead: (id: string) =>
+    apiJson<{ ok: boolean; notification: AppNotificationRecord }>(
+      `/api/notifications/${encodeURIComponent(id)}/read`,
+      { method: 'PATCH' }
+    ),
+
+  markAllNotificationsRead: () =>
+    apiJson<{ ok: boolean; updatedCount: number }>('/api/notifications/read-all', {
+      method: 'POST',
+    }),
+
+  deleteNotification: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  clearNotifications: () =>
+    apiJson<{ ok: boolean; clearedCount: number }>('/api/notifications', {
+      method: 'DELETE',
+    }),
+
+  subscribeNotifications: (
+    onEvent: (event: {
+      type:
+        | 'notification:created'
+        | 'notification:read'
+        | 'notification:all_read'
+        | 'notification:deleted'
+        | 'notification:cleared';
+      notification?: AppNotificationRecord;
+      id?: string;
+      ownerKey?: string;
+      ts?: number;
+    }) => void
+  ): (() => void) => {
+    let aborted = false;
+    let retryTimer: number | null = null;
+    let activeController: AbortController | null = null;
+    let retryAttempt = 0;
+
+    const scheduleReconnect = () => {
+      if (aborted) return;
+      const base = Math.min(30_000, 1_500 * Math.pow(1.8, retryAttempt));
+      const jitter = Math.floor(Math.random() * 500);
+      retryAttempt += 1;
+      retryTimer = window.setTimeout(connect, base + jitter);
+    };
+
+    const connect = async () => {
+      if (aborted || typeof window === 'undefined') return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        retryTimer = window.setTimeout(connect, 10_000);
+        return;
+      }
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const token = getInMemoryAccessToken();
+        const headers: Record<string, string> = { Accept: 'text/event-stream' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/notifications/events', {
+          headers,
+          credentials: 'same-origin',
+          signal: controller.signal,
+        });
+        if (res.status === 401 || res.status === 403) return;
+        if (res.status === 429) {
+          retryAttempt = Math.max(retryAttempt, 5);
+          throw new Error('sse_rate_limited');
+        }
+        if (!res.ok || !res.body) throw new Error(`sse_status_${res.status}`);
+        const connectedAt = Date.now();
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (!aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (Date.now() - connectedAt > 15_000) retryAttempt = 0;
+          buffer += decoder.decode(value, { stream: true });
+          let nl = buffer.indexOf('\n');
+          while (nl !== -1) {
+            const line = buffer.slice(0, nl).trim();
+            buffer = buffer.slice(nl + 1);
+            nl = buffer.indexOf('\n');
+            if (line.startsWith('data:')) {
+              const raw = line.slice(5).trim();
+              if (raw) {
+                try {
+                  onEvent(JSON.parse(raw));
+                } catch {
+                  // ignore malformed frame
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // graceful reconnect
+      }
+      if (!aborted) scheduleReconnect();
+    };
+
+    void connect();
+
+    return () => {
+      aborted = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      activeController?.abort();
+    };
+  },
 };

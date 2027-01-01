@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import {
   Archive,
   ArrowDown,
@@ -198,7 +199,13 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
+  const { notifyOk } = useNotifications();
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!feedback?.text) return;
+    notifyOk(feedback.text, feedback.ok, { category: 'admin', scope: 'admin' });
+  }, [feedback, notifyOk]);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | PlanFeatureCategory>('all');
   const [showArchived, setShowArchived] = useState(false);

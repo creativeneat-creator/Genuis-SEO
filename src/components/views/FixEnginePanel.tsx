@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import {
   AlertTriangle,
   BookOpen,
@@ -128,8 +129,17 @@ export const FixEnginePanel: React.FC<FixEnginePanelProps> = ({
   const [lockingBaseline, setLockingBaseline] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchApplying, setBatchApplying] = useState(false);
+  const { notify } = useNotifications();
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [allMissionsView, setAllMissionsView] = useState(false);
+
+  useEffect(() => {
+    if (!feedback?.text) return;
+    notify(feedback.text, {
+      tone: feedback.type === 'ok' ? 'success' : feedback.type === 'warn' ? 'warning' : 'error',
+      category: 'seo',
+    });
+  }, [feedback, notify]);
 
   // Interactive 4-Mode Fix Studio Modal + Batch Cost Checkout Modal + Vault Reveal
   const [studioModalItem, setStudioModalItem] = useState<FixItemRecord | null>(null);

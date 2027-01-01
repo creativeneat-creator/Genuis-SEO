@@ -145,12 +145,12 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">
-      <header className="sticky top-0 z-40 h-16 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={onBackHome}
-            className="inline-flex items-center gap-2.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
+            className="inline-flex items-center gap-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             {showLogo && (
@@ -161,7 +161,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
                 }}
-                className="h-9 w-auto max-w-[140px] object-contain shrink-0"
+                className="h-16 sm:h-20 w-auto max-w-[260px] object-contain shrink-0"
               />
             )}
             {showText && <span>{lang === 'fr' ? `Accueil ${brandName}` : `${brandName} Home`}</span>}

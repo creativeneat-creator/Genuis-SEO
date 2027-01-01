@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useNotifications } from '../../lib/notifications';
 import {
   AlertTriangle,
   Building2,
@@ -94,10 +95,9 @@ export function SpecialtyAgencyView({
   const [tab, setTab] = useState<'local' | 'ecommerce' | 'video' | 'agency' | 'spotify'>(
     canAccessAgencyTab && isAgency ? 'agency' : 'local'
   );
-  const [panelToast, setPanelToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const { notifyLegacy } = useNotifications();
   const notifyPanel = (msg: string, isError?: boolean) => {
-    setPanelToast({ msg, isError });
-    setTimeout(() => setPanelToast(null), 3500);
+    notifyLegacy(msg, isError, { category: tab === 'agency' ? 'agency' : 'seo' });
   };
 
   // --- Audio / Spotify state ---
@@ -263,18 +263,6 @@ export function SpecialtyAgencyView({
           ))}
         </div>
       </div>
-
-      {panelToast && (
-        <div
-          className={`rounded-xl border px-4 py-2.5 text-xs font-semibold ${
-            panelToast.isError
-              ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-200'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200'
-          }`}
-        >
-          {panelToast.msg}
-        </div>
-      )}
 
       {/* TAB 1: SEO LOCAL AUTONOME (Sans obligation Google Business) */}
       {tab === 'local' && site && (
