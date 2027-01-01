@@ -10146,6 +10146,39 @@ app.post('/api/auth/otp/resend', otpLimiter, async (req, res) => {
   return res.json(out);
 });
 
+async function connectPgClientSafely(dbUrl: string) {
+  const { Client } = await import('pg');
+  const rejectEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+  if (rejectEnv === 'false' || rejectEnv === '0') {
+    const c = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } });
+    await c.connect();
+    return c;
+  }
+  if (rejectEnv === 'true' || rejectEnv === '1') {
+    const c = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: true } });
+    await c.connect();
+    return c;
+  }
+  const strictClient = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: true } });
+  try {
+    await strictClient.connect();
+    return strictClient;
+  } catch (err) {
+    await strictClient.end().catch(() => {});
+    const msg = err instanceof Error ? err.message : String(err);
+    const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (
+      /self-signed certificate|certificate|unable to verify/i.test(msg) ||
+      ['SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'DEPTH_ZERO_SELF_SIGNED_CERT'].includes(code)
+    ) {
+      const compatClient = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized: false } });
+      await compatClient.connect();
+      return compatClient;
+    }
+    throw err;
+  }
+}
+
 const loginFailuresByEmail = new Map<string, { count: number; resetAt: number; lockedUntil: number }>();
 
 app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -10235,17 +10268,18 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     const dbUrl = (process.env.DATABASE_URL || '').trim().replace(/^['"]|['"]$/g, '');
     if (!dbUrl || dbUrl.includes('YOUR_PROJECT') || !/^\$2[aby]\$/i.test(bcryptHash)) return false;
     try {
-      const { Client } = await import('pg');
-      const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
-      const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
-      const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized } });
-      await client.connect();
+      const client = await connectPgClientSafely(dbUrl);
       try {
-        await client.query(`SET search_path TO public, extensions;`);
+        await client.query(`BEGIN`);
+        await client.query(`SET LOCAL search_path TO public, extensions`);
         const chk = await client.query<{ ok: boolean }>(`SELECT (crypt($1, $2) = $2) AS ok`, [plain, bcryptHash]);
+        await client.query(`COMMIT`).catch(() => {});
         return Boolean(chk.rows[0]?.ok);
+      } catch (qErr) {
+        await client.query(`ROLLBACK`).catch(() => {});
+        throw qErr;
       } finally {
-        await client.end();
+        await client.end().catch(() => {});
       }
     } catch {
       return false;
@@ -10317,110 +10351,111 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
   // 2. Fallback to Supabase Auth password verification when SUPABASE_URL + (ANON_KEY or SERVICE_ROLE_KEY) are configured
   const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
-  const supabaseApiKey = (
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    ''
-  ).trim();
-  if (supabaseUrl && supabaseApiKey) {
-    try {
-      const sbRes = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=password`, {
-        method: 'POST',
-        headers: {
-          apikey: supabaseApiKey,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email: info.normalized, password }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      const sbData = (await sbRes.json().catch(() => ({}))) as {
-        access_token?: string;
-        error?: string;
-        error_code?: string;
-        error_description?: string;
-        msg?: string;
-        user?: { id?: string; email?: string; user_metadata?: { full_name?: string } };
-      };
-      if (sbRes.ok && sbData.access_token && sbData.user?.id) {
-        loginFailuresByEmail.delete(info.canonical);
-        const actor = await ensureUserMembership(sbData.user.id, sbData.user.email || info.normalized);
-        const refreshed = await store.refreshManagedUserFromSupabaseByEmail(actor.email);
-        const existingManaged =
-          refreshed ||
-          store
-            .getManagedUsers()
-            .find(
-              (u) =>
-                u.id === actor.userId ||
-                u.email.toLowerCase() === actor.email.toLowerCase() ||
-                normalizeCanonicalEmail(u.email).canonical === info.canonical
-            );
-        if (existingManaged?.status === 'suspended') {
-          return res.status(403).json({
-            ok: false,
-            error: 'account_suspended',
-            message: lang === 'en' ? 'This account is suspended.' : 'Ce compte est suspendu.',
-          });
-        }
-        const effectiveRole: ActorRole =
-          existingManaged && (ROLE_RANK[existingManaged.role as ActorRole] || 0) > (ROLE_RANK[actor.role] || 0)
-            ? (existingManaged.role as ActorRole)
-            : actor.role;
-        const verifiedScryptHash = await hashPasswordWithSaltAsync(password);
-        const savedUser = store.upsertRegisteredManagedUser(
-          {
-            id: existingManaged?.id || sbData.user.id,
-            email: (sbData.user.email || info.normalized).toLowerCase(),
-            fullName: existingManaged?.fullName || sbData.user.user_metadata?.full_name || info.localPart || 'Utilisateur',
-            role: effectiveRole,
-            status: 'active',
-            planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
-            countryCode: existingManaged?.countryCode || 'FR',
-            sitesCount: existingManaged?.sitesCount || 0,
-            emailVerified: true,
-            accountLocked: false,
-            forcePasswordReset: false,
-            createdAt: existingManaged?.createdAt || new Date().toISOString(),
-            lastLoginAt: new Date().toISOString(),
+  const anonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const candidateKeys = [anonKey, serviceRoleKey].filter((k, idx, arr) => Boolean(k) && arr.indexOf(k) === idx);
+  let goTrueServerError = false;
+  if (supabaseUrl && candidateKeys.length > 0) {
+    for (const apiKey of candidateKeys) {
+      try {
+        const sbRes = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=password`, {
+          method: 'POST',
+          headers: {
+            apikey: apiKey,
+            'Content-Type': 'application/json',
           },
-          verifiedScryptHash,
-          'email'
-        );
-        const effectiveActor = {
-          ...actor,
-          userId: savedUser.id,
-          email: savedUser.email,
-          role: effectiveRole,
-          organizationId: store.getOrganization().id,
+          body: JSON.stringify({ email: info.normalized, password }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        const sbData = (await sbRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          error?: string;
+          error_code?: string;
+          error_description?: string;
+          msg?: string;
+          user?: { id?: string; email?: string; user_metadata?: { full_name?: string } };
         };
-        const token = createSignedUserSessionToken(effectiveActor);
-        store.logAdminAction('auth.login', 'user', `Connexion Supabase vérifiée : ${savedUser.email}`, savedUser.email);
-        store.flushSupabaseNow();
-        return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
-      } else {
+        if (sbRes.ok && sbData.access_token && sbData.user?.id) {
+          loginFailuresByEmail.delete(info.canonical);
+          const actor = await ensureUserMembership(sbData.user.id, sbData.user.email || info.normalized);
+          const refreshed = await store.refreshManagedUserFromSupabaseByEmail(actor.email);
+          const existingManaged =
+            refreshed ||
+            store
+              .getManagedUsers()
+              .find(
+                (u) =>
+                  u.id === actor.userId ||
+                  u.email.toLowerCase() === actor.email.toLowerCase() ||
+                  normalizeCanonicalEmail(u.email).canonical === info.canonical
+              );
+          if (existingManaged?.status === 'suspended') {
+            return res.status(403).json({
+              ok: false,
+              error: 'account_suspended',
+              message: lang === 'en' ? 'This account is suspended.' : 'Ce compte est suspendu.',
+            });
+          }
+          const effectiveRole: ActorRole =
+            existingManaged && (ROLE_RANK[existingManaged.role as ActorRole] || 0) > (ROLE_RANK[actor.role] || 0)
+              ? (existingManaged.role as ActorRole)
+              : actor.role;
+          const verifiedScryptHash = await hashPasswordWithSaltAsync(password);
+          const savedUser = store.upsertRegisteredManagedUser(
+            {
+              id: existingManaged?.id || sbData.user.id,
+              email: (sbData.user.email || info.normalized).toLowerCase(),
+              fullName: existingManaged?.fullName || sbData.user.user_metadata?.full_name || info.localPart || 'Utilisateur',
+              role: effectiveRole,
+              status: 'active',
+              planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
+              countryCode: existingManaged?.countryCode || 'FR',
+              sitesCount: existingManaged?.sitesCount || 0,
+              emailVerified: true,
+              accountLocked: false,
+              forcePasswordReset: false,
+              createdAt: existingManaged?.createdAt || new Date().toISOString(),
+              lastLoginAt: new Date().toISOString(),
+            },
+            verifiedScryptHash,
+            'email'
+          );
+          const effectiveActor = {
+            ...actor,
+            userId: savedUser.id,
+            email: savedUser.email,
+            role: effectiveRole,
+            organizationId: store.getOrganization().id,
+          };
+          const token = createSignedUserSessionToken(effectiveActor);
+          store.logAdminAction('auth.login', 'user', `Connexion Supabase vérifiée : ${savedUser.email}`, savedUser.email);
+          store.flushSupabaseNow();
+          return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
+        }
+        if (sbRes.status >= 500) goTrueServerError = true;
         console.warn(
           `[Auth Login] Supabase GoTrue rejected ${info.normalized} (HTTP ${sbRes.status}):`,
           sbData.error_description || sbData.msg || sbData.error_code || sbData.error || 'unknown_error'
         );
+        // Only retry with the next key if this key itself was rejected (HTTP 401/403 Invalid API key)
+        if (sbRes.status !== 401 && sbRes.status !== 403) break;
+      } catch (err) {
+        goTrueServerError = true;
+        console.warn('[Auth Login] Supabase GoTrue network error:', err instanceof Error ? err.message : String(err));
+        break;
       }
-    } catch (err) {
-      console.warn('[Auth Login] Supabase GoTrue network error:', err instanceof Error ? err.message : String(err));
     }
   }
 
   // 3. Direct PostgreSQL auth.users verification fallback (handles manual SQL auth.users inserts or missing GoTrue keys)
   const dbUrlFallback = (process.env.DATABASE_URL || '').trim().replace(/^['"]|['"]$/g, '');
+  let pgFallbackFailed = false;
   if (dbUrlFallback && !dbUrlFallback.includes('YOUR_PROJECT')) {
-    // Only reached when Steps 1 and 2 did not already authenticate
     try {
-      const { Client } = await import('pg');
-      const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
-      const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
-      const client = new Client({ connectionString: dbUrlFallback, ssl: { rejectUnauthorized } });
-      await client.connect();
+      const client = await connectPgClientSafely(dbUrlFallback);
       try {
-        await client.query(`SET search_path TO public, auth, extensions;`);
+        await client.query(`BEGIN`);
+        await client.query(`SET LOCAL search_path TO public, auth, extensions`);
         const authRowRes = await client.query<{
           id: string;
           email: string;
@@ -10447,6 +10482,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             LIMIT 1`,
           [info.normalized, password]
         );
+        await client.query(`COMMIT`).catch(() => {});
         const authRow = authRowRes.rows[0];
         if (authRow && authRow.pwd_ok && !authRow.banned && authRow.confirmed) {
           loginFailuresByEmail.delete(info.canonical);
@@ -10505,12 +10541,26 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
           store.flushSupabaseNow();
           return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
         }
+      } catch (qErr) {
+        await client.query(`ROLLBACK`).catch(() => {});
+        throw qErr;
       } finally {
-        await client.end();
+        await client.end().catch(() => {});
       }
     } catch (pgErr) {
+      pgFallbackFailed = true;
       console.warn('[Auth Login] Direct PG auth fallback skipped:', pgErr instanceof Error ? pgErr.message : String(pgErr));
     }
+  }
+  if (goTrueServerError && (!dbUrlFallback || dbUrlFallback.includes('YOUR_PROJECT') || pgFallbackFailed)) {
+    return res.status(503).json({
+      ok: false,
+      error: 'supabase_auth_unavailable',
+      message:
+        lang === 'en'
+          ? 'Authentication service returned an internal schema error. Please reset the user password in Supabase Auth Dashboard or verify DATABASE_URL.'
+          : 'Le service d’authentification Supabase a renvoyé une erreur interne (vérifiez l’utilisateur dans Supabase → Authentication → Users ou DATABASE_URL).',
+    });
   }
 
   const prevFail = loginFailuresByEmail.get(info.canonical);
@@ -13715,11 +13765,7 @@ async function ensureDatabaseMigrations(): Promise<{
     };
   }
   try {
-    const { Client } = await import('pg');
-    const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
-    const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
-    const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized } });
-    await client.connect();
+    const client = await connectPgClientSafely(dbUrl);
     try {
       await client.query(`
         CREATE TABLE IF NOT EXISTS public.schema_migrations (
