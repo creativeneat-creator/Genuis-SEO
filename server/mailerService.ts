@@ -49,17 +49,21 @@ function buildOtpEmailContent(params: {
         ? isFr
           ? 'Réinitialisation de votre mot de passe'
           : 'Reset your password'
-        : params.purpose === 'admin_servers_unlock'
+        : params.purpose === 'profile_password_change'
           ? isFr
-            ? 'Déverrouillage Serveurs & Variables'
-            : 'Unlock Servers & Env Vars'
-          : params.purpose === 'admin_security_test'
+            ? 'Modification de votre mot de passe'
+            : 'Change your password'
+          : params.purpose === 'admin_servers_unlock'
             ? isFr
-              ? 'Test de vérification OTP administrateur'
-              : 'Admin OTP delivery test'
-            : isFr
-              ? 'Vérification de connexion sécurisée'
-              : 'Secure sign-in verification';
+              ? 'Déverrouillage Serveurs & Variables'
+              : 'Unlock Servers & Env Vars'
+            : params.purpose === 'admin_security_test'
+              ? isFr
+                ? 'Test de vérification OTP administrateur'
+                : 'Admin OTP delivery test'
+              : isFr
+                ? 'Vérification de connexion sécurisée'
+                : 'Secure sign-in verification';
 
   const subject = isFr
     ? `[${params.brandName}] Code de vérification : ${params.code}`

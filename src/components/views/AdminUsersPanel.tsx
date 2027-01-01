@@ -35,6 +35,7 @@ import type {
   ManagedUserStatus,
   PlanCode,
   SiteRecord,
+  TestAccountsAvailability,
   UserModulePermissions,
 } from '../../../shared/types';
 import {
@@ -48,6 +49,7 @@ import {
 } from '../../../shared/worldData';
 import { api } from '../../lib/api';
 import { useLocale } from '../../lib/locale';
+import { TestAccountsToggleCard } from '../admin/TestAccountsToggleCard';
 
 interface AdminUsersPanelProps {
   users: ManagedUserRecord[];
@@ -56,6 +58,8 @@ interface AdminUsersPanelProps {
   onRefresh: () => void;
   onNotify: (msg: string, isError?: boolean) => void;
   lang?: 'fr' | 'en';
+  currentActorEmail?: string;
+  onTestAccountsUpdated?: (availability?: TestAccountsAvailability) => void;
   onOpenAccountCockpit?: (userId: string) => void;
   autoOpenNewUserToken?: number;
 }
@@ -187,6 +191,8 @@ export function AdminUsersPanel({
   onRefresh,
   onNotify,
   lang = 'fr',
+  currentActorEmail,
+  onTestAccountsUpdated,
   onOpenAccountCockpit,
   autoOpenNewUserToken = 0,
 }: AdminUsersPanelProps) {
@@ -514,6 +520,18 @@ export function AdminUsersPanel({
           </div>
         ))}
       </div>
+
+      {/* Quick Test Accounts Enable / Disable Control */}
+      <TestAccountsToggleCard
+        lang={lang}
+        compact
+        currentActorEmail={currentActorEmail}
+        onNotify={(msg, ok) => onNotify(msg, ok === false)}
+        onUpdated={(_nextMap, availability) => {
+          onTestAccountsUpdated?.(availability);
+          void Promise.resolve(onRefresh());
+        }}
+      />
 
       {/* Preview as User Banner */}
       {previewUser && (

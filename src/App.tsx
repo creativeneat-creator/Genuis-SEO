@@ -15,6 +15,7 @@ import {
   Layers,
   LayoutDashboard,
   Link2,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -47,6 +48,7 @@ import type {
   PublicSiteConfigPayload,
   SiteIdentityConfig,
   SiteRecord,
+  TestAccountsAvailability,
   UserModulePermissions,
   WhatsAdsContextPrefill,
 } from '../shared/types';
@@ -291,6 +293,7 @@ export default function App() {
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [pendingTestPwdAccount, setPendingTestPwdAccount] = useState<'user' | 'agency' | 'admin' | null>(null);
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(null);
   const [activationSite, setActivationSite] = useState<SiteRecord | null>(null);
   const [agencySetupModalOpen, setAgencySetupModalOpen] = useState(false);
@@ -463,13 +466,22 @@ export default function App() {
     }
     return 'monthly';
   });
-  const [testAccountsEnabled, setTestAccountsEnabled] = useState(false);
+  const [testAccountsState, setTestAccountsState] = useState<TestAccountsAvailability>({
+    enabled: false,
+    accounts: { user: false, agency: false, admin: false },
+    requirePasswords: { user: false, agency: false, admin: false },
+  });
 
   const t = getDict(lang);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
   }, [theme]);
+
+  const applyTestAccountsUpdate = useCallback((next: TestAccountsAvailability) => {
+    setTestAccountsState(next);
+    setData((prev) => (prev ? { ...prev, testAccounts: next } : prev));
+  }, []);
 
   // Load public site identity, settings & editable legal/about pages on mount
   useEffect(() => {
@@ -487,17 +499,68 @@ export default function App() {
     api
       .getAuthConfig()
       .then((cfg) => {
-        if (active && typeof cfg?.testAccounts?.enabled === 'boolean') {
-          setTestAccountsEnabled(cfg.testAccounts.enabled);
+        if (active && cfg?.testAccounts) {
+          applyTestAccountsUpdate(cfg.testAccounts);
         }
       })
       .catch(() => {
         // Leave test accounts hidden if config cannot be fetched
       });
+
+    const onSyncEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ availability?: TestAccountsAvailability }>).detail;
+      if (detail?.availability && active) {
+        applyTestAccountsUpdate(detail.availability);
+      }
+    };
+    const onDisabledEvent = (evt: Event) => {
+      if (!active) return;
+      const detail = (evt as CustomEvent<{ testAccounts?: TestAccountsAvailability }>).detail;
+      if (detail?.testAccounts) {
+        applyTestAccountsUpdate(detail.testAccounts);
+      } else {
+        api.getAuthConfig().then((cfg) => {
+          if (active && cfg?.testAccounts) applyTestAccountsUpdate(cfg.testAccounts);
+        }).catch(() => {});
+      }
+      setInMemoryAccessToken(null);
+      setInMemoryAdminVaultToken(null);
+      clearBootstrapCache();
+      setAuthUser(null);
+      setData(null);
+      setAuthInitialMode('login');
+      setSurface('auth');
+      setToast(
+        lang === 'fr'
+          ? 'Ce compte test a été désactivé par l’administrateur.'
+          : 'This test account has been disabled by an administrator.'
+      );
+    };
+    window.addEventListener('gseo:test-accounts-sync', onSyncEvent as EventListener);
+    window.addEventListener('gseo:test-account-disabled', onDisabledEvent as EventListener);
+
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      try {
+        bc = new BroadcastChannel('genuis_seo_test_accounts');
+        bc.onmessage = (msg) => {
+          if (active && msg?.data?.availability) {
+            clearBootstrapCache();
+            applyTestAccountsUpdate(msg.data.availability);
+          }
+        };
+      } catch {
+        // ignore BroadcastChannel errors
+      }
+    }
+
     return () => {
       active = false;
+      window.removeEventListener('gseo:test-accounts-sync', onSyncEvent as EventListener);
+      window.removeEventListener('gseo:test-account-disabled', onDisabledEvent as EventListener);
+      bc?.close();
     };
-  }, []);
+  }, [applyTestAccountsUpdate, lang]);
 
   const liveIdentity: SiteIdentityConfig | undefined = data?.siteIdentity || publicConfig?.identity;
   const liveSettings: GeneralSettingsConfig | undefined = data?.generalSettings || publicConfig?.settings;
@@ -553,8 +616,8 @@ export default function App() {
   const isAdminRole = currentRole === 'admin' || currentRole === 'owner';
   const isAgencyRole = currentRole === 'agency';
   const actorPermissions: Partial<UserModulePermissions> | null = data?.actorPermissions ?? null;
-  const effectiveTestAccountsEnabled =
-    typeof data?.testAccounts?.enabled === 'boolean' ? data.testAccounts.enabled : testAccountsEnabled;
+  const effectiveTestAccounts: TestAccountsAvailability = data?.testAccounts || testAccountsState;
+  const effectiveTestAccountsEnabled = effectiveTestAccounts.enabled;
   const isTestSession = Boolean(
     data?.actor?.testAccountType ||
       data?.actor?.source === 'test_account' ||
@@ -780,8 +843,8 @@ export default function App() {
           language: payload.actorLocale.preferredLanguage,
         });
       }
-      if (typeof payload.testAccounts?.enabled === 'boolean') {
-        setTestAccountsEnabled(payload.testAccounts.enabled);
+      if (payload.testAccounts) {
+        setTestAccountsState(payload.testAccounts);
       }
       setActiveSiteId(payload.activeSiteId);
     } catch (err) {
@@ -1054,8 +1117,14 @@ export default function App() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Accès test indisponible';
       if (msg === 'password_required') {
+        setPendingTestPwdAccount(accountType);
         setAuthOpen(true);
         showToast(lang === 'fr' ? 'Entrez le mot de passe du compte test.' : 'Enter the test account password.');
+      } else if (msg === 'test_account_disabled' || msg.includes('désactivé')) {
+        api.getAuthConfig().then((cfg) => {
+          if (cfg?.testAccounts) applyTestAccountsUpdate(cfg.testAccounts);
+        }).catch(() => {});
+        showToast(lang === 'fr' ? 'Ce compte test a été désactivé par l’administrateur.' : 'This test account has been disabled by an administrator.');
       } else {
         showToast(msg);
       }
@@ -1325,9 +1394,50 @@ export default function App() {
           onOpenAuth={handleOpenAuth}
           onDemoLogin={handleDemoLogin}
           testAccountsEnabled={effectiveTestAccountsEnabled}
+          testAccounts={effectiveTestAccounts}
           faqs={publicConfig?.faqs || []}
           seoHead={publicConfig?.seoHead}
           initialAuditUrl={incomingAuditUrl}
+        />
+        <AuthModal
+          open={authOpen}
+          lang={lang}
+          user={authUser}
+          authConfigured={true}
+          initialPasswordTarget={pendingTestPwdAccount}
+          onClose={() => {
+            setAuthOpen(false);
+            setPendingTestPwdAccount(null);
+          }}
+          onOpenFullAuth={(mode) => {
+            setAuthOpen(false);
+            setPendingTestPwdAccount(null);
+            handleOpenAuth(mode || 'login');
+          }}
+          onAuthChanged={(nextUser) => {
+            setAuthUser(nextUser);
+            setPendingTestPwdAccount(null);
+            if (nextUser) {
+              setSurface('workspace');
+              if (nextUser.role === 'admin' || nextUser.role === 'owner') {
+                setSelectedAdminAccountId(null);
+                setSelectedAgencyClientId(null);
+                setView('adminHome');
+              } else if (nextUser.role === 'agency') {
+                setSelectedAgencyClientId(null);
+                setSelectedAdminAccountId(null);
+                setView('agencyHome');
+              } else {
+                setSelectedAdminAccountId(null);
+                setSelectedAgencyClientId(null);
+                setView('overview');
+              }
+              loadBootstrap(activeSiteId);
+            }
+          }}
+          testAccountsEnabled={effectiveTestAccountsEnabled}
+          testAccounts={effectiveTestAccounts}
+          onTestAccountsSync={applyTestAccountsUpdate}
         />
         {toastNode}
         <OfflineIndicator lang={lang} />
@@ -1419,6 +1529,8 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           testAccountsEnabled={effectiveTestAccountsEnabled}
+          testAccounts={effectiveTestAccounts}
+          onTestAccountsSync={applyTestAccountsUpdate}
         />
         {toastNode}
         <OfflineIndicator lang={lang} />
@@ -1638,6 +1750,7 @@ export default function App() {
     { id: 'adminSupabase', label: t.nav.adminSupabase, icon: Database },
     { id: 'adminServers', label: t.nav.adminServers, icon: Server },
     { id: 'adminSecurity', label: t.nav.adminSecurity, icon: KeyRound },
+    { id: 'profile', label: t.nav.profile, icon: User },
     { id: 'adminConfig', label: t.nav.adminConfig, icon: Settings },
     { id: 'adminSettings', label: t.nav.adminSettings, icon: Settings },
   ];
@@ -1691,24 +1804,33 @@ export default function App() {
             </button>
             {effectiveTestAccountsEnabled && (
               <>
-                <button
-                  onClick={() => handleDemoLogin('user')}
-                  className="min-h-[44px] px-4 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 text-sm font-medium hover:bg-teal-100"
-                >
-                  Test User
-                </button>
-                <button
-                  onClick={() => handleDemoLogin('agency')}
-                  className="min-h-[44px] px-4 rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm font-medium hover:bg-amber-100"
-                >
-                  {lang === 'fr' ? 'Test Agence' : 'Test Agency'}
-                </button>
-                <button
-                  onClick={() => handleDemoLogin('admin')}
-                  className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100"
-                >
-                  Test Admin
-                </button>
+                {effectiveTestAccounts.accounts.user && (
+                  <button
+                    onClick={() => handleDemoLogin('user')}
+                    className="min-h-[44px] px-4 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 text-sm font-medium hover:bg-teal-100 inline-flex items-center gap-1.5"
+                  >
+                    <span>Test User</span>
+                    {effectiveTestAccounts.requirePasswords.user && <Lock className="w-3.5 h-3.5 opacity-75" />}
+                  </button>
+                )}
+                {effectiveTestAccounts.accounts.agency && (
+                  <button
+                    onClick={() => handleDemoLogin('agency')}
+                    className="min-h-[44px] px-4 rounded-xl border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm font-medium hover:bg-amber-100 inline-flex items-center gap-1.5"
+                  >
+                    <span>{lang === 'fr' ? 'Test Agence' : 'Test Agency'}</span>
+                    {effectiveTestAccounts.requirePasswords.agency && <Lock className="w-3.5 h-3.5 opacity-75" />}
+                  </button>
+                )}
+                {effectiveTestAccounts.accounts.admin && (
+                  <button
+                    onClick={() => handleDemoLogin('admin')}
+                    className="min-h-[44px] px-4 rounded-xl border border-indigo-500/40 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-800 dark:text-indigo-200 text-sm font-medium hover:bg-indigo-100 inline-flex items-center gap-1.5"
+                  >
+                    <span>Test Admin</span>
+                    {effectiveTestAccounts.requirePasswords.admin && <Lock className="w-3.5 h-3.5 opacity-80" />}
+                  </button>
+                )}
               </>
             )}
             <button
@@ -1724,19 +1846,27 @@ export default function App() {
           lang={lang}
           user={authUser}
           authConfigured={true}
-          onClose={() => setAuthOpen(false)}
+          initialPasswordTarget={pendingTestPwdAccount}
+          onClose={() => {
+            setAuthOpen(false);
+            setPendingTestPwdAccount(null);
+          }}
           onOpenFullAuth={(mode) => {
             setAuthOpen(false);
+            setPendingTestPwdAccount(null);
             handleOpenAuth(mode || 'login');
           }}
           onAuthChanged={(nextUser) => {
             setAuthUser(nextUser);
+            setPendingTestPwdAccount(null);
             if (nextUser && (nextUser.role === 'admin' || nextUser.role === 'owner')) {
               setView('admin');
             }
             loadBootstrap(activeSiteId);
           }}
           testAccountsEnabled={effectiveTestAccountsEnabled}
+          testAccounts={effectiveTestAccounts}
+          onTestAccountsSync={applyTestAccountsUpdate}
         />
       </div>
     );
@@ -1829,43 +1959,61 @@ export default function App() {
             </span>
             <span className="font-mono text-[10px] uppercase opacity-80">V1.0</span>
           </div>
-          {effectiveTestAccountsEnabled && (!authUser || isTestSession) && (
-            <div className="grid grid-cols-3 gap-1">
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('user')}
-                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
-                  !isAdminRole && !isAgencyRole
-                    ? 'bg-teal-600 text-white border-teal-600'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                User
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('agency')}
-                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
-                  isAgencyRole
-                    ? 'bg-amber-600 text-white border-amber-600'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {lang === 'fr' ? 'Agence' : 'Agency'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('admin')}
-                className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors ${
-                  isAdminRole
-                    ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                Admin
-              </button>
-            </div>
-          )}
+          {effectiveTestAccountsEnabled && (!authUser || isTestSession) && (() => {
+            const count = [
+              effectiveTestAccounts.accounts.user,
+              effectiveTestAccounts.accounts.agency,
+              effectiveTestAccounts.accounts.admin,
+            ].filter(Boolean).length;
+            if (count === 0) return null;
+            const gridCls = count === 3 ? 'grid-cols-3' : count === 2 ? 'grid-cols-2' : 'grid-cols-1';
+            return (
+              <div className={`grid ${gridCls} gap-1`}>
+                {effectiveTestAccounts.accounts.user && (
+                  <button
+                    type="button"
+                    onClick={() => handleDemoLogin('user')}
+                    className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors inline-flex items-center justify-center gap-1 ${
+                      !isAdminRole && !isAgencyRole
+                        ? 'bg-teal-600 text-white border-teal-600'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>User</span>
+                    {effectiveTestAccounts.requirePasswords.user && <Lock className="w-2.5 h-2.5 opacity-75" />}
+                  </button>
+                )}
+                {effectiveTestAccounts.accounts.agency && (
+                  <button
+                    type="button"
+                    onClick={() => handleDemoLogin('agency')}
+                    className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors inline-flex items-center justify-center gap-1 ${
+                      isAgencyRole
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{lang === 'fr' ? 'Agence' : 'Agency'}</span>
+                    {effectiveTestAccounts.requirePasswords.agency && <Lock className="w-2.5 h-2.5 opacity-75" />}
+                  </button>
+                )}
+                {effectiveTestAccounts.accounts.admin && (
+                  <button
+                    type="button"
+                    onClick={() => handleDemoLogin('admin')}
+                    className={`min-h-[30px] rounded-lg text-[10px] font-medium border transition-colors inline-flex items-center justify-center gap-1 ${
+                      isAdminRole
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>Admin</span>
+                    {effectiveTestAccounts.requirePasswords.admin && <Lock className="w-2.5 h-2.5 opacity-80" />}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-5 gseo-scroll">
@@ -2442,6 +2590,23 @@ export default function App() {
                 onOpenWordPressPage={() => setSurface('wordpress')}
                 onOpenExtensionPage={() => setSurface('extension')}
                 onArchiveSite={handleArchiveSite}
+                currentActorEmail={authUser?.email || data.actor?.email}
+                onTestAccountsUpdated={(availability) => {
+                  if (availability) {
+                    applyTestAccountsUpdate(availability);
+                    const usingAdminTest =
+                      (authUser?.email || data.actor?.email || '').toLowerCase() === 'admin@genuis-seo.test';
+                    if (usingAdminTest && !availability.accounts.admin) {
+                      setInMemoryAccessToken(null);
+                      setInMemoryAdminVaultToken(null);
+                      clearBootstrapCache();
+                      setAuthUser(null);
+                      setData(null);
+                      setAuthInitialMode('login');
+                      setSurface('auth');
+                    }
+                  }
+                }}
               />
             )}
 
@@ -3169,13 +3334,19 @@ export default function App() {
         lang={lang}
         user={authUser}
         authConfigured={data.infrastructure.supabase.authConfigured}
-        onClose={() => setAuthOpen(false)}
+        initialPasswordTarget={pendingTestPwdAccount}
+        onClose={() => {
+          setAuthOpen(false);
+          setPendingTestPwdAccount(null);
+        }}
         onOpenFullAuth={(mode) => {
           setAuthOpen(false);
+          setPendingTestPwdAccount(null);
           handleOpenAuth(mode || 'login');
         }}
         onAuthChanged={(nextUser) => {
           setAuthUser(nextUser);
+          setPendingTestPwdAccount(null);
           if (!nextUser) {
             setSurface('landing');
             setSelectedAgencyClientId(null);
@@ -3203,6 +3374,8 @@ export default function App() {
           loadBootstrap(activeSiteId, { silent: Boolean(data) });
         }}
         testAccountsEnabled={effectiveTestAccountsEnabled}
+        testAccounts={effectiveTestAccounts}
+        onTestAccountsSync={applyTestAccountsUpdate}
       />
 
       <SiteActivationModal

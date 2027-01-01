@@ -203,6 +203,7 @@ import {
   resolveApiActor,
   revokeSessionToken,
   ROLE_RANK,
+  TEST_ACCOUNTS,
   type TestAccountType,
   updateOrganizationMembershipRole,
   verifySupabaseBearerToken,
@@ -212,6 +213,7 @@ import { normalizeCanonicalEmail, validateEmailSecurity, validatePasswordStrengt
 import { getEmailProviderStatus, isOtpSandboxAllowed } from './server/mailerService.js';
 import {
   confirmPasswordResetOtp,
+  consumeProfilePasswordOtpChallenge,
   createAdminVaultUnlockToken,
   createSignedUserSessionToken,
   getAdminVaultPasscodeSource,
@@ -219,12 +221,14 @@ import {
   maskEmailAddress,
   requestAdminVaultOtp,
   requestPasswordResetOtp,
+  requestProfilePasswordChangeOtp,
   requestSignupOtp,
   resendOtpChallenge,
   verifyAdminVaultOtp,
   verifyAdminVaultPasscode,
   verifyAdminVaultUnlockToken,
   verifyPasswordAgainstHashAsync,
+  verifyProfilePasswordOtpChallenge,
   verifySignupOtp,
 } from './server/otpAuthService.js';
 import {
@@ -712,6 +716,7 @@ app.get('/api/public/locale-detect', async (req, res) => {
 });
 
 const authLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 20, prefix: 'auth' });
+const otpLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 12, prefix: 'otp' });
 
 // Legacy demo endpoint permanently disabled
 app.post('/api/auth/demo-session', (_req, res) => {
@@ -730,7 +735,17 @@ app.post('/api/auth/test-login', authLimiter, async (req, res) => {
   const accountType = parsed.data.accountType as TestAccountType;
   const pwdCheck = await verifyTestAccountPasswordAsync(accountType, parsed.data.password);
   if (!pwdCheck.ok) {
-    return res.status(pwdCheck.status).json({ ok: false, error: pwdCheck.error });
+    return res.status(pwdCheck.status).json({
+      ok: false,
+      error: pwdCheck.error,
+      message:
+        pwdCheck.error === 'test_account_disabled'
+          ? 'Ce compte test a été désactivé par l’administrateur.'
+          : pwdCheck.error === 'test_accounts_disabled_in_production'
+            ? 'Les comptes test sont désactivés en production.'
+            : undefined,
+      testAccounts: getTestAccountsAvailability(),
+    });
   }
 
   const session = createTestAccountToken(accountType);
@@ -738,7 +753,11 @@ app.post('/api/auth/test-login', authLimiter, async (req, res) => {
     .getManagedUsers()
     .find((u) => u.email.toLowerCase() === session.actor.email.toLowerCase());
   if (managed && managed.status === 'suspended') {
-    return res.status(403).json({ ok: false, error: 'account_suspended' });
+    return res.status(403).json({
+      ok: false,
+      error: 'account_suspended',
+      testAccounts: getTestAccountsAvailability(),
+    });
   }
   if (managed) {
     store.updateManagedUser(managed.id, { lastLoginAt: new Date().toISOString() }, session.actor.email);
@@ -9387,7 +9406,21 @@ app.post('/api/admin/war-room/visitors/:id/analyze', requireApiActor('admin'), a
 app.get('/api/profile/me', requireApiActor(), (req: AuthenticatedRequest, res) => {
   const actor = req.actor!;
   const rec = store.ensureManagedUserForProfile(actor.email, actor.email.split('@')[0], actor.role);
-  const hasPasswordAuth = Boolean(store.getUserPasswordHash(rec.id));
+  const testMap: Record<string, TestAccountType | undefined> = {
+    usr_test_user: 'user',
+    usr_test_agency: 'agency',
+    usr_test_admin: 'admin',
+  };
+  const testType = actor.testAccountType || testMap[rec.id];
+  const hasEnvTestPwd = Boolean(testType && String(process.env[TEST_ACCOUNTS[testType].envVar] || '').trim());
+  const hasPasswordAuth = Boolean(store.getUserPasswordHash(rec.id) || hasEnvTestPwd);
+  const isTestAccount = Boolean(
+    testType || /\.(test|local|localhost|internal)$/i.test(rec.email.trim().toLowerCase().split('@')[1] || '')
+  );
+  const defaultOtpEmail =
+    isTestAccount && (actor.role === 'admin' || actor.role === 'owner')
+      ? store.getSecurityPolicy().serversOtpEmailOverride
+      : undefined;
   return res.json({
     ok: true,
     profile: {
@@ -9415,6 +9448,8 @@ app.get('/api/profile/me', requireApiActor(), (req: AuthenticatedRequest, res) =
       emailVerified: rec.emailVerified,
       planCode: rec.planCode,
       hasPasswordAuth,
+      isTestAccount,
+      defaultOtpEmail,
       notifications: rec.notifications || {
         emailAlerts: true,
         sslAlerts: true,
@@ -9467,7 +9502,61 @@ app.put('/api/profile/me', requireApiActor(), async (req: AuthenticatedRequest, 
   });
 });
 
-app.post('/api/profile/me/password', requireApiActor(), async (req: AuthenticatedRequest, res) => {
+app.post('/api/profile/me/password/request-otp', requireApiActor(), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const schema = z.object({
+    destinationEmail: z.string().max(254).optional(),
+    lang: z.enum(['fr', 'en']).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_payload', message: 'Requête OTP invalide.' });
+  }
+  const out = await requestProfilePasswordChangeOtp({
+    actor: { userId: actor.userId, email: actor.email, role: actor.role, source: actor.source },
+    destinationEmail: parsed.data.destinationEmail,
+    lang: parsed.data.lang || 'fr',
+    ip: req.ip || 'unknown',
+    userAgent: req.get('user-agent') || 'unknown',
+  });
+  if (!out.ok) {
+    return res.status(out.status).json({
+      ok: false,
+      error: out.error,
+      message: out.message,
+    });
+  }
+  return res.json(out);
+});
+
+app.post('/api/profile/me/password/resend-otp', requireApiActor(), otpLimiter, async (req: AuthenticatedRequest, res) => {
+  const actor = req.actor!;
+  const schema = z.object({
+    challengeId: z.string().min(8).max(120),
+    lang: z.enum(['fr', 'en']).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_challenge_id', message: 'Session OTP invalide.' });
+  }
+  const out = await resendOtpChallenge({
+    challengeId: parsed.data.challengeId,
+    lang: parsed.data.lang || 'fr',
+    expectedPurpose: 'profile_password_change',
+    boundActorUserId: actor.userId,
+  });
+  if (!out.ok) {
+    return res.status(out.status).json({
+      ok: false,
+      error: out.error,
+      message: out.message,
+      retryAfterSec: out.retryAfterSec,
+    });
+  }
+  return res.json(out);
+});
+
+app.post('/api/profile/me/password', requireApiActor(), otpLimiter, async (req: AuthenticatedRequest, res) => {
   const actor = req.actor!;
   if (actor.source === 'geniis_sso') {
     return res.status(403).json({
@@ -9479,11 +9568,19 @@ app.post('/api/profile/me/password', requireApiActor(), async (req: Authenticate
   const schema = z.object({
     currentPassword: z.string().min(1).max(128).optional(),
     newPassword: z.string().min(8).max(128),
+    otpChallengeId: z.string().min(8).max(120),
+    otpCode: z.string().min(4).max(12),
+    lang: z.enum(['fr', 'en']).optional(),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
-    return res.status(400).json({ ok: false, error: 'Le nouveau mot de passe doit contenir au moins 8 caractères.' });
+    return res.status(400).json({
+      ok: false,
+      error: 'otp_required_for_password_change',
+      message: 'Vérification OTP et nouveau mot de passe (min. 8 caractères) requis.',
+    });
   }
+  const lang = parsed.data.lang === 'en' ? 'en' : 'fr';
   const policy = store.getSecurityPolicy();
   const strength = validatePasswordStrength(parsed.data.newPassword, actor.email, {
     minLength: policy.minPasswordLength,
@@ -9495,21 +9592,76 @@ app.post('/api/profile/me/password', requireApiActor(), async (req: Authenticate
     return res.status(400).json({
       ok: false,
       error: 'weak_password',
-      message: strength.reasonFr || 'Mot de passe insuffisant selon la politique de sécurité.',
+      message:
+        (lang === 'en' ? strength.reasonEn : strength.reasonFr) ||
+        (lang === 'en'
+          ? 'Password does not meet security policy requirements.'
+          : 'Mot de passe insuffisant selon la politique de sécurité.'),
     });
   }
   const rec = store.ensureManagedUserForProfile(actor.email, actor.email.split('@')[0], actor.role);
   const existingHash = store.getUserPasswordHash(rec.id);
+  const testMap: Record<string, TestAccountType | undefined> = {
+    usr_test_user: 'user',
+    usr_test_agency: 'agency',
+    usr_test_admin: 'admin',
+  };
+  const testType = actor.testAccountType || testMap[rec.id];
   if (existingHash) {
     const matchesCurrent = parsed.data.currentPassword
       ? await verifyPasswordAgainstHashAsync(parsed.data.currentPassword, existingHash)
       : false;
     if (!matchesCurrent) {
-      return res.status(401).json({ ok: false, error: 'Mot de passe actuel incorrect.' });
+      return res.status(401).json({
+        ok: false,
+        error: 'current_password_incorrect',
+        message: lang === 'en' ? 'Current password is incorrect.' : 'Mot de passe actuel incorrect.',
+      });
+    }
+  } else if (testType && String(process.env[TEST_ACCOUNTS[testType].envVar] || '').trim()) {
+    const checkEnv = await verifyTestAccountPasswordAsync(testType, parsed.data.currentPassword);
+    if (!checkEnv.ok) {
+      return res.status(401).json({
+        ok: false,
+        error: 'current_password_incorrect',
+        message: lang === 'en' ? 'Current password is incorrect.' : 'Mot de passe actuel incorrect.',
+      });
     }
   }
+
+  const otpVerdict = await verifyProfilePasswordOtpChallenge({
+    challengeId: parsed.data.otpChallengeId,
+    code: parsed.data.otpCode,
+    actor: { userId: actor.userId, email: actor.email },
+    lang,
+  });
+  if (!otpVerdict.ok) {
+    return res.status(otpVerdict.status).json({
+      ok: false,
+      error: otpVerdict.error,
+      message: otpVerdict.message,
+      remainingAttempts: otpVerdict.remainingAttempts,
+    });
+  }
+
+  const consumed = await consumeProfilePasswordOtpChallenge(otpVerdict.challenge);
+  if (!consumed) {
+    return res.status(409).json({
+      ok: false,
+      error: 'otp_already_used',
+      message: lang === 'en' ? 'This verification code has already been used.' : 'Ce code OTP a déjà été utilisé.',
+    });
+  }
+
   const nextHash = await hashPasswordWithSaltAsync(parsed.data.newPassword);
   store.setUserPasswordHash(rec.id, nextHash);
+  store.updateManagedUser(
+    rec.id,
+    {
+      updatedAt: new Date().toISOString(),
+    },
+    actor.email
+  );
   const supabase = store.getSupabaseClient();
   if (supabase && /^[0-9a-f-]{36}$/i.test(actor.userId)) {
     try {
@@ -9519,15 +9671,30 @@ app.post('/api/profile/me/password', requireApiActor(), async (req: Authenticate
     }
   }
   const currentBearer = String(req.header('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  const newSessionToken = createSignedUserSessionToken(actor);
+  const newSessionToken =
+    actor.source === 'test_account' && actor.testAccountType
+      ? createTestAccountToken(actor.testAccountType).token
+      : createSignedUserSessionToken(actor);
   if (currentBearer.length > 20) {
     revokeSessionToken(currentBearer);
   }
+  store.logAdminAction(
+    'auth.password_changed',
+    'user',
+    `Mot de passe modifié avec authentification OTP pour ${actor.email}`,
+    actor.email
+  );
+  store.invalidateCache('bootstrap');
   const sync = await store.persistNow();
   return res.json({
     ok: true,
     token: newSessionToken,
-    message: 'Mot de passe mis à jour avec succès.',
+    hasPasswordAuth: true,
+    testAccounts: getTestAccountsAvailability(),
+    message:
+      lang === 'en'
+        ? 'Password updated successfully after OTP verification.'
+        : 'Mot de passe mis à jour avec succès après vérification OTP.',
     ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
   });
 });
@@ -9825,9 +9992,10 @@ app.post('/api/integrations/dlq/:id/replay', requireApiActor('admin'), (req, res
   return res.json({ ok: true, item });
 });
 
-const otpLimiter = rateLimitMiddleware({ windowMs: 60_000, max: 12, prefix: 'otp' });
+
 
 app.get('/api/auth/config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const supabaseAnonKey =
     process.env.VITE_SUPABASE_ANON_KEY ||
@@ -10062,6 +10230,16 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       usr_test_user: 'user',
     };
     const testAccountType = testAccountMap[managed.id];
+    if (testAccountType && !getTestAccountsAvailability().accounts[testAccountType]) {
+      return res.status(403).json({
+        ok: false,
+        error: 'test_account_disabled',
+        message:
+          lang === 'en'
+            ? 'This test account has been disabled by an administrator.'
+            : 'Ce compte test a été désactivé par l’administrateur.',
+      });
+    }
     const validStored = Boolean(storedHash && (await verifyPasswordAgainstHashAsync(password, storedHash)));
     const testEnvVar =
       testAccountType === 'admin'
@@ -10435,10 +10613,15 @@ app.get('/api/auth/status', async (req, res) => {
     (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL) &&
       (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)
   );
+  res.setHeader('Cache-Control', 'no-store');
   const resolved = await resolveApiActor(req);
   if (!resolved.ok) {
-    if (resolved.error === 'invalid_token' || resolved.error === 'invalid_session_token') {
-      return res.status(401).json({ ok: false, error: resolved.error });
+    if (resolved.error === 'invalid_token' || resolved.error === 'invalid_session_token' || resolved.error === 'test_account_disabled') {
+      return res.status(resolved.status).json({
+        ok: false,
+        error: resolved.error,
+        testAccounts: getTestAccountsAvailability(),
+      });
     }
     return res.json({
       ok: true,
@@ -10631,10 +10814,11 @@ app.get('/api/admin/security-policy', requireApiActor('admin'), (req: Authentica
       nodeEnv: process.env.NODE_ENV || 'development',
     },
     vaultStatus: getAdminVaultStatusForActor(actor, readVaultTokenFromReq(req)),
+    testAccounts: getTestAccountsAvailability(),
   });
 });
 
-app.patch('/api/admin/security-policy', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+app.patch('/api/admin/security-policy', requireApiActor('admin'), async (req: AuthenticatedRequest, res) => {
   const actor = req.actor!;
   const schema = z.object({
     otpLength: z.number().int().min(4).max(10).optional(),
@@ -10653,6 +10837,13 @@ app.patch('/api/admin/security-policy', requireApiActor('admin'), (req: Authenti
     serversRequireOtp: z.boolean().optional(),
     serversUnlockTtlMinutes: z.number().int().min(5).max(120).optional(),
     serversOtpEmailOverride: z.string().email().max(254).or(z.literal('')).optional(),
+    testAccountsEnabled: z
+      .object({
+        user: z.boolean().optional(),
+        agency: z.boolean().optional(),
+        admin: z.boolean().optional(),
+      })
+      .optional(),
   });
   const parsed = schema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -10721,18 +10912,30 @@ app.patch('/api/admin/security-policy', requireApiActor('admin'), (req: Authenti
     }
   }
 
+  const currentTest = current.testAccountsEnabled || { user: true, agency: true, admin: true };
+  const mergedTestAccounts = data.testAccountsEnabled
+    ? {
+        user: data.testAccountsEnabled.user ?? currentTest.user,
+        agency: data.testAccountsEnabled.agency ?? currentTest.agency,
+        admin: data.testAccountsEnabled.admin ?? currentTest.admin,
+      }
+    : undefined;
+
   const updated = store.updateSecurityPolicy(
     {
       ...data,
+      testAccountsEnabled: mergedTestAccounts,
       serversOtpEmailOverride: data.serversOtpEmailOverride !== undefined ? data.serversOtpEmailOverride : undefined,
     },
     actor.email
   );
-  store.flushSupabaseNow();
+  const sync = await store.persistNow();
   return res.json({
     ok: true,
     policy: updated,
     vaultStatus: getAdminVaultStatusForActor(actor, readVaultTokenFromReq(req)),
+    testAccounts: getTestAccountsAvailability(),
+    ...(sync.error && sync.error !== 'supabase_not_configured' ? { syncWarning: sync.error } : {}),
   });
 });
 

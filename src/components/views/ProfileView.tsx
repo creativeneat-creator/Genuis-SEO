@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, KeyRound, RefreshCw, Save, Upload, Wand2 } from 'lucide-react';
+import { CheckCircle2, KeyRound, Mail, RefreshCw, Save, ShieldCheck, Upload, Wand2 } from 'lucide-react';
 import type { Lang, UserNotificationPrefs, UserProfileViewPayload } from '../../../shared/types';
 import { WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
-import { api } from '../../lib/api';
+import { api, clearBootstrapCache } from '../../lib/api';
 import { compressImageInBrowser } from '../../lib/mediaCompression';
+import { setInMemoryAccessToken } from '../../lib/supabaseClient';
 
 interface ProfileViewProps {
   lang: Lang;
@@ -33,10 +34,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [profile, setProfile] = useState<UserProfileViewPayload | null>(null);
   const [notifs, setNotifs] = useState<UserNotificationPrefs>(DEFAULT_NOTIFS);
 
-  // Password form
+  // Password + OTP form
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [otpDestEmail, setOtpDestEmail] = useState('');
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpLength, setOtpLength] = useState(6);
+  const [otpMaskedEmail, setOtpMaskedEmail] = useState('');
+  const [otpSandboxCode, setOtpSandboxCode] = useState('');
+  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
+  const [requestingOtp, setRequestingOtp] = useState(false);
   const [savingPwd, setSavingPwd] = useState(false);
 
   const load = async () => {
@@ -45,6 +54,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const res = await api.getMyProfile();
       setProfile(res.profile);
       setNotifs(res.profile.notifications || DEFAULT_NOTIFS);
+      if (res.profile.defaultOtpEmail) {
+        setOtpDestEmail((prev) => prev || res.profile.defaultOtpEmail || '');
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Impossible de charger le profil.', true);
     } finally {
@@ -119,14 +131,101 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    if (otpCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldownSec((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldownSec]);
+
+  const validatePasswordFields = (): boolean => {
+    if (profile?.hasPasswordAuth && !currentPassword.trim()) {
+      onNotify(isFr ? 'Saisissez votre mot de passe actuel.' : 'Enter your current password.', true);
+      return false;
+    }
     if (newPassword.length < 8) {
       onNotify(isFr ? 'Minimum 8 caractères requis.' : 'At least 8 characters required.', true);
-      return;
+      return false;
     }
     if (newPassword !== confirmPassword) {
       onNotify(isFr ? 'Les mots de passe ne correspondent pas.' : 'Passwords do not match.', true);
+      return false;
+    }
+    return true;
+  };
+
+  const handleRequestPasswordOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validatePasswordFields()) return;
+    setRequestingOtp(true);
+    try {
+      const res = await api.requestProfilePasswordOtp({
+        ...(profile?.isTestAccount && otpDestEmail.trim() ? { destinationEmail: otpDestEmail.trim() } : {}),
+        lang,
+      });
+      setOtpChallengeId(res.challengeId);
+      setOtpLength(res.otpLength || 6);
+      setOtpMaskedEmail(res.maskedEmail);
+      setOtpCooldownSec(res.resendCooldownSec || 45);
+      setOtpSandboxCode(res.sandboxCode || '');
+      setOtpCode(res.sandboxCode || '');
+      onNotify(
+        res.sandboxCode
+          ? isFr
+            ? `Code OTP (aperçu) : ${res.sandboxCode}`
+            : `OTP code (preview): ${res.sandboxCode}`
+          : isFr
+            ? `Code OTP envoyé à ${res.maskedEmail}.`
+            : `OTP code sent to ${res.maskedEmail}.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : isFr ? 'Envoi OTP impossible.' : 'Failed to send OTP.', true);
+    } finally {
+      setRequestingOtp(false);
+    }
+  };
+
+  const handleResendPasswordOtp = async () => {
+    if (!otpChallengeId || otpCooldownSec > 0) return;
+    setRequestingOtp(true);
+    try {
+      const res = await api.resendProfilePasswordOtp({ challengeId: otpChallengeId, lang });
+      setOtpCooldownSec(res.resendCooldownSec || 45);
+      setOtpLength(res.otpLength || otpLength);
+      if (res.sandboxCode) {
+        setOtpSandboxCode(res.sandboxCode);
+        setOtpCode(res.sandboxCode);
+      }
+      onNotify(
+        res.sandboxCode
+          ? isFr
+            ? `Nouveau code OTP (aperçu) : ${res.sandboxCode}`
+            : `New OTP code (preview): ${res.sandboxCode}`
+          : isFr
+            ? `Nouveau code OTP envoyé à ${otpMaskedEmail}.`
+            : `New OTP code sent to ${otpMaskedEmail}.`
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : isFr ? 'Renvoi OTP impossible.' : 'Failed to resend OTP.', true);
+    } finally {
+      setRequestingOtp(false);
+    }
+  };
+
+  const handleConfirmPasswordWithOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otpChallengeId) {
+      await handleRequestPasswordOtp(e);
+      return;
+    }
+    if (!validatePasswordFields()) return;
+    const cleanOtp = otpCode.replace(/\D/g, '');
+    if (cleanOtp.length < 4) {
+      onNotify(
+        isFr ? `Saisissez le code OTP à ${otpLength} chiffres.` : `Enter the ${otpLength}-digit OTP code.`,
+        true
+      );
       return;
     }
     setSavingPwd(true);
@@ -134,11 +233,44 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       const res = await api.updateMyPassword({
         currentPassword: currentPassword || undefined,
         newPassword,
+        otpChallengeId,
+        otpCode: cleanOtp,
+        lang,
       });
+      if (res.token) {
+        setInMemoryAccessToken(res.token);
+      }
+      clearBootstrapCache();
+      if (res.testAccounts) {
+        window.dispatchEvent(
+          new CustomEvent('gseo:test-accounts-sync', {
+            detail: { testAccounts: res.testAccounts },
+          })
+        );
+        if (typeof BroadcastChannel !== 'undefined') {
+          try {
+            const bc = new BroadcastChannel('genuis_seo_test_accounts');
+            bc.postMessage({ availability: res.testAccounts });
+            bc.close();
+          } catch {
+            // ignore
+          }
+        }
+      }
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
-      onNotify(res.message || (isFr ? 'Mot de passe mis à jour.' : 'Password updated.'));
+      setOtpChallengeId(null);
+      setOtpCode('');
+      setOtpSandboxCode('');
+      setOtpCooldownSec(0);
+      setProfile((p) => (p ? { ...p, hasPasswordAuth: true } : p));
+      onNotify(
+        res.syncWarning
+          ? `${res.message || (isFr ? 'Mot de passe mis à jour.' : 'Password updated.')} (${res.syncWarning})`
+          : res.message || (isFr ? 'Mot de passe mis à jour après vérification OTP.' : 'Password updated after OTP verification.'),
+        Boolean(res.syncWarning)
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Impossible de modifier le mot de passe.', true);
     } finally {
@@ -399,13 +531,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       </form>
 
-      {/* Security / Password section */}
-      <form onSubmit={handleChangePassword} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-950 dark:text-white flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-            <span>{isFr ? 'Sécurité du compte' : 'Account security'}</span>
-          </h2>
+      {/* Security / OTP-Verified Password section */}
+      <form
+        onSubmit={otpChallengeId ? handleConfirmPasswordWithOtp : handleRequestPasswordOtp}
+        className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+              <span>{isFr ? 'Sécurité du compte (Modification avec OTP)' : 'Account Security (OTP Verification)'}</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {isFr
+                ? 'Un code OTP à usage unique envoyé par e-mail confirme chaque changement de mot de passe.'
+                : 'A single-use email OTP verification code confirms every password change.'}
+            </p>
+          </div>
           {profile.emailVerified && (
             <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -413,6 +555,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </span>
           )}
         </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {profile.hasPasswordAuth && (
             <label className="space-y-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -420,6 +563,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <input
                 type="password"
                 required
+                disabled={Boolean(otpChallengeId)}
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 className={inputCls}
@@ -432,6 +576,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="password"
               required
               minLength={8}
+              disabled={Boolean(otpChallengeId)}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className={inputCls}
@@ -443,19 +588,104 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               type="password"
               required
               minLength={8}
+              disabled={Boolean(otpChallengeId)}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               className={inputCls}
             />
           </label>
         </div>
+
+        {profile.isTestAccount && !otpChallengeId && (
+          <label className="block space-y-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5">
+              <Mail className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              {isFr
+                ? 'E-mail réel de réception du code OTP (pour recevoir le code par e-mail)'
+                : 'Real email address for OTP delivery'}
+            </span>
+            <input
+              type="email"
+              value={otpDestEmail}
+              onChange={(e) => setOtpDestEmail(e.target.value)}
+              placeholder={isFr ? 'ex: votre.email@gmail.com' : 'e.g. your.email@gmail.com'}
+              className={inputCls}
+            />
+          </label>
+        )}
+
+        {otpChallengeId && (
+          <div className="rounded-xl border border-teal-500/30 bg-teal-50/50 dark:bg-teal-950/25 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-teal-800 dark:text-teal-200">
+                <ShieldCheck className="w-4 h-4" />
+                {isFr
+                  ? `Code OTP à ${otpLength} chiffres envoyé vers ${otpMaskedEmail}`
+                  : `${otpLength}-digit OTP code sent to ${otpMaskedEmail}`}
+              </span>
+              <button
+                type="button"
+                disabled={requestingOtp || otpCooldownSec > 0}
+                onClick={() => void handleResendPasswordOtp()}
+                className="text-xs font-semibold text-teal-700 dark:text-teal-300 hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {otpCooldownSec > 0
+                  ? isFr
+                    ? `Renvoyer (${otpCooldownSec}s)`
+                    : `Resend (${otpCooldownSec}s)`
+                  : isFr
+                    ? 'Renvoyer le code'
+                    : 'Resend code'}
+              </button>
+            </div>
+            {otpSandboxCode && (
+              <p className="text-[11px] font-mono text-amber-700 dark:text-amber-300">
+                {isFr ? `Code aperçu local : ${otpSandboxCode}` : `Preview code: ${otpSandboxCode}`}
+              </p>
+            )}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                maxLength={10}
+                value={otpCode}
+                onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
+                placeholder={isFr ? `Code à ${otpLength} chiffres` : `${otpLength}-digit code`}
+                className="w-full sm:w-56 rounded-lg border border-teal-400/50 dark:border-teal-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setOtpChallengeId(null);
+                  setOtpCode('');
+                  setOtpSandboxCode('');
+                }}
+                className="text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 underline self-start sm:self-center cursor-pointer"
+              >
+                {isFr ? 'Modifier les mots de passe' : 'Edit passwords'}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex justify-end">
           <button
             type="submit"
-            disabled={savingPwd}
-            className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-60"
+            disabled={requestingOtp || savingPwd}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
           >
-            {savingPwd ? (isFr ? 'Mise à jour…' : 'Updating…') : isFr ? 'Mettre à jour le mot de passe' : 'Update password'}
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>
+              {otpChallengeId
+                ? savingPwd
+                  ? isFr ? 'Vérification OTP…' : 'Verifying OTP…'
+                  : isFr ? 'Confirmer avec le code OTP' : 'Confirm with OTP code'
+                : requestingOtp
+                  ? isFr ? 'Envoi du code OTP…' : 'Sending OTP…'
+                  : isFr ? 'Recevoir le code OTP et valider' : 'Send OTP code to verify'}
+            </span>
           </button>
         </div>
       </form>

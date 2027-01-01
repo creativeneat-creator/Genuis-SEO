@@ -4,7 +4,12 @@ import path from 'path';
 import type { NextFunction, Request, Response } from 'express';
 import { getGeniisAllowedOrigins, getOrCreateRuntimeSecret, parseCookieHeader, verifySsoSessionCookie } from './security.js';
 import { store } from './store.js';
-import { USER_SESSION_PREFIX, verifySignedUserSessionToken } from './otpAuthService.js';
+import {
+  USER_SESSION_PREFIX,
+  verifyPasswordAgainstHash,
+  verifyPasswordAgainstHashAsync,
+  verifySignedUserSessionToken,
+} from './otpAuthService.js';
 import type { MembershipRecord, UserModulePermissions } from '../shared/types.js';
 
 export const DEFAULT_ORG_UUID = '00000000-0000-4000-8000-000000000001';
@@ -77,16 +82,41 @@ export function isSessionTokenRevoked(token: string): boolean {
 
 export function getTestAccountsAvailability(): {
   enabled: boolean;
+  accounts: { user: boolean; agency: boolean; admin: boolean };
   requirePasswords: { user: boolean; agency: boolean; admin: boolean };
 } {
   const isProd = process.env.NODE_ENV === 'production';
   const allowInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
-  const reqUser = Boolean(String(process.env.TEST_USER_PASSWORD || '').trim());
-  const reqAgency = Boolean(String(process.env.TEST_AGENCY_PASSWORD || '').trim());
-  const reqAdmin = Boolean(String(process.env.TEST_ADMIN_PASSWORD || '').trim());
-  const enabled = !isProd || allowInProd || reqUser || reqAgency || reqAdmin;
+  const reqUser = Boolean(String(process.env.TEST_USER_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_user'));
+  const reqAgency = Boolean(String(process.env.TEST_AGENCY_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_agency'));
+  const reqAdmin = Boolean(String(process.env.TEST_ADMIN_PASSWORD || '').trim()) || Boolean(store.getUserPasswordHash('usr_test_admin'));
+
+  const secPolicy = store.getSecurityPolicy();
+  const policyAccounts = secPolicy.testAccountsEnabled || { user: true, agency: true, admin: true };
+  const managedUsers = store.getManagedUsers();
+  const isNotSuspended = (userId: string, email: string) => {
+    const m = managedUsers.find(
+      (u) => u.id === userId || u.email.toLowerCase() === email.toLowerCase()
+    );
+    return !m || m.status !== 'suspended';
+  };
+
+  const user =
+    (!isProd || allowInProd || reqUser) &&
+    policyAccounts.user !== false &&
+    isNotSuspended('usr_test_user', 'user@genuis-seo.test');
+  const agency =
+    (!isProd || allowInProd || reqAgency) &&
+    policyAccounts.agency !== false &&
+    isNotSuspended('usr_test_agency', 'agence@genuis-seo.test');
+  const admin =
+    (!isProd || allowInProd || reqAdmin) &&
+    policyAccounts.admin !== false &&
+    isNotSuspended('usr_test_admin', 'admin@genuis-seo.test');
+
   return {
-    enabled,
+    enabled: user || agency || admin,
+    accounts: { user, agency, admin },
     requirePasswords: { user: reqUser, agency: reqAgency, admin: reqAdmin },
   };
 }
@@ -165,8 +195,13 @@ export async function verifyTestAccountPasswordAsync(
   accountType: TestAccountType,
   suppliedPassword: string | undefined
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const availability = getTestAccountsAvailability();
+  if (!availability.accounts[accountType]) {
+    return { ok: false, status: 403, error: 'test_account_disabled' };
+  }
   const meta = TEST_ACCOUNTS[accountType];
   const configuredPassword = String(process.env[meta.envVar] || '').trim();
+  const storedHash = store.getUserPasswordHash(meta.userId);
   const isProd = process.env.NODE_ENV === 'production';
   const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
 
@@ -183,6 +218,17 @@ export async function verifyTestAccountPasswordAsync(
     return { ok: true };
   }
 
+  if (storedHash) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const valid = await verifyPasswordAgainstHashAsync(suppliedPassword.trim(), storedHash);
+    if (!valid) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
   if (isProd && !allowTestAccountsInProd) {
     return { ok: false, status: 403, error: 'test_accounts_disabled_in_production' };
   }
@@ -193,8 +239,13 @@ export function verifyTestAccountPassword(
   accountType: TestAccountType,
   suppliedPassword: string | undefined
 ): { ok: true } | { ok: false; status: number; error: string } {
+  const availability = getTestAccountsAvailability();
+  if (!availability.accounts[accountType]) {
+    return { ok: false, status: 403, error: 'test_account_disabled' };
+  }
   const meta = TEST_ACCOUNTS[accountType];
   const configuredPassword = String(process.env[meta.envVar] || '').trim();
+  const storedHash = store.getUserPasswordHash(meta.userId);
   const isProd = process.env.NODE_ENV === 'production';
   const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
 
@@ -211,7 +262,18 @@ export function verifyTestAccountPassword(
     return { ok: true };
   }
 
-  // No env password configured: allow direct test-account login in non-prod or when explicitly enabled
+  if (storedHash) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const valid = verifyPasswordAgainstHash(suppliedPassword.trim(), storedHash);
+    if (!valid) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
+  // No env or stored password configured: allow direct test-account login in non-prod or when explicitly enabled
   if (isProd && !allowTestAccountsInProd) {
     return { ok: false, status: 403, error: 'test_accounts_disabled_in_production' };
   }
@@ -331,6 +393,24 @@ export async function verifySupabaseBearerToken(req: Request): Promise<VerifiedA
 function applyManagedUserPolicy(
   actor: VerifiedActor
 ): { ok: true; actor: VerifiedActor } | { ok: false; status: number; error: string } {
+  const testTypeByUserId: Record<string, TestAccountType | undefined> = {
+    usr_test_user: 'user',
+    usr_test_agency: 'agency',
+    usr_test_admin: 'admin',
+  };
+  const testTypeByEmail: Record<string, TestAccountType | undefined> = {
+    'user@genuis-seo.test': 'user',
+    'agence@genuis-seo.test': 'agency',
+    'admin@genuis-seo.test': 'admin',
+  };
+  const inferredTestType =
+    actor.testAccountType ||
+    testTypeByUserId[actor.userId] ||
+    (actor.email ? testTypeByEmail[actor.email.toLowerCase()] : undefined);
+  if (inferredTestType && !getTestAccountsAvailability().accounts[inferredTestType]) {
+    return { ok: false, status: 403, error: 'test_account_disabled' };
+  }
+
   if (!actor.email) return { ok: true, actor };
   const managed = store
     .getManagedUsers()

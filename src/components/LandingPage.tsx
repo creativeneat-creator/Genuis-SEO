@@ -56,6 +56,7 @@ import type {
   PublicPageSlug,
   ReportLang,
   SiteIdentityConfig,
+  TestAccountsAvailability,
   YouTubeAuditResult,
 } from '../../shared/types';
 import { AdvantagesAndFaqSections } from './landing/AdvantagesAndFaqSections';
@@ -123,6 +124,7 @@ interface LandingPageProps {
   onDemoLogin?: (mode: 'user' | 'agency' | 'admin') => void;
   isAuthenticated?: boolean;
   testAccountsEnabled?: boolean;
+  testAccounts?: TestAccountsAvailability;
   faqs?: PlatformFaqItem[];
   seoHead?: PlatformPublicSeoHead;
   initialAuditUrl?: string;
@@ -597,9 +599,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onDemoLogin,
   isAuthenticated = false,
   testAccountsEnabled = false,
+  testAccounts,
   faqs = [],
   initialAuditUrl = '',
 }) => {
+  const showTestUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
+  const showTestAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
+  const showTestAdmin = testAccounts ? testAccounts.accounts.admin : testAccountsEnabled;
+  const anyTestVisible = showTestUser || showTestAgency || showTestAdmin;
   const { countryCode, currency: localeCurrency, formatPlanPriceLabel, t: lt } = useLocale();
   const brandName = identity?.siteName || 'Genuis SEO';
   const { showLogo, showText } = getBrandDisplayFlags(identity);
@@ -1043,32 +1050,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </p>
 
             {/* Instant Test Accounts */}
-            {testAccountsEnabled && (
+            {anyTestVisible && (
               <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
                   {lang === 'fr' ? 'Comptes test :' : 'Test accounts:'}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
-                  className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold hover:border-teal-500 hover:text-teal-600 transition-colors"
-                >
-                  Utilisateur
-                </button>
-                <button
-                  type="button"
-                  onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
-                  className="px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold hover:border-amber-500 transition-colors"
-                >
-                  Agence Pro
-                </button>
-                <button
-                  type="button"
-                  onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 font-semibold hover:border-indigo-500 transition-colors"
-                >
-                  Administrateur
-                </button>
+                {showTestUser && (
+                  <button
+                    type="button"
+                    onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold hover:border-teal-500 hover:text-teal-600 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <span>Utilisateur</span>
+                    {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75" />}
+                  </button>
+                )}
+                {showTestAgency && (
+                  <button
+                    type="button"
+                    onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
+                    className="px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold hover:border-amber-500 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <span>Agence Pro</span>
+                    {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
+                  </button>
+                )}
+                {showTestAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 text-indigo-800 dark:text-indigo-200 font-semibold hover:border-indigo-500 transition-colors inline-flex items-center gap-1.5"
+                  >
+                    <span>Administrateur</span>
+                    {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80" />}
+                  </button>
+                )}
               </div>
             )}
 
@@ -3616,29 +3632,38 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               ? `${brandName} fait partie du groupe Genuis Box (propriétaire de Geniis et de WhatsAds).`
               : `${brandName} is part of Groupe Genuis Box (owner of Geniis and WhatsAds).`}
           </span>
-          {testAccountsEnabled && (
+          {anyTestVisible && (
             <div className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
-                className="text-teal-700 dark:text-teal-400 font-semibold hover:underline"
-              >
-                Test User
-              </button>
-              <button
-                type="button"
-                onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
-                className="text-amber-700 dark:text-amber-400 font-semibold hover:underline"
-              >
-                {lang === 'fr' ? 'Test Agence' : 'Test Agency'}
-              </button>
-              <button
-                type="button"
-                onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
-                className="text-indigo-700 dark:text-indigo-400 font-semibold hover:underline"
-              >
-                Test Admin
-              </button>
+              {showTestUser && (
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+                  className="text-teal-700 dark:text-teal-400 font-semibold hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Test User</span>
+                  {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75" />}
+                </button>
+              )}
+              {showTestAgency && (
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
+                  className="text-amber-700 dark:text-amber-400 font-semibold hover:underline inline-flex items-center gap-1"
+                >
+                  <span>{lang === 'fr' ? 'Test Agence' : 'Test Agency'}</span>
+                  {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
+                </button>
+              )}
+              {showTestAdmin && (
+                <button
+                  type="button"
+                  onClick={() => (onDemoLogin ? onDemoLogin('admin') : onEnterWorkspace('admin'))}
+                  className="text-indigo-700 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
+                >
+                  <span>Test Admin</span>
+                  {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80" />}
+                </button>
+              )}
             </div>
           )}
         </div>

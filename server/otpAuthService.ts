@@ -7,7 +7,13 @@ import { getOrCreateRuntimeSecret } from './security.js';
 import { store } from './store.js';
 import { DEFAULT_ORG_UUID, ensureUserMembership, type ActorRole, type VerifiedActor } from './supabaseAuth.js';
 
-export type OtpPurpose = 'signup' | 'login_2fa' | 'password_reset' | 'admin_servers_unlock' | 'admin_security_test';
+export type OtpPurpose =
+  | 'signup'
+  | 'login_2fa'
+  | 'password_reset'
+  | 'profile_password_change'
+  | 'admin_servers_unlock'
+  | 'admin_security_test';
 
 const getOtpMasterSecret = () =>
   getOrCreateRuntimeSecret(
@@ -1173,15 +1179,21 @@ export async function resendOtpChallenge(params: {
     code: newCode,
   });
 
-  const mailRes = await sendOtpEmail({
-    to: challenge.emailRaw,
-    code: newCode,
-    purpose: challenge.purpose,
-    lang: params.lang || 'fr',
-    brandName: store.getSiteIdentity().siteName || 'Genuis SEO',
-    expiresMinutes: policy.ttlMinutes,
-    allowSandboxInDev: policy.allowSandboxInDev,
-  });
+  const isTestDomainDestination = /\.(test|local|localhost|internal)$/i.test(
+    challenge.emailRaw.trim().toLowerCase().split('@')[1] || ''
+  );
+  const mailRes =
+    isTestDomainDestination && isOtpSandboxAllowed(policy.allowSandboxInDev)
+      ? ({ ok: true, provider: 'sandbox_simulation', sandboxCode: newCode } as const)
+      : await sendOtpEmail({
+          to: challenge.emailRaw,
+          code: newCode,
+          purpose: challenge.purpose,
+          lang: params.lang || 'fr',
+          brandName: store.getSiteIdentity().siteName || 'Genuis SEO',
+          expiresMinutes: policy.ttlMinutes,
+          allowSandboxInDev: policy.allowSandboxInDev,
+        });
   if (!mailRes.ok) {
     return { ok: false, status: 502, error: 'otp_send_failed', message: mailRes.error };
   }
@@ -1545,4 +1557,308 @@ export async function verifyAdminVaultOtp(params: {
   const unlock = createAdminVaultUnlockToken(params.actor);
   store.logAdminAction('security.vault_unlocked', 'security', 'Section Serveurs & Variables déverrouillée (Mot de passe + OTP)', params.actor.email);
   return { ok: true, token: unlock.token, expiresAtIso: unlock.expiresAtIso, expiresAtMs: unlock.expiresAtMs };
+}
+
+export async function requestProfilePasswordChangeOtp(params: {
+  actor: { userId: string; email: string; role: ActorRole; source: VerifiedActor['source'] };
+  destinationEmail?: string;
+  lang?: Lang;
+  ip: string;
+  userAgent: string;
+}): Promise<
+  | {
+      ok: true;
+      challengeId: string;
+      otpLength: number;
+      maxAttempts: number;
+      expiresInSec: number;
+      resendCooldownSec: number;
+      maskedEmail: string;
+      provider: string;
+      sandboxCode?: string;
+    }
+  | { ok: false; status: number; error: string; message: string }
+> {
+  purgeExpiredChallenges();
+  if (params.actor.source === 'geniis_sso') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'sso_password_change_forbidden',
+      message:
+        params.lang === 'en'
+          ? 'Password changes are disabled for embedded SSO sessions.'
+          : 'La modification du mot de passe est désactivée pour les sessions SSO embarquées.',
+    };
+  }
+  const policy = getLiveOtpPolicy();
+  const actorEmailClean = String(params.actor.email || '').trim().toLowerCase();
+  const actorDomain = actorEmailClean.split('@')[1] || '';
+  const isSyntheticTestEmail = /\.(test|local|localhost|internal)$/i.test(actorDomain) || !actorDomain.includes('.');
+
+  let targetEmail = actorEmailClean;
+  let useSandboxForSyntheticTest = false;
+
+  if (isSyntheticTestEmail) {
+    const requestedDest = String(params.destinationEmail || '').trim();
+    const adminOverride =
+      params.actor.role === 'admin' || params.actor.role === 'owner'
+        ? String(store.getSecurityPolicy().serversOtpEmailOverride || '').trim()
+        : '';
+    const candidate = requestedDest || adminOverride;
+    if (candidate) {
+      const verdict = await validateEmailSecurity(candidate, {
+        checkMx: true,
+      });
+      if (!verdict.valid) {
+        return {
+          ok: false,
+          status: 400,
+          error: verdict.code || 'invalid_target_email',
+          message:
+            (params.lang === 'en' ? verdict.messageEn : verdict.messageFr) ||
+            (params.lang === 'en' ? 'Invalid OTP destination email.' : 'Adresse e-mail de réception OTP invalide.'),
+        };
+      }
+      targetEmail = verdict.normalizedEmail;
+    } else if (isOtpSandboxAllowed(policy.allowSandboxInDev)) {
+      targetEmail = actorEmailClean;
+      useSandboxForSyntheticTest = true;
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        error: 'otp_destination_email_required',
+        message:
+          params.lang === 'en'
+            ? 'Enter a valid real email address to receive your OTP code.'
+            : 'Renseignez une adresse e-mail réelle valide pour recevoir votre code OTP.',
+      };
+    }
+  } else {
+    const verdict = await validateEmailSecurity(actorEmailClean, {
+      checkMx: false,
+    });
+    if (!verdict.valid) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'invalid_target_email',
+        message:
+          params.lang === 'en'
+            ? 'Account email cannot receive an OTP verification code.'
+            : 'L’adresse e-mail du compte ne peut pas recevoir de code OTP.',
+      };
+    }
+    targetEmail = verdict.normalizedEmail;
+  }
+
+  const mailerStatus = getEmailProviderStatus();
+  if (!useSandboxForSyntheticTest && !mailerStatus.configured && !isOtpSandboxAllowed(policy.allowSandboxInDev)) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'email_delivery_not_configured',
+      message:
+        params.lang === 'en'
+          ? 'Email code delivery is temporarily unavailable. Please try again later.'
+          : 'L’envoi du code par e-mail est momentanément indisponible. Réessayez plus tard.',
+    };
+  }
+
+  const emailInfo = normalizeCanonicalEmail(targetEmail);
+  const challengeId = `otp_${crypto.randomUUID()}`;
+  const saltHex = crypto.randomBytes(16).toString('hex');
+  const otpCode = generateOtpCsprng(policy.digits);
+  const otpHmacHex = computeOtpHmac({
+    saltHex,
+    challengeId,
+    emailCanonical: emailInfo.canonical,
+    purpose: 'profile_password_change',
+    code: otpCode,
+  });
+
+  const now = Date.now();
+  const record: OtpChallengeRecord = {
+    id: challengeId,
+    emailCanonical: emailInfo.canonical,
+    emailRaw: emailInfo.normalized,
+    purpose: 'profile_password_change',
+    saltHex,
+    otpHmacHex,
+    otpLength: policy.digits,
+    boundActorUserId: params.actor.userId,
+    ipHash: sha256Hex(params.ip),
+    userAgentHash: sha256Hex(params.userAgent),
+    attempts: 0,
+    maxAttempts: policy.maxAttempts,
+    resendCount: 0,
+    lastSentAtMs: now,
+    expiresAtMs: now + policy.ttlMs,
+    createdAtMs: now,
+  };
+  challengesMap.set(challengeId, record);
+  await persistOtpChallengeToSupabase(record);
+
+  const mailRes = useSandboxForSyntheticTest
+    ? ({ ok: true, provider: 'sandbox_simulation', sandboxCode: otpCode } as const)
+    : await sendOtpEmail({
+        to: emailInfo.normalized,
+        code: otpCode,
+        purpose: 'profile_password_change',
+        lang: params.lang || 'fr',
+        brandName: store.getSiteIdentity().siteName || 'Genuis SEO',
+        expiresMinutes: policy.ttlMinutes,
+        allowSandboxInDev: policy.allowSandboxInDev,
+      });
+
+  if (!mailRes.ok) {
+    challengesMap.delete(challengeId);
+    const sb = store.getSupabaseClient();
+    if (sb) {
+      Promise.resolve(sb.from('auth_otp_challenges').delete().eq('id', challengeId))
+        .then(({ error }) => {
+          if (error) console.warn('[OTP delete warning]', error.message);
+        })
+        .catch((err) => console.warn('[OTP delete error]', err instanceof Error ? err.message : String(err)));
+    }
+    return {
+      ok: false,
+      status: 502,
+      error: 'otp_send_failed',
+      message: mailRes.error,
+    };
+  }
+
+  store.logAdminAction(
+    'auth.password_change_otp_sent',
+    'user',
+    `OTP changement mot de passe (${policy.digits} chiffres) envoyé pour ${params.actor.email} vers ${maskEmailAddress(emailInfo.normalized)}`,
+    params.actor.email
+  );
+
+  return {
+    ok: true,
+    challengeId,
+    otpLength: policy.digits,
+    maxAttempts: policy.maxAttempts,
+    expiresInSec: Math.floor(policy.ttlMs / 1000),
+    resendCooldownSec: policy.resendCooldownBaseSec,
+    maskedEmail: maskEmailAddress(emailInfo.normalized),
+    provider: mailRes.provider,
+    sandboxCode:
+      isOtpSandboxAllowed(policy.allowSandboxInDev) && mailRes.provider === 'sandbox_simulation'
+        ? mailRes.sandboxCode
+        : undefined,
+  };
+}
+
+export async function verifyProfilePasswordOtpChallenge(params: {
+  challengeId: string;
+  code: string;
+  actor: { userId: string; email: string };
+  lang?: Lang;
+}): Promise<
+  | { ok: true; challenge: OtpChallengeRecord }
+  | { ok: false; status: number; error: string; message: string; remainingAttempts?: number }
+> {
+  const challenge = await loadOtpChallenge(params.challengeId);
+  if (!challenge || challenge.purpose !== 'profile_password_change') {
+    return {
+      ok: false,
+      status: 404,
+      error: 'otp_challenge_not_found',
+      message: params.lang === 'en' ? 'OTP session not found or expired.' : 'Session OTP introuvable ou expirée.',
+    };
+  }
+  if (!challenge.boundActorUserId || challenge.boundActorUserId !== params.actor.userId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'otp_actor_mismatch',
+      message: params.lang === 'en' ? 'Challenge bound to a different user.' : 'Ce code OTP appartient à une autre session.',
+    };
+  }
+  const now = Date.now();
+  if (challenge.usedAtMs) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'otp_already_used',
+      message: params.lang === 'en' ? 'This verification code has already been used.' : 'Ce code OTP a déjà été utilisé.',
+    };
+  }
+  if (challenge.lockedUntilMs && now < challenge.lockedUntilMs) {
+    return {
+      ok: false,
+      status: 423,
+      error: 'otp_locked',
+      message:
+        params.lang === 'en'
+          ? 'Too many invalid attempts. Request a new code.'
+          : 'Trop de tentatives invalides. Demandez un nouveau code.',
+    };
+  }
+  if (now > challenge.expiresAtMs) {
+    return {
+      ok: false,
+      status: 410,
+      error: 'otp_expired',
+      message: params.lang === 'en' ? 'Verification code expired.' : 'Ce code OTP a expiré. Demandez un nouveau code.',
+    };
+  }
+
+  const policy = getLiveOtpPolicy();
+  const expectedDigits = challenge.otpLength || policy.digits;
+  const cleanCode = String(params.code || '').replace(/\D/g, '');
+  if (cleanCode.length !== expectedDigits) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'otp_invalid_format',
+      message:
+        params.lang === 'en'
+          ? `Enter a valid ${expectedDigits}-digit code.`
+          : `Saisissez un code valide à ${expectedDigits} chiffres.`,
+    };
+  }
+
+  const expected = Buffer.from(challenge.otpHmacHex, 'hex');
+  const supplied = Buffer.from(
+    computeOtpHmac({
+      saltHex: challenge.saltHex,
+      challengeId: challenge.id,
+      emailCanonical: challenge.emailCanonical,
+      purpose: 'profile_password_change',
+      code: cleanCode,
+    }),
+    'hex'
+  );
+  if (expected.length !== supplied.length || !crypto.timingSafeEqual(expected, supplied)) {
+    challenge.attempts += 1;
+    if (challenge.attempts >= challenge.maxAttempts) {
+      challenge.lockedUntilMs = now + policy.lockoutMs;
+    }
+    await persistOtpChallengeToSupabase(challenge);
+    return {
+      ok: false,
+      status: 401,
+      error: challenge.attempts >= challenge.maxAttempts ? 'otp_max_attempts' : 'otp_invalid_code',
+      message:
+        challenge.attempts >= challenge.maxAttempts
+          ? params.lang === 'en'
+            ? 'Maximum attempts reached. Request a new code.'
+            : 'Nombre maximal d’essais atteint. Demandez un nouveau code.'
+          : params.lang === 'en'
+            ? `Incorrect ${expectedDigits}-digit code.`
+            : `Code à ${expectedDigits} chiffres incorrect.`,
+      remainingAttempts: Math.max(0, challenge.maxAttempts - challenge.attempts),
+    };
+  }
+
+  return { ok: true, challenge };
+}
+
+export async function consumeProfilePasswordOtpChallenge(challenge: OtpChallengeRecord): Promise<boolean> {
+  return tryConsumeOtpChallengeAtomic(challenge, Date.now());
 }

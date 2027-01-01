@@ -11,6 +11,7 @@ import type {
   AgencyTeamMember,
   AgentPermission,
   SecurityPolicyConfig,
+  TestAccountsAvailability,
   AiTaskLog,
   AuditReport,
   CopilotBriefingPayload,
@@ -231,10 +232,7 @@ export interface BootstrapPayload {
     preferredLanguage?: string;
   } | null;
   actorPermissions?: Partial<UserModulePermissions> | null;
-  testAccounts?: {
-    enabled: boolean;
-    requirePasswords: { user: boolean; agency: boolean; admin: boolean };
-  };
+  testAccounts?: TestAccountsAvailability;
   appUrl: string;
 }
 
@@ -260,6 +258,9 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errPayload = data as { error?: string; message?: string };
+    if (res.status === 403 && errPayload.error === 'test_account_disabled' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('gseo:test-account-disabled', { detail: data }));
+    }
     throw new Error(errPayload.message || errPayload.error || `HTTP ${res.status}`);
   }
   return data as T;
@@ -345,6 +346,7 @@ export interface AdminSecurityPolicyResponse {
     nodeEnv: string;
   };
   vaultStatus: AdminServersVaultStatus;
+  testAccounts?: TestAccountsAvailability;
 }
 
 let inMemoryAdminVaultToken: string | null = null;
@@ -396,10 +398,7 @@ export const api = {
       emailDeliveryConfigured: boolean;
       emailProvider: string;
       oauthProviders: { google: boolean; twitter: boolean; facebook: boolean };
-      testAccounts?: {
-        enabled: boolean;
-        requirePasswords: { user: boolean; agency: boolean; admin: boolean };
-      };
+      testAccounts?: TestAccountsAvailability;
       otpPolicy?: {
         otpLength: number;
         otpTtlMinutes: number;
@@ -1474,14 +1473,17 @@ export const api = {
     }),
 
   adminUpdateSecurityPolicy: (patch: Partial<SecurityPolicyConfig>) =>
-    apiJson<{ ok: boolean; policy: SecurityPolicyConfig; vaultStatus: AdminServersVaultStatus }>(
-      '/api/admin/security-policy',
-      {
-        method: 'PATCH',
-        headers: getVaultHeaders(),
-        body: JSON.stringify(patch),
-      }
-    ),
+    apiJson<{
+      ok: boolean;
+      policy: SecurityPolicyConfig;
+      vaultStatus: AdminServersVaultStatus;
+      testAccounts?: TestAccountsAvailability;
+      syncWarning?: string;
+    }>('/api/admin/security-policy', {
+      method: 'PATCH',
+      headers: getVaultHeaders(),
+      body: JSON.stringify(patch),
+    }),
 
   adminAddBlockedEmailDomain: (domain: string) =>
     apiJson<{ ok: boolean; blockedEmailDomains: string[] }>('/api/admin/security-policy/blocked-domains', {
@@ -3234,8 +3236,50 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
-  updateMyPassword: (payload: { currentPassword?: string; newPassword: string }) =>
-    apiJson<{ ok: boolean; message?: string; error?: string; syncWarning?: string }>('/api/profile/me/password', {
+  requestProfilePasswordOtp: (payload?: { destinationEmail?: string; lang?: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      challengeId: string;
+      otpLength: number;
+      maxAttempts: number;
+      expiresInSec: number;
+      resendCooldownSec: number;
+      maskedEmail: string;
+      provider: string;
+      sandboxCode?: string;
+    }>('/api/profile/me/password/request-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  resendProfilePasswordOtp: (payload: { challengeId: string; lang?: Lang }) =>
+    apiJson<{
+      ok: boolean;
+      expiresInSec: number;
+      resendCooldownSec: number;
+      otpLength: number;
+      sandboxCode?: string;
+    }>('/api/profile/me/password/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateMyPassword: (payload: {
+    currentPassword?: string;
+    newPassword: string;
+    otpChallengeId: string;
+    otpCode: string;
+    lang?: Lang;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      token?: string;
+      hasPasswordAuth?: boolean;
+      testAccounts?: TestAccountsAvailability;
+      message?: string;
+      error?: string;
+      syncWarning?: string;
+    }>('/api/profile/me/password', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

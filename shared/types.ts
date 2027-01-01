@@ -1416,6 +1416,18 @@ export interface GeneralSettingsConfig {
   updatedAt: string;
 }
 
+export interface TestAccountsEnabledMap {
+  user: boolean;
+  agency: boolean;
+  admin: boolean;
+}
+
+export interface TestAccountsAvailability {
+  enabled: boolean;
+  accounts: TestAccountsEnabledMap;
+  requirePasswords: TestAccountsEnabledMap;
+}
+
 export interface SecurityPolicyConfig {
   otpLength: number; // 4 to 10 digits
   otpTtlMinutes: number; // 1 to 30 minutes
@@ -1433,6 +1445,7 @@ export interface SecurityPolicyConfig {
   serversRequireOtp: boolean;
   serversUnlockTtlMinutes: number; // 5 to 120 minutes
   serversOtpEmailOverride?: string;
+  testAccountsEnabled?: TestAccountsEnabledMap;
   updatedAt: string;
   updatedBy?: string;
 }
@@ -2711,6 +2724,8 @@ export interface UserProfileViewPayload {
   emailVerified?: boolean;
   planCode: PlanCode;
   hasPasswordAuth: boolean;
+  isTestAccount?: boolean;
+  defaultOtpEmail?: string;
   notifications: UserNotificationPrefs;
   updatedAt?: string;
 }

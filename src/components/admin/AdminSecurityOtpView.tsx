@@ -12,20 +12,29 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import type { Lang, SecurityPolicyConfig } from '../../../shared/types';
+import type { Lang, SecurityPolicyConfig, TestAccountsAvailability } from '../../../shared/types';
 import {
   api,
   setInMemoryAdminVaultToken,
   type AdminSecurityPolicyResponse,
 } from '../../lib/api';
+import { TestAccountsToggleCard } from './TestAccountsToggleCard';
 
 interface AdminSecurityOtpViewProps {
   lang: Lang;
+  currentActorEmail?: string;
   onNotify?: (msg: string, ok?: boolean) => void;
   onOpenServers?: () => void;
+  onTestAccountsUpdated?: (availability?: TestAccountsAvailability) => void;
 }
 
-export function AdminSecurityOtpView({ lang, onNotify, onOpenServers }: AdminSecurityOtpViewProps) {
+export function AdminSecurityOtpView({
+  lang,
+  currentActorEmail,
+  onNotify,
+  onOpenServers,
+  onTestAccountsUpdated,
+}: AdminSecurityOtpViewProps) {
   const isFr = lang === 'fr';
   const [data, setData] = useState<AdminSecurityPolicyResponse | null>(null);
   const [draft, setDraft] = useState<SecurityPolicyConfig | null>(null);
@@ -370,6 +379,28 @@ export function AdminSecurityOtpView({ lang, onNotify, onOpenServers }: AdminSec
           <Check className="w-4 h-4 shrink-0" />
           <span>{successMsg}</span>
         </div>
+      )}
+
+      {draft && (
+        <TestAccountsToggleCard
+          lang={lang}
+          accounts={draft.testAccountsEnabled}
+          currentActorEmail={currentActorEmail}
+          onNotify={onNotify}
+          onUpdated={(nextAccounts, availability) => {
+            setDraft((cur) => (cur ? { ...cur, testAccountsEnabled: nextAccounts } : cur));
+            setData((cur) =>
+              cur
+                ? {
+                    ...cur,
+                    policy: { ...cur.policy, testAccountsEnabled: nextAccounts },
+                    ...(availability ? { testAccounts: availability } : {}),
+                  }
+                : cur
+            );
+            onTestAccountsUpdated?.(availability);
+          }}
+        />
       )}
 
       {/* MAIN POLICY FORM */}

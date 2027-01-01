@@ -80,6 +80,7 @@ import type {
   DynamicPricingMatrixConfig,
   GeneralSettingsConfig,
   SecurityPolicyConfig,
+  TestAccountsEnabledMap,
   ManagedUserRecord,
   ManagedUserRole,
   ManagedUserStatus,
@@ -1251,6 +1252,7 @@ class GeniusSeoStore {
   }
 
   public async persistNow(): Promise<{ synced: boolean; error?: string }> {
+    this.flushLocalWriteSync();
     if (!this.supabase) {
       return { synced: false, error: 'supabase_not_configured' };
     }
@@ -6151,6 +6153,27 @@ class GeniusSeoStore {
     };
     users[idx] = next;
     this.state.managedUsers = users;
+    const testRoleById: Record<string, keyof TestAccountsEnabledMap | undefined> = {
+      usr_test_user: 'user',
+      usr_test_agency: 'agency',
+      usr_test_admin: 'admin',
+    };
+    const testKey = testRoleById[next.id];
+    if (testKey && patch.status !== undefined) {
+      const curPol = this.getSecurityPolicy();
+      const nextEnabled = next.status !== 'suspended';
+      if (curPol.testAccountsEnabled?.[testKey] !== nextEnabled) {
+        this.state.securityPolicy = {
+          ...curPol,
+          testAccountsEnabled: {
+            ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: true }),
+            [testKey]: nextEnabled,
+          },
+          updatedAt: new Date().toISOString(),
+          updatedBy: actor,
+        };
+      }
+    }
     this.logAdminAction('user.updated', 'user', `${next.email} (${next.role}, ${next.status}, ${next.planCode})`, actor);
     this.saveLocal();
     this.invalidateCache('bootstrap');
@@ -6180,6 +6203,36 @@ class GeniusSeoStore {
     });
     if (updated.length > 0) {
       this.state.managedUsers = nextUsers;
+      if (patch.status) {
+        const testRoleById: Record<string, keyof TestAccountsEnabledMap | undefined> = {
+          usr_test_user: 'user',
+          usr_test_agency: 'agency',
+          usr_test_admin: 'admin',
+        };
+        let polChanged = false;
+        const curPol = this.getSecurityPolicy();
+        const nextMap: TestAccountsEnabledMap = {
+          ...(curPol.testAccountsEnabled || { user: true, agency: true, admin: true }),
+        };
+        for (const u of updated) {
+          const k = testRoleById[u.id];
+          if (k) {
+            const en = u.status !== 'suspended';
+            if (nextMap[k] !== en) {
+              nextMap[k] = en;
+              polChanged = true;
+            }
+          }
+        }
+        if (polChanged) {
+          this.state.securityPolicy = {
+            ...curPol,
+            testAccountsEnabled: nextMap,
+            updatedAt: now,
+            updatedBy: actor,
+          };
+        }
+      }
       this.logAdminAction(
         'user.bulk_updated',
         'user',
@@ -7284,6 +7337,11 @@ class GeniusSeoStore {
       serversRequireOtp: typeof cur?.serversRequireOtp === 'boolean' ? cur.serversRequireOtp : true,
       serversUnlockTtlMinutes: Math.max(5, Math.min(120, Math.floor(cur?.serversUnlockTtlMinutes ?? 20))),
       serversOtpEmailOverride: cur?.serversOtpEmailOverride ? String(cur.serversOtpEmailOverride).trim().toLowerCase() : undefined,
+      testAccountsEnabled: {
+        user: typeof cur?.testAccountsEnabled?.user === 'boolean' ? cur.testAccountsEnabled.user : true,
+        agency: typeof cur?.testAccountsEnabled?.agency === 'boolean' ? cur.testAccountsEnabled.agency : true,
+        admin: typeof cur?.testAccountsEnabled?.admin === 'boolean' ? cur.testAccountsEnabled.admin : true,
+      },
       updatedAt: cur?.updatedAt || new Date().toISOString(),
       updatedBy: cur?.updatedBy,
     };
@@ -7291,6 +7349,12 @@ class GeniusSeoStore {
 
   public updateSecurityPolicy(patch: Partial<SecurityPolicyConfig>, actor = 'admin@genuis-seo.com'): SecurityPolicyConfig {
     const cur = this.getSecurityPolicy();
+    const curTest = cur.testAccountsEnabled || { user: true, agency: true, admin: true };
+    const nextTest: TestAccountsEnabledMap = {
+      user: typeof patch.testAccountsEnabled?.user === 'boolean' ? patch.testAccountsEnabled.user : curTest.user,
+      agency: typeof patch.testAccountsEnabled?.agency === 'boolean' ? patch.testAccountsEnabled.agency : curTest.agency,
+      admin: typeof patch.testAccountsEnabled?.admin === 'boolean' ? patch.testAccountsEnabled.admin : curTest.admin,
+    };
     const next: SecurityPolicyConfig = {
       ...cur,
       ...patch,
@@ -7307,17 +7371,58 @@ class GeniusSeoStore {
         patch.serversOtpEmailOverride !== undefined
           ? (patch.serversOtpEmailOverride.trim().toLowerCase() || undefined)
           : cur.serversOtpEmailOverride,
+      testAccountsEnabled: nextTest,
       updatedAt: new Date().toISOString(),
       updatedBy: actor,
     };
     this.state.securityPolicy = next;
+
+    // Keep test managedUsers status in sync when user/agency/admin quick-test visibility changes
+    if (patch.testAccountsEnabled) {
+      const users = this.getManagedUsers();
+      const nowIso = next.updatedAt;
+      const otherActiveAdmins = users.filter(
+        (u) => u.id !== 'usr_test_admin' && (u.role === 'admin' || u.role === 'owner') && u.status === 'active'
+      ).length;
+      let usersChanged = false;
+      const updatedUsers = users.map((u) => {
+        if (u.id === 'usr_test_user') {
+          const desired: ManagedUserStatus = nextTest.user ? 'active' : 'suspended';
+          if (u.status !== desired) {
+            usersChanged = true;
+            return { ...u, status: desired, updatedAt: nowIso };
+          }
+        } else if (u.id === 'usr_test_agency') {
+          const desired: ManagedUserStatus = nextTest.agency ? 'active' : 'suspended';
+          if (u.status !== desired) {
+            usersChanged = true;
+            return { ...u, status: desired, updatedAt: nowIso };
+          }
+        } else if (u.id === 'usr_test_admin') {
+          if (nextTest.admin && u.status === 'suspended') {
+            usersChanged = true;
+            return { ...u, status: 'active' as ManagedUserStatus, updatedAt: nowIso };
+          }
+          if (!nextTest.admin && u.status !== 'suspended' && otherActiveAdmins > 0) {
+            usersChanged = true;
+            return { ...u, status: 'suspended' as ManagedUserStatus, updatedAt: nowIso };
+          }
+        }
+        return u;
+      });
+      if (usersChanged) {
+        this.state.managedUsers = updatedUsers;
+      }
+    }
+
     this.logAdminAction(
       'security.policy_updated',
       'security',
-      `Politique OTP/Sécurité mise à jour (${next.otpLength} chiffres, ${next.otpTtlMinutes} min, verrou Serveurs: ${next.protectServersEnv ? 'ON' : 'OFF'})`,
+      `Politique OTP/Sécurité mise à jour (${next.otpLength} chiffres, ${next.otpTtlMinutes} min, verrou Serveurs: ${next.protectServersEnv ? 'ON' : 'OFF'}, comptes test U:${nextTest.user ? 'ON' : 'OFF'}/A:${nextTest.agency ? 'ON' : 'OFF'}/Adm:${nextTest.admin ? 'ON' : 'OFF'})`,
       actor
     );
     this.saveLocal();
+    this.invalidateCache('bootstrap');
     return next;
   }
 

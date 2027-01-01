@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { LogOut, Shield, ShieldCheck, User, X } from 'lucide-react';
-import type { Lang } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import { Lock, LogOut, Shield, ShieldCheck, User, X } from 'lucide-react';
+import type { Lang, TestAccountsAvailability } from '../../shared/types';
 import { api } from '../lib/api';
 import { getSupabaseBrowserClient, setInMemoryAccessToken } from '../lib/supabaseClient';
 
@@ -19,17 +19,71 @@ interface AuthModalProps {
   onOpenFullAuth?: (mode?: 'login' | 'signup') => void;
   onAuthChanged: (user: AuthSessionUser | null) => void;
   testAccountsEnabled?: boolean;
+  testAccounts?: TestAccountsAvailability;
+  initialPasswordTarget?: 'user' | 'agency' | 'admin' | null;
+  onTestAccountsSync?: (next: TestAccountsAvailability) => void;
 }
 
-export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFullAuth, onAuthChanged, testAccountsEnabled = false }: AuthModalProps) {
+export function AuthModal({
+  open,
+  lang,
+  user,
+  authConfigured,
+  onClose,
+  onOpenFullAuth,
+  onAuthChanged,
+  testAccountsEnabled = false,
+  testAccounts,
+  initialPasswordTarget = null,
+  onTestAccountsSync,
+}: AuthModalProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [testPassword, setTestPassword] = useState('');
   const [requireTestPwd, setRequireTestPwd] = useState(false);
+  const [pwdTarget, setPwdTarget] = useState<'user' | 'agency' | 'admin' | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setTestPassword('');
+      setError('');
+      setRequireTestPwd(false);
+      setPwdTarget(null);
+      return;
+    }
+    if (initialPasswordTarget) {
+      setRequireTestPwd(true);
+      setPwdTarget(initialPasswordTarget);
+    }
+    if (!onTestAccountsSync) return;
+    api
+      .getAuthConfig()
+      .then((cfg) => {
+        if (cfg?.testAccounts) onTestAccountsSync(cfg.testAccounts);
+      })
+      .catch(() => {});
+  }, [open, initialPasswordTarget, onTestAccountsSync]);
 
   if (!open) return null;
 
+  const showTestUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
+  const showTestAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
+  const showTestAdmin = testAccounts ? testAccounts.accounts.admin : testAccountsEnabled;
+  const visibleCount = [showTestUser, showTestAgency, showTestAdmin].filter(Boolean).length;
+  const anyTestVisible = visibleCount > 0;
+
   const handleTestLogin = async (accountType: 'user' | 'agency' | 'admin') => {
+    const needsPwd = Boolean(testAccounts?.requirePasswords?.[accountType]);
+    if (needsPwd && !testPassword.trim()) {
+      setRequireTestPwd(true);
+      setPwdTarget(accountType);
+      setError(
+        lang === 'fr'
+          ? `Entrez le mot de passe du compte test ${accountType === 'admin' ? 'Admin' : accountType === 'agency' ? 'Agence' : 'User'}.`
+          : `Enter the password for the ${accountType} test account.`
+      );
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -37,6 +91,7 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFul
       setInMemoryAccessToken(res.token);
       setTestPassword('');
       setRequireTestPwd(false);
+      setPwdTarget(null);
       onAuthChanged({
         userId: res.actor.userId,
         email: res.actor.email,
@@ -47,11 +102,17 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFul
       const msg = err instanceof Error ? err.message : 'Connexion test indisponible';
       if (msg === 'password_required' || msg === 'invalid_credentials') {
         setRequireTestPwd(true);
+        setPwdTarget(accountType);
         setError(
           msg === 'invalid_credentials'
             ? lang === 'fr' ? 'Mot de passe incorrect.' : 'Invalid password.'
             : lang === 'fr' ? 'Ce compte test nécessite un mot de passe.' : 'This test account requires a password.'
         );
+      } else if (msg === 'test_account_disabled') {
+        setError(lang === 'fr' ? 'Ce compte test a été désactivé par l’administrateur.' : 'This test account has been disabled by an administrator.');
+        api.getAuthConfig().then((cfg) => {
+          if (cfg?.testAccounts) onTestAccountsSync?.(cfg.testAccounts);
+        }).catch(() => {});
       } else {
         setError(msg);
       }
@@ -154,69 +215,112 @@ export function AuthModal({ open, lang, user, authConfigured, onClose, onOpenFul
                 </button>
               </div>
             )}
-            {!authConfigured && testAccountsEnabled && (
+            {!authConfigured && anyTestVisible && (
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {lang === 'fr'
-                  ? 'Le mode local est actif : vous pouvez aussi utiliser l’un des 3 comptes test ci-dessous.'
-                  : 'Local mode is active: you can also use one of the 3 test accounts below.'}
+                  ? 'Le mode local est actif : vous pouvez aussi utiliser un compte test ci-dessous.'
+                  : 'Local mode is active: you can also use an available test account below.'}
               </p>
             )}
           </div>
         )}
 
-        {testAccountsEnabled && (
+        {anyTestVisible && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-3.5 space-y-2.5">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {lang === 'fr' ? '3 comptes test (user · agence · admin)' : '3 test accounts (user · agency · admin)'}
+              {lang === 'fr' ? 'Comptes test disponibles' : 'Available test accounts'}
             </p>
             {requireTestPwd && (
-              <input
-                type="password"
-                value={testPassword}
-                onChange={(e) => setTestPassword(e.target.value)}
-                placeholder={lang === 'fr' ? 'Mot de passe du compte test' : 'Test account password'}
-                className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] px-3 text-xs text-slate-900 dark:text-white"
-              />
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                  {lang === 'fr'
+                    ? `Mot de passe requis (${pwdTarget === 'admin' ? 'Admin' : pwdTarget === 'agency' ? 'Agence' : 'Compte test'})`
+                    : `Password required (${pwdTarget || 'Test account'})`}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    autoFocus
+                    value={testPassword}
+                    onChange={(e) => setTestPassword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && pwdTarget) {
+                        e.preventDefault();
+                        void handleTestLogin(pwdTarget);
+                      }
+                    }}
+                    placeholder={lang === 'fr' ? 'Mot de passe du compte test' : 'Test account password'}
+                    className="flex-1 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] px-3 text-xs text-slate-900 dark:text-white"
+                  />
+                  {pwdTarget && (
+                    <button
+                      type="button"
+                      disabled={busy || !testPassword.trim()}
+                      onClick={() => void handleTestLogin(pwdTarget)}
+                      className="px-3 min-h-[38px] rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      {lang === 'fr' ? 'Valider' : 'Unlock'}
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleTestLogin('user')}
-                className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-left transition-colors"
-              >
-                <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">User</p>
-                  <p className="text-[10px] text-slate-500 truncate">{lang === 'fr' ? 'Client SEO' : 'SEO client'}</p>
-                </div>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleTestLogin('agency')}
-                className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-[#0F1623] hover:border-amber-500 text-left transition-colors"
-              >
-                <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                    {lang === 'fr' ? 'Agence' : 'Agency'}
-                  </p>
-                  <p className="text-[10px] text-slate-500 truncate">{lang === 'fr' ? 'Non-admin' : 'Non-admin'}</p>
-                </div>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => handleTestLogin('admin')}
-                className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-white dark:bg-[#0F1623] hover:border-indigo-500 text-left transition-colors"
-              >
-                <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">Admin</p>
-                  <p className="text-[10px] text-slate-500 truncate">{lang === 'fr' ? 'Plateforme' : 'Platform'}</p>
-                </div>
-              </button>
+            <div className={`grid grid-cols-1 ${visibleCount === 3 ? 'sm:grid-cols-3' : visibleCount === 2 ? 'sm:grid-cols-2' : 'sm:grid-cols-1'} gap-2`}>
+              {showTestUser && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTestLogin('user')}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-left transition-colors"
+                >
+                  <User className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                      <span>User</span>
+                      {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">{lang === 'fr' ? 'Client SEO' : 'SEO client'}</p>
+                  </div>
+                </button>
+              )}
+              {showTestAgency && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTestLogin('agency')}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-white dark:bg-[#0F1623] hover:border-amber-500 text-left transition-colors"
+                >
+                  <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                      <span>{lang === 'fr' ? 'Agence' : 'Agency'}</span>
+                      {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 text-slate-400 shrink-0" />}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">{lang === 'fr' ? 'Non-admin' : 'Non-admin'}</p>
+                  </div>
+                </button>
+              )}
+              {showTestAdmin && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleTestLogin('admin')}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-white dark:bg-[#0F1623] hover:border-indigo-500 text-left transition-colors"
+                >
+                  <Shield className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1">
+                      <span>Admin</span>
+                      {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 text-indigo-500 shrink-0" />}
+                    </p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      {testAccounts?.requirePasswords?.admin
+                        ? lang === 'fr' ? 'Protégé' : 'Protected'
+                        : lang === 'fr' ? 'Plateforme' : 'Platform'}
+                    </p>
+                  </div>
+                </button>
+              )}
             </div>
             {error && <p className="text-xs text-rose-600 dark:text-rose-400">{error}</p>}
           </div>

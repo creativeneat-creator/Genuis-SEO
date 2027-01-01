@@ -62,6 +62,7 @@ import { AdminUsersPanel } from './AdminUsersPanel';
 import { AdminSupabaseView } from '../admin/AdminSupabaseView';
 import { AdminServersEnvView } from '../admin/AdminServersEnvView';
 import { AdminSecurityOtpView } from '../admin/AdminSecurityOtpView';
+import type { TestAccountsAvailability } from '../../../shared/types';
 
 type AdminTab = 'overview' | 'users' | 'identity' | 'settings' | 'pages' | 'sites' | 'billing' | 'supabase' | 'servers' | 'security' | 'wp_plugin' | 'browser_ext';
 
@@ -131,6 +132,8 @@ interface AdminControlCenterProps {
   onOpenAccountCockpit?: (userId: string) => void;
   onInspectSite?: (siteId: string) => void;
   autoOpenNewUserToken?: number;
+  currentActorEmail?: string;
+  onTestAccountsUpdated?: (availability?: TestAccountsAvailability) => void;
 }
 
 const ROLE_LABELS: Record<ManagedUserRole, string> = {
@@ -192,6 +195,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
   onOpenAccountCockpit,
   onInspectSite,
   autoOpenNewUserToken = 0,
+  currentActorEmail,
+  onTestAccountsUpdated,
 }) => {
   const { currency: localeCurrency, setLanguage: setLocaleLanguage, setCurrency: setLocaleCurrency } = useLocale();
   const [extSubTab, setExtSubTab] = useState<'wp_plugin' | 'browser_ext'>('wp_plugin');
@@ -902,6 +907,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           sites={sites}
           adminAuditLogs={adminAuditLogs}
           lang={lang}
+          currentActorEmail={currentActorEmail}
+          onTestAccountsUpdated={onTestAccountsUpdated}
           onRefresh={onRefresh}
           onNotify={(msg, isError) => flash(msg, !isError)}
           onOpenAccountCockpit={onOpenAccountCockpit}
@@ -1790,6 +1797,8 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       {tab === 'security' && (
         <AdminSecurityOtpView
           lang={lang}
+          currentActorEmail={currentActorEmail}
+          onTestAccountsUpdated={onTestAccountsUpdated}
           onNotify={flash}
           onOpenServers={() => setTab('servers')}
         />

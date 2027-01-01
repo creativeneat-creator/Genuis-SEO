@@ -18,7 +18,7 @@ import {
   Sun,
   User,
 } from 'lucide-react';
-import type { Lang, SignupRoleChoice, SiteIdentityConfig } from '../../shared/types';
+import type { Lang, SignupRoleChoice, SiteIdentityConfig, TestAccountsAvailability } from '../../shared/types';
 import {
   getCountriesGroupedByContinent,
   getCountryByCode,
@@ -46,6 +46,8 @@ interface AuthPageProps {
   onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin' | 'agencyHome') => void;
   onQuickTestLogin: (accountType: 'user' | 'agency' | 'admin', password?: string) => Promise<void>;
   testAccountsEnabled?: boolean;
+  testAccounts?: TestAccountsAvailability;
+  onTestAccountsSync?: (next: TestAccountsAvailability) => void;
 }
 
 function GoogleIcon() {
@@ -135,6 +137,8 @@ export function AuthPage({
   onAuthSuccess,
   onQuickTestLogin,
   testAccountsEnabled = false,
+  testAccounts,
+  onTestAccountsSync,
 }: AuthPageProps) {
   const isFr = lang === 'fr';
   const locale = useLocale();
@@ -224,7 +228,11 @@ export function AuthPage({
     api
       .getAuthConfig()
       .then((cfg) => {
-        if (cancelled || !cfg?.otpPolicy) return;
+        if (cancelled) return;
+        if (cfg?.testAccounts) {
+          onTestAccountsSync?.(cfg.testAccounts);
+        }
+        if (!cfg?.otpPolicy) return;
         const nextLen = clampOtpLength(cfg.otpPolicy.otpLength, 6);
         setOtpLength(nextLen);
         setOtpDigits((prev) => (prev.length === nextLen || prev.some(Boolean) ? prev : emptyOtpArray(nextLen)));
@@ -667,20 +675,40 @@ export function AuthPage({
     }
   };
 
+  const [pendingTestShortcut, setPendingTestShortcut] = useState<'user' | 'agency' | 'admin' | null>(null);
+
   const handleTestShortcut = async (accountType: 'user' | 'agency' | 'admin') => {
+    const needsPwd = Boolean(testAccounts?.requirePasswords?.[accountType]);
+    if (needsPwd && !testPassword.trim()) {
+      setRequireTestPwd(true);
+      setPendingTestShortcut(accountType);
+      setError(
+        isFr
+          ? `Mot de passe requis pour le compte test ${accountType === 'admin' ? 'Admin' : accountType === 'agency' ? 'Agence' : 'User'}.`
+          : `Password required for ${accountType} test account.`
+      );
+      return;
+    }
     setError('');
     setBusy(true);
     try {
       await onQuickTestLogin(accountType, testPassword || undefined);
+      setPendingTestShortcut(null);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Accès test indisponible';
       if (msg === 'password_required' || msg === 'invalid_credentials') {
         setRequireTestPwd(true);
+        setPendingTestShortcut(accountType);
         setError(
           msg === 'invalid_credentials'
             ? isFr ? 'Mot de passe du compte test incorrect.' : 'Invalid test account password.'
             : isFr ? 'Ce compte test exige un mot de passe.' : 'Password required for this test account.'
         );
+      } else if (msg === 'test_account_disabled') {
+        setError(isFr ? 'Ce compte test a été désactivé par l’administrateur.' : 'This test account has been disabled by an administrator.');
+        api.getAuthConfig().then((cfg) => {
+          if (cfg?.testAccounts) onTestAccountsSync?.(cfg.testAccounts);
+        }).catch(() => {});
       } else {
         setError(msg);
       }
@@ -1534,53 +1562,89 @@ export function AuthPage({
               )}
             </div>
 
-            {testAccountsEnabled && (
-              <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span className="font-medium">
-                    {isFr ? 'Accès test rapide (3 comptes : User · Agence · Admin)' : 'Quick test access (User · Agency · Admin)'}
-                  </span>
+            {(() => {
+              const showUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
+              const showAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
+              const showAdmin = testAccounts ? testAccounts.accounts.admin : testAccountsEnabled;
+              const count = [showUser, showAgency, showAdmin].filter(Boolean).length;
+              if (count === 0) return null;
+              const gridCls = count === 3 ? 'grid-cols-3' : count === 2 ? 'grid-cols-2' : 'grid-cols-1';
+              return (
+                <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="font-medium">
+                      {isFr ? 'Accès test rapide' : 'Quick test access'}
+                    </span>
+                  </div>
+                  {requireTestPwd && (
+                    <div className="flex gap-2">
+                      <input
+                        type="password"
+                        autoFocus
+                        value={testPassword}
+                        onChange={(e) => setTestPassword(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && pendingTestShortcut) {
+                            e.preventDefault();
+                            void handleTestShortcut(pendingTestShortcut);
+                          }
+                        }}
+                        placeholder={isFr ? 'Mot de passe du compte test' : 'Test account password'}
+                        className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
+                      />
+                      {pendingTestShortcut && (
+                        <button
+                          type="button"
+                          disabled={busy || !testPassword.trim()}
+                          onClick={() => void handleTestShortcut(pendingTestShortcut)}
+                          className="px-3.5 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                        >
+                          {isFr ? 'Valider' : 'Unlock'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className={`grid ${gridCls} gap-2`}>
+                    {showUser && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTestShortcut('user')}
+                        className="min-h-[40px] px-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20 hover:border-teal-500 text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <User className="w-3.5 h-3.5 shrink-0" />
+                        <span>User</span>
+                        {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
+                      </button>
+                    )}
+                    {showAgency && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTestShortcut('agency')}
+                        className="min-h-[40px] px-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-500 text-xs font-semibold text-amber-800 dark:text-amber-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isFr ? 'Agence' : 'Agency'}</span>
+                        {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
+                      </button>
+                    )}
+                    {showAdmin && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleTestShortcut('admin')}
+                        className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20 hover:border-indigo-500 text-xs font-semibold text-indigo-800 dark:text-indigo-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <Shield className="w-3.5 h-3.5 shrink-0" />
+                        <span>Admin</span>
+                        {testAccounts?.requirePasswords?.admin && <Lock className="w-3 h-3 opacity-80 shrink-0" />}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {requireTestPwd && (
-                  <input
-                    type="password"
-                    value={testPassword}
-                    onChange={(e) => setTestPassword(e.target.value)}
-                    placeholder={isFr ? 'Mot de passe du compte test' : 'Test account password'}
-                    className="w-full min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
-                  />
-                )}
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleTestShortcut('user')}
-                    className="min-h-[40px] px-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20 hover:border-teal-500 text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <User className="w-3.5 h-3.5 shrink-0" />
-                    <span>User</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleTestShortcut('agency')}
-                    className="min-h-[40px] px-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-500 text-xs font-semibold text-amber-800 dark:text-amber-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isFr ? 'Agence' : 'Agency'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handleTestShortcut('admin')}
-                    className="min-h-[40px] px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/40 dark:bg-indigo-950/20 hover:border-indigo-500 text-xs font-semibold text-indigo-800 dark:text-indigo-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <Shield className="w-3.5 h-3.5 shrink-0" />
-                    <span>Admin</span>
-                  </button>
-                </div>
-              </div>
-            )}
+              );
+            })()}
           </section>
         </div>
       </main>
