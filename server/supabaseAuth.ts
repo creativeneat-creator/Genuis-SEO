@@ -205,6 +205,17 @@ export async function verifyTestAccountPasswordAsync(
   const isProd = process.env.NODE_ENV === 'production';
   const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
 
+  if (storedHash) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const valid = await verifyPasswordAgainstHashAsync(suppliedPassword.trim(), storedHash);
+    if (!valid) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
   if (configuredPassword) {
     if (!suppliedPassword || !suppliedPassword.trim()) {
       return { ok: false, status: 401, error: 'password_required' };
@@ -213,17 +224,6 @@ export async function verifyTestAccountPasswordAsync(
     const expectedHash = await hashPasswordScryptAsync(configuredPassword, salt);
     const suppliedHash = await hashPasswordScryptAsync(suppliedPassword.trim(), salt);
     if (expectedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
-      return { ok: false, status: 401, error: 'invalid_credentials' };
-    }
-    return { ok: true };
-  }
-
-  if (storedHash) {
-    if (!suppliedPassword || !suppliedPassword.trim()) {
-      return { ok: false, status: 401, error: 'password_required' };
-    }
-    const valid = await verifyPasswordAgainstHashAsync(suppliedPassword.trim(), storedHash);
-    if (!valid) {
       return { ok: false, status: 401, error: 'invalid_credentials' };
     }
     return { ok: true };
@@ -249,6 +249,17 @@ export function verifyTestAccountPassword(
   const isProd = process.env.NODE_ENV === 'production';
   const allowTestAccountsInProd = process.env.ALLOW_TEST_ACCOUNTS === 'true';
 
+  if (storedHash) {
+    if (!suppliedPassword || !suppliedPassword.trim()) {
+      return { ok: false, status: 401, error: 'password_required' };
+    }
+    const valid = verifyPasswordAgainstHash(suppliedPassword.trim(), storedHash);
+    if (!valid) {
+      return { ok: false, status: 401, error: 'invalid_credentials' };
+    }
+    return { ok: true };
+  }
+
   if (configuredPassword) {
     if (!suppliedPassword || !suppliedPassword.trim()) {
       return { ok: false, status: 401, error: 'password_required' };
@@ -257,17 +268,6 @@ export function verifyTestAccountPassword(
     const expectedHash = hashPasswordScrypt(configuredPassword, salt);
     const suppliedHash = hashPasswordScrypt(suppliedPassword.trim(), salt);
     if (expectedHash.length !== suppliedHash.length || !crypto.timingSafeEqual(expectedHash, suppliedHash)) {
-      return { ok: false, status: 401, error: 'invalid_credentials' };
-    }
-    return { ok: true };
-  }
-
-  if (storedHash) {
-    if (!suppliedPassword || !suppliedPassword.trim()) {
-      return { ok: false, status: 401, error: 'password_required' };
-    }
-    const valid = verifyPasswordAgainstHash(suppliedPassword.trim(), storedHash);
-    if (!valid) {
       return { ok: false, status: 401, error: 'invalid_credentials' };
     }
     return { ok: true };

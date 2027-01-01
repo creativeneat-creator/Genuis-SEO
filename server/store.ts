@@ -1613,6 +1613,40 @@ class GeniusSeoStore {
               })(),
             })
           );
+          try {
+            const { data: relUsers, error: relErr } = await this.supabase
+              .from('managed_users')
+              .select('id, auth_provider, password_hash, updated_at');
+            if (!relErr && Array.isArray(relUsers) && relUsers.length > 0) {
+              const nextCreds = { ...(this.state.userCredentials || {}) };
+              let credsRecovered = false;
+              for (const row of relUsers as Array<{
+                id?: string;
+                auth_provider?: string | null;
+                password_hash?: string | null;
+                updated_at?: string | null;
+              }>) {
+                if (row?.id && row.password_hash && !nextCreds[row.id]?.passwordHash) {
+                  const rawProvider = String(row.auth_provider || 'email');
+                  const safeProvider: 'email' | 'google' | 'twitter' | 'facebook' =
+                    rawProvider === 'google' || rawProvider === 'twitter' || rawProvider === 'facebook'
+                      ? rawProvider
+                      : 'email';
+                  nextCreds[row.id] = {
+                    passwordHash: row.password_hash,
+                    authProvider: safeProvider,
+                    verifiedAt: row.updated_at || new Date().toISOString(),
+                  };
+                  credsRecovered = true;
+                }
+              }
+              if (credsRecovered) {
+                this.state.userCredentials = nextCreds;
+              }
+            }
+          } catch {
+            // Optional relational fallback; ignore if table does not exist yet
+          }
           this.writeLocalOnly();
           const hydratedCompact = this.buildCompactSupabaseSnapshot();
           this.lastSupabaseSnapshotHash = crypto
