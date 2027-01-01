@@ -1497,6 +1497,7 @@ class GeniusSeoStore {
         const snapPayload = snap.payload as Partial<StoreState>;
         if (this.isSeedSnapshot(snapPayload)) {
           this.state = this.scrubSeedSnapshotKeepingRealConfig(snapPayload);
+          await this.hydrateManagedUsersFromSupabaseRelational();
           this.writeLocalOnly();
           await this.pushStateToSupabase({ force: true });
         } else {
@@ -1618,93 +1619,7 @@ class GeniusSeoStore {
               })(),
             })
           );
-          try {
-            const { data: relUsers, error: relErr } = await this.supabase
-              .from('managed_users')
-              .select('id, email, full_name, role, status, plan_code, country_code, auth_provider, email_verified, password_hash, payload, updated_at, created_at');
-            if (!relErr && Array.isArray(relUsers) && relUsers.length > 0) {
-              const nextCreds = { ...(this.state.userCredentials || {}) };
-              const nextUsers = [...(this.state.managedUsers || [])];
-              let credsRecovered = false;
-              let usersMerged = false;
-              for (const row of relUsers as Array<{
-                id?: string;
-                email?: string | null;
-                full_name?: string | null;
-                role?: string | null;
-                status?: string | null;
-                plan_code?: string | null;
-                country_code?: string | null;
-                auth_provider?: string | null;
-                email_verified?: boolean | null;
-                password_hash?: string | null;
-                payload?: Partial<ManagedUserRecord> | null;
-                updated_at?: string | null;
-                created_at?: string | null;
-              }>) {
-                if (!row?.id || row.id === 'usr_test_admin') continue;
-                if (row.password_hash && !nextCreds[row.id]?.passwordHash) {
-                  const rawProvider = String(row.auth_provider || 'email');
-                  const safeProvider: 'email' | 'google' | 'twitter' | 'facebook' =
-                    rawProvider === 'google' || rawProvider === 'twitter' || rawProvider === 'facebook'
-                      ? rawProvider
-                      : 'email';
-                  nextCreds[row.id] = {
-                    passwordHash: row.password_hash,
-                    authProvider: safeProvider,
-                    verifiedAt: row.updated_at || new Date().toISOString(),
-                  };
-                  credsRecovered = true;
-                }
-                if (row.email) {
-                  const emailLower = row.email.trim().toLowerCase();
-                  if (emailLower === 'admin@genuis-seo.test') continue;
-                  const existingIdx = nextUsers.findIndex(
-                    (u) => u.id === row.id || u.email.trim().toLowerCase() === emailLower
-                  );
-                  const rowRole = (row.role || row.payload?.role || 'viewer') as ManagedUserRecord['role'];
-                  if (existingIdx < 0) {
-                    const nowIso = new Date().toISOString();
-                    nextUsers.unshift({
-                      ...(row.payload || {}),
-                      id: row.id,
-                      email: emailLower,
-                      fullName: row.full_name || row.payload?.fullName || emailLower.split('@')[0],
-                      role: rowRole,
-                      status: (row.status || row.payload?.status || 'active') as ManagedUserRecord['status'],
-                      planCode: (row.plan_code || row.payload?.planCode || 'free') as ManagedUserRecord['planCode'],
-                      countryCode: row.country_code || row.payload?.countryCode || 'FR',
-                      sitesCount: typeof row.payload?.sitesCount === 'number' ? row.payload.sitesCount : 0,
-                      emailVerified: row.email_verified !== false,
-                      lastLoginAt: row.payload?.lastLoginAt || row.updated_at || nowIso,
-                      createdAt: row.payload?.createdAt || row.created_at || nowIso,
-                    });
-                    usersMerged = true;
-                  } else if (
-                    (rowRole === 'owner' || rowRole === 'admin') &&
-                    nextUsers[existingIdx].role !== 'owner' &&
-                    nextUsers[existingIdx].role !== rowRole
-                  ) {
-                    nextUsers[existingIdx] = {
-                      ...nextUsers[existingIdx],
-                      role: rowRole,
-                      status: (row.status || nextUsers[existingIdx].status) as ManagedUserRecord['status'],
-                    };
-                    usersMerged = true;
-                  }
-                }
-              }
-              if (credsRecovered) {
-                this.state.userCredentials = nextCreds;
-              }
-              if (usersMerged) {
-                this.state.managedUsers = nextUsers;
-              }
-            }
-            await this.safeDeleteOptionalRow('managed_users', 'usr_test_admin');
-          } catch {
-            // Optional relational fallback; ignore if table does not exist yet
-          }
+          await this.hydrateManagedUsersFromSupabaseRelational();
           this.writeLocalOnly();
           const hydratedCompact = this.buildCompactSupabaseSnapshot();
           this.lastSupabaseSnapshotHash = crypto
@@ -1713,6 +1628,8 @@ class GeniusSeoStore {
             .digest('hex');
         }
       } else {
+        await this.hydrateManagedUsersFromSupabaseRelational();
+        this.writeLocalOnly();
         await this.pushStateToSupabase({ force: true });
       }
       await this.initCopilotSplitThreadsSupabase().catch((err) => {
@@ -1730,6 +1647,203 @@ class GeniusSeoStore {
       const msg = err instanceof Error ? err.message : String(err);
       this.lastSupabaseSyncError = msg;
       console.error('[Supabase init warning]', msg);
+    }
+  }
+
+  private mergeRelationalManagedUserRow(row: {
+    id?: string;
+    email?: string | null;
+    canonical_email?: string | null;
+    full_name?: string | null;
+    role?: string | null;
+    status?: string | null;
+    plan_code?: string | null;
+    country_code?: string | null;
+    auth_provider?: string | null;
+    email_verified?: boolean | null;
+    password_hash?: string | null;
+    payload?: Partial<ManagedUserRecord> | null;
+    updated_at?: string | null;
+    created_at?: string | null;
+  }): { changed: boolean; merged: ManagedUserRecord | null } {
+    if (!row?.id || row.id === 'usr_test_admin') return { changed: false, merged: null };
+    const emailLower = String(row.email || '').trim().toLowerCase();
+    if (!emailLower || emailLower === 'admin@genuis-seo.test') return { changed: false, merged: null };
+
+    const canon = String(row.canonical_email || normalizeCanonicalEmail(emailLower).canonical || emailLower).toLowerCase();
+    const nextCreds = { ...(this.state.userCredentials || {}) };
+    const nextUsers = [...(this.state.managedUsers || [])];
+
+    const existingIdx = nextUsers.findIndex(
+      (u) =>
+        u.id === row.id ||
+        u.email.trim().toLowerCase() === emailLower ||
+        normalizeCanonicalEmail(u.email).canonical === canon
+    );
+
+    const existing = existingIdx >= 0 ? nextUsers[existingIdx] : undefined;
+    const targetId = row.id;
+    let changed = false;
+
+    const rawProvider = String(row.auth_provider || 'email');
+    const safeProvider: 'email' | 'google' | 'twitter' | 'facebook' =
+      rawProvider === 'google' || rawProvider === 'twitter' || rawProvider === 'facebook' ? rawProvider : 'email';
+
+    if (existing && existing.id !== targetId) {
+      if (nextCreds[existing.id] && !nextCreds[targetId]) {
+        nextCreds[targetId] = nextCreds[existing.id];
+      }
+      delete nextCreds[existing.id];
+      changed = true;
+    }
+
+    const rowUpdatedMs = row.updated_at ? Date.parse(row.updated_at) : 0;
+    const existingCredTs = nextCreds[targetId]?.verifiedAt ? Date.parse(nextCreds[targetId].verifiedAt) : 0;
+    if (
+      row.password_hash &&
+      (!nextCreds[targetId]?.passwordHash || (rowUpdatedMs > existingCredTs && nextCreds[targetId].passwordHash !== row.password_hash))
+    ) {
+      nextCreds[targetId] = {
+        passwordHash: row.password_hash,
+        authProvider: safeProvider,
+        verifiedAt: row.updated_at || new Date().toISOString(),
+      };
+      changed = true;
+    }
+
+    const rowRole = (row.role || row.payload?.role || 'viewer') as ManagedUserRecord['role'];
+    const rowStatus = (row.status || row.payload?.status || 'active') as ManagedUserRecord['status'];
+    const rankOf = (r?: string) => (r === 'owner' ? 5 : r === 'admin' ? 4 : r === 'agency' || r === 'editor' ? 3 : r === 'analyst' ? 2 : 1);
+    const nowIso = new Date().toISOString();
+
+    let mergedRecord: ManagedUserRecord;
+    if (!existing) {
+      mergedRecord = {
+        ...(row.payload || {}),
+        id: targetId,
+        email: emailLower,
+        fullName: row.full_name || row.payload?.fullName || emailLower.split('@')[0],
+        role: rowRole,
+        status: rowStatus,
+        planCode: (row.plan_code || row.payload?.planCode || 'free') as ManagedUserRecord['planCode'],
+        countryCode: row.country_code || row.payload?.countryCode || 'FR',
+        sitesCount: typeof row.payload?.sitesCount === 'number' ? row.payload.sitesCount : 0,
+        emailVerified: row.email_verified !== false,
+        accountLocked: Boolean(row.payload?.accountLocked) && rowStatus !== 'active' ? true : false,
+        forcePasswordReset: Boolean(row.payload?.forcePasswordReset),
+        lastLoginAt: row.payload?.lastLoginAt || row.updated_at || nowIso,
+        createdAt: row.payload?.createdAt || row.created_at || nowIso,
+      };
+      nextUsers.unshift(mergedRecord);
+      changed = true;
+    } else {
+      const nextRole =
+        existing.role === 'owner'
+          ? 'owner'
+          : rowRole === 'owner' || rowRole === 'admin' || rankOf(rowRole) >= rankOf(existing.role)
+            ? rowRole
+            : existing.role;
+      const shouldSyncStatus = rowStatus === 'active' && (existing.status !== 'active' || existing.accountLocked || existing.forcePasswordReset);
+      mergedRecord = {
+        ...existing,
+        id: targetId,
+        email: emailLower,
+        fullName: existing.fullName || row.full_name || row.payload?.fullName || emailLower.split('@')[0],
+        role: nextRole,
+        status: shouldSyncStatus ? 'active' : existing.status || rowStatus,
+        planCode: ((row.plan_code || existing.planCode || 'free') as ManagedUserRecord['planCode']),
+        emailVerified: existing.emailVerified || row.email_verified !== false,
+        accountLocked: rowStatus === 'active' && rowUpdatedMs > existingCredTs ? false : existing.accountLocked,
+        forcePasswordReset:
+          rowStatus === 'active' && Boolean(row.password_hash) && rowUpdatedMs > existingCredTs
+            ? false
+            : existing.forcePasswordReset,
+      };
+      if (
+        mergedRecord.id !== existing.id ||
+        mergedRecord.role !== existing.role ||
+        mergedRecord.status !== existing.status ||
+        mergedRecord.emailVerified !== existing.emailVerified ||
+        mergedRecord.accountLocked !== existing.accountLocked ||
+        mergedRecord.forcePasswordReset !== existing.forcePasswordReset
+      ) {
+        changed = true;
+      }
+      nextUsers[existingIdx] = mergedRecord;
+    }
+
+    if (changed) {
+      this.state.userCredentials = nextCreds;
+      this.state.managedUsers = nextUsers;
+    }
+    return { changed, merged: mergedRecord };
+  }
+
+  private async hydrateManagedUsersFromSupabaseRelational(): Promise<void> {
+    if (!this.supabase) return;
+    try {
+      const { data: relUsers, error: relErr } = await this.supabase
+        .from('managed_users')
+        .select('id, email, canonical_email, full_name, role, status, plan_code, country_code, auth_provider, email_verified, password_hash, payload, updated_at, created_at');
+      if (!relErr && Array.isArray(relUsers) && relUsers.length > 0) {
+        for (const row of relUsers as Array<{
+          id?: string;
+          email?: string | null;
+          canonical_email?: string | null;
+          full_name?: string | null;
+          role?: string | null;
+          status?: string | null;
+          plan_code?: string | null;
+          country_code?: string | null;
+          auth_provider?: string | null;
+          email_verified?: boolean | null;
+          password_hash?: string | null;
+          payload?: Partial<ManagedUserRecord> | null;
+          updated_at?: string | null;
+          created_at?: string | null;
+        }>) {
+          this.mergeRelationalManagedUserRow(row);
+        }
+      }
+      await this.safeDeleteOptionalRow('managed_users', 'usr_test_admin');
+    } catch {
+      // Optional relational fallback; ignore if table does not exist yet
+    }
+  }
+
+  public async refreshManagedUserFromSupabaseByEmail(emailRaw: string): Promise<ManagedUserRecord | null> {
+    if (!this.supabase) return null;
+    const info = normalizeCanonicalEmail(emailRaw);
+    if (!info.normalized) return null;
+    try {
+      let row: Record<string, unknown> | null = null;
+      const byEmail = await this.supabase
+        .from('managed_users')
+        .select('id, email, canonical_email, full_name, role, status, plan_code, country_code, auth_provider, email_verified, password_hash, payload, updated_at, created_at')
+        .eq('email', info.normalized)
+        .limit(1)
+        .maybeSingle();
+      if (!byEmail.error && byEmail.data) {
+        row = byEmail.data as Record<string, unknown>;
+      } else if (info.canonical && info.canonical !== info.normalized) {
+        const byCanon = await this.supabase
+          .from('managed_users')
+          .select('id, email, canonical_email, full_name, role, status, plan_code, country_code, auth_provider, email_verified, password_hash, payload, updated_at, created_at')
+          .eq('canonical_email', info.canonical)
+          .limit(1)
+          .maybeSingle();
+        if (!byCanon.error && byCanon.data) {
+          row = byCanon.data as Record<string, unknown>;
+        }
+      }
+      if (!row) return null;
+      const res = this.mergeRelationalManagedUserRow(row as Parameters<GeniusSeoStore['mergeRelationalManagedUserRow']>[0]);
+      if (res.changed) {
+        this.writeLocalOnly();
+      }
+      return res.merged;
+    } catch {
+      return null;
     }
   }
 
@@ -2235,25 +2349,33 @@ class GeniusSeoStore {
     const nowIso = new Date().toISOString();
 
     if (compact.managedUsers?.length) {
-      const rowsBase = compact.managedUsers.map((u) => {
-        const cred = userCredentials[u.id];
-        const canon = normalizeCanonicalEmail(u.email).canonical;
-        return {
-          id: u.id,
-          organization_id: DEFAULT_ORG_UUID,
-          email: u.email.toLowerCase(),
-          canonical_email: canon,
-          full_name: u.fullName,
-          role: u.role,
-          status: u.status,
-          plan_code: u.planCode,
-          country_code: u.countryCode || 'FR',
-          auth_provider: cred?.authProvider || 'email',
-          email_verified: u.emailVerified !== false,
-          password_hash: cred?.passwordHash || null,
-          payload: u,
-        };
-      });
+      const seenEmails = new Set<string>();
+      const rowsBase = compact.managedUsers
+        .filter((u) => {
+          const em = u.email.toLowerCase();
+          if (seenEmails.has(em)) return false;
+          seenEmails.add(em);
+          return true;
+        })
+        .map((u) => {
+          const cred = userCredentials[u.id];
+          const canon = normalizeCanonicalEmail(u.email).canonical;
+          return {
+            id: u.id,
+            organization_id: DEFAULT_ORG_UUID,
+            email: u.email.toLowerCase(),
+            canonical_email: canon,
+            full_name: u.fullName,
+            role: u.role,
+            status: u.status,
+            plan_code: u.planCode,
+            country_code: u.countryCode || 'FR',
+            auth_provider: cred?.authProvider || 'email',
+            email_verified: u.emailVerified !== false,
+            password_hash: cred?.passwordHash || null,
+            payload: u,
+          };
+        });
       const chk = this.shouldSyncTable('managed_users', rowsBase);
       if (chk.changed || force) {
         if (await this.safeUpsertOptionalTable('managed_users', rowsBase.map((r) => ({ ...r, updated_at: nowIso })), 'id')) {
@@ -7336,6 +7458,7 @@ class GeniusSeoStore {
     const idx = users.findIndex(
       (u) => u.id === user.id || u.email.toLowerCase() === user.email.toLowerCase()
     );
+    const oldId = idx >= 0 ? users[idx].id : undefined;
     const saved: ManagedUserRecord =
       idx >= 0 ? { ...users[idx], ...user, lastLoginAt: new Date().toISOString() } : user;
     if (idx >= 0) {
@@ -7343,15 +7466,18 @@ class GeniusSeoStore {
     } else {
       users.unshift(saved);
     }
-    this.state.managedUsers = users;
-    this.state.userCredentials = {
-      ...(this.state.userCredentials || {}),
-      [saved.id]: {
-        passwordHash: passwordScryptHash || this.state.userCredentials?.[saved.id]?.passwordHash || '',
-        authProvider,
-        verifiedAt: new Date().toISOString(),
-      },
+    const nextCreds = { ...(this.state.userCredentials || {}) };
+    const existingCred = nextCreds[saved.id] || (oldId ? nextCreds[oldId] : undefined);
+    if (oldId && oldId !== saved.id) {
+      delete nextCreds[oldId];
+    }
+    nextCreds[saved.id] = {
+      passwordHash: passwordScryptHash || existingCred?.passwordHash || '',
+      authProvider,
+      verifiedAt: new Date().toISOString(),
     };
+    this.state.managedUsers = users;
+    this.state.userCredentials = nextCreds;
     this.saveLocal();
     this.scheduleSupabasePersist();
     return saved;

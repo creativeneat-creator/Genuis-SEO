@@ -10184,13 +10184,24 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     });
   }
 
-  const managed = store
+  let managed = store
     .getManagedUsers()
     .find(
       (u) =>
         u.email.toLowerCase() === info.normalized ||
         normalizeCanonicalEmail(u.email).canonical === info.canonical
     );
+  if (
+    !managed ||
+    !store.getUserPasswordHash(managed.id) ||
+    managed.status === 'suspended' ||
+    managed.accountLocked ||
+    managed.forcePasswordReset
+  ) {
+    const refreshed = await store.refreshManagedUserFromSupabaseByEmail(info.normalized);
+    if (refreshed) managed = refreshed;
+  }
+
   if (managed && managed.status === 'suspended') {
     return res.status(403).json({
       ok: false,
@@ -10219,7 +10230,29 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     });
   }
 
-  // 1. Check sovereign scrypt credential stored in our database
+  // Helper to verify bcrypt ($2a$/$2b$/$2y$) password hashes created via PostgreSQL pgcrypto SQL scripts
+  const verifyBcryptViaPg = async (plain: string, bcryptHash: string): Promise<boolean> => {
+    const dbUrl = (process.env.DATABASE_URL || '').trim().replace(/^['"]|['"]$/g, '');
+    if (!dbUrl || dbUrl.includes('YOUR_PROJECT') || !/^\$2[aby]\$/i.test(bcryptHash)) return false;
+    try {
+      const { Client } = await import('pg');
+      const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+      const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
+      const client = new Client({ connectionString: dbUrl, ssl: { rejectUnauthorized } });
+      await client.connect();
+      try {
+        await client.query(`SET search_path TO public, extensions;`);
+        const chk = await client.query<{ ok: boolean }>(`SELECT (crypt($1, $2) = $2) AS ok`, [plain, bcryptHash]);
+        return Boolean(chk.rows[0]?.ok);
+      } finally {
+        await client.end();
+      }
+    } catch {
+      return false;
+    }
+  };
+
+  // 1. Check sovereign scrypt credential stored in our database (or bcrypt hash from manual SQL)
   if (managed) {
     if (managed.id === 'usr_test_admin' || managed.email.toLowerCase() === 'admin@genuis-seo.test') {
       return res.status(403).json({
@@ -10244,7 +10277,9 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             : 'Ce compte test a été désactivé par l’administrateur.',
       });
     }
-    const validStored = Boolean(storedHash && (await verifyPasswordAgainstHashAsync(password, storedHash)));
+    const validScrypt = Boolean(storedHash && (await verifyPasswordAgainstHashAsync(password, storedHash)));
+    const validBcrypt = Boolean(!validScrypt && storedHash && (await verifyBcryptViaPg(password, storedHash)));
+    const validStored = validScrypt || validBcrypt;
     const testEnvVar =
       testAccountType === 'agency'
         ? process.env.TEST_AGENCY_PASSWORD
@@ -10260,6 +10295,10 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 
     if (validStored || validEnvTest) {
       loginFailuresByEmail.delete(info.canonical);
+      if (validBcrypt) {
+        const upgradedScrypt = await hashPasswordWithSaltAsync(password);
+        store.setUserPasswordHash(managed.id, upgradedScrypt);
+      }
       store.updateManagedUser(managed.id, { lastLoginAt: new Date().toISOString() }, managed.email);
       const actor = {
         authenticated: true,
@@ -10276,16 +10315,20 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
     }
   }
 
-  // 2. Fallback to Supabase Auth password verification when SUPABASE_URL + ANON_KEY are configured
-  const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
-  const supabaseAnonKey =
-    process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || '';
-  if (supabaseUrl && supabaseAnonKey) {
+  // 2. Fallback to Supabase Auth password verification when SUPABASE_URL + (ANON_KEY or SERVICE_ROLE_KEY) are configured
+  const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '').trim();
+  const supabaseApiKey = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ''
+  ).trim();
+  if (supabaseUrl && supabaseApiKey) {
     try {
       const sbRes = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=password`, {
         method: 'POST',
         headers: {
-          apikey: supabaseAnonKey,
+          apikey: supabaseApiKey,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ email: info.normalized, password }),
@@ -10293,46 +10336,180 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
       });
       const sbData = (await sbRes.json().catch(() => ({}))) as {
         access_token?: string;
+        error?: string;
+        error_code?: string;
+        error_description?: string;
+        msg?: string;
         user?: { id?: string; email?: string; user_metadata?: { full_name?: string } };
       };
       if (sbRes.ok && sbData.access_token && sbData.user?.id) {
         loginFailuresByEmail.delete(info.canonical);
         const actor = await ensureUserMembership(sbData.user.id, sbData.user.email || info.normalized);
-        const existingManaged = store
-          .getManagedUsers()
-          .find(
-            (u) =>
-              u.id === actor.userId ||
-              u.email.toLowerCase() === actor.email.toLowerCase() ||
-              normalizeCanonicalEmail(u.email).canonical === info.canonical
-          );
+        const refreshed = await store.refreshManagedUserFromSupabaseByEmail(actor.email);
+        const existingManaged =
+          refreshed ||
+          store
+            .getManagedUsers()
+            .find(
+              (u) =>
+                u.id === actor.userId ||
+                u.email.toLowerCase() === actor.email.toLowerCase() ||
+                normalizeCanonicalEmail(u.email).canonical === info.canonical
+            );
+        if (existingManaged?.status === 'suspended') {
+          return res.status(403).json({
+            ok: false,
+            error: 'account_suspended',
+            message: lang === 'en' ? 'This account is suspended.' : 'Ce compte est suspendu.',
+          });
+        }
         const effectiveRole: ActorRole =
           existingManaged && (ROLE_RANK[existingManaged.role as ActorRole] || 0) > (ROLE_RANK[actor.role] || 0)
             ? (existingManaged.role as ActorRole)
             : actor.role;
-        const effectiveActor = { ...actor, role: effectiveRole };
-        store.upsertRegisteredManagedUser(
+        const verifiedScryptHash = await hashPasswordWithSaltAsync(password);
+        const savedUser = store.upsertRegisteredManagedUser(
           {
-            id: existingManaged?.id || effectiveActor.userId,
-            email: effectiveActor.email,
-            fullName: existingManaged?.fullName || sbData.user.user_metadata?.full_name || effectiveActor.email.split('@')[0],
+            id: existingManaged?.id || sbData.user.id,
+            email: (sbData.user.email || info.normalized).toLowerCase(),
+            fullName: existingManaged?.fullName || sbData.user.user_metadata?.full_name || info.localPart || 'Utilisateur',
             role: effectiveRole,
             status: 'active',
-            planCode: existingManaged?.planCode || 'free',
+            planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
             countryCode: existingManaged?.countryCode || 'FR',
             sitesCount: existingManaged?.sitesCount || 0,
             emailVerified: true,
+            accountLocked: false,
+            forcePasswordReset: false,
             createdAt: existingManaged?.createdAt || new Date().toISOString(),
             lastLoginAt: new Date().toISOString(),
           },
-          undefined,
+          verifiedScryptHash,
           'email'
         );
+        const effectiveActor = {
+          ...actor,
+          userId: savedUser.id,
+          email: savedUser.email,
+          role: effectiveRole,
+          organizationId: store.getOrganization().id,
+        };
+        const token = createSignedUserSessionToken(effectiveActor);
+        store.logAdminAction('auth.login', 'user', `Connexion Supabase vérifiée : ${savedUser.email}`, savedUser.email);
         store.flushSupabaseNow();
-        return res.json({ ok: true, token: sbData.access_token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
+        return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
+      } else {
+        console.warn(
+          `[Auth Login] Supabase GoTrue rejected ${info.normalized} (HTTP ${sbRes.status}):`,
+          sbData.error_description || sbData.msg || sbData.error_code || sbData.error || 'unknown_error'
+        );
       }
-    } catch {
-      // Fall through to generic invalid_credentials response
+    } catch (err) {
+      console.warn('[Auth Login] Supabase GoTrue network error:', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // 3. Direct PostgreSQL auth.users verification fallback (handles manual SQL auth.users inserts or missing GoTrue keys)
+  const dbUrlFallback = (process.env.DATABASE_URL || '').trim().replace(/^['"]|['"]$/g, '');
+  if (dbUrlFallback && !dbUrlFallback.includes('YOUR_PROJECT')) {
+    // Only reached when Steps 1 and 2 did not already authenticate
+    try {
+      const { Client } = await import('pg');
+      const rejectUnauthorizedEnv = String(process.env.DATABASE_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase();
+      const rejectUnauthorized = rejectUnauthorizedEnv === 'false' || rejectUnauthorizedEnv === '0' ? false : true;
+      const client = new Client({ connectionString: dbUrlFallback, ssl: { rejectUnauthorized } });
+      await client.connect();
+      try {
+        await client.query(`SET search_path TO public, auth, extensions;`);
+        const authRowRes = await client.query<{
+          id: string;
+          email: string;
+          full_name: string | null;
+          pwd_ok: boolean;
+          banned: boolean;
+          confirmed: boolean;
+        }>(
+          `SELECT u.id::text AS id,
+                  u.email,
+                  COALESCE(u.raw_user_meta_data->>'full_name', '') AS full_name,
+                  (u.encrypted_password IS NOT NULL AND u.encrypted_password = crypt($2, u.encrypted_password)) AS pwd_ok,
+                  (u.banned_until IS NOT NULL AND u.banned_until > now()) AS banned,
+                  (
+                    u.email_confirmed_at IS NOT NULL
+                    OR EXISTS (
+                      SELECT 1 FROM public.managed_users m
+                       WHERE lower(m.email) = lower(u.email)
+                         AND m.email_verified = true
+                    )
+                  ) AS confirmed
+             FROM auth.users u
+            WHERE lower(u.email) = lower($1)
+            LIMIT 1`,
+          [info.normalized, password]
+        );
+        const authRow = authRowRes.rows[0];
+        if (authRow && authRow.pwd_ok && !authRow.banned && authRow.confirmed) {
+          loginFailuresByEmail.delete(info.canonical);
+          const actor = await ensureUserMembership(authRow.id, authRow.email || info.normalized);
+          const refreshed = await store.refreshManagedUserFromSupabaseByEmail(actor.email);
+          const existingManaged =
+            refreshed ||
+            store
+              .getManagedUsers()
+              .find(
+                (u) =>
+                  u.id === actor.userId ||
+                  u.email.toLowerCase() === actor.email.toLowerCase() ||
+                  normalizeCanonicalEmail(u.email).canonical === info.canonical
+              );
+          if (existingManaged?.status === 'suspended') {
+            return res.status(403).json({
+              ok: false,
+              error: 'account_suspended',
+              message: lang === 'en' ? 'This account is suspended.' : 'Ce compte est suspendu.',
+            });
+          }
+          const effectiveRole: ActorRole =
+            existingManaged && (ROLE_RANK[existingManaged.role as ActorRole] || 0) > (ROLE_RANK[actor.role] || 0)
+              ? (existingManaged.role as ActorRole)
+              : actor.role;
+          const verifiedScryptHash = await hashPasswordWithSaltAsync(password);
+          const savedUser = store.upsertRegisteredManagedUser(
+            {
+              id: existingManaged?.id || authRow.id,
+              email: (authRow.email || info.normalized).toLowerCase(),
+              fullName: existingManaged?.fullName || authRow.full_name || info.localPart || 'Utilisateur',
+              role: effectiveRole,
+              status: 'active',
+              planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
+              countryCode: existingManaged?.countryCode || 'FR',
+              sitesCount: existingManaged?.sitesCount || 0,
+              emailVerified: true,
+              accountLocked: false,
+              forcePasswordReset: false,
+              createdAt: existingManaged?.createdAt || new Date().toISOString(),
+              lastLoginAt: new Date().toISOString(),
+            },
+            verifiedScryptHash,
+            'email'
+          );
+          const effectiveActor = {
+            ...actor,
+            userId: savedUser.id,
+            email: savedUser.email,
+            role: effectiveRole,
+            organizationId: store.getOrganization().id,
+          };
+          const token = createSignedUserSessionToken(effectiveActor);
+          store.logAdminAction('auth.login', 'user', `Connexion PostgreSQL/Supabase vérifiée : ${savedUser.email}`, savedUser.email);
+          store.flushSupabaseNow();
+          return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
+        }
+      } finally {
+        await client.end();
+      }
+    } catch (pgErr) {
+      console.warn('[Auth Login] Direct PG auth fallback skipped:', pgErr instanceof Error ? pgErr.message : String(pgErr));
     }
   }
 
@@ -13725,6 +13902,8 @@ async function bootstrapAdminAccountFromEnv(): Promise<void> {
   const bootstrapPassword = String(process.env.BOOTSTRAP_ADMIN_PASSWORD || '').trim();
   const forcePassword = String(process.env.BOOTSTRAP_ADMIN_FORCE_PASSWORD || '').toLowerCase() === 'true';
 
+  await store.refreshManagedUserFromSupabaseByEmail(emailInfo.normalized);
+
   const existingLocal = store
     .getManagedUsers()
     .find(
@@ -13739,12 +13918,24 @@ async function bootstrapAdminAccountFromEnv(): Promise<void> {
   const sb = store.getSupabaseClient();
   if (sb) {
     try {
-      const { data: existingSbRow } = await sb
+      let existingSbRow: { id?: unknown; password_hash?: unknown } | null = null;
+      const byEmail = await sb
         .from('managed_users')
         .select('id, password_hash')
-        .or(`email.eq.${emailInfo.normalized},canonical_email.eq.${emailInfo.canonical}`)
+        .eq('email', emailInfo.normalized)
         .limit(1)
         .maybeSingle();
+      if (!byEmail.error && byEmail.data) {
+        existingSbRow = byEmail.data;
+      } else if (emailInfo.canonical && emailInfo.canonical !== emailInfo.normalized) {
+        const byCanon = await sb
+          .from('managed_users')
+          .select('id, password_hash')
+          .eq('canonical_email', emailInfo.canonical)
+          .limit(1)
+          .maybeSingle();
+        if (!byCanon.error && byCanon.data) existingSbRow = byCanon.data;
+      }
       if (existingSbRow?.id) {
         supabaseUserId = String(existingSbRow.id);
       }
@@ -13757,8 +13948,8 @@ async function bootstrapAdminAccountFromEnv(): Promise<void> {
   }
 
   const userId =
-    existingLocal?.id ||
     supabaseUserId ||
+    existingLocal?.id ||
     `usr_admin_${crypto.createHash('sha256').update(emailInfo.canonical).digest('hex').slice(0, 12)}`;
 
   const existingHash = store.getUserPasswordHash(userId) || supabasePasswordHash || null;
