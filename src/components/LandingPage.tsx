@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { BrandLogo } from './BrandLogo';
 import {
   ArrowRight,
   BarChart3,
@@ -866,18 +867,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       )}
 
       {/* Top Navigation Bar: Clean single-row contract */}
-      <header className="sticky top-0 z-40 h-24 sm:h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-20 sm:h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3.5 shrink-0">
             {showLogo && (
-              <img
+              <BrandLogo
                 key={`hdr-${activeLogo}`}
                 src={activeLogo}
                 alt={brandName}
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                }}
-                className={`${showText ? 'h-[72px] sm:h-[84px] max-w-[300px]' : 'h-20 sm:h-24 max-w-[340px]'} w-auto rounded-lg object-contain shrink-0`}
+                className={`${showText ? 'h-12 sm:h-[58px] max-w-[220px]' : 'h-[60px] sm:h-[72px] max-w-[260px]'} w-auto rounded-md object-contain shrink-0`}
               />
             )}
             {showText && (
@@ -3536,14 +3534,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
               {showLogo && (
-                <img
+                <BrandLogo
                   key={`ftr-${activeLogo}`}
                   src={activeLogo}
                   alt={brandName}
-                  onError={(e) => {
-                    if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                  }}
-                  className={`${showText ? 'h-[72px] sm:h-[84px] max-w-[300px]' : 'h-20 sm:h-24 max-w-[340px]'} w-auto rounded-lg object-contain shrink-0`}
+                  className={`${showText ? 'h-12 sm:h-[60px] max-w-[240px]' : 'h-16 sm:h-[76px] max-w-[280px]'} w-auto rounded-md object-contain shrink-0`}
                 />
               )}
               {showText ? (

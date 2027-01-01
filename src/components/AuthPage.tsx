@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotifications } from '../lib/notifications';
+import { BrandLogo } from './BrandLogo';
 import {
   ArrowLeft,
   ArrowRight,
@@ -738,7 +739,7 @@ export function AuthPage({
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#080C14] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Clean 3-Zone Top Navigation with Full-Scale Brand Logo */}
-      <header className="h-28 sm:h-32 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md sticky top-0 z-30">
+      <header className="h-24 sm:h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md sticky top-0 z-30">
         <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
           <button
             type="button"
@@ -746,14 +747,10 @@ export function AuthPage({
             className="flex items-center gap-3.5 min-w-0 whitespace-nowrap shrink-0 text-left group"
           >
             {showLogo && (
-              <img
+              <BrandLogo
                 src={versionedLogo}
                 alt={brandName}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                }}
-                className={`${showText ? 'h-24 sm:h-28 max-w-[380px]' : 'h-24 sm:h-28 max-w-[420px]'} w-auto rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.02] shrink-0`}
+                className={`${showText ? 'h-14 sm:h-[68px] max-w-[260px]' : 'h-[68px] sm:h-[82px] max-w-[300px]'} w-auto rounded-md object-contain transition-transform duration-200 group-hover:scale-[1.02] shrink-0`}
               />
             )}
             {showText && (

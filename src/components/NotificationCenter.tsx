@@ -212,7 +212,8 @@ export const NotificationBellButton: React.FC<{
   className?: string;
   compact?: boolean;
 }> = ({ className = '', compact = false }) => {
-  const { unreadCount, setDrawerOpen, lang } = useNotifications();
+  const { unreadCount, setDrawerOpen, lang, registerHeaderBell } = useNotifications();
+  useEffect(() => registerHeaderBell(), [registerHeaderBell]);
   const label =
     lang === 'fr'
       ? `Notifications${unreadCount > 0 ? ` (${unreadCount} non lues)` : ''}`
@@ -525,7 +526,19 @@ export const NotificationCenterDrawer: React.FC = () => {
 };
 
 export const NotificationHost: React.FC = () => {
-  const { toasts, dismissToast, setDrawerOpen, lang } = useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    toasts,
+    dismissToast,
+    drawerOpen,
+    setDrawerOpen,
+    hasHeaderBell,
+    lang,
+  } = useNotifications();
+
+  const showFloatingHistory =
+    !hasHeaderBell && !drawerOpen && toasts.length === 0 && notifications.length > 0;
 
   return (
     <>
@@ -544,6 +557,26 @@ export const NotificationHost: React.FC = () => {
             />
           ))}
         </div>
+      )}
+      {showFloatingHistory && (
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          aria-label={
+            lang === 'fr'
+              ? `Ouvrir l’historique des notifications${unreadCount > 0 ? ` (${unreadCount} non lues)` : ''}`
+              : `Open notification history${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`
+          }
+          title={lang === 'fr' ? 'Historique des notifications' : 'Notification history'}
+          className="fixed bottom-20 lg:bottom-6 right-4 z-[64] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-full border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-[#0F1623]/95 text-slate-700 dark:text-slate-200 shadow-lg shadow-slate-900/10 dark:shadow-black/40 backdrop-blur-md hover:border-teal-400 dark:hover:border-teal-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+        >
+          <Bell className="w-4 h-4 shrink-0" />
+          {unreadCount > 0 && (
+            <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white text-[10px] font-semibold tabular-nums leading-none">
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </button>
       )}
       <NotificationCenterDrawer />
     </>

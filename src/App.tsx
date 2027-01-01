@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
   Bot,
@@ -60,6 +60,7 @@ import { getDict, type ViewId } from './lib/i18n';
 import { useLocale } from './lib/locale';
 import { useNotifications } from './lib/notifications';
 import { NotificationBellButton } from './components/NotificationCenter';
+import { BrandLogo } from './components/BrandLogo';
 import {
   getInMemoryAccessToken,
   getSupabaseBrowserClient,
@@ -485,6 +486,8 @@ export default function App() {
   });
 
   const t = getDict(lang);
+  const langRef = useRef(lang);
+  langRef.current = lang;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -543,7 +546,7 @@ export default function App() {
       setAuthInitialMode('login');
       setSurface('auth');
       notify(
-        lang === 'fr'
+        langRef.current === 'fr'
           ? 'Ce compte test a été désactivé par l’administrateur.'
           : 'This test account has been disabled by an administrator.',
         { tone: 'warning', category: 'security' }
@@ -573,7 +576,7 @@ export default function App() {
       window.removeEventListener('gseo:test-account-disabled', onDisabledEvent as EventListener);
       bc?.close();
     };
-  }, [applyTestAccountsUpdate, lang]);
+  }, [applyTestAccountsUpdate, notify]);
 
   const liveIdentity: SiteIdentityConfig | undefined = data?.siteIdentity || publicConfig?.identity;
   const liveSettings: GeneralSettingsConfig | undefined = data?.generalSettings || publicConfig?.settings;
@@ -1959,17 +1962,14 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-[#090D16] text-slate-900 dark:text-slate-100 flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 rtl:lg:left-auto rtl:lg:right-0 border-r rtl:border-r-0 rtl:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B101B] z-30">
-        <div className="h-28 px-3 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 overflow-hidden">
+        <div className="h-24 px-3 flex items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 shrink-0 overflow-hidden">
           <div className="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
             {showLogo && (
-              <img
+              <BrandLogo
                 key={versionedLogo}
                 src={versionedLogo}
                 alt={brandName}
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                }}
-                className={`${showText ? 'h-16 max-w-[152px]' : 'h-24 max-w-[208px]'} w-auto rounded-lg object-contain object-left shrink-0`}
+                className={`${showText ? 'h-12 max-w-[138px]' : 'h-[68px] max-w-[196px]'} w-auto rounded-md object-contain object-left shrink-0`}
               />
             )}
             {showText && (
@@ -2355,17 +2355,14 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 rtl:lg:pl-0 rtl:lg:pr-64">
-        <header className="sticky top-0 z-30 h-24 lg:h-28 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-[76px] lg:h-20 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             {showLogo && (
-              <img
+              <BrandLogo
                 key={`mob-${versionedLogo}`}
                 src={versionedLogo}
                 alt={brandName}
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                }}
-                className="h-[72px] sm:h-20 w-auto max-w-[230px] rounded-md object-contain lg:hidden shrink-0"
+                className="h-12 sm:h-14 w-auto max-w-[180px] rounded-md object-contain lg:hidden shrink-0"
               />
             )}
             <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">

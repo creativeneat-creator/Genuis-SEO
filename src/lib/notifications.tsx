@@ -94,6 +94,8 @@ interface NotificationContextValue {
   removeNotification: (id: string) => Promise<void>;
   clearAll: () => Promise<void>;
   refresh: () => Promise<void>;
+  hasHeaderBell: boolean;
+  registerHeaderBell: () => () => void;
 }
 
 const LOCAL_CACHE_KEY = 'gseo_notifications_cache_v1';
@@ -105,6 +107,10 @@ const NotificationContext = createContext<NotificationContextValue | null>(null)
 
 function makeLocalId(prefix = 'loc'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isLocalOnlyNotificationId(id: string): boolean {
+  return id.startsWith('loc_') || id.startsWith('ntf_');
 }
 
 function readLocalCache(ownerKey?: string): AppNotificationRecord[] {
@@ -267,8 +273,17 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const senderIdRef = useRef<string>(makeLocalId('tab'));
   const bcRef = useRef<BroadcastChannel | null>(null);
   const seenKeysRef = useRef<Map<string, number>>(new Map());
+  const clearEpochRef = useRef(0);
+  const [headerBellCount, setHeaderBellCount] = useState(0);
   const authMetaRef = useRef<AuthContextMeta>(authMeta);
   authMetaRef.current = authMeta;
+
+  const registerHeaderBell = useCallback(() => {
+    setHeaderBellCount((c) => c + 1);
+    return () => {
+      setHeaderBellCount((c) => Math.max(0, c - 1));
+    };
+  }, []);
 
   const lang: 'fr' | 'en' = authMeta.lang === 'en' ? 'en' : 'fr';
 
@@ -565,6 +580,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
       // Persist & synchronize via server API when authenticated
       if (isAuthed) {
+        const requestEpoch = clearEpochRef.current;
         api
           .createNotification({
             title,
@@ -577,6 +593,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
             dedupeKey,
           })
           .then((res) => {
+            if (requestEpoch !== clearEpochRef.current) return;
             if (res.ok && res.notification) {
               persistList((prev) => {
                 const idx = prev.findIndex(
@@ -633,7 +650,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async (id: string) => {
       persistList((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
       postBroadcast({ type: 'notification:read', id });
-      if (authMetaRef.current.authenticated && !id.startsWith('loc_')) {
+      if (authMetaRef.current.authenticated && !isLocalOnlyNotificationId(id)) {
         try {
           await api.markNotificationRead(id);
           setLastSyncedAt(new Date().toISOString());
@@ -662,7 +679,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     async (id: string) => {
       persistList((prev) => prev.filter((n) => n.id !== id));
       postBroadcast({ type: 'notification:deleted', id });
-      if (authMetaRef.current.authenticated && !id.startsWith('loc_')) {
+      if (authMetaRef.current.authenticated && !isLocalOnlyNotificationId(id)) {
         try {
           await api.deleteNotification(id);
           setLastSyncedAt(new Date().toISOString());
@@ -675,6 +692,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   );
 
   const clearAll = useCallback(async () => {
+    clearEpochRef.current += 1;
     persistList(() => []);
     postBroadcast({ type: 'notification:cleared' });
     if (authMetaRef.current.authenticated) {
@@ -713,6 +731,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       removeNotification,
       clearAll,
       refresh,
+      hasHeaderBell: headerBellCount > 0,
+      registerHeaderBell,
     }),
     [
       notifications,
@@ -733,6 +753,8 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       removeNotification,
       clearAll,
       refresh,
+      headerBellCount,
+      registerHeaderBell,
     ]
   );
 

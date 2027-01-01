@@ -57,6 +57,7 @@ import { compressImageInBrowser, formatBytes } from '../../lib/mediaCompression'
 import { formatMoneyConverted, WORLD_CURRENCIES, WORLD_LANGUAGES } from '../../../shared/worldData';
 import { useLocale } from '../../lib/locale';
 import { useNotifications } from '../../lib/notifications';
+import { BrandLogo } from '../BrandLogo';
 import { AdminInfraView } from './AdminInfraView';
 import { AdminLifecyclePanel } from './AdminLifecyclePanel';
 import { AdminUsersPanel } from './AdminUsersPanel';
@@ -1194,14 +1195,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                     <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center gap-3 min-h-[140px]">
                       <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mr-1 shrink-0">Clair</span>
                       {showLogo && (
-                        <img
+                        <BrandLogo
                           key={`preview-light-${resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}`}
                           src={resolveBrandAssetUrl(identityDraft.logoLightUrl, identityDraft.updatedAt)}
                           alt={identityDraft.siteName}
-                          onError={(e) => {
-                            if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                          }}
-                          className={`${showText ? 'h-24 max-w-[340px]' : 'h-28 max-w-[400px]'} w-auto object-contain shrink-0`}
+                          className={`${showText ? 'h-16 max-w-[260px]' : 'h-20 max-w-[300px]'} w-auto rounded-md object-contain shrink-0`}
                         />
                       )}
                       {showText && (
@@ -1213,14 +1211,11 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
                     <div className="rounded-lg border border-slate-800 bg-[#0B0F19] px-4 py-3 flex items-center gap-3 min-h-[140px]">
                       <span className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold mr-1 shrink-0">Sombre</span>
                       {showLogo && (
-                        <img
+                        <BrandLogo
                           key={`preview-dark-${resolveBrandAssetUrl(identityDraft.logoDarkUrl || identityDraft.logoLightUrl, identityDraft.updatedAt)}`}
                           src={resolveBrandAssetUrl(identityDraft.logoDarkUrl || identityDraft.logoLightUrl, identityDraft.updatedAt)}
                           alt={identityDraft.siteName}
-                          onError={(e) => {
-                            if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                          }}
-                          className={`${showText ? 'h-24 max-w-[340px]' : 'h-28 max-w-[400px]'} w-auto object-contain shrink-0`}
+                          className={`${showText ? 'h-16 max-w-[260px]' : 'h-20 max-w-[300px]'} w-auto rounded-md object-contain shrink-0`}
                         />
                       )}
                       {showText && (

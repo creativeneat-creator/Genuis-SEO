@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { BrandLogo } from './BrandLogo';
 import {
   ArrowLeft,
   ArrowRight,
@@ -145,7 +146,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100">
-      <header className="sticky top-0 z-40 h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-40 h-20 sm:h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
         <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
           <button
             type="button"
@@ -154,14 +155,11 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             {showLogo && (
-              <img
+              <BrandLogo
                 key={`wp-${activeLogo}`}
                 src={activeLogo}
                 alt={brandName}
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith('/icon.svg')) e.currentTarget.src = '/icon.svg';
-                }}
-                className="h-16 sm:h-20 w-auto max-w-[260px] object-contain shrink-0"
+                className="h-12 sm:h-16 w-auto max-w-[220px] rounded-md object-contain shrink-0"
               />
             )}
             {showText && <span>{lang === 'fr' ? `Accueil ${brandName}` : `${brandName} Home`}</span>}
