@@ -154,7 +154,7 @@ export function AuthPage({
   const [fullName, setFullName] = useState('');
   const [countryCode, setCountryCode] = useState(() => locale.countryCode || 'BJ');
   const [preferredCurrency, setPreferredCurrency] = useState<string>(
-    () => locale.currency || getCountryByCode(locale.countryCode || 'BJ')?.currency || 'EUR'
+    () => locale.currency || getCountryByCode(locale.countryCode || 'BJ')?.currency || 'XOF'
   );
   const [businessActivity, setBusinessActivity] = useState('site_vitrine');
   const [firstSiteUrl, setFirstSiteUrl] = useState('');

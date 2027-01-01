@@ -151,6 +151,56 @@ export const TEST_ACCOUNTS: Record<TestAccountType, { userId: string; email: str
   },
 };
 
+export const USER_SESSION_COOKIE_NAME = 'genuis_user_session';
+export const USER_SESSION_COOKIE_MAX_AGE_SEC = 24 * 60 * 60;
+
+export function isRequestHttps(req: Request): boolean {
+  if (req.secure) return true;
+  const fwd = String(req.header('x-forwarded-proto') || '')
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  return fwd === 'https';
+}
+
+export function setUserSessionCookie(req: Request, res: Response, token: string): void {
+  if (!token) return;
+  const isHttps = isRequestHttps(req);
+  const parts = [
+    `${USER_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${USER_SESSION_COOKIE_MAX_AGE_SEC}`,
+    'HttpOnly',
+  ];
+  if (isHttps) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export function clearUserSessionCookie(req: Request, res: Response): void {
+  const isHttps = isRequestHttps(req);
+  const buildClear = (name: string) => {
+    const parts = [
+      `${name}=`,
+      'Path=/',
+      'Max-Age=0',
+      'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+      'HttpOnly',
+    ];
+    if (isHttps) {
+      parts.push('SameSite=None', 'Secure', 'Partitioned');
+    } else {
+      parts.push('SameSite=Lax');
+    }
+    return parts.join('; ');
+  };
+  res.append('Set-Cookie', buildClear(USER_SESSION_COOKIE_NAME));
+  res.append('Set-Cookie', buildClear('genuis_sso_session'));
+}
+
 export interface VerifiedActor {
   authenticated: boolean;
   userId: string;
@@ -160,6 +210,7 @@ export interface VerifiedActor {
   source: 'supabase_auth' | 'geniis_sso' | 'test_account';
   testAccountType?: TestAccountType;
   ssoSiteId?: string;
+  authViaCookie?: boolean;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -420,15 +471,21 @@ function applyManagedUserPolicy(
   return { ok: true, actor: { ...actor, role: effectiveRole, userId: managed.id || actor.userId } };
 }
 
-function isSameOriginSsoMutationSafe(req: Request, actor: VerifiedActor): boolean {
-  if (actor.source !== 'geniis_sso') return true;
+function isSameOriginCookieMutationSafe(req: Request, actor: VerifiedActor): boolean {
+  if (!actor.authViaCookie && actor.source !== 'geniis_sso') return true;
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return true;
-  const secFetchSite = req.get('sec-fetch-site');
-  if (secFetchSite && secFetchSite === 'cross-site') return false;
+  const secFetchSite = String(req.get('sec-fetch-site') || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
   const origin = req.get('origin');
   const referer = req.get('referer');
-  const expectedHost = (req.get('host') || '').toLowerCase();
-  const allowedHosts = new Set<string>(expectedHost ? [expectedHost] : []);
+  const allowedHosts = new Set<string>();
+  const directHost = (req.get('host') || '').trim().toLowerCase();
+  if (directHost) allowedHosts.add(directHost);
+  const fwdHost = String(req.get('x-forwarded-host') || '')
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  if (fwdHost) allowedHosts.add(fwdHost);
   const configuredOrigins = [...getGeniisAllowedOrigins()];
   if (process.env.APP_URL) configuredOrigins.push(process.env.APP_URL);
   for (const rawEntry of configuredOrigins) {
@@ -451,7 +508,7 @@ function isSameOriginSsoMutationSafe(req: Request, actor: VerifiedActor): boolea
       return false;
     }
   }
-  // Fail closed on state-changing cookie-authenticated SSO requests lacking both Origin and Referer
+  // Fail closed on state-changing cookie-authenticated requests lacking both Origin and Referer
   return false;
 }
 
@@ -499,8 +556,30 @@ export async function resolveApiActor(
     return applyManagedUserPolicy(verified);
   }
 
-  // 2. Signed HttpOnly SSO session cookie from Geniis single-use code exchange
+  // 2. Signed HttpOnly user session cookie (persists login across browser refreshes securely)
   const cookies = parseCookieHeader(req.headers.cookie);
+  const rawCookieToken = cookies[USER_SESSION_COOKIE_NAME];
+  if (rawCookieToken) {
+    if (isSessionTokenRevoked(rawCookieToken)) {
+      return { ok: false, status: 401, error: 'session_revoked' };
+    }
+    if (rawCookieToken.startsWith(TEST_TOKEN_PREFIX)) {
+      const testActor = verifyTestAccountToken(rawCookieToken);
+      if (testActor) {
+        const res = applyManagedUserPolicy(testActor);
+        return res.ok ? { ok: true, actor: { ...res.actor, authViaCookie: true } } : res;
+      }
+    }
+    if (rawCookieToken.startsWith(USER_SESSION_PREFIX)) {
+      const userActor = verifySignedUserSessionToken(rawCookieToken);
+      if (userActor) {
+        const res = applyManagedUserPolicy(userActor);
+        return res.ok ? { ok: true, actor: { ...res.actor, authViaCookie: true } } : res;
+      }
+    }
+  }
+
+  // 3. Signed HttpOnly SSO session cookie from Geniis single-use code exchange
   const sso = verifySsoSessionCookie(cookies['genuis_sso_session']);
   if (sso) {
     return {
@@ -513,11 +592,12 @@ export async function resolveApiActor(
         organizationId: DEFAULT_ORG_UUID,
         source: 'geniis_sso',
         ssoSiteId: sso.siteId,
+        authViaCookie: true,
       },
     };
   }
 
-  // 3. Strictly require authentication (no phantom local account outside the 3 explicit test accounts)
+  // 4. Strictly require authentication (no phantom local account outside explicit accounts)
   return { ok: false, status: 401, error: 'auth_required' };
 }
 
@@ -529,7 +609,7 @@ export function requireApiActor(minRole: ActorRole = 'viewer') {
     }
 
     const { actor } = resolved;
-    if (!isSameOriginSsoMutationSafe(req, actor)) {
+    if (!isSameOriginCookieMutationSafe(req, actor)) {
       return res.status(403).json({ ok: false, error: 'csrf_origin_mismatch' });
     }
     if (ROLE_RANK[minRole] >= ROLE_RANK.admin && !actor.authenticated) {
@@ -673,7 +753,7 @@ export function requireAgencyOrAdmin() {
       return res.status(resolved.status).json({ ok: false, error: resolved.error });
     }
     const { actor } = resolved;
-    if (!isSameOriginSsoMutationSafe(req, actor)) {
+    if (!isSameOriginCookieMutationSafe(req, actor)) {
       return res.status(403).json({ ok: false, error: 'csrf_origin_mismatch' });
     }
     if (!actor.authenticated) {

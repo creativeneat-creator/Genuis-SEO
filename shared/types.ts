@@ -1332,6 +1332,7 @@ export interface ManagedUserRecord {
   timezone?: string;
   preferredLanguage?: string;
   preferredCurrency?: string;
+  localeExplicit?: boolean;
   creditsBalance?: number;
   purchasedAddonKeys?: string[];
   planSnapshot?: {

@@ -247,6 +247,7 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const res = await fetch(url, {
     cache: init?.cache ?? 'no-store',
+    credentials: init?.credentials ?? 'same-origin',
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -374,10 +375,12 @@ export const api = {
 
   getPublicSiteConfig: () => apiJson<{ ok: boolean } & PublicSiteConfigPayload>('/api/public/site-config'),
 
-  detectPublicLocale: () =>
-    apiJson<{ ok: boolean; countryCode: string; language: string; currency: string; source: string }>(
-      '/api/public/locale-detect'
-    ),
+  detectPublicLocale: (tz?: string) => {
+    const qs = tz ? `?tz=${encodeURIComponent(tz)}` : '';
+    return apiJson<{ ok: boolean; countryCode: string; language: string; currency: string; source: string }>(
+      `/api/public/locale-detect${qs}`
+    );
+  },
 
   loginTestAccount: (accountType: 'user' | 'agency', password?: string) =>
     apiJson<{
@@ -445,7 +448,8 @@ export const api = {
   }) =>
     fetch('/api/auth/signup/request-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -466,7 +470,8 @@ export const api = {
   verifySignupOtp: (payload: { challengeId: string; code: string; lang: Lang }) =>
     fetch('/api/auth/signup/verify-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -487,7 +492,8 @@ export const api = {
   resendOtp: (payload: { challengeId: string; lang: Lang }) =>
     fetch('/api/auth/otp/resend', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -504,7 +510,8 @@ export const api = {
   loginWithPassword: (payload: { email: string; password: string; lang: Lang }) =>
     fetch('/api/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -524,7 +531,8 @@ export const api = {
   requestPasswordResetOtp: (payload: { email: string; lang: Lang }) =>
     fetch('/api/auth/password-reset/request-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -543,7 +551,8 @@ export const api = {
   confirmPasswordResetOtp: (payload: { challengeId: string; code: string; newPassword: string; lang: Lang }) =>
     fetch('/api/auth/password-reset/confirm', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'fetch' },
       body: JSON.stringify(payload),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
@@ -565,14 +574,17 @@ export const api = {
   ) =>
     fetch('/api/auth/oauth/sync', {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
+        'X-Requested-With': 'fetch',
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({ provider, fullName, ...(options || {}) }),
     }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) })) as Promise<{
       status: number;
       ok: boolean;
+      token?: string;
       isNewAccount?: boolean;
       needsAgencySetup?: boolean;
       actor?: { userId: string; email: string; role: string };
@@ -760,7 +772,7 @@ export const api = {
     };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (cached?.etag) headers['If-None-Match'] = cached.etag;
-    const res = await fetch(url, { cache: 'no-cache', headers });
+    const res = await fetch(url, { cache: 'no-cache', credentials: 'same-origin', headers });
     if (res.status === 304 && cached?.payload) {
       return cached.payload;
     }
@@ -806,6 +818,7 @@ export const api = {
     const token = getInMemoryAccessToken();
     return fetch(`/api/sites/${encodeURIComponent(siteId)}/verify-tracking`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'fetch',
@@ -837,6 +850,7 @@ export const api = {
     const token = getInMemoryAccessToken();
     return fetch(`/api/sites/${encodeURIComponent(siteId)}/verify-ownership`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': 'application/json',
         'X-Requested-With': 'fetch',
@@ -969,6 +983,7 @@ export const api = {
     const token = getInMemoryAccessToken();
     const res = await fetch(`/api/storage/b2/compress-and-upload?${params.toString()}`, {
       method: 'POST',
+      credentials: 'same-origin',
       headers: {
         'Content-Type': file.type || 'application/octet-stream',
         'X-Requested-With': 'fetch',
@@ -3390,6 +3405,7 @@ export const api = {
       };
       const res = await fetch('/api/whatsads/media/upload', {
         method: 'POST',
+        credentials: 'same-origin',
         headers,
         body: file,
       });

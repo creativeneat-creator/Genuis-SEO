@@ -5,12 +5,12 @@ import {
   getCountryByCode,
   getCurrencyByCode,
   getLanguageByCode,
-  guessCountryFromTimezone,
+  resolveCountryFromTimezone,
 } from '../../shared/worldData';
 import { api } from './api';
 import { getUiTranslation, type UiTranslationPack } from './translations';
 
-const STORAGE_KEY = 'gseo_locale_prefs_v2';
+const STORAGE_KEY = 'gseo_locale_prefs_v3';
 
 interface StoredLocalePrefs {
   countryCode: string;
@@ -69,12 +69,16 @@ function detectBrowserLocale(): { countryCode: string; language: string; currenc
   const primary = navLangs.find(Boolean) || 'fr';
   const langMatch = primary.match(/^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?/i);
   const langFromNav = langMatch ? getLanguageByCode(langMatch[1]).code : 'fr';
-  const countryFromNav = langMatch?.[2] ? getCountryByCode(langMatch[2]) : undefined;
+  const rawNavCountry = langMatch?.[2] ? getCountryByCode(langMatch[2]) : undefined;
+  // Browsers in Benin & French-speaking West Africa almost always report fr-FR;
+  // rely on timezone or server GeoIP before assuming France.
+  const countryFromNav =
+    rawNavCountry && !(rawNavCountry.code === 'FR' && langFromNav === 'fr') ? rawNavCountry : undefined;
   const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
-  const countryFromTz = getCountryByCode(guessCountryFromTimezone(tz));
+  const countryFromTz = getCountryByCode(resolveCountryFromTimezone(tz, langFromNav));
   const country = countryFromTz || countryFromNav;
   return {
-    countryCode: country?.code || '',
+    countryCode: country?.code || 'BJ',
     language: country?.lang || langFromNav || 'fr',
     currency: country?.currency || (langFromNav === 'en' ? 'USD' : 'XOF'),
   };
@@ -92,12 +96,14 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     const existing = readStoredPrefs();
     if (!force && existing?.manual) return;
     const browserFallback = detectBrowserLocale();
+    const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
     try {
-      const server = await api.detectPublicLocale();
-      const tz = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : '';
-      const tzCountry = getCountryByCode(guessCountryFromTimezone(tz));
+      const server = await api.detectPublicLocale(tz);
+      const navLang = browserFallback.language || 'fr';
+      const tzCountry = getCountryByCode(resolveCountryFromTimezone(tz, navLang));
       const authoritativeServerCountry =
-        (server.source === 'edge_country_header' || server.source === 'ip_geo_lookup') && server.countryCode
+        (server.source === 'edge_country_header' || server.source === 'ip_geo_lookup' || server.source === 'browser_timezone') &&
+        server.countryCode
           ? server.countryCode
           : '';
       const finalCountryCode =

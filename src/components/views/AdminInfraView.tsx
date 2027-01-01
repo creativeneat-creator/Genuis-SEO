@@ -20,11 +20,18 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { useLocale } from '../../lib/locale';
-import { DEFAULT_CREDIT_PACKS, getEffectivePlanPricing, type BillingCycle } from '../../../shared/pricing';
-import { formatMoneyConverted } from '../../../shared/worldData';
+import {
+  DEFAULT_CREDIT_PACKS,
+  getEffectivePlanPricing,
+  isZeroDecimalCurrency,
+  parsePriceLabelToEur,
+  type BillingCycle,
+} from '../../../shared/pricing';
+import { convertFromEur, formatMoneyConverted, getCurrencyByCode } from '../../../shared/worldData';
 import { FeexPayModal } from '../FeexPayModal';
 import { AdminPricingMatrixPanel } from '../admin/AdminPricingMatrixPanel';
 import { AdminFeatureStudioPanel } from '../admin/AdminFeatureStudioPanel';
+import { AdminCurrencySelect, CurrencyAmountInput } from '../admin/CurrencyAmountInput';
 import type { DynamicPricingMatrixConfig, PlanFeatureCatalogItem } from '../../../shared/types';
 
 interface AdminInfraViewProps {
@@ -69,6 +76,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   onRefresh,
 }) => {
   const { currency: localeCurrency, formatPlanPriceLabel } = useLocale();
+  const [adminCurrency, setAdminCurrency] = useState<string>(() => localeCurrency || 'XOF');
+  const adminCurrencyManualRef = useRef(false);
+  useEffect(() => {
+    if (!adminCurrencyManualRef.current && localeCurrency) {
+      setAdminCurrency(localeCurrency);
+    }
+  }, [localeCurrency]);
+  const adminCurMeta = getCurrencyByCode(adminCurrency);
   const [subTab, setSubTab] = useState<'infra' | 'costs' | 'security' | 'billing' | 'report'>('infra');
   const [pruneMsg, setPruneMsg] = useState('');
   const [pruning, setPruning] = useState(false);
@@ -125,6 +140,10 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
   const [planAudienceDraft, setPlanAudienceDraft] = useState('');
   const [planPriceDraft, setPlanPriceDraft] = useState('');
   const [planAnnualPriceDraft, setPlanAnnualPriceDraft] = useState('');
+  const [planMonthlyNumText, setPlanMonthlyNumText] = useState('');
+  const [planAnnualNumText, setPlanAnnualNumText] = useState('');
+  const monthlyPriceFocusedRef = useRef(false);
+  const annualPriceFocusedRef = useRef(false);
   const [planAnnualDiscountDraft, setPlanAnnualDiscountDraft] = useState('20');
   const [planAnnualEnabledDraft, setPlanAnnualEnabledDraft] = useState(true);
   const [planHighlightedDraft, setPlanHighlightedDraft] = useState(false);
@@ -196,23 +215,66 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
       autoSemanticInjectionEnabled: found.autoSemanticInjectionEnabled ?? false,
     });
 
-  const applyPlanToDraft = (found: PlanConfig) => {
-    setPlanNameDraft(found.name);
-    setPlanAudienceDraft(found.audience);
-    setPlanPriceDraft(found.priceMonthlyLabel);
-    setPlanAnnualPriceDraft(found.priceAnnualLabel || '');
-    setPlanAnnualDiscountDraft(String(found.annualDiscountPercent ?? 20));
-    setPlanAnnualEnabledDraft(found.annualBillingEnabled !== false);
-    setPlanHighlightedDraft(Boolean(found.highlighted ?? found.code === 'professional'));
-    setPlanFeaturesDraft((found.features || []).join('\n'));
-    setPlanSitesDraft(String(found.sitesLimit));
-    setPlanCreditsDraft(String(found.creditsIncluded));
-    setPlanCompetitorsLimitDraft(String(found.competitorsLimit ?? 5));
-    setPlanAutoInjectLimitDraft(String(found.autoInjectionMonthlyLimit ?? 0));
-    setPlanWatchEnabledDraft(found.competitiveWatchEnabled ?? true);
-    setPlanManualInjectDraft(found.manualSemanticInjectionEnabled ?? true);
-    setPlanAutoInjectDraft(found.autoSemanticInjectionEnabled ?? false);
-  };
+  const formatLabelAmountForCurrency = useCallback((label: string, curCode: string): string => {
+    const clean = String(label || '').trim();
+    if (!clean) return '';
+    if (/gratuit|free/i.test(clean)) return '0';
+    const eur = parsePriceLabelToEur(clean);
+    if (eur <= 0) return '0';
+    const converted = convertFromEur(eur, curCode);
+    return String(isZeroDecimalCurrency(curCode) ? Math.round(converted) : Number(converted.toFixed(2)));
+  }, []);
+
+  const buildCanonicalPlanLabel = useCallback((numVal: number, curCode: string, period: 'monthly' | 'annual'): string => {
+    if (!Number.isFinite(numVal) || numVal <= 0) {
+      return period === 'monthly' ? '0 FCFA / mois' : '';
+    }
+    const suffix = period === 'monthly' ? 'mois' : 'an';
+    const code = curCode.toUpperCase();
+    if (code === 'XOF' || code === 'XAF') return `${Math.round(numVal)} FCFA / ${suffix}`;
+    if (code === 'USD') return `${Number(numVal.toFixed(2))} $ / ${suffix}`;
+    if (code === 'GBP') return `${Number(numVal.toFixed(2))} £ / ${suffix}`;
+    if (code === 'EUR') return `${Number(numVal.toFixed(2))} € / ${suffix}`;
+    const rate = getCurrencyByCode(code).rateFromEur || 1;
+    const eur = rate > 0 ? numVal / rate : numVal;
+    return `${Number(eur.toFixed(2))} € / ${suffix}`;
+  }, []);
+
+  const applyPlanToDraft = useCallback(
+    (found: PlanConfig) => {
+      setPlanNameDraft(found.name);
+      setPlanAudienceDraft(found.audience);
+      setPlanPriceDraft(found.priceMonthlyLabel);
+      setPlanAnnualPriceDraft(found.priceAnnualLabel || '');
+      if (!monthlyPriceFocusedRef.current) {
+        setPlanMonthlyNumText(formatLabelAmountForCurrency(found.priceMonthlyLabel, adminCurrency));
+      }
+      if (!annualPriceFocusedRef.current) {
+        setPlanAnnualNumText(formatLabelAmountForCurrency(found.priceAnnualLabel || '', adminCurrency));
+      }
+      setPlanAnnualDiscountDraft(String(found.annualDiscountPercent ?? 20));
+      setPlanAnnualEnabledDraft(found.annualBillingEnabled !== false);
+      setPlanHighlightedDraft(Boolean(found.highlighted ?? found.code === 'professional'));
+      setPlanFeaturesDraft((found.features || []).join('\n'));
+      setPlanSitesDraft(String(found.sitesLimit));
+      setPlanCreditsDraft(String(found.creditsIncluded));
+      setPlanCompetitorsLimitDraft(String(found.competitorsLimit ?? 5));
+      setPlanAutoInjectLimitDraft(String(found.autoInjectionMonthlyLimit ?? 0));
+      setPlanWatchEnabledDraft(found.competitiveWatchEnabled ?? true);
+      setPlanManualInjectDraft(found.manualSemanticInjectionEnabled ?? true);
+      setPlanAutoInjectDraft(found.autoSemanticInjectionEnabled ?? false);
+    },
+    [adminCurrency, formatLabelAmountForCurrency]
+  );
+
+  useEffect(() => {
+    if (!monthlyPriceFocusedRef.current) {
+      setPlanMonthlyNumText(formatLabelAmountForCurrency(planPriceDraft, adminCurrency));
+    }
+    if (!annualPriceFocusedRef.current) {
+      setPlanAnnualNumText(formatLabelAmountForCurrency(planAnnualPriceDraft, adminCurrency));
+    }
+  }, [adminCurrency, planPriceDraft, planAnnualPriceDraft, formatLabelAmountForCurrency]);
 
   const currentPlanDraftSnapshot = JSON.stringify({
     name: planNameDraft,
@@ -990,33 +1052,44 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
       {subTab === 'costs' && (
         <div className="space-y-5">
-          <p className="text-xs text-slate-500">
-            Indicateurs de coûts et ressources calculés côté serveur en temps réel.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-slate-500">
+              Indicateurs de coûts et ressources calculés côté serveur en temps réel ({localeCurrency}).
+            </p>
+          </div>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { label: 'Coût / 1 000 événements', val: `$${rc.costPer1kEventsUsd}` },
-              { label: 'Coût / 1 000 URL crawlées', val: `$${rc.costPer1kCrawlsUsd}` },
-              { label: 'Coût / requête SERP', val: `$${rc.costPerSerpQueryUsd}` },
-              { label: 'Coût / mot-clé suivi', val: `$${rc.costPerKeywordTrackedUsd}` },
-              { label: 'Coût / tâche IA', val: `$${rc.costPerAiTaskUsd}` },
-              { label: 'Coût / rapport', val: `$${rc.costPerReportUsd}` },
-              { label: 'Coût / site', val: `$${rc.costPerSiteUsd}` },
-              { label: 'Coût / tenant', val: `$${rc.costPerTenantUsd}` },
-              { label: 'Calcul serveur', val: `$${rc.computeUsd}` },
-              { label: 'Stockage cloud', val: `$${rc.storageB2Usd}` },
-              { label: 'Bande passante (trafic)', val: `$${rc.bandwidthUsd}` },
+              { label: 'Coût / 1 000 événements', usd: rc.costPer1kEventsUsd },
+              { label: 'Coût / 1 000 URL crawlées', usd: rc.costPer1kCrawlsUsd },
+              { label: 'Coût / requête SERP', usd: rc.costPerSerpQueryUsd },
+              { label: 'Coût / mot-clé suivi', usd: rc.costPerKeywordTrackedUsd },
+              { label: 'Coût / tâche IA', usd: rc.costPerAiTaskUsd },
+              { label: 'Coût / rapport', usd: rc.costPerReportUsd },
+              { label: 'Coût / site', usd: rc.costPerSiteUsd },
+              { label: 'Coût / tenant', usd: rc.costPerTenantUsd },
+              { label: 'Calcul serveur', usd: rc.computeUsd },
+              { label: 'Stockage cloud', usd: rc.storageB2Usd },
+              { label: 'Bande passante (trafic)', usd: rc.bandwidthUsd },
               { label: 'Tokens IA (30j)', val: rc.tokensUsed30d.toLocaleString('fr-FR') },
               { label: 'Taux de cache serveur', val: `${rc.cacheHitRatioPct}%` },
-              { label: 'Coût fournisseurs', val: `$${rc.providerTotalUsd}` },
+              { label: 'Coût fournisseurs', usd: rc.providerTotalUsd },
               { label: 'Marge estimée', val: `${rc.estimatedMarginPct}%` },
               { label: 'Seuil alerte budget', val: `${rc.budgetAlertPct}%` },
-            ].map((item) => (
-              <div key={item.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-                <p className="text-[11px] text-slate-500">{item.label}</p>
-                <p className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white mt-1">{item.val}</p>
-              </div>
-            ))}
+            ].map((item) => {
+              const primaryVal =
+                typeof item.usd === 'number'
+                  ? formatMoneyConverted(item.usd, 'USD', localeCurrency, lang)
+                  : item.val;
+              return (
+                <div key={item.label} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
+                  <p className="text-[11px] text-slate-500">{item.label}</p>
+                  <p className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white mt-1">{primaryVal}</p>
+                  {typeof item.usd === 'number' && localeCurrency !== 'USD' && (
+                    <p className="font-mono text-[10px] text-slate-400 mt-0.5">≈ ${item.usd} USD</p>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -1150,6 +1223,29 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
       {subTab === 'billing' && (
         <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] px-4 py-3">
+            <div className="text-xs text-slate-600 dark:text-slate-300">
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {lang === 'fr' ? 'Configuration tarifaire locale' : 'Local pricing configuration'}
+              </span>
+              <span className="text-slate-400 mx-1.5">·</span>
+              <span>
+                {lang === 'fr'
+                  ? `Devise détectée : ${localeCurrency}. Saisissez vos prix directement en ${adminCurMeta.code} (${adminCurMeta.symbol}).`
+                  : `Detected currency: ${localeCurrency}. Edit amounts directly in ${adminCurMeta.code} (${adminCurMeta.symbol}).`}
+              </span>
+            </div>
+            <AdminCurrencySelect
+              value={adminCurrency}
+              localeCurrency={localeCurrency}
+              lang={lang}
+              onChange={(nextCur) => {
+                adminCurrencyManualRef.current = true;
+                setAdminCurrency(nextCur);
+              }}
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {plans.map((p) => (
               <div
@@ -1206,9 +1302,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <form onSubmit={handleSavePlanConfig} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 space-y-3 text-xs">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Administration dynamique des tarifs & quotas
-              </h2>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Administration dynamique des tarifs & quotas
+                </h2>
+                <span className="font-mono text-[11px] text-teal-600 dark:text-teal-400">
+                  {adminCurMeta.code} ({adminCurMeta.symbol})
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <select
                   value={editingPlan}
@@ -1231,20 +1332,70 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   placeholder="Sous-titre / cible"
                   className="col-span-2 min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
                 />
-                <input
-                  value={planPriceDraft}
-                  onChange={(e) => setPlanPriceDraft(e.target.value)}
-                  placeholder="Prix mensuel (ex: 49 € / mois)"
-                  title="Prix mensuel affiché et facturé"
-                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
-                />
-                <input
-                  value={planAnnualPriceDraft}
-                  onChange={(e) => setPlanAnnualPriceDraft(e.target.value)}
-                  placeholder="Prix annuel (ex: 470 € / an)"
-                  title="Laisser vide pour calcul automatique avec la remise"
-                  className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5"
-                />
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">
+                    Prix mensuel ({adminCurMeta.symbol}) · Aperçu : {formatPlanPriceLabel(planPriceDraft || '0')}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={isZeroDecimalCurrency(adminCurrency) ? '1' : '0.01'}
+                    value={planMonthlyNumText}
+                    onFocus={() => {
+                      monthlyPriceFocusedRef.current = true;
+                    }}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPlanMonthlyNumText(raw);
+                      const num = Number(raw);
+                      if (raw.trim() === '' || !Number.isFinite(num) || num <= 0) {
+                        setPlanPriceDraft(buildCanonicalPlanLabel(0, adminCurrency, 'monthly'));
+                      } else {
+                        setPlanPriceDraft(buildCanonicalPlanLabel(num, adminCurrency, 'monthly'));
+                      }
+                    }}
+                    onBlur={() => {
+                      monthlyPriceFocusedRef.current = false;
+                      setPlanMonthlyNumText(formatLabelAmountForCurrency(planPriceDraft, adminCurrency));
+                    }}
+                    placeholder={isZeroDecimalCurrency(adminCurrency) ? 'Ex: 32000' : 'Ex: 49'}
+                    title="Prix mensuel affiché et facturé"
+                    className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="text-[10px] text-slate-500">
+                    Prix annuel ({adminCurMeta.symbol}) · vide = remise auto
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={isZeroDecimalCurrency(adminCurrency) ? '1' : '0.01'}
+                    value={planAnnualNumText}
+                    onFocus={() => {
+                      annualPriceFocusedRef.current = true;
+                    }}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setPlanAnnualNumText(raw);
+                      if (raw.trim() === '') {
+                        setPlanAnnualPriceDraft('');
+                        return;
+                      }
+                      const num = Number(raw);
+                      if (Number.isFinite(num) && num > 0) {
+                        setPlanAnnualPriceDraft(buildCanonicalPlanLabel(num, adminCurrency, 'annual'));
+                      }
+                    }}
+                    onBlur={() => {
+                      annualPriceFocusedRef.current = false;
+                      setPlanAnnualNumText(formatLabelAmountForCurrency(planAnnualPriceDraft, adminCurrency));
+                    }}
+                    placeholder={isZeroDecimalCurrency(adminCurrency) ? 'Ex: 308000' : 'Auto (-%)'}
+                    title="Laisser vide pour calcul automatique avec la remise"
+                    className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
+                  />
+                </label>
                 <input
                   type="number"
                   min={0}
@@ -1459,21 +1610,23 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                         />
                       </label>
                       <label className="space-y-1">
-                        <span className="text-[10px] text-slate-500">Prix USD</span>
-                        <input
-                          type="number"
-                          min={1}
-                          step="0.01"
-                          value={pack.priceUsd}
-                          onChange={(e) =>
+                        <span className="text-[10px] text-slate-500">
+                          Prix ({adminCurMeta.symbol})
+                        </span>
+                        <CurrencyAmountInput
+                          usdValue={pack.priceUsd}
+                          currency={adminCurrency}
+                          minUsd={1}
+                          onChangeUsd={(usd) =>
                             setPacksDraft((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, priceUsd: Number(e.target.value) } : item
-                              )
+                              prev.map((item, i) => (i === idx ? { ...item, priceUsd: usd } : item))
                             )
                           }
                           className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 font-mono"
                         />
+                        {adminCurrency !== 'USD' && (
+                          <span className="block text-[10px] font-mono text-slate-400">≈ ${pack.priceUsd}</span>
+                        )}
                       </label>
                     </div>
                     <label className="block space-y-1">
@@ -1505,7 +1658,7 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                     <tr>
                       <th className="py-2 pr-3 font-medium">Service</th>
                       <th className="py-2 px-2 font-medium">Mode de facturation</th>
-                      <th className="py-2 px-2 font-medium">Prix USD</th>
+                      <th className="py-2 px-2 font-medium">Prix ({adminCurMeta.symbol})</th>
                       <th className="py-2 px-2 font-medium">Coût crédits</th>
                       <th className="py-2 px-2 font-medium">Actif</th>
                       <th className="py-2 pl-2 font-medium text-right">Action</th>
@@ -1538,20 +1691,20 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                           </select>
                         </td>
                         <td className="py-2.5 px-2">
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={service.priceUsd}
-                            onChange={(e) =>
+                          <CurrencyAmountInput
+                            usdValue={service.priceUsd}
+                            currency={adminCurrency}
+                            minUsd={0}
+                            onChangeUsd={(usd) =>
                               setServicesDraft((prev) =>
-                                prev.map((s) =>
-                                  s.id === service.id ? { ...s, priceUsd: Number(e.target.value) } : s
-                                )
+                                prev.map((s) => (s.id === service.id ? { ...s, priceUsd: usd } : s))
                               )
                             }
-                            className="w-24 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
+                            className="w-28 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
                           />
+                          {adminCurrency !== 'USD' && (
+                            <span className="block text-[10px] font-mono text-slate-400 mt-0.5">≈ ${service.priceUsd}</span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2">
                           <input
@@ -1612,13 +1765,14 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
             plans={plans}
             initialCatalog={planFeatureCatalog}
             featureFlags={featureFlags}
+            localeCurrency={adminCurrency}
             onSaved={() => onRefresh()}
           />
 
           <AdminPricingMatrixPanel
             lang={lang}
             initialMatrix={pricingMatrix}
-            localeCurrency={localeCurrency}
+            localeCurrency={adminCurrency}
             onSaved={() => onRefresh()}
           />
 
@@ -1697,12 +1851,13 @@ export const AdminInfraView: React.FC<AdminInfraViewProps> = ({
                   <option key={p.code} value={p.code}>{p.name}</option>
                 ))}
               </select>
-              <input
-                type="number"
-                min={1}
-                value={payAmountUsd}
-                onChange={(e) => setPayAmountUsd(e.target.value)}
-                placeholder="Montant USD"
+              <CurrencyAmountInput
+                usdValue={Number(payAmountUsd) || 0}
+                currency={adminCurrency}
+                minUsd={1}
+                onChangeUsd={(usd) => setPayAmountUsd(String(usd))}
+                placeholder={`Montant (${adminCurMeta.symbol})`}
+                title={`Montant saisi en ${adminCurMeta.code} (${adminCurMeta.symbol})`}
                 className="min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
               />
               <input

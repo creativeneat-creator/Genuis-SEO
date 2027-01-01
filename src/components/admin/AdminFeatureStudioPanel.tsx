@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowDown,
@@ -46,14 +46,17 @@ import {
   isFeaturePromoActive,
 } from '../../../shared/planFeatures';
 import { getEffectivePlanPricing } from '../../../shared/pricing';
-import { getCurrencyByCode } from '../../../shared/worldData';
+import { formatMoneyConverted, getCurrencyByCode } from '../../../shared/worldData';
 import { api } from '../../lib/api';
+import { useLocale } from '../../lib/locale';
+import { AdminCurrencySelect, CurrencyAmountInput } from './CurrencyAmountInput';
 
 interface AdminFeatureStudioPanelProps {
   lang: Lang;
   plans: PlanConfig[];
   initialCatalog?: PlanFeatureCatalogItem[];
   featureFlags: Record<string, boolean>;
+  localeCurrency?: string;
   onSaved: () => void;
 }
 
@@ -176,9 +179,20 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
   plans,
   initialCatalog,
   featureFlags,
+  localeCurrency: propLocaleCurrency,
   onSaved,
 }) => {
   const isFr = lang === 'fr';
+  const { currency: ctxCurrency, formatPlanPriceLabel } = useLocale();
+  const effectiveLocaleCurrency = propLocaleCurrency || ctxCurrency || 'XOF';
+  const [inputCurrency, setInputCurrency] = useState<string>(() => effectiveLocaleCurrency);
+  const currencyManualRef = useRef(false);
+  useEffect(() => {
+    if (!currencyManualRef.current && effectiveLocaleCurrency) {
+      setInputCurrency(effectiveLocaleCurrency);
+    }
+  }, [effectiveLocaleCurrency]);
+  const activeCurMeta = getCurrencyByCode(inputCurrency);
   const [studioTab, setStudioTab] = useState<'matrix' | 'catalog' | 'preview'>('matrix');
   const [catalog, setCatalog] = useState<PlanFeatureCatalogItem[]>(() => initialCatalog || []);
   const [loading, setLoading] = useState(false);
@@ -564,7 +578,9 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
             {alloc.enabled ? <Check className="w-4 h-4" /> : <X className="w-3.5 h-3.5" />}
           </button>
           {!alloc.enabled && alloc.addonPriceUsd ? (
-            <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400">+${alloc.addonPriceUsd}</span>
+            <span className="font-mono text-[10px] text-amber-600 dark:text-amber-400">
+              +{formatMoneyConverted(alloc.addonPriceUsd, 'USD', inputCurrency, lang)}
+            </span>
           ) : !alloc.enabled && alloc.creditsCost ? (
             <span className="font-mono text-[10px] text-indigo-600 dark:text-indigo-400">{alloc.creditsCost} cr.</span>
           ) : null}
@@ -707,6 +723,15 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <AdminCurrencySelect
+            value={inputCurrency}
+            localeCurrency={effectiveLocaleCurrency}
+            lang={lang}
+            onChange={(next) => {
+              currencyManualRef.current = true;
+              setInputCurrency(next);
+            }}
+          />
           <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-900 text-xs">
             {(
               [
@@ -752,7 +777,7 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
             <div className="min-w-0">
               <p className="font-semibold text-slate-900 dark:text-white truncate">{plan.name}</p>
               <p className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {activeCount} {isFr ? 'actives' : 'active'} · ~${estimatedCostUsd.toFixed(1)}/{isFr ? 'mois' : 'mo'}
+                {activeCount} {isFr ? 'actives' : 'active'} · ~{formatMoneyConverted(estimatedCostUsd, 'USD', inputCurrency, lang)}/{isFr ? 'mois' : 'mo'}
               </p>
             </div>
             <span
@@ -985,7 +1010,7 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
                             {item.estimatedUnitCostUsd ? (
                               <>
                                 <span>·</span>
-                                <span className="font-mono">${item.estimatedUnitCostUsd}</span>
+                                <span className="font-mono">{formatMoneyConverted(item.estimatedUnitCostUsd, 'USD', inputCurrency, lang)}</span>
                               </>
                             ) : null}
                             {item.grandfatherExisting && (
@@ -1108,7 +1133,9 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
                 </div>
                 <div className="flex items-center justify-between pt-1 border-t border-slate-200/70 dark:border-slate-800">
                   <span className="text-[10px] text-slate-500">
-                    {item.linkedFlagKey ? `Flag: ${item.linkedFlagKey}` : isFr ? 'Coût est.: $' + (item.estimatedUnitCostUsd ?? 0) : 'Est. cost: $' + (item.estimatedUnitCostUsd ?? 0)}
+                    {item.linkedFlagKey
+                      ? `Flag: ${item.linkedFlagKey}`
+                      : `${isFr ? 'Coût est. :' : 'Est. cost:'} ${formatMoneyConverted(item.estimatedUnitCostUsd ?? 0, 'USD', inputCurrency, lang)}`}
                   </span>
                   <div className="flex items-center gap-1">
                     <button type="button" onClick={() => setModalDraft(itemToDraft(item))} className="text-teal-600 font-medium hover:underline">
@@ -1143,7 +1170,7 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
                   <div>
                     <h4 className="font-display font-bold text-base">{p.name}</h4>
                     <p className={`text-[11px] mt-0.5 ${isHl ? 'text-slate-400' : 'text-slate-500'}`}>{p.audience}</p>
-                    <p className="font-display text-xl font-extrabold mt-2">{p.priceMonthlyLabel}</p>
+                    <p className="font-display text-xl font-extrabold mt-2">{formatPlanPriceLabel(p.priceMonthlyLabel)}</p>
                   </div>
                   <ul className="space-y-1.5 text-xs">
                     {highlights.map((h) => (
@@ -1259,13 +1286,14 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
                 </select>
               </label>
               <label className="space-y-1">
-                <span className="font-medium text-slate-600 dark:text-slate-300">{isFr ? 'Coût interne ($/mois)' : 'Est. cost ($/mo)'}</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.1"
-                  value={modalDraft.estimatedUnitCostUsd}
-                  onChange={(e) => setModalDraft({ ...modalDraft, estimatedUnitCostUsd: e.target.value })}
+                <span className="font-medium text-slate-600 dark:text-slate-300">
+                  {isFr ? `Coût interne (${activeCurMeta.symbol}/mois)` : `Est. cost (${activeCurMeta.symbol}/mo)`}
+                </span>
+                <CurrencyAmountInput
+                  usdValue={Number(modalDraft.estimatedUnitCostUsd) || 0}
+                  currency={inputCurrency}
+                  minUsd={0}
+                  onChangeUsd={(usd) => setModalDraft({ ...modalDraft, estimatedUnitCostUsd: String(usd) })}
                   className="w-full min-h-[36px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 font-mono"
                 />
               </label>
@@ -1367,13 +1395,13 @@ export const AdminFeatureStudioPanel: React.FC<AdminFeatureStudioPanelProps> = (
                         onChange={(e) => setA({ creditsCost: Math.max(0, Number(e.target.value) || 0) || undefined })}
                         className="w-full min-h-[30px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono text-[11px]"
                       />
-                      <input
-                        type="number"
-                        min={0}
-                        step="0.5"
-                        placeholder={isFr ? 'Add-on $/mois' : 'Add-on $/mo'}
-                        value={a.addonPriceUsd ? String(a.addonPriceUsd) : ''}
-                        onChange={(e) => setA({ addonPriceUsd: Math.max(0, Number(e.target.value) || 0) || undefined })}
+                      <CurrencyAmountInput
+                        allowEmpty
+                        usdValue={a.addonPriceUsd ?? 0}
+                        currency={inputCurrency}
+                        minUsd={0}
+                        placeholder={isFr ? `Add-on ${activeCurMeta.symbol}/mois` : `Add-on ${activeCurMeta.symbol}/mo`}
+                        onChangeUsd={(usd) => setA({ addonPriceUsd: usd > 0 ? usd : undefined })}
                         className="w-full min-h-[30px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono text-[11px]"
                       />
                     </div>

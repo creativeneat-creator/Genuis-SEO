@@ -10,7 +10,7 @@ import {
 } from '../../shared/worldData';
 import { useLocale } from '../lib/locale';
 import { api } from '../lib/api';
-import { getInMemoryAccessToken } from '../lib/supabaseClient';
+import { getInMemoryAccessToken, getInMemorySessionActive } from '../lib/supabaseClient';
 
 interface LocaleSwitcherProps {
   compact?: boolean;
@@ -238,7 +238,7 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                             type="button"
                             onClick={() => {
                               setCountry(c.code, applyCountryDefaults);
-                              if (getInMemoryAccessToken()) {
+                              if (getInMemoryAccessToken() || getInMemorySessionActive()) {
                                 void api
                                   .updateMyLocale({
                                     countryCode: c.code,
@@ -281,7 +281,7 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                         type="button"
                         onClick={() => {
                           setLanguage(l.code);
-                          if (getInMemoryAccessToken()) {
+                          if (getInMemoryAccessToken() || getInMemorySessionActive()) {
                             void api.updateMyLocale({ preferredLanguage: l.code }).catch(() => {});
                           }
                           setOpen(false);
@@ -322,7 +322,7 @@ export function LocaleSwitcher({ compact = false, className = '' }: LocaleSwitch
                         type="button"
                         onClick={() => {
                           setCurrency(c.code);
-                          if (getInMemoryAccessToken()) {
+                          if (getInMemoryAccessToken() || getInMemorySessionActive()) {
                             void api.updateMyLocale({ preferredCurrency: c.code }).catch(() => {});
                           }
                           setOpen(false);

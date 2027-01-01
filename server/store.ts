@@ -109,7 +109,7 @@ import type {
   PlanFeatureEntitlement,
   PlanFeatureType,
 } from '../shared/types.js';
-import { getCountryByCode } from '../shared/worldData.js';
+import { getCountryByCode, guessCountryFromTimezone } from '../shared/worldData.js';
 import { DEFAULT_CREDIT_PACKS, DEFAULT_PAID_SERVICES, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../shared/pricing.js';
 import {
   PLAN_FEATURE_PACKS,
@@ -1726,7 +1726,11 @@ class GeniusSeoStore {
         role: rowRole,
         status: rowStatus,
         planCode: (row.plan_code || row.payload?.planCode || 'free') as ManagedUserRecord['planCode'],
-        countryCode: row.country_code || row.payload?.countryCode || 'FR',
+        countryCode:
+          row.country_code ||
+          row.payload?.countryCode ||
+          guessCountryFromTimezone(this.state.generalSettings?.timezone) ||
+          'BJ',
         sitesCount: typeof row.payload?.sitesCount === 'number' ? row.payload.sitesCount : 0,
         emailVerified: row.email_verified !== false,
         accountLocked: Boolean(row.payload?.accountLocked) && rowStatus !== 'active' ? true : false,
@@ -2369,7 +2373,10 @@ class GeniusSeoStore {
             role: u.role,
             status: u.status,
             plan_code: u.planCode,
-            country_code: u.countryCode || 'FR',
+            country_code:
+              u.countryCode ||
+              guessCountryFromTimezone(this.state.generalSettings?.timezone) ||
+              'BJ',
             auth_provider: cred?.authProvider || 'email',
             email_verified: u.emailVerified !== false,
             password_hash: cred?.passwordHash || null,

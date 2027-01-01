@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, Percent, Save, SlidersHorizontal, Sparkles, Tag, Wrench } from 'lucide-react';
 import type { DynamicPricingMatrixConfig, FixCategory, Lang } from '../../../shared/types';
 import { applyQuoteDiscounts, DEFAULT_PRICING_MATRIX, mergePricingMatrix } from '../../../shared/pricing';
 import { computePerIssuePricing } from '../../../shared/fixModeration';
 import { api } from '../../lib/api';
-import { formatMoneyConverted } from '../../../shared/worldData';
+import { formatMoneyConverted, getCurrencyByCode } from '../../../shared/worldData';
+import { AdminCurrencySelect, CurrencyAmountInput } from './CurrencyAmountInput';
 
 interface AdminPricingMatrixPanelProps {
   lang: Lang;
@@ -20,6 +21,14 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
   onSaved,
 }) => {
   const isFr = lang === 'fr';
+  const [inputCurrency, setInputCurrency] = useState<string>(() => localeCurrency || 'XOF');
+  const currencyManualRef = useRef(false);
+  useEffect(() => {
+    if (!currencyManualRef.current && localeCurrency) {
+      setInputCurrency(localeCurrency);
+    }
+  }, [localeCurrency]);
+  const activeCurMeta = getCurrencyByCode(inputCurrency);
   const [draft, setDraft] = useState<DynamicPricingMatrixConfig>(() =>
     mergePricingMatrix(initialMatrix || DEFAULT_PRICING_MATRIX)
   );
@@ -115,15 +124,26 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={saving}
-          onClick={handleSave}
-          className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
-        >
-          <Save className="w-3.5 h-3.5" />
-          <span>{saving ? (isFr ? 'Enregistrement…' : 'Saving…') : isFr ? 'Publier tous les tarifs' : 'Publish all prices'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <AdminCurrencySelect
+            value={inputCurrency}
+            localeCurrency={localeCurrency}
+            lang={lang}
+            onChange={(next) => {
+              currencyManualRef.current = true;
+              setInputCurrency(next);
+            }}
+          />
+          <button
+            type="button"
+            disabled={saving}
+            onClick={handleSave}
+            className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span>{saving ? (isFr ? 'Enregistrement…' : 'Saving…') : isFr ? 'Publier tous les tarifs' : 'Publish all prices'}</span>
+          </button>
+        </div>
       </div>
 
       {notice && (
@@ -172,8 +192,10 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
                   <th className="py-2 pr-3 font-medium">{isFr ? 'Catégorie' : 'Category'}</th>
                   <th className="py-2 px-2 font-medium">{isFr ? 'Base Expert IA (cr.)' : 'AI Base (cr.)'}</th>
                   <th className="py-2 px-2 font-medium">{isFr ? 'Bonus visuel (cr.)' : 'Visual extra (cr.)'}</th>
-                  <th className="py-2 px-2 font-medium">{isFr ? 'Base Expert Humain ($)' : 'Human Base ($)'}</th>
-                  <th className="py-2 px-2 font-medium">{isFr ? 'Aperçu converti' : 'Converted'}</th>
+                  <th className="py-2 px-2 font-medium">
+                    {isFr ? `Base Expert Humain (${activeCurMeta.symbol})` : `Human Base (${activeCurMeta.symbol})`}
+                  </th>
+                  <th className="py-2 px-2 font-medium">{isFr ? 'Aperçu client' : 'Customer preview'}</th>
                   <th className="py-2 pl-2 font-medium text-right">{isFr ? 'Actif' : 'Active'}</th>
                 </tr>
               </thead>
@@ -219,24 +241,26 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
                       />
                     </td>
                     <td className="py-2.5 px-2">
-                      <input
-                        type="number"
-                        min={0}
-                        step="1"
-                        value={cat.expertUsdBase}
-                        onChange={(e) =>
+                      <CurrencyAmountInput
+                        usdValue={cat.expertUsdBase}
+                        currency={inputCurrency}
+                        minUsd={0}
+                        onChangeUsd={(usd) =>
                           setDraft((prev) => ({
                             ...prev,
                             fixCategories: prev.fixCategories.map((c, i) =>
-                              i === idx ? { ...c, expertUsdBase: Number(e.target.value) } : c
+                              i === idx ? { ...c, expertUsdBase: usd } : c
                             ),
                           }))
                         }
-                        className="w-24 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
+                        className="w-28 min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 font-mono"
                       />
                     </td>
                     <td className="py-2.5 px-2 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                      {formatMoneyConverted(cat.expertUsdBase, 'USD', localeCurrency, lang)}
+                      <span>{formatMoneyConverted(cat.expertUsdBase, 'USD', inputCurrency, lang)}</span>
+                      {inputCurrency !== 'USD' && (
+                        <span className="block text-[10px] text-slate-400">≈ ${cat.expertUsdBase} USD</span>
+                      )}
                     </td>
                     <td className="py-2.5 pl-2 text-right">
                       <input
@@ -287,20 +311,22 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 space-y-2">
               <p className="font-semibold text-slate-800 dark:text-slate-200">
-                {isFr ? 'Bonus gravité (Expert Humain · $)' : 'Severity bonus (Human · $)'}
+                {isFr
+                  ? `Bonus gravité (Expert Humain · ${activeCurMeta.symbol})`
+                  : `Severity bonus (Human · ${activeCurMeta.symbol})`}
               </p>
               <div className="grid grid-cols-3 gap-2">
                 {(['critical', 'warning', 'info'] as const).map((sev) => (
                   <label key={sev} className="space-y-1">
                     <span className="text-[10px] uppercase text-slate-500">{sev}</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={draft.severityBonusExpertUsd[sev]}
-                      onChange={(e) =>
+                    <CurrencyAmountInput
+                      usdValue={draft.severityBonusExpertUsd[sev]}
+                      currency={inputCurrency}
+                      minUsd={0}
+                      onChangeUsd={(usd) =>
                         setDraft((prev) => ({
                           ...prev,
-                          severityBonusExpertUsd: { ...prev.severityBonusExpertUsd, [sev]: Number(e.target.value) },
+                          severityBonusExpertUsd: { ...prev.severityBonusExpertUsd, [sev]: usd },
                         }))
                       }
                       className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 font-mono"
@@ -312,14 +338,16 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
 
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3 space-y-2">
               <p className="font-semibold text-slate-800 dark:text-slate-200">
-                {isFr ? 'Supplément accès serveur / CMS ($)' : 'Server / CMS access surcharge ($)'}
+                {isFr
+                  ? `Supplément accès serveur / CMS (${activeCurMeta.symbol})`
+                  : `Server / CMS access surcharge (${activeCurMeta.symbol})`}
               </p>
-              <input
-                type="number"
-                min={0}
-                value={draft.serverActionSurchargeUsd}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, serverActionSurchargeUsd: Number(e.target.value) }))
+              <CurrencyAmountInput
+                usdValue={draft.serverActionSurchargeUsd}
+                currency={inputCurrency}
+                minUsd={0}
+                onChangeUsd={(usd) =>
+                  setDraft((prev) => ({ ...prev, serverActionSurchargeUsd: usd }))
                 }
                 className="w-full min-h-[34px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 font-mono"
               />
@@ -579,7 +607,7 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
             <div className="flex items-baseline justify-between">
               <span className="text-slate-600 dark:text-slate-300">{isFr ? 'Sous-total Expert Humain' : 'Human Subtotal'}</span>
               <span className="font-mono text-slate-600 dark:text-slate-300">
-                {formatMoneyConverted(simResult.subtotalUsd, 'USD', localeCurrency, lang)}
+                {formatMoneyConverted(simResult.subtotalUsd, 'USD', inputCurrency, lang)}
               </span>
             </div>
             <div className="flex items-baseline justify-between">
@@ -591,7 +619,7 @@ export const AdminPricingMatrixPanel: React.FC<AdminPricingMatrixPanelProps> = (
             <div className="pt-2 border-t border-teal-200/70 dark:border-teal-800/70 flex items-baseline justify-between">
               <span className="font-semibold text-slate-900 dark:text-white">{isFr ? 'Prix final caisse' : 'Final checkout price'}</span>
               <span className="font-mono text-xl font-bold text-teal-700 dark:text-teal-300">
-                {formatMoneyConverted(simResult.finalUsd, 'USD', localeCurrency, lang)}
+                {formatMoneyConverted(simResult.finalUsd, 'USD', inputCurrency, lang)}
               </span>
             </div>
           </div>

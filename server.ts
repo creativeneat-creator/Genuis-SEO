@@ -128,6 +128,7 @@ import {
   getGeniisBridgeKeyId,
   getGeniisBridgeSecret,
   getOrCreateRuntimeSecret,
+  parseCookieHeader,
   rateLimitMiddleware,
   signSsoSessionCookie,
   validateSafePublicUrl,
@@ -187,6 +188,7 @@ import {
   type ActorRole,
   type AuthenticatedRequest,
   canActorAccessSite,
+  clearUserSessionCookie,
   createTestAccountToken,
   ensureUserMembership,
   extractBearerToken,
@@ -203,9 +205,11 @@ import {
   resolveApiActor,
   revokeSessionToken,
   ROLE_RANK,
+  setUserSessionCookie,
   TEST_ACCOUNTS,
   type TestAccountType,
   updateOrganizationMembershipRole,
+  USER_SESSION_COOKIE_NAME,
   verifySupabaseBearerToken,
   verifyTestAccountPasswordAsync,
 } from './server/supabaseAuth.js';
@@ -264,14 +268,25 @@ import type {
   SiteIdentityConfig,
   SiteRecord,
 } from './shared/types.js';
-import { getCountryByCode, getCurrencyByCode, getLanguageByCode, guessCountryFromTimezone, WORLD_CURRENCIES } from './shared/worldData.js';
+import {
+  getCountryByCode,
+  getCurrencyByCode,
+  getLanguageByCode,
+  guessCountryFromTimezone,
+  resolveCountryFromTimezone,
+  WORLD_CURRENCIES,
+} from './shared/worldData.js';
+
+function getDefaultPlatformCountryCode(): string {
+  return guessCountryFromTimezone(store.getGeneralSettings().timezone) || 'BJ';
+}
 
 function resolveValidCurrencyCode(raw?: unknown, fallbackCountryCode?: string): string {
   const clean = typeof raw === 'string' ? raw.trim().toUpperCase().slice(0, 6) : '';
   const match = WORLD_CURRENCIES.find((c) => c.code === clean);
   if (match) return match.code;
-  const country = getCountryByCode(fallbackCountryCode);
-  return country?.currency || 'EUR';
+  const country = getCountryByCode(fallbackCountryCode || getDefaultPlatformCountryCode());
+  return country?.currency || store.getGeneralSettings().currency || 'XOF';
 }
 
 function getActorLocalePrefs(actor?: { userId?: string; email?: string; role?: string } | null): {
@@ -287,6 +302,14 @@ function getActorLocalePrefs(actor?: { userId?: string; email?: string; role?: s
   );
   const agencyCur =
     actor.role === 'agency' ? store.getAgencyProfile(actor.email)?.defaultCurrency : undefined;
+  // Do not lock the browser locale unless the user or agency explicitly chose/saved a preference
+  const hasExplicitLocale = Boolean(
+    managed?.localeExplicit ||
+    managed?.preferredCurrency ||
+    managed?.preferredLanguage ||
+    agencyCur
+  );
+  if (!hasExplicitLocale) return null;
   const countryCode = managed?.countryCode || undefined;
   const countryMeta = countryCode ? getCountryByCode(countryCode) : undefined;
   const rawCur = managed?.preferredCurrency || agencyCur || countryMeta?.currency;
@@ -635,27 +658,57 @@ async function lookupCountryByIp(ip: string): Promise<string> {
   if (!ip) return '';
   const cached = ipGeoCache.get(ip);
   if (cached && cached.expiresAt > Date.now()) return cached.countryCode;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 1800);
-  try {
-    const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code`, {
-      signal: ctrl.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!r.ok) return '';
-    const data = (await r.json()) as { success?: boolean; country_code?: string };
-    const code = data?.success && typeof data.country_code === 'string' ? data.country_code.trim().toUpperCase() : '';
-    const valid = /^[A-Z]{2}$/.test(code) ? code : '';
+
+  const tryIpWho = async (): Promise<string> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1800);
+    try {
+      const r = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}?fields=success,country_code`, {
+        signal: ctrl.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!r.ok) return '';
+      const data = (await r.json()) as { success?: boolean; country_code?: string };
+      const code = data?.success && typeof data.country_code === 'string' ? data.country_code.trim().toUpperCase() : '';
+      return /^[A-Z]{2}$/.test(code) ? code : '';
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const tryCountryIs = async (): Promise<string> => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 1800);
+    try {
+      const r = await fetch(`https://api.country.is/${encodeURIComponent(ip)}`, {
+        signal: ctrl.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!r.ok) return '';
+      const data = (await r.json()) as { country?: string };
+      const code = typeof data?.country === 'string' ? data.country.trim().toUpperCase() : '';
+      return /^[A-Z]{2}$/.test(code) ? code : '';
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const valid = (await tryIpWho()) || (await tryCountryIs());
+  if (valid) {
     setIpGeoCache(ip, { countryCode: valid, expiresAt: Date.now() + 60 * 60 * 1000 });
-    return valid;
-  } catch {
-    return '';
-  } finally {
-    clearTimeout(timer);
   }
+  return valid;
 }
 
 app.get('/api/public/locale-detect', async (req, res) => {
+  const settings = store.getGeneralSettings();
+  const defaultCountry =
+    getCountryByCode(guessCountryFromTimezone(settings.timezone)) || getCountryByCode('BJ');
+
   const headerCountry = String(
     req.header('cf-ipcountry') ||
       req.header('x-appengine-country') ||
@@ -670,9 +723,8 @@ app.get('/api/public/locale-detect', async (req, res) => {
   const validHeaderCountry =
     /^[A-Z]{2}$/.test(headerCountry) && headerCountry !== 'XX' && headerCountry !== 'ZZ' ? headerCountry : '';
   let countryInfo = validHeaderCountry ? getCountryByCode(validHeaderCountry) : undefined;
-  let source: 'edge_country_header' | 'ip_geo_lookup' | 'accept_language_region' | 'platform_default' = countryInfo
-    ? 'edge_country_header'
-    : 'platform_default';
+  let source: 'edge_country_header' | 'ip_geo_lookup' | 'browser_timezone' | 'accept_language_region' | 'platform_default' =
+    countryInfo ? 'edge_country_header' : 'platform_default';
 
   if (!countryInfo) {
     const clientIp = extractClientPublicIp(req);
@@ -690,17 +742,37 @@ app.get('/api/public/locale-detect', async (req, res) => {
   const firstTag = acceptLang.split(',')[0]?.trim().split(';')[0]?.trim() || '';
   const langMatch = firstTag.match(/^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?/i);
   const detectedLang = langMatch ? getLanguageByCode(langMatch[1]).code : undefined;
-  const regionFromLang = langMatch?.[2] ? getCountryByCode(langMatch[2]) : undefined;
+
+  if (!countryInfo) {
+    const rawTz = typeof req.query.tz === 'string' ? req.query.tz.trim().slice(0, 80) : '';
+    const tzCountryCode = rawTz
+      ? resolveCountryFromTimezone(rawTz, detectedLang || settings.defaultLanguage || 'fr')
+      : '';
+    if (tzCountryCode) {
+      const tzCountry = getCountryByCode(tzCountryCode);
+      if (tzCountry) {
+        countryInfo = tzCountry;
+        source = 'browser_timezone';
+      }
+    }
+  }
+
+  // Browsers in Benin/West Africa almost always send Accept-Language: fr-FR;
+  // do not override the platform Benin/XOF default unless IP/edge/timezone indicates France.
+  const rawRegion = langMatch?.[2] ? getCountryByCode(langMatch[2]) : undefined;
+  const regionFromLang =
+    rawRegion && !(rawRegion.code === 'FR' && detectedLang === 'fr' && defaultCountry?.code !== 'FR')
+      ? rawRegion
+      : undefined;
 
   if (!countryInfo && regionFromLang) {
+    countryInfo = regionFromLang;
     source = 'accept_language_region';
   }
 
-  const settings = store.getGeneralSettings();
-  const defaultCountry = getCountryByCode(guessCountryFromTimezone(settings.timezone)) || getCountryByCode('BJ');
-  const finalCountry = countryInfo || regionFromLang || defaultCountry;
+  const finalCountry = countryInfo || defaultCountry;
   const finalLang =
-    source === 'edge_country_header' || source === 'ip_geo_lookup'
+    source === 'edge_country_header' || source === 'ip_geo_lookup' || source === 'browser_timezone'
       ? finalCountry?.lang || detectedLang || settings.defaultLanguage || 'fr'
       : detectedLang || finalCountry?.lang || settings.defaultLanguage || 'fr';
   const finalCurrency = finalCountry?.currency || settings.currency || 'XOF';
@@ -769,10 +841,12 @@ app.post('/api/auth/test-login', authLimiter, async (req, res) => {
     session.actor.email
   );
   store.flushSupabaseNow();
+  setUserSessionCookie(req, res, session.token);
   return res.json({
     ok: true,
     token: session.token,
     actor: session.actor,
+    actorLocale: getActorLocalePrefs(session.actor),
   });
 });
 
@@ -10118,6 +10192,9 @@ app.post('/api/auth/signup/verify-otp', otpLimiter, async (req, res) => {
     });
   }
   store.flushSupabaseNow();
+  if (out.token) {
+    setUserSessionCookie(req, res, out.token);
+  }
   return res.json(out);
 });
 
@@ -10343,6 +10420,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
         source: validEnvTest ? ('test_account' as const) : ('supabase_auth' as const),
       };
       const token = createSignedUserSessionToken(actor);
+      setUserSessionCookie(req, res, token);
       store.logAdminAction('auth.login', 'user', `Connexion e-mail vérifiée : ${managed.email}`, managed.email);
       store.flushSupabaseNow();
       return res.json({ ok: true, token, actor, actorLocale: getActorLocalePrefs(actor) });
@@ -10409,7 +10487,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
               role: effectiveRole,
               status: 'active',
               planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
-              countryCode: existingManaged?.countryCode || 'FR',
+              countryCode: existingManaged?.countryCode || getDefaultPlatformCountryCode(),
               sitesCount: existingManaged?.sitesCount || 0,
               emailVerified: true,
               accountLocked: false,
@@ -10428,6 +10506,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             organizationId: store.getOrganization().id,
           };
           const token = createSignedUserSessionToken(effectiveActor);
+          setUserSessionCookie(req, res, token);
           store.logAdminAction('auth.login', 'user', `Connexion Supabase vérifiée : ${savedUser.email}`, savedUser.email);
           store.flushSupabaseNow();
           return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
@@ -10518,7 +10597,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
               role: effectiveRole,
               status: 'active',
               planCode: existingManaged?.planCode || (effectiveRole === 'admin' || effectiveRole === 'owner' ? 'agency' : 'free'),
-              countryCode: existingManaged?.countryCode || 'FR',
+              countryCode: existingManaged?.countryCode || getDefaultPlatformCountryCode(),
               sitesCount: existingManaged?.sitesCount || 0,
               emailVerified: true,
               accountLocked: false,
@@ -10537,6 +10616,7 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
             organizationId: store.getOrganization().id,
           };
           const token = createSignedUserSessionToken(effectiveActor);
+          setUserSessionCookie(req, res, token);
           store.logAdminAction('auth.login', 'user', `Connexion PostgreSQL/Supabase vérifiée : ${savedUser.email}`, savedUser.email);
           store.flushSupabaseNow();
           return res.json({ ok: true, token, actor: effectiveActor, actorLocale: getActorLocalePrefs(effectiveActor) });
@@ -10668,9 +10748,13 @@ app.post('/api/auth/oauth/sync', authLimiter, async (req, res) => {
     const requestedRoleRaw = String(req.body?.requestedRole || '').toLowerCase();
     const requestedRole: 'user' | 'agency' = requestedRoleRaw === 'agency' ? 'agency' : 'user';
     const agencyNameInput = typeof req.body?.agencyName === 'string' ? req.body.agencyName.trim().slice(0, 120) : '';
-    const countryMeta = getCountryByCode(typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined) || getCountryByCode('FR');
-    const countryCodeInput = countryMeta?.code || 'FR';
-    const currencyInput = resolveValidCurrencyCode(req.body?.preferredCurrency, countryCodeInput);
+    const explicitCountry = getCountryByCode(typeof req.body?.countryCode === 'string' ? req.body.countryCode : undefined);
+    const defaultCountry = getCountryByCode(getDefaultPlatformCountryCode()) || getCountryByCode('BJ');
+    const countryMeta = explicitCountry || defaultCountry;
+    const countryCodeInput = countryMeta?.code || getDefaultPlatformCountryCode();
+    const explicitCurrency = typeof req.body?.preferredCurrency === 'string' ? req.body.preferredCurrency.trim() : '';
+    const currencyInput = resolveValidCurrencyCode(explicitCurrency, countryCodeInput);
+    const localeExplicit = Boolean(explicitCountry || explicitCurrency);
 
     // CRITICAL: Preserve existing user's real persisted role/status so OAuth login never overwrites or escalates/demotes!
     const existing = store.getManagedUsers().find(
@@ -10689,12 +10773,22 @@ app.post('/api/auth/oauth/sync', authLimiter, async (req, res) => {
       store.flushSupabaseNow();
       const effectiveRole: ActorRole =
         actor.role === 'owner' || actor.role === 'admin' ? actor.role : (existing.role as ActorRole);
+      const effectiveActor = {
+        ...actor,
+        userId: existing.id,
+        email: existing.email,
+        role: effectiveRole,
+        organizationId: store.getOrganization().id,
+      };
+      const sessionToken = createSignedUserSessionToken(effectiveActor);
+      setUserSessionCookie(req, res, sessionToken);
       return res.json({
         ok: true,
+        token: sessionToken,
         isNewAccount: false,
         needsAgencySetup: false,
-        actor: { ...actor, role: effectiveRole },
-        actorLocale: getActorLocalePrefs({ userId: existing.id, email: existing.email, role: effectiveRole }),
+        actor: effectiveActor,
+        actorLocale: getActorLocalePrefs(effectiveActor),
       });
     }
 
@@ -10720,7 +10814,8 @@ app.post('/api/auth/oauth/sync', authLimiter, async (req, res) => {
         planCode: 'free',
         continent: countryMeta?.continent,
         countryCode: countryCodeInput,
-        preferredCurrency: currencyInput,
+        preferredCurrency: localeExplicit ? currencyInput : undefined,
+        localeExplicit,
         company: requestedRole === 'agency' ? (agencyNameInput || fullName) : undefined,
         signupOriginRole: requestedRole,
         agencyName: requestedRole === 'agency' ? agencyNameInput || undefined : undefined,
@@ -10747,16 +10842,22 @@ app.post('/api/auth/oauth/sync', authLimiter, async (req, res) => {
     }
 
     store.flushSupabaseNow();
+    const effectiveActor = { ...actor, role: assignedRole, organizationId: store.getOrganization().id };
+    const sessionToken = createSignedUserSessionToken(effectiveActor);
+    setUserSessionCookie(req, res, sessionToken);
     return res.json({
       ok: true,
+      token: sessionToken,
       isNewAccount: true,
       needsAgencySetup: requestedRole === 'agency' && !agencyNameInput,
-      actor: { ...actor, role: assignedRole },
-      actorLocale: {
-        countryCode: countryCodeInput,
-        continent: countryMeta?.continent,
-        preferredCurrency: currencyInput,
-      },
+      actor: effectiveActor,
+      actorLocale: localeExplicit
+        ? {
+            countryCode: countryCodeInput,
+            continent: countryMeta?.continent,
+            preferredCurrency: currencyInput,
+          }
+        : null,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err instanceof Error ? err.message : 'oauth_sync_failed' });
@@ -10835,6 +10936,9 @@ app.patch('/api/me/locale', requireApiActor('viewer'), async (req: Authenticated
   if (parsed.data.preferredLanguage) {
     patch.preferredLanguage = getLanguageByCode(parsed.data.preferredLanguage).code;
   }
+  if (Object.keys(patch).length > 0) {
+    patch.localeExplicit = true;
+  }
   const emailLower = (req.actor?.email || '').toLowerCase();
   const managed = store.getManagedUsers().find(
     (u) => (req.actor?.userId && u.id === req.actor.userId) || (emailLower && u.email.toLowerCase() === emailLower)
@@ -10893,13 +10997,10 @@ app.get('/api/auth/status', async (req, res) => {
 app.post('/api/auth/logout', (req, res) => {
   const token = extractBearerToken(req);
   if (token) revokeSessionToken(token);
-  const isHttps = req.secure || req.header('x-forwarded-proto') === 'https';
-  res.clearCookie('genuis_sso_session', {
-    httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
-    secure: isHttps,
-    path: '/',
-  });
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieToken = cookies[USER_SESSION_COOKIE_NAME];
+  if (cookieToken) revokeSessionToken(cookieToken);
+  clearUserSessionCookie(req, res);
   return res.json({ ok: true });
 });
 
@@ -14028,7 +14129,7 @@ async function bootstrapAdminAccountFromEnv(): Promise<void> {
         status: 'active',
         planCode: 'agency',
         company: existingLocal?.company || store.getSiteIdentity().siteName || 'Genuis SEO',
-        countryCode: existingLocal?.countryCode || 'FR',
+        countryCode: existingLocal?.countryCode || getDefaultPlatformCountryCode(),
         sitesCount: existingLocal?.sitesCount || 0,
         emailVerified: true,
         accountLocked: false,

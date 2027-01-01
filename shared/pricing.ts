@@ -146,6 +146,46 @@ export function parsePriceLabelToUsd(rawLabel?: string): number {
   return Number((eur * RATES_FROM_EUR.USD).toFixed(2));
 }
 
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  'XOF', 'XAF', 'XPF', 'JPY', 'KRW', 'VND', 'IDR', 'CLP', 'PYG', 'GNF',
+  'UGX', 'TZS', 'RWF', 'BIF', 'NGN', 'CDF', 'MGA', 'IRR', 'IQD', 'LBP',
+  'LAK', 'KHR', 'MMK', 'UZS',
+]);
+
+export function isZeroDecimalCurrency(code?: string): boolean {
+  return ZERO_DECIMAL_CURRENCIES.has(String(code || '').trim().toUpperCase());
+}
+
+export function getRateFromEur(currencyCode?: string, customRates?: Record<string, number>): number {
+  const code = String(currencyCode || 'EUR').trim().toUpperCase();
+  if (customRates && typeof customRates[code] === 'number' && customRates[code] > 0) {
+    return customRates[code];
+  }
+  return RATES_FROM_EUR[code] ?? 1;
+}
+
+export function fromUsdToCurrency(amountUsd: number, targetCurrency: string, usdToEurScale?: number, targetRateFromEur?: number): number {
+  const usd = Number(amountUsd);
+  if (!Number.isFinite(usd) || usd <= 0) return 0;
+  const usdRate = usdToEurScale && usdToEurScale > 0 ? usdToEurScale : RATES_FROM_EUR.USD;
+  const code = String(targetCurrency || 'USD').trim().toUpperCase();
+  if (code === 'USD') return Number(usd.toFixed(2));
+  const tgtRate = targetRateFromEur && targetRateFromEur > 0 ? targetRateFromEur : RATES_FROM_EUR[code] ?? 1;
+  const converted = (usd / usdRate) * tgtRate;
+  return isZeroDecimalCurrency(code) ? Math.round(converted) : Number(converted.toFixed(2));
+}
+
+export function toUsdFromCurrency(amount: number, sourceCurrency: string, usdRateFromEur?: number, sourceRateFromEur?: number): number {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const code = String(sourceCurrency || 'USD').trim().toUpperCase();
+  if (code === 'USD') return Number(num.toFixed(2));
+  const usdRate = usdRateFromEur && usdRateFromEur > 0 ? usdRateFromEur : RATES_FROM_EUR.USD;
+  const srcRate = sourceRateFromEur && sourceRateFromEur > 0 ? sourceRateFromEur : RATES_FROM_EUR[code] ?? 1;
+  if (!srcRate) return 0;
+  return Number(((num / srcRate) * usdRate).toFixed(2));
+}
+
 export interface EffectivePlanPricing {
   cycle: BillingCycle;
   annualAvailable: boolean;

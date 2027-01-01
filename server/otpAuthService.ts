@@ -1,6 +1,6 @@
 import crypto from 'crypto';
 import type { Lang, ManagedUserRecord, SignupRoleChoice } from '../shared/types.js';
-import { getCountryByCode, WORLD_CURRENCIES } from '../shared/worldData.js';
+import { getCountryByCode, guessCountryFromTimezone, WORLD_CURRENCIES } from '../shared/worldData.js';
 import { normalizeCanonicalEmail, validateEmailSecurity, validatePasswordStrength } from './emailSecurityService.js';
 import { getEmailProviderStatus, isOtpSandboxAllowed, sendOtpEmail } from './mailerService.js';
 import { getOrCreateRuntimeSecret } from './security.js';
@@ -79,6 +79,7 @@ export interface OtpChallengeRecord {
     agencyClientRange?: string;
     agencyWebsite?: string;
     preferredCurrency?: string;
+    localeExplicit?: boolean;
   };
   ipHash: string;
   userAgentHash: string;
@@ -481,11 +482,15 @@ export async function requestSignupOtp(params: {
     otpHmacHex,
     otpLength: policy.digits,
     pendingPayload: (() => {
-      const countryMeta = getCountryByCode(params.countryCode) || getCountryByCode('FR');
-      const resolvedCountryCode = countryMeta?.code || (params.countryCode || 'FR').slice(0, 2).toUpperCase();
+      const defaultCountry =
+        getCountryByCode(guessCountryFromTimezone(store.getGeneralSettings().timezone)) || getCountryByCode('BJ');
+      const explicitCountry = getCountryByCode(params.countryCode);
+      const countryMeta = explicitCountry || defaultCountry;
+      const resolvedCountryCode =
+        countryMeta?.code || (params.countryCode || defaultCountry?.code || 'BJ').slice(0, 2).toUpperCase();
       const rawCur = (params.preferredCurrency || '').trim().toUpperCase().slice(0, 6);
       const validCur = WORLD_CURRENCIES.find((c) => c.code === rawCur)?.code;
-      const resolvedCurrency = validCur || countryMeta?.currency || 'EUR';
+      const resolvedCurrency = validCur || countryMeta?.currency || store.getGeneralSettings().currency || 'XOF';
       return {
         fullName: params.fullName.trim().slice(0, 120),
         countryCode: resolvedCountryCode,
@@ -497,6 +502,7 @@ export async function requestSignupOtp(params: {
         agencyClientRange: params.agencyClientRange ? params.agencyClientRange.trim().slice(0, 40) : undefined,
         agencyWebsite: params.agencyWebsite ? params.agencyWebsite.trim().slice(0, 200) : undefined,
         preferredCurrency: resolvedCurrency,
+        localeExplicit: Boolean(params.countryCode || validCur),
       };
     })(),
     ipHash: sha256Hex(params.ip),
@@ -695,7 +701,10 @@ export async function verifySignupOtp(params: {
         email_confirm: true,
         user_metadata: {
           full_name: challenge.pendingPayload?.fullName || '',
-          country_code: challenge.pendingPayload?.countryCode || 'FR',
+          country_code:
+            challenge.pendingPayload?.countryCode ||
+            guessCountryFromTimezone(store.getGeneralSettings().timezone) ||
+            'BJ',
           otp_verified: true,
         },
       });
@@ -768,11 +777,17 @@ export async function verifySignupOtp(params: {
   const userStatus = requestedRole === 'agency' && !agencyAutoApprove ? 'invited' : 'active';
   const defaultRolePerms = store.getGeneralSettings().defaultRolePermissions?.[assignedRole];
 
-  const countryMeta = getCountryByCode(challenge.pendingPayload?.countryCode) || getCountryByCode('FR');
-  const resolvedCountryCode = countryMeta?.code || (challenge.pendingPayload?.countryCode || 'FR').slice(0, 2).toUpperCase();
+  const defaultCountry =
+    getCountryByCode(guessCountryFromTimezone(store.getGeneralSettings().timezone)) || getCountryByCode('BJ');
+  const countryMeta = getCountryByCode(challenge.pendingPayload?.countryCode) || defaultCountry;
+  const resolvedCountryCode =
+    countryMeta?.code || (challenge.pendingPayload?.countryCode || defaultCountry?.code || 'BJ').slice(0, 2).toUpperCase();
   const rawCur = (challenge.pendingPayload?.preferredCurrency || '').trim().toUpperCase().slice(0, 6);
   const resolvedCurrency =
-    WORLD_CURRENCIES.find((c) => c.code === rawCur)?.code || countryMeta?.currency || 'EUR';
+    WORLD_CURRENCIES.find((c) => c.code === rawCur)?.code ||
+    countryMeta?.currency ||
+    store.getGeneralSettings().currency ||
+    'XOF';
 
   const createdAt = new Date().toISOString();
   const managedUser: ManagedUserRecord = {
@@ -786,6 +801,7 @@ export async function verifySignupOtp(params: {
     countryCode: resolvedCountryCode,
     preferredLanguage: params.lang || 'fr',
     preferredCurrency: resolvedCurrency,
+    localeExplicit: challenge.pendingPayload?.localeExplicit,
     company: requestedRole === 'agency' ? (challenge.pendingPayload?.agencyName || challenge.pendingPayload?.fullName) : undefined,
     signupOriginRole: requestedRole,
     businessActivity: challenge.pendingPayload?.businessActivity,

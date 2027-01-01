@@ -2,13 +2,25 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let clientPromise: Promise<SupabaseClient | null> | null = null;
 let cachedAccessToken: string | null = null;
+let sessionActiveFlag = false;
 
 export function getInMemoryAccessToken(): string | null {
   return cachedAccessToken;
 }
 
+export function getInMemorySessionActive(): boolean {
+  return Boolean(cachedAccessToken) || sessionActiveFlag;
+}
+
+export function setInMemorySessionActive(active: boolean) {
+  sessionActiveFlag = active;
+}
+
 export function setInMemoryAccessToken(token: string | null) {
   cachedAccessToken = token;
+  if (token) {
+    sessionActiveFlag = true;
+  }
   if (typeof window !== 'undefined') {
     window.__GSEO_TOKEN__ = token;
   }

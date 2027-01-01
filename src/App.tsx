@@ -62,6 +62,7 @@ import {
   getInMemoryAccessToken,
   getSupabaseBrowserClient,
   setInMemoryAccessToken,
+  setInMemorySessionActive,
 } from './lib/supabaseClient';
 import { AuthModal, type AuthSessionUser } from './components/AuthModal';
 import { AuthPage } from './components/AuthPage';
@@ -223,10 +224,15 @@ export default function App() {
     if (p === 'extension') return 'extension';
     if (p === 'extension-feedback') return 'extensionFeedback';
     if (p === 'about' || p === 'privacy' || p === 'legal' || p === 'terms') return 'info';
-    if (params.get('sso')) {
+    if (p === 'workspace' || params.get('sso')) {
       return 'workspace';
     }
     return 'landing';
+  });
+  const [authHydrating, setAuthHydrating] = useState<boolean>(() => {
+    const pathMatch = window.location.pathname.match(/^\/portal\/([^/]+)\/?$/);
+    const params = new URLSearchParams(window.location.search);
+    return !(pathMatch?.[1] || params.get('portal'));
   });
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>(() => {
     const m = new URLSearchParams(window.location.search).get('mode');
@@ -684,126 +690,176 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const params = new URLSearchParams(window.location.search);
-      const oauthProvider = params.get('oauth_provider') || '';
-      const hasOAuthHash = /access_token=|refresh_token=/i.test(window.location.hash || '');
-      const storedToken = getInMemoryAccessToken();
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const oauthProvider = params.get('oauth_provider') || '';
+        const hasOAuthHash = /access_token=|refresh_token=/i.test(window.location.hash || '');
+        const storedToken = getInMemoryAccessToken();
 
-      const verifyStoredToken = async (token: string) => {
-        const res = await fetch('/api/auth/status', {
-          headers: { Authorization: `Bearer ${token}` },
-        }).catch(() => null);
-        if (res && res.ok) {
-          const json = (await res.json()) as { authenticated?: boolean; actor?: AuthSessionUser };
-          if (json.authenticated && json.actor && mounted) {
-            setAuthUser(json.actor);
-            return true;
-          }
-        }
-        if (res && res.status === 401 && mounted) {
-          setInMemoryAccessToken(null);
-        }
-        return false;
-      };
-
-      const supabase = await getSupabaseBrowserClient();
-      if (!mounted) return;
-
-      if (supabase) {
-        const { data: sess } = await supabase.auth.getSession();
-        if (sess.session?.access_token && mounted) {
-          setInMemoryAccessToken(sess.session.access_token);
-          if (oauthProvider || hasOAuthHash) {
-            try {
-              const fullNameMeta =
-                typeof sess.session.user?.user_metadata?.full_name === 'string'
-                  ? sess.session.user.user_metadata.full_name
-                  : typeof sess.session.user?.user_metadata?.name === 'string'
-                    ? sess.session.user.user_metadata.name
-                    : undefined;
-              const normalizedProvider: 'google' | 'twitter' | 'facebook' =
-                oauthProvider === 'twitter' || oauthProvider === 'facebook' ? oauthProvider : 'google';
-              const oauthRoleParam = params.get('oauth_role');
-              let pendingOAuth: {
-                requestedRole?: 'user' | 'agency';
-                agencyName?: string;
+        const checkSessionStatus = async (token?: string | null) => {
+          const res = await fetch('/api/auth/status', {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          }).catch(() => null);
+          if (res && res.ok) {
+            const json = (await res.json()) as {
+              authenticated?: boolean;
+              actor?: AuthSessionUser;
+              actorLocale?: {
                 countryCode?: string;
+                continent?: string;
                 preferredCurrency?: string;
-              } = {};
-              try {
-                const rawPending = sessionStorage.getItem('gseo_pending_oauth_signup');
-                if (rawPending) pendingOAuth = JSON.parse(rawPending);
-                sessionStorage.removeItem('gseo_pending_oauth_signup');
-              } catch {
-                // ignore storage errors
+                preferredLanguage?: string;
+              } | null;
+            };
+            if (json.authenticated && json.actor && mounted) {
+              setInMemorySessionActive(true);
+              setAuthUser(json.actor);
+              if (json.actorLocale) {
+                hydrateFromAccount({
+                  countryCode: json.actorLocale.countryCode,
+                  currency: json.actorLocale.preferredCurrency,
+                  language: json.actorLocale.preferredLanguage,
+                });
               }
-              const effectiveRequestedRole: 'user' | 'agency' =
-                oauthRoleParam === 'agency' || pendingOAuth.requestedRole === 'agency' ? 'agency' : 'user';
-              const syncRes = await api.syncOAuthSession(
-                sess.session.access_token,
-                normalizedProvider,
-                fullNameMeta,
-                {
-                  requestedRole: effectiveRequestedRole,
-                  agencyName: pendingOAuth.agencyName,
-                  countryCode: pendingOAuth.countryCode,
-                  preferredCurrency: pendingOAuth.preferredCurrency,
-                }
-              );
-              if (syncRes.ok && syncRes.actor && mounted) {
-                setAuthUser(syncRes.actor);
-                if (syncRes.actorLocale) {
-                  hydrateFromAccount({
-                    countryCode: syncRes.actorLocale.countryCode,
-                    currency: syncRes.actorLocale.preferredCurrency,
-                    language: syncRes.actorLocale.preferredLanguage,
-                  });
-                } else if (pendingOAuth.countryCode || pendingOAuth.preferredCurrency) {
-                  hydrateFromAccount({
-                    countryCode: pendingOAuth.countryCode,
-                    currency: pendingOAuth.preferredCurrency,
-                  });
-                }
-                const target =
-                  syncRes.actor.role === 'admin' || syncRes.actor.role === 'owner'
-                    ? 'adminHome'
-                    : syncRes.actor.role === 'agency'
-                      ? 'agencyHome'
-                      : 'overview';
-                if (syncRes.actor.role === 'agency') setSelectedAgencyClientId(null);
-                if (syncRes.needsAgencySetup) {
-                  setOauthAgencyCurrency(
-                    syncRes.actorLocale?.preferredCurrency || pendingOAuth.preferredCurrency || localeCurrency || 'EUR'
-                  );
-                  setAgencySetupModalOpen(true);
-                }
-                setView(target);
-                setSurface('workspace');
-                window.history.replaceState({}, document.title, `/?page=workspace&tab=${encodeURIComponent(target)}`);
-                const refreshed = await api.bootstrap().catch(() => null);
-                if (refreshed && mounted) {
-                  setData(refreshed);
-                  setActiveSiteId(refreshed.activeSiteId);
-                }
-              }
-            } catch {
-              // Fall through to status check
+              return json.actor;
             }
-            return;
           }
+          if (res && res.status === 401 && mounted && token) {
+            setInMemoryAccessToken(null);
+          }
+          return null;
+        };
 
-          await verifyStoredToken(sess.session.access_token);
-          return;
+        const supabase = await getSupabaseBrowserClient();
+        if (!mounted) return;
+
+        if (supabase) {
+          const { data: sess } = await supabase.auth.getSession();
+          if (sess.session?.access_token && mounted) {
+            setInMemoryAccessToken(sess.session.access_token);
+            if (oauthProvider || hasOAuthHash) {
+              try {
+                const fullNameMeta =
+                  typeof sess.session.user?.user_metadata?.full_name === 'string'
+                    ? sess.session.user.user_metadata.full_name
+                    : typeof sess.session.user?.user_metadata?.name === 'string'
+                      ? sess.session.user.user_metadata.name
+                      : undefined;
+                const normalizedProvider: 'google' | 'twitter' | 'facebook' =
+                  oauthProvider === 'twitter' || oauthProvider === 'facebook' ? oauthProvider : 'google';
+                const oauthRoleParam = params.get('oauth_role');
+                let pendingOAuth: {
+                  requestedRole?: 'user' | 'agency';
+                  agencyName?: string;
+                  countryCode?: string;
+                  preferredCurrency?: string;
+                } = {};
+                try {
+                  const rawPending = sessionStorage.getItem('gseo_pending_oauth_signup');
+                  if (rawPending) pendingOAuth = JSON.parse(rawPending);
+                  sessionStorage.removeItem('gseo_pending_oauth_signup');
+                } catch {
+                  // ignore storage errors
+                }
+                const effectiveRequestedRole: 'user' | 'agency' =
+                  oauthRoleParam === 'agency' || pendingOAuth.requestedRole === 'agency' ? 'agency' : 'user';
+                const syncRes = await api.syncOAuthSession(
+                  sess.session.access_token,
+                  normalizedProvider,
+                  fullNameMeta,
+                  {
+                    requestedRole: effectiveRequestedRole,
+                    agencyName: pendingOAuth.agencyName,
+                    countryCode: pendingOAuth.countryCode,
+                    preferredCurrency: pendingOAuth.preferredCurrency,
+                  }
+                );
+                if (syncRes.ok && syncRes.actor && mounted) {
+                  if (syncRes.token) {
+                    setInMemoryAccessToken(syncRes.token);
+                  }
+                  setInMemorySessionActive(true);
+                  setAuthUser(syncRes.actor);
+                  if (syncRes.actorLocale) {
+                    hydrateFromAccount({
+                      countryCode: syncRes.actorLocale.countryCode,
+                      currency: syncRes.actorLocale.preferredCurrency,
+                      language: syncRes.actorLocale.preferredLanguage,
+                    });
+                  } else if (pendingOAuth.countryCode || pendingOAuth.preferredCurrency) {
+                    hydrateFromAccount({
+                      countryCode: pendingOAuth.countryCode,
+                      currency: pendingOAuth.preferredCurrency,
+                    });
+                  }
+                  const target =
+                    syncRes.actor.role === 'admin' || syncRes.actor.role === 'owner'
+                      ? 'adminHome'
+                      : syncRes.actor.role === 'agency'
+                        ? 'agencyHome'
+                        : 'overview';
+                  if (syncRes.actor.role === 'agency') setSelectedAgencyClientId(null);
+                  if (syncRes.needsAgencySetup) {
+                    setOauthAgencyCurrency(
+                      syncRes.actorLocale?.preferredCurrency || pendingOAuth.preferredCurrency || localeCurrency || 'XOF'
+                    );
+                    setAgencySetupModalOpen(true);
+                  }
+                  setView(target);
+                  setSurface('workspace');
+                  window.history.replaceState({}, document.title, `/?page=workspace&tab=${encodeURIComponent(target)}`);
+                  const refreshed = await api.bootstrap().catch(() => null);
+                  if (refreshed && mounted) {
+                    setData(refreshed);
+                    setActiveSiteId(refreshed.activeSiteId);
+                  }
+                }
+              } catch {
+                // Fall through to status check
+              }
+              return;
+            }
+
+            const sbActor = await checkSessionStatus(sess.session.access_token);
+            if (sbActor && mounted) {
+              const p = params.get('page');
+              if (p === 'workspace' || p === 'auth') {
+                setSurface('workspace');
+              }
+              return;
+            }
+          }
         }
-      }
 
-      if (storedToken && mounted) {
-        const ok = await verifyStoredToken(storedToken);
-        if (ok && mounted) {
+        // Verify in-memory Bearer token OR HttpOnly genuis_user_session / genuis_sso_session cookie
+        const restoredActor = await checkSessionStatus(storedToken);
+        if (restoredActor && mounted) {
           const p = params.get('page');
           if (p === 'workspace') {
             setSurface('workspace');
+          } else if (p === 'auth') {
+            const target =
+              restoredActor.role === 'admin' || restoredActor.role === 'owner'
+                ? 'adminHome'
+                : restoredActor.role === 'agency'
+                  ? 'agencyHome'
+                  : 'overview';
+            setView(target);
+            setSurface('workspace');
           }
+        } else if (mounted) {
+          setInMemorySessionActive(false);
+          const p = params.get('page');
+          if (p === 'workspace' && !params.get('sso')) {
+            setSurface('auth');
+            setAuthInitialMode('login');
+          }
+        }
+      } finally {
+        if (mounted) {
+          setAuthHydrating(false);
         }
       }
     })();
@@ -907,15 +963,16 @@ export default function App() {
 
   // Load workspace data when user enters workspace or restores an authenticated session
   useEffect(() => {
+    if (authHydrating) return;
     if (surface === 'workspace' && !data && !loading && !error) {
       const deepSite = new URLSearchParams(window.location.search).get('site') || undefined;
       loadBootstrap(activeSiteId || deepSite);
     }
-  }, [surface, data, loading, error, activeSiteId, loadBootstrap]);
+  }, [authHydrating, surface, data, loading, error, activeSiteId, loadBootstrap]);
 
   // Keep URL query synchronized with active surface & view for F5/back navigation
   useEffect(() => {
-    if (surface === 'portal') return;
+    if (authHydrating || surface === 'portal') return;
     const params = new URLSearchParams(window.location.search);
     if (/access_token=|refresh_token=|error_description=/i.test(window.location.hash || '')) return;
     if (surface === 'landing') {
@@ -959,7 +1016,7 @@ export default function App() {
     if (surface === 'auth') {
       window.history.replaceState({}, document.title, `${window.location.pathname}?page=auth&mode=${encodeURIComponent(authInitialMode)}`);
     }
-  }, [surface, view, activeSiteId, activeInfoSlug, authInitialMode, isAgencyRole, selectedAgencyClientId, isAdminRole, selectedAdminAccountId]);
+  }, [authHydrating, surface, view, activeSiteId, activeInfoSlug, authInitialMode, isAgencyRole, selectedAgencyClientId, isAdminRole, selectedAdminAccountId]);
 
   useEffect(() => {
     if (!data?.actor?.authenticated) return;
@@ -1080,6 +1137,7 @@ export default function App() {
     try {
       const res = await api.loginTestAccount(accountType);
       setInMemoryAccessToken(res.token);
+      setInMemorySessionActive(true);
       setAuthUser({
         userId: res.actor.userId,
         email: res.actor.email,
@@ -1281,6 +1339,7 @@ export default function App() {
     const supabase = await getSupabaseBrowserClient();
     if (supabase) await supabase.auth.signOut().catch(() => {});
     setInMemoryAccessToken(null);
+    setInMemorySessionActive(false);
     setInMemoryAdminVaultToken(null);
     clearBootstrapCache();
     setAuthUser(null);
@@ -1452,6 +1511,7 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onAuthSuccess={async (nextUser, redirectView) => {
+            setInMemorySessionActive(true);
             setAuthUser(nextUser);
             const isAdminNext = nextUser.role === 'admin' || nextUser.role === 'owner';
             const targetView =

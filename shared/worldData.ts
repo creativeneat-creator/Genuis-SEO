@@ -765,3 +765,14 @@ export function guessCountryFromTimezone(tz?: string): string {
   };
   return map[tz] || '';
 }
+
+export function resolveCountryFromTimezone(tz?: string, langHint?: string): string {
+  if (!tz) return '';
+  const cleanTz = tz.trim();
+  const cleanLang = (langHint || '').trim().toLowerCase().split(/[-_]/)[0];
+  // Many Windows/Android devices in Benin / Togo / Niger default to Africa/Lagos (WAT UTC+1)
+  if (cleanTz === 'Africa/Lagos' && cleanLang === 'fr') {
+    return 'BJ';
+  }
+  return guessCountryFromTimezone(cleanTz);
+}
