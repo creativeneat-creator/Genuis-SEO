@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
+    "test": "tsx scripts/test_explorer_integration.ts",
+    "test:explorer": "tsx scripts/test_explorer_integration.ts",
     "test:verify": "tsx scripts/verify-all.ts"
   },
   "dependencies": {

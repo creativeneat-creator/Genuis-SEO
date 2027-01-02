@@ -16,6 +16,7 @@ export type ViewId =
   | 'specialty'
   | 'siteToolkit'
   | 'integrations'
+  | 'explorer'
   | 'pricing'
   | 'admin'
   | 'adminHome'
@@ -66,6 +67,7 @@ export const DICT = {
       specialty: 'Solutions par Activité',
       siteToolkit: 'Kit Web & Pages Auto',
       integrations: 'WordPress & Connecteurs',
+      explorer: 'Mes fiches Explorer',
       pricing: 'Prix & Facturation',
       admin: 'Paiements, Coûts & Admin',
       adminHome: 'Vue globale Admin',
@@ -153,6 +155,7 @@ export const DICT = {
       specialty: 'Business Toolkits',
       siteToolkit: 'Web Kit & Auto Pages',
       integrations: 'WordPress & Connectors',
+      explorer: 'My Explorer Profiles',
       pricing: 'Pricing & Billing',
       admin: 'Payments, Costs & Admin',
       adminHome: 'Admin Overview',

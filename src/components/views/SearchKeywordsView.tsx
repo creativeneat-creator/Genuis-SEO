@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Check, Copy, Download, Link2, LogOut, MapPin, Plus, RefreshCw, Search, Upload } from 'lucide-react';
+import { BarChart3, Check, Compass, Copy, Download, Link2, LogOut, MapPin, Plus, RefreshCw, Search, Upload } from 'lucide-react';
 import type {
   CompetitorRecord,
   DataStatus,
@@ -16,6 +16,7 @@ import type {
   SocialCommentInsight,
   WhatsAdsContextPrefill,
 } from '../../../shared/types';
+import type { ExplorerDemandInsightsSummary } from '../../../shared/explorerContracts';
 import { api } from '../../lib/api';
 import { InjectionPlacementModal } from '../InjectionPlacementModal';
 import { KeywordTelemetryStrip, buildKeywordSeries } from '../ui/KeywordMiniCharts';
@@ -109,6 +110,8 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
   const [serpDevice, setSerpDevice] = useState<'mobile' | 'desktop'>('mobile');
   const [serpPosition, setSerpPosition] = useState('');
   const [serpBusy, setSerpBusy] = useState(false);
+  const [explorerInsights, setExplorerInsights] = useState<ExplorerDemandInsightsSummary | null>(null);
+  const [addedDemandTerm, setAddedDemandTerm] = useState<string | null>(null);
 
   useEffect(() => {
     if (site?.siteUrl) {
@@ -140,6 +143,14 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
     } else if (params.get('oauth_error')) {
       setGscError(`Connexion : ${params.get('oauth_error')}`);
     }
+    api
+      .getExplorerDemandInsights()
+      .then((res) => {
+        if (res.ok) setExplorerInsights(res.insights);
+      })
+      .catch(() => {
+        // Silent optional enrichment
+      });
   }, [lang, loadConnectors]);
 
   const handleConnectGsc = async () => {
@@ -555,6 +566,83 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Signaux de demande anonymisés issus de GENIUS EXPLORER */}
+      {explorerInsights &&
+        (explorerInsights.unmetDemands.length > 0 || explorerInsights.topCategories.length > 0) && (
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Compass className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                  <span>
+                    {lang === 'fr'
+                      ? 'Opportunités issues de GENIUS EXPLORER (données agrégées anonymisées)'
+                      : 'GENIUS EXPLORER Demand Signals (Anonymized Aggregates)'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {lang === 'fr'
+                    ? 'Tendances et recherches sans résultat détectées dans l’écosystème, sans jamais exposer les coordonnées des demandeurs.'
+                    : 'Zero-result searches and high-demand categories aggregated without exposing personal requester contact info.'}
+                </p>
+              </div>
+              <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                {explorerInsights.totalSearches} {lang === 'fr' ? 'recherche(s)' : 'search(es)'} · {explorerInsights.zeroResultSearches}{' '}
+                {lang === 'fr' ? 'sans résultat' : 'zero-result'}
+              </span>
+            </div>
+
+            {explorerInsights.unmetDemands.length > 0 && (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-100 dark:border-slate-800">
+                {explorerInsights.unmetDemands.slice(0, 6).map((item, idx) => {
+                  const alreadyTracked = keywords.some(
+                    (k) => k.term.toLowerCase() === item.topic.toLowerCase()
+                  );
+                  return (
+                    <div
+                      key={`${item.id}-${idx}`}
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-medium text-slate-900 dark:text-white">{item.topic}</span>
+                        <span className="text-slate-500 dark:text-slate-400 ml-2 font-mono tabular-nums">
+                          {item.city ? `${item.city} · ` : ''}
+                          {item.occurrencesCount} {lang === 'fr' ? 'requête(s)' : 'query(ies)'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!site || alreadyTracked}
+                        onClick={async () => {
+                          if (!site) return;
+                          await api.addKeyword({
+                            siteId: site.id,
+                            term: item.topic,
+                            intent: 'commercial',
+                            cluster: 'GENIUS EXPLORER Demande',
+                            targetUrl: '/',
+                          });
+                          setAddedDemandTerm(item.topic);
+                          onRefresh();
+                        }}
+                        className="min-h-[32px] px-3 rounded-lg border border-teal-200 dark:border-teal-800 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/30 font-medium whitespace-nowrap disabled:opacity-50"
+                      >
+                        {alreadyTracked || addedDemandTerm === item.topic
+                          ? lang === 'fr'
+                            ? 'Suivi actif'
+                            : 'Tracked'
+                          : lang === 'fr'
+                          ? '+ Cibler en mot-clé'
+                          : '+ Track Keyword'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Official GSC Queries Table */}
       {gscReport && (

@@ -122,6 +122,7 @@ export function CommandPalette({
       { id: 'v_intel', viewId: 'intelligence', label: t.nav.intelligence, icon: Bot },
       { id: 'v_spec', viewId: 'specialty', label: t.nav.specialty, icon: Store },
       { id: 'v_int', viewId: 'integrations', label: t.nav.integrations, icon: Link2 },
+      { id: 'v_explorer', viewId: 'explorer', label: t.nav.explorer, icon: Compass },
       ...(isAdmin && !isAgency ? [] : []),
     ];
 

@@ -205,6 +205,8 @@ import {
   renderHostedPrivacyPage,
   renderHostedStatusPage,
 } from './server/sitePagesRenderer.js';
+import { explorerStore } from './server/explorerStore.js';
+import { registerExplorerRoutes } from './server/explorerRoutes.js';
 import {
   type ActorRole,
   type AuthenticatedRequest,
@@ -15331,6 +15333,8 @@ async function startServer() {
   store.setMigrationRunner(ensureDatabaseMigrations);
   await ensureDatabaseMigrations();
   await store.initSupabaseSync();
+  explorerStore.attachSupabase(store.getSupabaseClient());
+  registerExplorerRoutes(app);
   await bootstrapAdminAccountFromEnv().catch((err) => {
     console.warn('[Bootstrap Admin Error]', err instanceof Error ? err.message : err);
   });

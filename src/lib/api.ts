@@ -145,6 +145,25 @@ import type {
   WhatsAdsWalletInfo,
   WhatsAdsWorthPrediction,
 } from '../../shared/types';
+import type {
+  ExplorerAddress,
+  ExplorerAvailability,
+  ExplorerConnectorHealth,
+  ExplorerDeliveryZone,
+  ExplorerDemand,
+  ExplorerDemandInsightsSummary,
+  ExplorerModerationCase,
+  ExplorerOutboxItem,
+  ExplorerResource,
+  ExplorerResourceType,
+  ExplorerReview,
+  ExplorerSearchRequest,
+  ExplorerSearchResponse,
+  ExplorerVisibility,
+  ExplorerWatchlistItem,
+  ProfileClaim,
+  SponsoredCampaignEvent,
+} from '../../shared/explorerContracts';
 import { getInMemoryAccessToken } from './supabaseClient';
 
 export interface BootstrapPayload {
@@ -3868,4 +3887,231 @@ export const api = {
       activeController?.abort();
     };
   },
+
+  // ============================================================================
+  // GENIUS EXPLORER API Client (Additif — Connecteur & Découverte)
+  // ============================================================================
+  explorerSearch: (payload: Partial<ExplorerSearchRequest>) =>
+    apiJson<ExplorerSearchResponse>('/api/explorer/search', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getExplorerProfile: (explorerId: string) =>
+    apiJson<{
+      ok: boolean;
+      resource: ExplorerResource;
+      reviews: ExplorerReview[];
+      confidentLinks: ExplorerResource['linkedSources'];
+      canManage: boolean;
+    }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}`),
+
+  getMyExplorerProfiles: () =>
+    apiJson<{
+      ok: boolean;
+      contractVersion: string;
+      profiles: Array<{
+        resource: ExplorerResource;
+        activationPrompts: Array<{ id: string; titleFr: string; titleEn: string; ctaFr: string; ctaEn: string }>;
+        confidentLinks: ExplorerResource['linkedSources'];
+        uncertainDuplicates: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
+      }>;
+      eligibleSites: Array<{
+        id: string;
+        siteName: string;
+        siteUrl: string;
+        normalizedDomain?: string;
+        assetKind: string;
+        countryCode?: string;
+        city: string;
+        ownershipVerified: boolean;
+        tagline: string;
+      }>;
+      watchlistCount: number;
+      connectorHealth: ExplorerConnectorHealth;
+    }>('/api/explorer/my-profiles'),
+
+  publishExplorerSite: (payload: {
+    siteId: string;
+    explicitConsent: true;
+    resourceType?: ExplorerResourceType;
+    category?: string;
+    title?: string;
+    shortDescription?: string;
+    fullDescription?: string;
+    visibility?: ExplorerVisibility;
+    availability?: ExplorerAvailability;
+    price?: number | null;
+    currency?: string;
+    address?: ExplorerAddress;
+    deliveryZones?: ExplorerDeliveryZone[];
+    images?: string[];
+    services?: string[];
+    publicEmail?: string;
+    publicPhone?: string;
+    publicWhatsapp?: string;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      resource: ExplorerResource;
+      sync: { status: string; eventId: string; remoteDispatched: boolean; lastError?: string };
+      uncertainDuplicates: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
+    }>('/api/explorer/profiles/publish', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateExplorerProfile: (explorerId: string, patch: Record<string, unknown>) =>
+    apiJson<{
+      ok: boolean;
+      resource: ExplorerResource;
+      addressWarnings: string[];
+      activationPrompts: Array<{ id: string; titleFr: string; titleEn: string; ctaFr: string; ctaEn: string }>;
+      sync: { status: string; eventId: string; remoteDispatched: boolean };
+    }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+
+  setExplorerVisibility: (explorerId: string, visibility: ExplorerVisibility, indexAuthorized?: boolean) =>
+    apiJson<{ ok: boolean; resource: ExplorerResource }>(
+      `/api/explorer/profiles/${encodeURIComponent(explorerId)}/visibility`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ visibility, indexAuthorized }),
+      }
+    ),
+
+  deleteExplorerProfile: (explorerId: string, mode: 'unpublish' | 'archive' | 'delete' = 'unpublish') =>
+    apiJson<{ ok: boolean; mode: string; resource?: ExplorerResource }>(
+      `/api/explorer/profiles/${encodeURIComponent(explorerId)}?mode=${encodeURIComponent(mode)}`,
+      { method: 'DELETE' }
+    ),
+
+  dismissExplorerPrompt: (explorerId: string, promptId: string) =>
+    apiJson<{ ok: boolean }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}/activation-dismiss`, {
+      method: 'POST',
+      body: JSON.stringify({ promptId }),
+    }),
+
+  claimExplorerProfile: (
+    explorerId: string,
+    payload: {
+      verificationMethod: 'domain_dns_meta' | 'tracking_key_verified' | 'business_email_otp' | 'admin_review';
+      evidenceNote: string;
+    }
+  ) =>
+    apiJson<{ ok: boolean; claim: ProfileClaim; resource: ExplorerResource; note?: string }>(
+      `/api/explorer/profiles/${encodeURIComponent(explorerId)}/claim`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  createExplorerReview: (payload: {
+    explorerId: string;
+    rating: number;
+    criteriaScores: Record<string, number>;
+    comment: string;
+    photos?: string[];
+  }) =>
+    apiJson<{ ok: boolean; review: ExplorerReview; resource?: ExplorerResource }>('/api/explorer/reviews', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  replyExplorerReview: (reviewId: string, text: string) =>
+    apiJson<{ ok: boolean; review: ExplorerReview }>(`/api/explorer/reviews/${encodeURIComponent(reviewId)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+
+  reportExplorerReview: (reviewId: string, notes: string) =>
+    apiJson<{ ok: boolean; review: ExplorerReview; moderationCaseId: string }>(
+      `/api/explorer/reviews/${encodeURIComponent(reviewId)}/report`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  listExplorerWatchlist: () => apiJson<{ ok: boolean; items: ExplorerWatchlistItem[] }>('/api/explorer/watchlist'),
+
+  addExplorerWatchlist: (payload: {
+    kind: 'resource' | 'category' | 'region' | 'query';
+    targetExplorerId?: string;
+    targetTitle: string;
+    priceWatchEnabled?: boolean;
+    targetMaxPrice?: number | null;
+    currency?: string;
+  }) =>
+    apiJson<{ ok: boolean; item: ExplorerWatchlistItem }>('/api/explorer/watchlist', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  removeExplorerWatchlist: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/explorer/watchlist/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  enableExplorerDemandAlert: (demandId: string) =>
+    apiJson<{ ok: boolean; demand: ExplorerDemand }>(`/api/explorer/demands/${encodeURIComponent(demandId)}/alert`, {
+      method: 'POST',
+    }),
+
+  trackExplorerSponsoredEvent: (
+    payload: Omit<SponsoredCampaignEvent, 'contractVersion' | 'occurredAt'> & { occurredAt?: string }
+  ) =>
+    apiJson<{ ok: boolean; recorded: boolean }>('/api/explorer/sponsored/event', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getExplorerDemandInsights: () =>
+    apiJson<{ ok: boolean; insights: ExplorerDemandInsightsSummary }>('/api/explorer/demand-insights'),
+
+  getExplorerConnectorStatus: () =>
+    apiJson<{ ok: boolean; health: ExplorerConnectorHealth }>('/api/explorer/connector/status'),
+
+  reconcileExplorerOutbox: () =>
+    apiJson<{ ok: boolean; processed: number; succeeded: number; remaining: number; health: ExplorerConnectorHealth }>(
+      '/api/explorer/connector/reconcile',
+      { method: 'POST' }
+    ),
+
+  getExplorerAdminOverview: () =>
+    apiJson<{
+      ok: boolean;
+      health: ExplorerConnectorHealth;
+      claims: ProfileClaim[];
+      moderationCases: ExplorerModerationCase[];
+      demands: ExplorerDemand[];
+      outbox: ExplorerOutboxItem[];
+      dlq: ExplorerOutboxItem[];
+      duplicateCandidates: Array<{
+        primaryExplorerId: string;
+        primaryTitle: string;
+        uncertainMatches: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
+      }>;
+      insights: ExplorerDemandInsightsSummary;
+      sponsoredEventsCount: number;
+    }>('/api/explorer/admin/overview'),
+
+  decideExplorerClaim: (claimId: string, decision: 'approved' | 'rejected') =>
+    apiJson<{ ok: boolean; claim: ProfileClaim }>(`/api/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify({ decision }),
+    }),
+
+  moderateExplorerResource: (
+    explorerId: string,
+    payload: { action: 'approve' | 'suspend' | 'restore'; note?: string; caseId?: string }
+  ) =>
+    apiJson<{ ok: boolean; resource: ExplorerResource }>(
+      `/api/explorer/admin/moderation/${encodeURIComponent(explorerId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 };

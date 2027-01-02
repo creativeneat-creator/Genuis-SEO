@@ -74,6 +74,7 @@ interface OverviewViewProps {
   onOpenScriptModal?: () => void;
   onOpenWhatsAds?: (context?: WhatsAdsContextPrefill) => void;
   onOpenGeniis?: (opts?: { siteId?: string; targetTab?: GeniisEmbedTab; context?: GeniisEmbedContext }) => void;
+  onOpenExplorer?: () => void;
 }
 
 const PENDING_AUDIT_URL_KEY = 'gseo_pending_audit_url';
@@ -117,6 +118,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onOpenScriptModal,
   onOpenWhatsAds,
   onOpenGeniis,
+  onOpenExplorer,
 }) => {
   const t = getDict(lang);
   const { countryCode: detectedCountry } = useLocale();
@@ -376,6 +378,35 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               </div>
             </div>
             <Radar className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+          </button>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
+        <div className="min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-teal-700 dark:text-teal-300">
+            GENIUS EXPLORER
+          </p>
+          <p className="text-[13px] sm:text-sm font-medium text-slate-900 dark:text-white mt-0.5 leading-snug">
+            {lang === 'fr'
+              ? 'Recherchez produits, entreprises, agents IA et opportunités géolocalisées sans exposer vos données SEO privées'
+              : 'Discover products, businesses, AI agents, and geo-targeted demands while keeping private SEO data isolated'}
+          </p>
+        </div>
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => (onOpenExplorer ? onOpenExplorer() : onNavigate('explorer'))}
+            className="min-h-[40px] px-3 sm:px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 text-center"
+          >
+            {lang === 'fr' ? 'Ouvrir GENIUS EXPLORER' : 'Open GENIUS EXPLORER'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('explorer')}
+            className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11.5px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-center"
+          >
+            {lang === 'fr' ? 'Mes fiches Explorer' : 'My Explorer Profiles'}
           </button>
         </div>
       </section>

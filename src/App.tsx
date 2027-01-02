@@ -81,6 +81,7 @@ import { PublicInfoPage } from './components/PublicInfoPage';
 import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
 import { FeexPayModal } from './components/FeexPayModal';
 import { WhatsAdsStudioModal } from './components/WhatsAdsStudioModal';
+import { ExplorerModal } from './components/ExplorerModal';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
 import { SearchControlView } from './components/views/SearchControlView';
@@ -125,6 +126,9 @@ const AdminControlCenter = lazy(() =>
 const AgencyStudioPanel = lazy(() =>
   import('./components/views/AgencyStudioPanel').then((m) => ({ default: m.AgencyStudioPanel }))
 );
+const ExplorerProfilesView = lazy(() =>
+  import('./components/views/ExplorerProfilesView').then((m) => ({ default: m.ExplorerProfilesView }))
+);
 import { AgencyClientSwitcher } from './components/agency/AgencyClientSwitcher';
 import { AgencyContextBanner } from './components/agency/AgencyContextBanner';
 import { AgencyHomeView } from './components/agency/AgencyHomeView';
@@ -155,6 +159,7 @@ const VALID_VIEWS: ViewId[] = [
   'specialty',
   'siteToolkit',
   'integrations',
+  'explorer',
   'pricing',
   'admin',
   'adminHome',
@@ -331,6 +336,8 @@ export default function App() {
   const [feexPayModalOpen, setFeexPayModalOpen] = useState(false);
   const [whatsadsModalOpen, setWhatsadsModalOpen] = useState(false);
   const [whatsadsContext, setWhatsadsContext] = useState<WhatsAdsContextPrefill | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [explorerInitialId, setExplorerInitialId] = useState<string | undefined>(undefined);
   const [wpEmbedToken] = useState<string | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -359,6 +366,10 @@ export default function App() {
   const openWhatsAdsModal = useCallback((ctx?: WhatsAdsContextPrefill) => {
     setWhatsadsContext(ctx || null);
     setWhatsadsModalOpen(true);
+  }, []);
+  const openExplorerModal = useCallback((explorerId?: string) => {
+    setExplorerInitialId(explorerId);
+    setExplorerOpen(true);
   }, []);
   const ensureGeniisEmbedLoaded = useCallback(async (): Promise<boolean> => {
     if (typeof window === 'undefined') return false;
@@ -685,9 +696,9 @@ export default function App() {
       setView(isAdminRole ? 'adminHome' : 'overview');
     } else if (!canViewModule(view)) {
       setView(isAdminRole ? 'adminHome' : isAgencyRole ? 'agencyHome' : 'overview');
-    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile') {
+    } else if (isAgencyRole && !selectedAgencyClientId && !AGENCY_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile' && view !== 'explorer') {
       setView('agencyHome');
-    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile') {
+    } else if (isAdminRole && !selectedAdminAccountId && !ADMIN_GLOBAL_VIEWS.includes(view) && view !== 'pricing' && view !== 'profile' && view !== 'explorer') {
       setView('adminHome');
     }
   }, [data, view, isAdminRole, isAgencyRole, selectedAgencyClientId, selectedAdminAccountId, canViewModule]);
@@ -1760,6 +1771,7 @@ export default function App() {
       items: [
         { id: 'specialty', label: t.nav.specialty, icon: Store },
         { id: 'integrations', label: t.nav.integrations, icon: Link2 },
+        { id: 'explorer', label: t.nav.explorer, icon: Compass },
         { id: 'pricing', label: t.nav.pricing, icon: CreditCard },
         { id: 'profile', label: t.nav.profile, icon: User },
       ],
@@ -2437,6 +2449,15 @@ export default function App() {
 
           <div className="flex items-center gap-1 lg:gap-2 shrink-0">
             <button
+              type="button"
+              onClick={() => openExplorerModal()}
+              aria-label="GENIUS EXPLORER"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] lg:min-h-[40px] px-2.5 lg:px-3.5 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              <Compass className="w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Explorer</span>
+            </button>
+            <button
               onClick={() => setCmdOpen(true)}
               aria-label={t.common.searchCommand}
               className="inline-flex items-center justify-center gap-2 min-h-[38px] min-w-[38px] lg:min-h-[40px] lg:px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F1623] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors"
@@ -2904,6 +2925,7 @@ export default function App() {
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
               onOpenWhatsAds={openWhatsAdsModal}
               onOpenGeniis={(opts) => void openGeniisModal(opts)}
+              onOpenExplorer={() => openExplorerModal()}
             />
           )}
           {view === 'analytics' && (
@@ -2919,6 +2941,17 @@ export default function App() {
               onOpenScriptModal={() => activeSite && setActivationSite(activeSite)}
               onOpenWhatsAds={openWhatsAdsModal}
               onOpenGeniis={(opts) => void openGeniisModal(opts)}
+            />
+          )}
+          {view === 'explorer' && (
+            <ExplorerProfilesView
+              lang={lang}
+              sites={scopedSites}
+              activeSite={activeSite}
+              isAdmin={isAdminRole}
+              onOpenExplorer={(id) => openExplorerModal(id)}
+              onOpenWhatsAds={openWhatsAdsModal}
+              onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
             />
           )}
           {view === 'searchControl' && (
@@ -3272,7 +3305,7 @@ export default function App() {
               onClick={() => setMoreSheetOpen(true)}
               className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
                 moreSheetOpen ||
-                ['innovations', 'comparator', 'competitors', 'surveillance', 'smartLinks', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
+                ['innovations', 'comparator', 'competitors', 'surveillance', 'smartLinks', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'explorer', 'admin', 'agencyTeam'].includes(view)
                   ? 'text-teal-600 dark:text-teal-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
@@ -3446,6 +3479,7 @@ export default function App() {
                     { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
                     { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
                     { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
+                    { id: 'explorer' as const, label: t.nav.explorer, icon: Compass },
                     { id: 'pricing' as const, label: t.nav.pricing, icon: CreditCard },
                   ] as const).filter((item) => canViewModule(item.id)).map((item) => {
                     const Icon = item.icon;
@@ -3684,6 +3718,18 @@ export default function App() {
         lang={lang}
         context={whatsadsContext}
         onClose={() => setWhatsadsModalOpen(false)}
+      />
+
+      <ExplorerModal
+        open={explorerOpen}
+        lang={lang}
+        initialExplorerId={explorerInitialId}
+        onClose={() => {
+          setExplorerOpen(false);
+          setExplorerInitialId(undefined);
+        }}
+        onOpenMyProfiles={() => go('explorer')}
+        onOpenWhatsAds={openWhatsAdsModal}
       />
 
       {agencySetupModalOpen && (

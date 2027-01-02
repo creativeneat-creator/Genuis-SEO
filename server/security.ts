@@ -119,6 +119,20 @@ export function getWhatsAdsBridgeSecret(): string {
   return String(process.env.WHATSADS_BRIDGE_SECRET || '').trim();
 }
 
+export function getExplorerBridgeConfig() {
+  const apiUrl = String(process.env.EXPLORER_API_URL || '').trim().replace(/\/+$/, '');
+  const keyId = String(process.env.EXPLORER_KEY_ID || 'genius-seo-explorer-v1').trim();
+  const bridgeSecret = String(process.env.EXPLORER_BRIDGE_SECRET || '').trim();
+  const webhookSecret = String(process.env.EXPLORER_WEBHOOK_SECRET || bridgeSecret).trim();
+  return {
+    apiUrl,
+    keyId,
+    bridgeSecret,
+    webhookSecret,
+    remoteConfigured: Boolean(apiUrl && bridgeSecret),
+  };
+}
+
 export function getSessionSecret(): string {
   return getOrCreateRuntimeSecret(
     ['SESSION_SECRET', 'SESSION_SIGNING_SECRET', 'TEST_SESSION_SECRET'],
