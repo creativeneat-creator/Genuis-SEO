@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
+import { ExplorerButton } from './ExplorerButton';
 import {
   ArrowRight,
   BarChart3,
@@ -123,6 +124,7 @@ interface LandingPageProps {
   onOpenPublicPage?: (slug: PublicPageSlug) => void;
   publicPages?: Array<{ slug: PublicPageSlug; published: boolean }>;
   onOpenAuth?: (mode?: 'login' | 'signup') => void;
+  onOpenExplorer?: () => void;
   onDemoLogin?: (mode: 'user' | 'agency') => void;
   isAuthenticated?: boolean;
   testAccountsEnabled?: boolean;
@@ -598,6 +600,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenPublicPage,
   publicPages,
   onOpenAuth,
+  onOpenExplorer,
   onDemoLogin,
   isAuthenticated = false,
   testAccountsEnabled = false,
@@ -937,6 +940,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
             <button
               type="button"
               onClick={onToggleTheme}
@@ -1038,6 +1042,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
 
             <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+              {onOpenExplorer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    onOpenExplorer();
+                  }}
+                  className="w-full min-h-[48px] px-4 flex items-center justify-between text-sm font-bold text-teal-800 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/40 hover:bg-teal-100/70 dark:hover:bg-teal-900/40"
+                >
+                  <span>GENIUS EXPLORER</span>
+                  <ChevronRight className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

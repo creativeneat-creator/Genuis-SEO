@@ -381,20 +381,138 @@ export const ExplorerDeliveryZoneSchema = z.object({
 });
 export type ExplorerDeliveryZone = z.infer<typeof ExplorerDeliveryZoneSchema>;
 
-// --- Sous-modèles spécialisés GUPE (§13 Cahier des charges) ---
+// --- Sous-modèles spécialisés GUPE (§13 Cahier des charges + Addendum Product Hub & Stock Intelligence) ---
+export const EXPLORER_STOCK_MOVEMENT_TYPES = [
+  'in',
+  'sale',
+  'out',
+  'loss',
+  'return',
+  'correction',
+  'restock',
+  'adjustment',
+  'reversal',
+] as const;
+export type ExplorerStockMovementType = (typeof EXPLORER_STOCK_MOVEMENT_TYPES)[number];
+
+export const EXPLORER_STOCK_DISPLAY_MODES = ['exact', 'range', 'status_only', 'hidden'] as const;
+export type ExplorerStockDisplayMode = (typeof EXPLORER_STOCK_DISPLAY_MODES)[number];
+
+export const ExplorerProductVariantSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  label: z.string().trim().min(1).max(120),
+  attributes: z.record(z.string(), z.string().trim().max(60)).optional(),
+  sku: z.string().trim().max(80).optional(),
+  price: z.number().min(0).nullable().optional(),
+  wholesalePrice: z.number().min(0).nullable().optional(),
+  stockCount: z.number().int().min(0).default(0),
+  minThreshold: z.number().int().min(0).optional(),
+});
+export type ExplorerProductVariant = z.infer<typeof ExplorerProductVariantSchema>;
+
 export const ExplorerProductSchema = z.object({
   brand: z.string().trim().max(120).optional(),
   skuRef: z.string().trim().max(100).optional(),
+  barcodeOrQr: z.string().trim().max(120).optional(),
   price: z.number().min(0).nullable().optional(),
+  promoPrice: z.number().min(0).nullable().optional(),
+  wholesalePrice: z.number().min(0).nullable().optional(),
+  minOrderQty: z.number().int().min(1).optional(),
   currency: z.string().trim().max(8).default('XOF'),
   variants: z.array(z.string().trim().max(80)).max(25).optional(),
+  variantItems: z.array(ExplorerProductVariantSchema).max(40).optional(),
   stockCount: z.number().int().min(0).nullable().optional(),
+  minStockThreshold: z.number().int().min(0).optional(),
+  stockDisplayMode: z.enum(EXPLORER_STOCK_DISPLAY_MODES).default('status_only'),
+  stockLastUpdatedAt: z.string().optional(),
+  stockDeclaredManually: z.boolean().default(true),
   condition: z.enum(['new', 'used', 'refurbished', 'digital']).optional(),
   deliveryAvailable: z.boolean().default(false),
   deliveryConditions: z.string().trim().max(240).optional(),
   warranty: z.string().trim().max(160).optional(),
 });
 export type ExplorerProduct = z.infer<typeof ExplorerProductSchema>;
+
+/**
+ * Libellé public de stock respectant le mode choisi par le propriétaire (Addendum §4.4).
+ * Ne présente jamais un stock déclaré manuellement comme synchronisé en temps réel.
+ */
+export function formatPublicStockDisplay(
+  product: Partial<ExplorerProduct> | undefined,
+  lang: 'fr' | 'en' = 'fr'
+): { label: string; tone: 'emerald' | 'amber' | 'rose' | 'slate'; lastUpdated?: string; manualNote: string } | null {
+  if (!product) return null;
+  const mode = product.stockDisplayMode || 'status_only';
+  if (mode === 'hidden') return null;
+  const qty = typeof product.stockCount === 'number' ? product.stockCount : null;
+  const minThreshold = typeof product.minStockThreshold === 'number' ? product.minStockThreshold : 5;
+  const manualNote =
+    product.stockDeclaredManually !== false
+      ? lang === 'fr'
+        ? 'Stock déclaré par le propriétaire'
+        : 'Owner-declared stock'
+      : lang === 'fr'
+        ? 'Stock synchronisé via connecteur'
+        : 'Connector-synced stock';
+
+  if (qty === null) {
+    return {
+      label: lang === 'fr' ? 'Disponibilité à confirmer' : 'Availability to confirm',
+      tone: 'slate',
+      lastUpdated: product.stockLastUpdatedAt,
+      manualNote,
+    };
+  }
+  if (qty <= 0) {
+    return {
+      label: lang === 'fr' ? 'Rupture de stock' : 'Out of stock',
+      tone: 'rose',
+      lastUpdated: product.stockLastUpdatedAt,
+      manualNote,
+    };
+  }
+  if (mode === 'exact') {
+    return {
+      label: lang === 'fr' ? `En stock : ${qty} unité${qty > 1 ? 's' : ''}` : `In stock: ${qty} unit${qty > 1 ? 's' : ''}`,
+      tone: qty <= minThreshold ? 'amber' : 'emerald',
+      lastUpdated: product.stockLastUpdatedAt,
+      manualNote,
+    };
+  }
+  if (mode === 'range') {
+    const label =
+      qty < 10
+        ? lang === 'fr'
+          ? 'En stock : moins de 10 unités'
+          : 'In stock: fewer than 10'
+        : qty < 50
+          ? lang === 'fr'
+            ? 'En stock : 10 à 49 unités'
+            : 'In stock: 10 to 49'
+          : lang === 'fr'
+            ? 'En stock : 50+ unités'
+            : 'In stock: 50+';
+    return {
+      label,
+      tone: qty <= minThreshold ? 'amber' : 'emerald',
+      lastUpdated: product.stockLastUpdatedAt,
+      manualNote,
+    };
+  }
+  return {
+    label:
+      qty <= minThreshold
+        ? lang === 'fr'
+          ? 'Stock faible'
+          : 'Low stock'
+        : lang === 'fr'
+          ? 'Disponible'
+          : 'Available',
+    tone: qty <= minThreshold ? 'amber' : 'emerald',
+    lastUpdated: product.stockLastUpdatedAt,
+    manualNote,
+  };
+}
 
 export const ExplorerBusinessSchema = z.object({
   tradeName: z.string().trim().min(1).max(160),
@@ -529,6 +647,16 @@ export const ExplorerResourceSchema = z.object({
       active: z.boolean().default(true),
     })
     .optional(),
+  sourceOfTruth: z.enum(['explorer', 'genius-seo', 'whatsads', 'geniis']).optional(),
+  publicStockDisplay: z
+    .object({
+      label: z.string(),
+      tone: z.enum(['emerald', 'amber', 'rose', 'slate']),
+      lastUpdated: z.string().optional(),
+      manualNote: z.string(),
+    })
+    .nullable()
+    .optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   lastSyncedAt: z.string().optional(),
@@ -585,7 +713,22 @@ export const ProfileClaimSchema = z.object({
   organizationId: z.string().trim().min(1).max(120),
   verificationMethod: z.enum(['domain_dns_meta', 'tracking_key_verified', 'business_email_otp', 'admin_review']),
   evidenceNote: z.string().trim().min(4).max(500),
-  status: z.enum(['pending', 'approved', 'rejected']).default('pending'),
+  status: z.enum(['pending', 'approved', 'rejected', 'appealed']).default('pending'),
+  rejectionReason: z.string().trim().max(400).optional(),
+  appealNote: z.string().trim().max(500).optional(),
+  appealedAt: z.string().optional(),
+  otpVerified: z.boolean().optional(),
+  history: z
+    .array(
+      z.object({
+        action: z.string().trim().max(80),
+        actorId: z.string().trim().max(120),
+        note: z.string().trim().max(400).optional(),
+        at: z.string(),
+      })
+    )
+    .max(30)
+    .optional(),
   reviewedBy: z.string().trim().max(120).optional(),
   reviewedAt: z.string().optional(),
   createdAt: z.string(),
@@ -845,12 +988,18 @@ export interface ExplorerDemand {
   currency?: string;
   needsDelivery: boolean;
   needsIntervention: boolean;
-  status: 'open' | 'notified' | 'matched' | 'satisfied' | 'expired';
+  status: 'open' | 'notified' | 'matched' | 'responded' | 'satisfied' | 'expired';
   notifiedBusinessesCount: number;
   matchedNamespacedIds: string[];
   requesterAlertOptIn: boolean;
   requesterContactSharedWithConsent: false;
   occurrencesCount: number;
+  ownerReplies?: Array<{
+    explorerId?: string;
+    responderUserId: string;
+    message: string;
+    at: string;
+  }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -1007,3 +1156,132 @@ export function assertNoConfidentialSeoFields(payload: unknown): { safe: boolean
   visit(payload, 0);
   return { safe: violations.length === 0, violations };
 }
+
+// --- Addendum Officiel : Stock Intelligence, Alert Center, Owner Insights, Seller Link ---
+export const ExplorerStockMovementSchema = z.object({
+  id: z.string().trim().min(2).max(120),
+  explorerId: z.string().trim().min(1).max(120),
+  variantId: z.string().trim().max(80).optional(),
+  variantLabel: z.string().trim().max(120).optional(),
+  type: z.enum(EXPLORER_STOCK_MOVEMENT_TYPES),
+  quantity: z.number().int(), // signé ou positif selon le type
+  previousStock: z.number().int().min(0),
+  newStock: z.number().int().min(0),
+  authorId: z.string().trim().min(1).max(120),
+  origin: z.enum(['manual_ui', 'bulk_update', 'api_connector', 'reversal', 'initial']).default('manual_ui'),
+  reference: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(320).optional(),
+  reversesMovementId: z.string().trim().max(120).optional(),
+  createdAt: z.string(),
+});
+export type ExplorerStockMovement = z.infer<typeof ExplorerStockMovementSchema>;
+
+export const EXPLORER_ALERT_CATEGORIES = [
+  'products',
+  'stocks',
+  'profiles',
+  'claims',
+  'demands',
+  'contacts',
+  'favorites',
+  'saved_searches',
+  'opportunities',
+  'analytics',
+  'followed_resources',
+] as const;
+export type ExplorerAlertCategory = (typeof EXPLORER_ALERT_CATEGORIES)[number];
+
+export const EXPLORER_ALERT_CHANNELS = ['in_app', 'email', 'whatsapp', 'sms'] as const;
+export type ExplorerAlertChannel = (typeof EXPLORER_ALERT_CHANNELS)[number];
+
+export const EXPLORER_ALERT_FREQUENCIES = ['immediate', 'daily', 'weekly'] as const;
+export type ExplorerAlertFrequency = (typeof EXPLORER_ALERT_FREQUENCIES)[number];
+
+export interface ExplorerAlert {
+  id: string;
+  userId: string;
+  organizationId: string;
+  category: ExplorerAlertCategory;
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  title: string;
+  message: string;
+  targetExplorerId?: string;
+  dedupeKey?: string;
+  channel: ExplorerAlertChannel;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface ExplorerAlertPreference {
+  userId: string;
+  categories: Record<ExplorerAlertCategory, boolean>;
+  channels: Record<ExplorerAlertChannel, boolean>;
+  frequency: ExplorerAlertFrequency;
+  paused: boolean;
+  updatedAt: string;
+}
+
+export interface ExplorerOwnerMetricEvent {
+  id: string;
+  explorerId: string;
+  eventType: 'impression' | 'view' | 'click' | 'profile_open' | 'contact_click' | 'demand_received';
+  city?: string;
+  term?: string;
+  createdAt: string;
+}
+
+export interface ExplorerOwnerInsights {
+  contractVersion: typeof EXPLORER_CONTRACT_VERSION;
+  generatedAt: string;
+  totals: {
+    views: number;
+    impressions: number;
+    clicks: number;
+    profileOpens: number;
+    contacts: number;
+    demandsReceived: number;
+  };
+  disclaimer: string;
+  topResources: Array<{
+    explorerId: string;
+    title: string;
+    resourceType: ExplorerResourceType;
+    views: number;
+    impressions: number;
+    clicks: number;
+    contacts: number;
+  }>;
+  topSearchedTerms: Array<{ term: string; count: number }>;
+  topLocations: Array<{ location: string; count: number }>;
+  dailySeries: Array<{
+    date: string;
+    views: number;
+    impressions: number;
+    clicks: number;
+    contacts: number;
+  }>;
+  alertsCount: number;
+  opportunitiesCount: number;
+}
+
+export const ExplorerSellerLinkSchema = z.object({
+  slug: z
+    .string()
+    .trim()
+    .min(3)
+    .max(80)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'invalid_seller_slug'),
+  ownerUserId: z.string().trim().min(1).max(120),
+  organizationId: z.string().trim().min(1).max(120),
+  displayName: z.string().trim().min(2).max(140),
+  tagline: z.string().trim().max(260).optional(),
+  publicPhone: z.string().trim().max(40).optional(),
+  publicWhatsapp: z.string().trim().max(40).optional(),
+  publicEmail: z.string().trim().email().max(140).optional().or(z.literal('')),
+  publicLocationLabel: z.string().trim().max(180).optional(),
+  websiteUrl: SafePublicUrlSchema.optional(),
+  active: z.boolean().default(true),
+  updatedAt: z.string(),
+});
+export type ExplorerSellerLink = z.infer<typeof ExplorerSellerLinkSchema>;
+

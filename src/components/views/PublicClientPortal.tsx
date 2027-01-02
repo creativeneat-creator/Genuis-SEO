@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { ExplorerButton } from '../ExplorerButton';
 import {
   CheckCircle2,
   Compass,
@@ -71,6 +72,7 @@ interface PublicClientPortalProps {
   shareToken?: string;
   onExit: () => void;
   onOpenLogin: () => void;
+  onOpenExplorer?: () => void;
 }
 
 export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
@@ -78,6 +80,7 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
   shareToken,
   onExit,
   onOpenLogin,
+  onOpenExplorer,
 }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -244,6 +247,7 @@ export const PublicClientPortal: React.FC<PublicClientPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap print:hidden">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
             <button
               type="button"
               onClick={handleCopyPortalLink}

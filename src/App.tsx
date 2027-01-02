@@ -76,12 +76,14 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAControls';
 import { CommandPalette } from './components/CommandPalette';
 import { LandingPage } from './components/LandingPage';
 import { PublicWordPressPage } from './components/PublicWordPressPage';
+import { PublicSellerLinkPage } from './components/PublicSellerLinkPage';
 import { ExtensionFeedbackPage, PublicExtensionPage } from './components/PublicExtensionPage';
 import { PublicInfoPage } from './components/PublicInfoPage';
 import { SiteActivationModal, isSiteTrackingAuthorized } from './components/SiteActivationModal';
 import { FeexPayModal } from './components/FeexPayModal';
 import { WhatsAdsStudioModal } from './components/WhatsAdsStudioModal';
 import { ExplorerModal } from './components/ExplorerModal';
+import { ExplorerButton } from './components/ExplorerButton';
 import { OverviewView } from './components/views/OverviewView';
 import { AuditView } from './components/views/AuditView';
 import { SearchControlView } from './components/views/SearchControlView';
@@ -141,7 +143,7 @@ import { CopilotProvider } from './lib/copilot';
 import { CopilotEdgeDock } from './components/copilot/CopilotEdgeDock';
 import { CopilotVisualGuide } from './components/copilot/CopilotVisualGuide';
 
-type AppSurface = 'landing' | 'wordpress' | 'extension' | 'extensionFeedback' | 'info' | 'auth' | 'portal' | 'workspace';
+type AppSurface = 'landing' | 'wordpress' | 'extension' | 'extensionFeedback' | 'info' | 'auth' | 'portal' | 'seller' | 'workspace';
 
 const VALID_VIEWS: ViewId[] = [
   'overview',
@@ -230,10 +232,17 @@ export default function App() {
     if (!clientId) return null;
     return { clientId, token: params.get('t') || undefined };
   });
+  const [sellerSlug, setSellerSlug] = useState<string>(() => {
+    const sellerMatch = window.location.pathname.match(/^\/seller\/([^/]+)\/?$/);
+    const params = new URLSearchParams(window.location.search);
+    return sellerMatch?.[1] ? decodeURIComponent(sellerMatch[1]) : params.get('seller') || '';
+  });
   const [surface, setSurface] = useState<AppSurface>(() => {
     const pathMatch = window.location.pathname.match(/^\/portal\/([^/]+)\/?$/);
+    const sellerMatch = window.location.pathname.match(/^\/seller\/([^/]+)\/?$/);
     const params = new URLSearchParams(window.location.search);
     if (pathMatch?.[1] || params.get('portal')) return 'portal';
+    if (sellerMatch?.[1] || params.get('seller')) return 'seller';
     const p = params.get('page');
     const hasOAuthCallback =
       Boolean(params.get('oauth_provider')) ||
@@ -250,8 +259,9 @@ export default function App() {
   });
   const [authHydrating, setAuthHydrating] = useState<boolean>(() => {
     const pathMatch = window.location.pathname.match(/^\/portal\/([^/]+)\/?$/);
+    const sellerMatch = window.location.pathname.match(/^\/seller\/([^/]+)\/?$/);
     const params = new URLSearchParams(window.location.search);
-    return !(pathMatch?.[1] || params.get('portal'));
+    return !(pathMatch?.[1] || params.get('portal') || sellerMatch?.[1] || params.get('seller'));
   });
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'signup'>(() => {
     const m = new URLSearchParams(window.location.search).get('mode');
@@ -338,6 +348,7 @@ export default function App() {
   const [whatsadsContext, setWhatsadsContext] = useState<WhatsAdsContextPrefill | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [explorerInitialId, setExplorerInitialId] = useState<string | undefined>(undefined);
+  const [explorerManageId, setExplorerManageId] = useState<string | null>(null);
   const [wpEmbedToken] = useState<string | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -907,7 +918,14 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setCmdOpen((cur) => !cur);
+        if (e.shiftKey) {
+          setCmdOpen((cur) => !cur);
+        } else {
+          setExplorerOpen((cur) => {
+            if (cur) setExplorerInitialId(undefined);
+            return !cur;
+          });
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1018,7 +1036,7 @@ export default function App() {
 
   // Keep URL query synchronized with active surface & view for F5/back navigation
   useEffect(() => {
-    if (authHydrating || surface === 'portal') return;
+    if (authHydrating || surface === 'portal' || surface === 'seller') return;
     const params = new URLSearchParams(window.location.search);
     if (/access_token=|refresh_token=|error_description=/i.test(window.location.hash || '')) return;
     if (surface === 'landing') {
@@ -1461,6 +1479,46 @@ export default function App() {
     );
   }
 
+  const explorerModalNode = (
+    <ExplorerModal
+      open={explorerOpen}
+      lang={lang}
+      initialExplorerId={explorerInitialId}
+      onClose={() => {
+        setExplorerOpen(false);
+        setExplorerInitialId(undefined);
+      }}
+      onOpenMyProfiles={
+        authUser
+          ? (id) => {
+              setExplorerManageId(id || null);
+              go('explorer');
+            }
+          : undefined
+      }
+      onOpenWhatsAds={authUser ? openWhatsAdsModal : undefined}
+    />
+  );
+
+  if (surface === 'seller' && sellerSlug) {
+    return (
+      <>
+        <PublicSellerLinkPage
+          slug={sellerSlug}
+          onBackHome={() => {
+            window.history.replaceState({}, document.title, '/');
+            setSellerSlug('');
+            setSurface('landing');
+          }}
+          onOpenExplorer={(id) => openExplorerModal(id)}
+        />
+        {explorerModalNode}
+        {toastNode}
+        <OfflineIndicator lang={lang} />
+      </>
+    );
+  }
+
   if (surface === 'landing') {
     return (
       <>
@@ -1485,6 +1543,7 @@ export default function App() {
           onOpenPublicPage={handleOpenPublicPage}
           publicPages={livePages}
           onOpenAuth={handleOpenAuth}
+          onOpenExplorer={() => openExplorerModal()}
           onDemoLogin={handleDemoLogin}
           testAccountsEnabled={effectiveTestAccountsEnabled}
           testAccounts={effectiveTestAccounts}
@@ -1532,6 +1591,7 @@ export default function App() {
           testAccounts={effectiveTestAccounts}
           onTestAccountsSync={applyTestAccountsUpdate}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -1548,6 +1608,7 @@ export default function App() {
           initialMode={authInitialMode}
           user={authUser}
           onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+          onOpenExplorer={() => openExplorerModal()}
           onBackHome={() => {
             setSurface('landing');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1618,6 +1679,7 @@ export default function App() {
           testAccounts={effectiveTestAccounts}
           onTestAccountsSync={applyTestAccountsUpdate}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -1643,7 +1705,9 @@ export default function App() {
               ? void openGeniisModal({ targetTab: 'campaigns', context: { source: 'public_wp' } })
               : handleEnterWorkspace('integrations')
           }
+          onOpenExplorer={() => openExplorerModal()}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -1662,7 +1726,9 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onEnterWorkspace={() => handleEnterWorkspace('audit')}
+          onOpenExplorer={() => openExplorerModal()}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -1702,7 +1768,9 @@ export default function App() {
             setAuthInitialMode('login');
             setSurface('auth');
           }}
+          onOpenExplorer={() => openExplorerModal()}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -1727,7 +1795,9 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onEnterWorkspace={() => handleEnterWorkspace('overview')}
+          onOpenExplorer={() => openExplorerModal()}
         />
+        {explorerModalNode}
         {toastNode}
         <OfflineIndicator lang={lang} />
       </>
@@ -2448,15 +2518,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1 lg:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => openExplorerModal()}
-              aria-label="GENIUS EXPLORER"
-              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] lg:min-h-[40px] px-2.5 lg:px-3.5 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/50 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-            >
-              <Compass className="w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Explorer</span>
-            </button>
+            <ExplorerButton onClick={() => openExplorerModal()} />
             <button
               onClick={() => setCmdOpen(true)}
               aria-label={t.common.searchCommand}
@@ -2465,7 +2527,7 @@ export default function App() {
               <Search className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
               <span className="hidden lg:inline">{lang === 'fr' ? 'Accès rapide' : 'Quick jump'}</span>
               <kbd className="hidden lg:inline font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
-                ⌘K
+                ⌘⇧K
               </kbd>
             </button>
             <NotificationBellButton compact />
@@ -2949,6 +3011,8 @@ export default function App() {
               sites={scopedSites}
               activeSite={activeSite}
               isAdmin={isAdminRole}
+              initialExplorerId={explorerManageId}
+              onConsumeInitialExplorerId={() => setExplorerManageId(null)}
               onOpenExplorer={(id) => openExplorerModal(id)}
               onOpenWhatsAds={openWhatsAdsModal}
               onRefresh={() => loadBootstrap(activeSiteId, { silent: true })}
@@ -3718,19 +3782,13 @@ export default function App() {
         lang={lang}
         context={whatsadsContext}
         onClose={() => setWhatsadsModalOpen(false)}
+        onOpenExplorer={() => {
+          setWhatsadsModalOpen(false);
+          openExplorerModal();
+        }}
       />
 
-      <ExplorerModal
-        open={explorerOpen}
-        lang={lang}
-        initialExplorerId={explorerInitialId}
-        onClose={() => {
-          setExplorerOpen(false);
-          setExplorerInitialId(undefined);
-        }}
-        onOpenMyProfiles={() => go('explorer')}
-        onOpenWhatsAds={openWhatsAdsModal}
-      />
+      {explorerModalNode}
 
       {agencySetupModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">

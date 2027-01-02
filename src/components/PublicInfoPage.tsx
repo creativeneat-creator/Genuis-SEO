@@ -1,5 +1,6 @@
 import React from 'react';
 import { BrandLogo } from './BrandLogo';
+import { ExplorerButton } from './ExplorerButton';
 import {
   ArrowLeft,
   ArrowRight,
@@ -45,6 +46,7 @@ interface PublicInfoPageProps {
   onSelectPage: (slug: PublicPageSlug) => void;
   onBackHome: () => void;
   onEnterWorkspace: () => void;
+  onOpenExplorer?: () => void;
 }
 
 const SLUG_VISUALS: Record<
@@ -124,6 +126,7 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
   onSelectPage,
   onBackHome,
   onEnterWorkspace,
+  onOpenExplorer,
 }) => {
   const visibleSlugs = (['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[]).filter((s) => {
     if (isAdmin) return true;
@@ -186,6 +189,7 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
           </button>
 
           <div className="flex items-center gap-2.5">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
             <LocaleSwitcher compact />
             <button
               type="button"

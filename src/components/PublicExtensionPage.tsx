@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Lang, SiteIdentityConfig } from '../../shared/types';
 import { api } from '../lib/api';
+import { ExplorerButton } from './ExplorerButton';
 
 interface PublicExtensionPageProps {
   lang: Lang;
@@ -16,6 +17,7 @@ interface PublicExtensionPageProps {
   userEmail?: string;
   onBackHome: () => void;
   onEnterWorkspace: () => void;
+  onOpenExplorer?: () => void;
 }
 
 const UNINSTALL_REASONS = [
@@ -35,6 +37,7 @@ export const PublicExtensionPage: React.FC<PublicExtensionPageProps> = ({
   userEmail,
   onBackHome,
   onEnterWorkspace,
+  onOpenExplorer,
 }) => {
   const [info, setInfo] = useState<{
     version: string;
@@ -68,13 +71,16 @@ export const PublicExtensionPage: React.FC<PublicExtensionPageProps> = ({
             <ArrowLeft className="w-4 h-4" />
             <span>{lang === 'fr' ? 'Retour à l’accueil' : 'Back home'}</span>
           </button>
-          <button
-            type="button"
-            onClick={onEnterWorkspace}
-            className="min-h-[38px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold"
-          >
-            {lang === 'fr' ? 'Ouvrir le Cockpit' : 'Open Cockpit'}
-          </button>
+          <div className="flex items-center gap-2">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
+            <button
+              type="button"
+              onClick={onEnterWorkspace}
+              className="min-h-[38px] px-4 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold"
+            >
+              {lang === 'fr' ? 'Ouvrir le Cockpit' : 'Open Cockpit'}
+            </button>
+          </div>
         </div>
 
         <div className="rounded-3xl bg-gradient-to-br from-slate-950 via-slate-900 to-teal-900 text-white p-8 sm:p-10 space-y-6">

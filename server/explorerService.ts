@@ -15,6 +15,7 @@ import {
   ExplorerSearchRequestSchema,
   ExplorerSyncEventSchema,
   formatExplorerNamespacedId,
+  formatPublicStockDisplay,
   type ExplorerAddress,
   type ExplorerConnectorHealth,
   type ExplorerDeliveryZone,
@@ -22,6 +23,7 @@ import {
   type ExplorerDemandInsightsSummary,
   type ExplorerLocation,
   type ExplorerOutboxItem,
+  type ExplorerOwnerInsights,
   type ExplorerPlatform,
   type ExplorerRankedResult,
   type ExplorerResource,
@@ -90,17 +92,27 @@ function levenshtein(a: string, b: string): number {
 }
 
 const TOKEN_SYNONYMS: Record<string, string[]> = {
-  telephone: ['smartphone', 'mobile', 'samsung', 'iphone', 'phone'],
-  smartphone: ['telephone', 'mobile', 'samsung', 'iphone'],
-  ordinateur: ['laptop', 'pc', 'macbook', 'informatique', 'computer'],
-  informatique: ['ordinateur', 'pc', 'laptop', 'materiel'],
-  comptable: ['comptabilite', 'fiscalite', 'audit', 'syscohada', 'expert comptable', 'accountant'],
-  wordpress: ['site web', 'woocommerce', 'webmaster', 'developpeur web'],
-  cosmetique: ['cosmetiques', 'beaute', 'karite', 'savon', 'soin', 'grossiste'],
-  grossiste: ['fournisseur', 'distributeur', 'b2b', 'gros', 'wholesaler'],
-  restaurant: ['traiteur', 'repas', 'manger', 'cuisine', 'grillade'],
-  seo: ['referencement', 'visibilite', 'google', 'trafic'],
-  youtube: ['chaine', 'video', 'createur', 'media'],
+  telephone: ['smartphone', 'mobile', 'samsung', 'iphone', 'phone', 'cellphone'],
+  phone: ['telephone', 'smartphone', 'mobile', 'samsung', 'iphone'],
+  smartphone: ['telephone', 'mobile', 'samsung', 'iphone', 'phone'],
+  ordinateur: ['laptop', 'pc', 'macbook', 'informatique', 'computer', 'notebook'],
+  computer: ['ordinateur', 'laptop', 'pc', 'macbook', 'informatique'],
+  laptop: ['ordinateur', 'pc', 'macbook', 'computer'],
+  informatique: ['ordinateur', 'pc', 'laptop', 'materiel', 'computer'],
+  comptable: ['comptabilite', 'fiscalite', 'audit', 'syscohada', 'expert comptable', 'accountant', 'accounting'],
+  accountant: ['comptable', 'accounting', 'fiscalite', 'audit', 'syscohada'],
+  wordpress: ['site web', 'woocommerce', 'webmaster', 'developpeur web', 'website'],
+  website: ['site web', 'wordpress', 'ecommerce', 'vitrine', 'web'],
+  cosmetique: ['cosmetiques', 'beaute', 'karite', 'savon', 'soin', 'grossiste', 'beauty', 'cosmetics'],
+  cosmetics: ['cosmetique', 'cosmetiques', 'beaute', 'karite', 'beauty'],
+  grossiste: ['fournisseur', 'distributeur', 'b2b', 'gros', 'wholesaler', 'wholesale', 'supplier'],
+  wholesaler: ['grossiste', 'fournisseur', 'distributeur', 'b2b', 'supplier'],
+  restaurant: ['traiteur', 'repas', 'manger', 'cuisine', 'grillade', 'food', 'catering'],
+  seo: ['referencement', 'visibilite', 'google', 'trafic', 'ranking'],
+  youtube: ['chaine', 'video', 'createur', 'media', 'channel'],
+  developer: ['developpeur', 'wordpress', 'web', 'code', 'programmeur'],
+  developpeur: ['developer', 'wordpress', 'web', 'site web', 'woocommerce'],
+  agent: ['ia', 'ai', 'bot', 'assistant', 'geniis'],
 };
 
 const KNOWN_CITIES = [
@@ -162,62 +174,92 @@ export function computeResourceCompleteness(res: Partial<ExplorerResource>): num
  */
 export function sanitizeResourceForPublicView(res: ExplorerResource): ExplorerResource {
   const addr = res.address;
-  if (!addr) return res;
+  let base: ExplorerResource = res;
 
-  // Adresse professionnelle exacte autorisée si pas marquée privée
-  if (addr.addressKind === 'professional' && addr.personalPrivacyLevel !== 'private') {
-    return res;
+  if (addr) {
+    const level = addr.personalPrivacyLevel;
+    if (!(addr.addressKind === 'professional' && level === 'exact_public')) {
+      const effectiveLevel =
+        addr.addressKind === 'professional' && level === 'private' ? 'city_only' : level;
+      const maskedAddress: ExplorerAddress = {
+        countryCode: addr.countryCode,
+        countryName: addr.countryName,
+        adminLevel1: effectiveLevel === 'private' ? undefined : addr.adminLevel1,
+        adminLevel2: effectiveLevel === 'private' || effectiveLevel === 'on_agreement' ? undefined : addr.adminLevel2,
+        adminLevel3: effectiveLevel === 'exact_public' || effectiveLevel === 'approx_neighborhood' ? addr.adminLevel3 : undefined,
+        locality: effectiveLevel === 'exact_public' || effectiveLevel === 'approx_neighborhood' ? addr.locality : undefined,
+        street: effectiveLevel === 'exact_public' ? addr.street : undefined,
+        buildingPlot: effectiveLevel === 'exact_public' ? addr.buildingPlot : undefined,
+        unitDoor: effectiveLevel === 'exact_public' ? addr.unitDoor : undefined,
+        landmark: effectiveLevel === 'exact_public' ? addr.landmark : undefined,
+        // Jamais de GPS exact d'un domicile si niveau != exact_public
+        lat:
+          effectiveLevel === 'exact_public'
+            ? addr.lat
+            : effectiveLevel === 'approx_neighborhood' && typeof addr.lat === 'number'
+              ? Number(addr.lat.toFixed(2))
+              : null,
+        lng:
+          effectiveLevel === 'exact_public'
+            ? addr.lng
+            : effectiveLevel === 'approx_neighborhood' && typeof addr.lng === 'number'
+              ? Number(addr.lng.toFixed(2))
+              : null,
+        addressKind: addr.addressKind,
+        personalPrivacyLevel: addr.personalPrivacyLevel,
+        provenance: addr.provenance,
+      };
+
+      const maskedLoc: ExplorerLocation = {
+        countryCode: addr.countryCode,
+        adminLevel1: maskedAddress.adminLevel1,
+        city: maskedAddress.adminLevel2,
+        district: maskedAddress.adminLevel3,
+        neighborhood: maskedAddress.locality,
+        lat: maskedAddress.lat,
+        lng: maskedAddress.lng,
+        precision:
+          effectiveLevel === 'exact_public'
+            ? 'exact'
+            : effectiveLevel === 'approx_neighborhood'
+              ? 'neighborhood'
+              : effectiveLevel === 'city_only'
+                ? 'city'
+                : 'hidden',
+        displayLabel:
+          effectiveLevel === 'private'
+            ? addr.countryName || addr.countryCode
+            : effectiveLevel === 'on_agreement'
+              ? `${addr.adminLevel2 || addr.countryCode} (adresse communiquée après accord)`
+              : [maskedAddress.locality, maskedAddress.adminLevel2, addr.countryCode].filter(Boolean).join(', '),
+      };
+
+      base = {
+        ...res,
+        address: maskedAddress,
+        publishableLocation: maskedLoc,
+      };
+    }
   }
 
-  const level = addr.personalPrivacyLevel;
-  const maskedAddress: ExplorerAddress = {
-    countryCode: addr.countryCode,
-    countryName: addr.countryName,
-    adminLevel1: level === 'private' ? undefined : addr.adminLevel1,
-    adminLevel2: level === 'private' || level === 'on_agreement' ? undefined : addr.adminLevel2,
-    adminLevel3: level === 'exact_public' || level === 'approx_neighborhood' ? addr.adminLevel3 : undefined,
-    locality: level === 'exact_public' || level === 'approx_neighborhood' ? addr.locality : undefined,
-    street: level === 'exact_public' ? addr.street : undefined,
-    buildingPlot: level === 'exact_public' ? addr.buildingPlot : undefined,
-    unitDoor: level === 'exact_public' ? addr.unitDoor : undefined,
-    landmark: level === 'exact_public' ? addr.landmark : undefined,
-    // Jamais de GPS exact d'un domicile si niveau != exact_public
-    lat: level === 'exact_public' ? addr.lat : level === 'approx_neighborhood' && typeof addr.lat === 'number' ? Number(addr.lat.toFixed(2)) : null,
-    lng: level === 'exact_public' ? addr.lng : level === 'approx_neighborhood' && typeof addr.lng === 'number' ? Number(addr.lng.toFixed(2)) : null,
-    addressKind: addr.addressKind,
-    personalPrivacyLevel: addr.personalPrivacyLevel,
-    provenance: addr.provenance,
-  };
+  // Mask exact stock quantities publicly whenever stockDisplayMode !== 'exact'
+  if (base.resourceType === 'product' && base.productDetails) {
+    const publicStockDisplay = formatPublicStockDisplay(base.productDetails, 'fr');
+    const isExact = base.productDetails.stockDisplayMode === 'exact';
+    base = {
+      ...base,
+      publicStockDisplay,
+      productDetails: {
+        ...base.productDetails,
+        stockCount: isExact ? base.productDetails.stockCount : null,
+        variantItems: (base.productDetails.variantItems || []).map((v) =>
+          isExact ? v : { ...v, stockCount: 0 }
+        ),
+      },
+    };
+  }
 
-  const maskedLoc: ExplorerLocation = {
-    countryCode: addr.countryCode,
-    adminLevel1: maskedAddress.adminLevel1,
-    city: maskedAddress.adminLevel2,
-    district: maskedAddress.adminLevel3,
-    neighborhood: maskedAddress.locality,
-    lat: maskedAddress.lat,
-    lng: maskedAddress.lng,
-    precision:
-      level === 'exact_public'
-        ? 'exact'
-        : level === 'approx_neighborhood'
-          ? 'neighborhood'
-          : level === 'city_only'
-            ? 'city'
-            : 'hidden',
-    displayLabel:
-      level === 'private'
-        ? addr.countryName || addr.countryCode
-        : level === 'on_agreement'
-          ? `${addr.adminLevel2 || addr.countryCode} (adresse communiquée après accord)`
-          : [maskedAddress.locality, maskedAddress.adminLevel2, addr.countryCode].filter(Boolean).join(', '),
-  };
-
-  return {
-    ...res,
-    address: maskedAddress,
-    publishableLocation: maskedLoc,
-  };
+  return base;
 }
 
 /**
@@ -317,6 +359,12 @@ export function parseExplorerSearchIntent(rawQuery: string): ExplorerSearchDetec
     );
   }
 
+  let desiredContactMode: ExplorerSearchDetectedIntent['desiredContactMode'];
+  if (/\bwhatsapp\b/.test(norm)) desiredContactMode = 'whatsapp';
+  else if (/\b(email|mail|courriel)\b/.test(norm)) desiredContactMode = 'email';
+  else if (/\b(telephone|appel|appeler|call|phone)\b/.test(norm)) desiredContactMode = 'phone';
+  else if (/\b(site|formulaire|web|online)\b/.test(norm)) desiredContactMode = 'website_form';
+
   return {
     rawQuery,
     detectedType,
@@ -328,6 +376,7 @@ export function parseExplorerSearchIntent(rawQuery: string): ExplorerSearchDetec
     needsDelivery,
     needsIntervention,
     wantsAvailableNow,
+    desiredContactMode,
     ambiguous: interpretations.length > 1,
     interpretations,
   };
@@ -478,9 +527,10 @@ export function searchExplorer(rawReq: unknown): ExplorerSearchResponse {
     if (typeof req.priceMax === 'number' && (typeof r.price !== 'number' || r.price > req.priceMax)) return false;
     if (typeof req.minRating === 'number' && r.ratingAvg < req.minRating) return false;
     if (typeof req.minReviewsCount === 'number' && r.reviewsCount < req.minReviewsCount) return false;
-    if (req.adminLevel1 && normalizeText(r.address?.adminLevel1 || '') !== normalizeText(req.adminLevel1)) return false;
-    if (req.arrondissement && normalizeText(r.address?.adminLevel3 || '') !== normalizeText(req.arrondissement)) return false;
-    if (req.district && normalizeText(r.address?.locality || '') !== normalizeText(req.district)) return true && normalizeText(r.address?.locality || '') === normalizeText(req.district);
+    const pubView = sanitizeResourceForPublicView(r);
+    if (req.adminLevel1 && normalizeText(pubView.address?.adminLevel1 || '') !== normalizeText(req.adminLevel1)) return false;
+    if (req.arrondissement && normalizeText(pubView.address?.adminLevel3 || '') !== normalizeText(req.arrondissement)) return false;
+    if (req.district && normalizeText(pubView.address?.locality || '') !== normalizeText(req.district)) return false;
     if (req.freshnessDays) {
       const ageDays = (Date.now() - Date.parse(r.updatedAt)) / 86_400_000;
       if (ageDays > req.freshnessDays) return false;
@@ -588,15 +638,24 @@ export function searchExplorer(rawReq: unknown): ExplorerSearchResponse {
 
   // Emplacements sponsorisés WhatsAds strictement contextuels & séparés (§30-32)
   const sponsoredResults: ExplorerRankedResult[] = [];
+  const queryCategory = effectiveCategory || intent.detectedCategory;
   for (const item of scored) {
     const camp = item.resource.sponsoredCampaign;
     if (!camp || !camp.active) continue;
     // Une recherche d'agent comptable ne doit jamais afficher une pub sans rapport (§32)
-    const contextCategoryMatch =
-      camp.targetCategories.length === 0 ||
-      camp.targetCategories.includes(item.resource.category) ||
-      (effectiveCategory ? camp.targetCategories.includes(effectiveCategory) : true);
-    if (!contextCategoryMatch || item.score < 35) continue;
+    const categoryMatches = queryCategory
+      ? camp.targetCategories.length > 0
+        ? camp.targetCategories.includes(queryCategory) || item.resource.category === queryCategory
+        : item.resource.category === queryCategory
+      : queryNorm
+        ? item.scoreBreakdown.textMatch >= 40
+        : true;
+    const cityMatches = effectiveCity
+      ? camp.targetCities.length === 0 ||
+        camp.targetCities.some((tc) => normalizeText(tc) === normalizeText(effectiveCity)) ||
+        resourceServesLocation(item.resource, effectiveCity, effectiveCountry, requireDelivery)
+      : true;
+    if (!categoryMatches || !cityMatches || item.score < 35) continue;
     if (sponsoredResults.length < 2) {
       sponsoredResults.push({
         ...item,
@@ -667,6 +726,18 @@ export function searchExplorer(rawReq: unknown): ExplorerSearchResponse {
   const start = (req.page - 1) * req.pageSize;
   const pagedResults = scored.slice(start, start + req.pageSize);
 
+  // Enregistrer les impressions réelles (sans jamais inventer de clic ou de vente)
+  const searchTerm = req.query.trim().slice(0, 100) || undefined;
+  const searchCity = req.city || intent.detectedCity || undefined;
+  for (const item of [...sponsoredResults.slice(0, 5), ...pagedResults.slice(0, 18)]) {
+    explorerStore.recordOwnerMetricEvent({
+      explorerId: item.resource.explorerId,
+      eventType: 'impression',
+      city: searchCity,
+      term: searchTerm,
+    });
+  }
+
   const response: ExplorerSearchResponse = {
     ok: true,
     queryTimeMs: Math.max(1, Date.now() - started),
@@ -718,7 +789,14 @@ export function recordZeroResultDemand(input: {
   // Score de routage strict (§23) : Catégorie 30% + Géo 30% + Dispo 20% + Produit/Service 15% + Capacité 5%
   const matchedNamespacedIds: string[] = [];
   for (const res of snap.resources) {
-    if (res.visibility !== 'public' || !res.indexAuthorized || res.status === 'suspended') continue;
+    if (res.visibility !== 'public' || !res.indexAuthorized) continue;
+    if (['suspended', 'draft', 'private', 'archived', 'deleted'].includes(res.status)) continue;
+    if (
+      res.resourceType === 'ai_agent' &&
+      (res.agentDetails?.isPrivateOrRecruited || res.availability === 'recruited' || res.availability === 'private')
+    ) {
+      continue;
+    }
 
     // 1. Catégorie (30%)
     const catScore = res.category === input.category ? 30 : input.resourceType && res.resourceType === input.resourceType ? 15 : 0;
@@ -741,7 +819,16 @@ export function recordZeroResultDemand(input: {
           (z.role === 'delivery' || z.role === 'intervention' || z.role === 'commercial') &&
           normalizeText(z.city || '') === normalizeText(input.city!)
       );
-    const geoScore = input.city ? (explicitZoneMatch || physCityMatch ? (geoMatched ? 30 : 12) : 0) : res.publishableLocation?.countryCode === input.countryCode.toUpperCase() ? 25 : 0;
+    const resCountry = (res.publishableLocation?.countryCode || res.address?.countryCode || '').toUpperCase();
+    const geoScore = input.city
+      ? explicitZoneMatch || physCityMatch
+        ? geoMatched
+          ? 30
+          : 12
+        : 0
+      : resCountry === input.countryCode.toUpperCase()
+        ? 25
+        : 0;
     if (input.city && geoScore === 0) continue;
 
     // 3. Disponibilité (20%)
@@ -760,12 +847,16 @@ export function recordZeroResultDemand(input: {
     }
   }
 
+  const mergedMatched = existing
+    ? Array.from(new Set([...existing.matchedNamespacedIds, ...matchedNamespacedIds]))
+    : Array.from(new Set(matchedNamespacedIds));
+
   const demand: ExplorerDemand = existing
     ? {
         ...existing,
         occurrencesCount: existing.occurrencesCount + 1,
-        matchedNamespacedIds: Array.from(new Set([...existing.matchedNamespacedIds, ...matchedNamespacedIds])),
-        notifiedBusinessesCount: matchedNamespacedIds.length,
+        matchedNamespacedIds: mergedMatched,
+        notifiedBusinessesCount: mergedMatched.length,
         status: matchedNamespacedIds.length > 0 ? 'notified' : existing.status,
         updatedAt: now,
       }
@@ -793,6 +884,33 @@ export function recordZeroResultDemand(input: {
       };
 
   explorerStore.upsertDemand(demand);
+
+  // Notifier les propriétaires des fiches correspondantes (sans jamais exposer les coordonnées du demandeur)
+  const snapResources = explorerStore.getSnapshot().resources;
+  for (const nsId of matchedNamespacedIds.slice(0, 10)) {
+    const targetRes = snapResources.find((r) => r.namespacedId === nsId);
+    if (!targetRes) continue;
+    explorerStore.recordOwnerMetricEvent({
+      explorerId: targetRes.explorerId,
+      eventType: 'demand_received',
+      city: input.city,
+      term: input.normalizedTopic,
+    });
+    if (targetRes.ownerUserId) {
+      explorerStore.addAlert({
+        userId: targetRes.ownerUserId,
+        organizationId: targetRes.organizationId,
+        category: 'demands',
+        severity: 'info',
+        title: `Nouvelle demande locale : ${input.normalizedTopic}`,
+        message: `Un utilisateur recherche « ${input.normalizedTopic} »${input.city ? ` à ${input.city}` : ''}. Coordonnées protégées jusqu’au consentement.`,
+        targetExplorerId: targetRes.explorerId,
+        dedupeKey: `demand:${demand.id}:${targetRes.explorerId}`,
+        channel: 'in_app',
+      });
+    }
+  }
+
   return demand;
 }
 
@@ -926,17 +1044,56 @@ export function buildAuthorizedExplorerResourceFromSite(params: {
     price: overrides?.price !== undefined ? overrides.price : existing?.price ?? null,
     currency: overrides?.currency || existing?.currency || 'XOF',
     address,
-    publishableLocation: {
-      countryCode: address.countryCode,
-      adminLevel1: address.adminLevel1,
-      city: address.adminLevel2,
-      district: address.adminLevel3,
-      neighborhood: address.locality,
-      lat: address.lat ?? null,
-      lng: address.lng ?? null,
-      precision: address.addressKind === 'professional' ? (address.lat ? 'exact' : 'city') : 'city',
-      displayLabel: [address.locality, address.adminLevel2, address.countryCode].filter(Boolean).join(', '),
-    },
+    publishableLocation: sanitizeResourceForPublicView({
+      explorerId,
+      namespacedId,
+      sourcePlatform: 'genius-seo',
+      sourceId: site.id,
+      organizationId,
+      ownerType: 'business',
+      resourceType: resType,
+      category: overrides?.category || existing?.category || 'web_showcase',
+      tags: [],
+      title: site.siteName,
+      shortDescription: site.siteName,
+      externalLinks: [],
+      contactModes: ['website_form'],
+      images: [],
+      visibility: 'public',
+      status: 'public',
+      availability: 'available',
+      verificationStatus: 'unverified',
+      claimedByOwner: false,
+      indexAuthorized: true,
+      currency: 'XOF',
+      deliveryZones: [],
+      fieldProvenance: {},
+      completenessScore: 0,
+      ratingAvg: 0,
+      reviewsCount: 0,
+      linkedSources: [],
+      createdAt: now,
+      updatedAt: now,
+      address,
+      publishableLocation: {
+        countryCode: address.countryCode,
+        adminLevel1: address.adminLevel1,
+        city: address.adminLevel2,
+        district: address.adminLevel3,
+        neighborhood: address.locality,
+        lat: address.lat ?? null,
+        lng: address.lng ?? null,
+        precision:
+          address.addressKind === 'professional'
+            ? address.personalPrivacyLevel === 'city_only'
+              ? 'city'
+              : address.lat
+                ? 'exact'
+                : 'city'
+            : 'city',
+        displayLabel: [address.locality, address.adminLevel2, address.countryCode].filter(Boolean).join(', '),
+      },
+    }).publishableLocation,
     deliveryZones: overrides?.deliveryZones || existing?.deliveryZones || [],
     websiteDetails: {
       domain: parsedDomain,
@@ -1050,7 +1207,11 @@ export function computeProfileActivationPrompts(resource: ExplorerResource): Arr
   ctaFr: string;
   ctaEn: string;
 }> {
-  const dismissed = explorerStore.getSnapshot().dismissedActivationPrompts[resource.explorerId] || [];
+  const snap = explorerStore.getSnapshot();
+  const meta = snap.activationPromptMeta[resource.explorerId];
+  // Désactivation explicite ou plafond de fréquence (§26)
+  if (meta?.disabled) return [];
+  const dismissed = snap.dismissedActivationPrompts[resource.explorerId] || [];
   const prompts: Array<{ id: string; titleFr: string; titleEn: string; ctaFr: string; ctaEn: string }> = [];
 
   if (!resource.address?.adminLevel2 || !resource.address?.locality) {
@@ -1094,69 +1255,110 @@ export function computeProfileActivationPrompts(resource: ExplorerResource): Arr
 }
 
 /**
+ * Vérifie si une fiche populaire sans campagne active est éligible à la boucle commerciale inverse (§34).
+ */
+export function isPopularUnpromotedResource(res: ExplorerResource): boolean {
+  return (
+    res.visibility === 'public' &&
+    res.indexAuthorized &&
+    !res.sponsoredCampaign?.active &&
+    (res.completenessScore >= 75 || res.reviewsCount >= 3)
+  );
+}
+
+/**
+ * Notifie les demandes enregistrées lorsqu'une nouvelle ressource correspondante est publiée (§22 steps 9-10).
+ */
+export function matchDemandsForNewResource(resource: ExplorerResource): number {
+  if (resource.visibility !== 'public' || !resource.indexAuthorized) return 0;
+  if (['suspended', 'draft', 'private', 'archived', 'deleted'].includes(resource.status)) return 0;
+  if (
+    resource.resourceType === 'ai_agent' &&
+    (resource.agentDetails?.isPrivateOrRecruited || resource.availability === 'recruited' || resource.availability === 'private')
+  ) {
+    return 0;
+  }
+  const snap = explorerStore.getSnapshot();
+  let matched = 0;
+  const now = new Date().toISOString();
+
+  for (const demand of snap.demands) {
+    if (demand.status === 'expired' || demand.status === 'satisfied') continue;
+    const catMatch = demand.category === 'other' || demand.category === resource.category;
+    if (!catMatch) continue;
+    const geoMatch = resourceServesLocation(
+      resource,
+      demand.city,
+      demand.countryCode,
+      Boolean(demand.needsDelivery || demand.needsIntervention)
+    );
+    if (!geoMatch) continue;
+    const { score } = computeTokenMatchScore(demand.normalizedTopic, resource);
+    if (score >= 0.45) {
+      explorerStore.upsertDemand({
+        ...demand,
+        status: 'matched',
+        matchedNamespacedIds: Array.from(new Set([...demand.matchedNamespacedIds, resource.namespacedId])),
+        notifiedBusinessesCount: Math.max(demand.notifiedBusinessesCount, 1),
+        updatedAt: now,
+      });
+      // Marquer les abonnés opt-in comme notifiés sans exposer leurs coordonnées au marchand
+      for (const sub of snap.demandAlerts.filter((a) => a.demandId === demand.id && !a.notifiedAt)) {
+        explorerStore.markDemandAlertNotified(sub.id);
+      }
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
+/**
  * Connecteur sécurisé : file d'attente, signature HMAC + Timestamp + Nonce, anti-SSRF & DLQ (§50-51).
  */
-export async function dispatchExplorerSyncEvent(
-  eventType: ExplorerSyncEventType,
+async function deliverOutboxItem(
+  outboxItem: ExplorerOutboxItem,
   resource: ExplorerResource
 ): Promise<{ status: ExplorerOutboxItem['status']; eventId: string; remoteDispatched: boolean; lastError?: string }> {
-  const safeCheck = assertNoConfidentialSeoFields(resource);
-  if (!safeCheck.safe) {
-    throw new Error(`confidential_seo_data_blocked:${safeCheck.violations.join(',')}`);
-  }
-
-  const eventId = `expevt_${crypto.randomBytes(8).toString('hex')}`;
-  const nowIso = new Date().toISOString();
-  const envelope: ExplorerSyncEvent = ExplorerSyncEventSchema.parse({
-    contractVersion: EXPLORER_CONTRACT_VERSION,
-    eventId,
-    eventType,
-    sourcePlatform: resource.sourcePlatform,
-    sourceId: resource.sourceId,
-    namespacedId: resource.namespacedId,
-    explorerId: resource.explorerId,
-    organizationId: resource.organizationId,
-    occurredAt: nowIso,
-    authorizedPayload: sanitizeResourceForPublicView(resource) as unknown as Record<string, unknown>,
-  });
-
-  const outboxItem: ExplorerOutboxItem = {
-    id: `exo_${crypto.randomBytes(6).toString('hex')}`,
-    eventId,
-    eventType,
-    namespacedId: resource.namespacedId,
-    organizationId: resource.organizationId,
-    status: 'pending',
-    attempts: 0,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  explorerStore.enqueueOutbox(outboxItem);
-
   const cfg = getExplorerBridgeConfig();
+  const attemptNum = outboxItem.attempts + 1;
+
   if (!cfg.remoteConfigured) {
-    // Mode autonome / local index : marqué comme traité localement tout en restant traçable
+    // Mode autonome / index local : traité localement, remoteDispatched=false explicite
     explorerStore.updateOutboxItem({
       ...outboxItem,
       status: 'sent',
-      attempts: 1,
+      attempts: attemptNum,
       updatedAt: new Date().toISOString(),
     });
-    return { status: 'sent', eventId, remoteDispatched: false };
+    return { status: 'sent', eventId: outboxItem.eventId, remoteDispatched: false };
   }
 
-  const urlCheck = await validateSafePublicUrl(`${cfg.apiUrl}/v1/events`);
+  const targetUrl = `${cfg.apiUrl}${cfg.eventsPath}`;
+  const urlCheck = await validateSafePublicUrl(targetUrl);
   if (!urlCheck.ok) {
     const err = `explorer_url_blocked_ssrf:${urlCheck.reason || 'invalid'}`;
     explorerStore.updateOutboxItem({
       ...outboxItem,
       status: 'dlq',
-      attempts: 1,
+      attempts: attemptNum,
       lastError: err,
       updatedAt: new Date().toISOString(),
     });
-    return { status: 'dlq', eventId, remoteDispatched: false, lastError: err };
+    return { status: 'dlq', eventId: outboxItem.eventId, remoteDispatched: false, lastError: err };
   }
+
+  const envelope: ExplorerSyncEvent = ExplorerSyncEventSchema.parse({
+    contractVersion: EXPLORER_CONTRACT_VERSION,
+    eventId: outboxItem.eventId,
+    eventType: outboxItem.eventType,
+    sourcePlatform: resource.sourcePlatform,
+    sourceId: resource.sourceId,
+    namespacedId: resource.namespacedId,
+    explorerId: resource.explorerId,
+    organizationId: resource.organizationId,
+    occurredAt: outboxItem.createdAt,
+    authorizedPayload: sanitizeResourceForPublicView(resource) as unknown as Record<string, unknown>,
+  });
 
   const rawBody = JSON.stringify(envelope);
   const ts = String(Math.floor(Date.now() / 1000));
@@ -1164,7 +1366,7 @@ export async function dispatchExplorerSyncEvent(
   const sig = computeHmacHex(cfg.bridgeSecret, `${ts}.${nonce}.${rawBody}`);
 
   try {
-    const resp = await fetch(`${cfg.apiUrl}/v1/events`, {
+    const resp = await fetch(targetUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1183,25 +1385,56 @@ export async function dispatchExplorerSyncEvent(
     explorerStore.updateOutboxItem({
       ...outboxItem,
       status: 'sent',
-      attempts: 1,
+      attempts: attemptNum,
+      lastError: undefined,
       updatedAt: new Date().toISOString(),
     });
-    return { status: 'sent', eventId, remoteDispatched: true };
+    return { status: 'sent', eventId: outboxItem.eventId, remoteDispatched: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'remote_unreachable';
-    const nextRetry = new Date(Date.now() + 60_000).toISOString();
+    const nextStatus: ExplorerOutboxItem['status'] = attemptNum >= 3 ? 'dlq' : 'failed';
+    const nextRetry = new Date(Date.now() + 60_000 * attemptNum).toISOString();
     explorerStore.updateOutboxItem({
       ...outboxItem,
-      status: 'failed',
-      attempts: 1,
-      nextAttemptAt: nextRetry,
+      status: nextStatus,
+      attempts: attemptNum,
+      nextAttemptAt: nextStatus === 'failed' ? nextRetry : undefined,
       lastError: msg,
       updatedAt: new Date().toISOString(),
     });
-    return { status: 'failed', eventId, remoteDispatched: false, lastError: msg };
+    return { status: nextStatus, eventId: outboxItem.eventId, remoteDispatched: false, lastError: msg };
   }
 }
 
+export async function dispatchExplorerSyncEvent(
+  eventType: ExplorerSyncEventType,
+  resource: ExplorerResource
+): Promise<{ status: ExplorerOutboxItem['status']; eventId: string; remoteDispatched: boolean; lastError?: string }> {
+  const safeCheck = assertNoConfidentialSeoFields(resource);
+  if (!safeCheck.safe) {
+    throw new Error(`confidential_seo_data_blocked:${safeCheck.violations.join(',')}`);
+  }
+
+  const eventId = `expevt_${crypto.randomBytes(8).toString('hex')}`;
+  const nowIso = new Date().toISOString();
+  const outboxItem: ExplorerOutboxItem = {
+    id: `exo_${crypto.randomBytes(6).toString('hex')}`,
+    eventId,
+    eventType,
+    namespacedId: resource.namespacedId,
+    organizationId: resource.organizationId,
+    status: 'pending',
+    attempts: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  explorerStore.enqueueOutbox(outboxItem);
+  return deliverOutboxItem(outboxItem, resource);
+}
+
+/**
+ * Réconciliation idempotente de l'outbox : réutilise le même eventId (ne crée aucun doublon!).
+ */
 export async function reconcilePendingExplorerOutbox(): Promise<{
   processed: number;
   succeeded: number;
@@ -1214,28 +1447,54 @@ export async function reconcilePendingExplorerOutbox(): Promise<{
   for (const item of candidates) {
     const res = snap.resources.find((r) => r.namespacedId === item.namespacedId);
     if (!res) {
-      explorerStore.updateOutboxItem({ ...item, status: 'dlq', lastError: 'resource_missing_during_reconcile', updatedAt: new Date().toISOString() });
+      explorerStore.updateOutboxItem({
+        ...item,
+        status: 'dlq',
+        lastError: 'resource_missing_during_reconcile',
+        updatedAt: new Date().toISOString(),
+      });
       continue;
     }
-    const cfg = getExplorerBridgeConfig();
-    if (!cfg.remoteConfigured) {
-      explorerStore.updateOutboxItem({ ...item, status: 'sent', attempts: item.attempts + 1, updatedAt: new Date().toISOString() });
-      succeeded += 1;
-      continue;
-    }
-    const result = await dispatchExplorerSyncEvent(item.eventType, res);
+    const result = await deliverOutboxItem(item, res);
     if (result.status === 'sent') {
-      explorerStore.updateOutboxItem({ ...item, status: 'sent', attempts: item.attempts + 1, updatedAt: new Date().toISOString() });
       succeeded += 1;
-    } else if (item.attempts + 1 >= 3) {
-      explorerStore.updateOutboxItem({ ...item, status: 'dlq', attempts: item.attempts + 1, lastError: result.lastError, updatedAt: new Date().toISOString() });
-    } else {
-      explorerStore.updateOutboxItem({ ...item, status: 'failed', attempts: item.attempts + 1, lastError: result.lastError, updatedAt: new Date().toISOString() });
     }
   }
 
   const after = explorerStore.getSnapshot().outbox.filter((o) => o.status !== 'sent').length;
   return { processed: candidates.length, succeeded, remaining: after };
+}
+
+/**
+ * Remonte de façon asynchrone & non bloquante les statistiques sponsorisées vers WhatsAds si configuré (§33).
+ */
+export async function forwardSponsoredEventToWhatsAds(evt: Record<string, unknown>): Promise<boolean> {
+  const cfg = getExplorerBridgeConfig();
+  if (!cfg.whatsAdsEventsUrl || !cfg.bridgeSecret) return false;
+  const check = await validateSafePublicUrl(cfg.whatsAdsEventsUrl);
+  if (!check.ok) return false;
+  try {
+    const rawBody = JSON.stringify(evt);
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonce = `wsp_${crypto.randomBytes(8).toString('hex')}`;
+    const sig = computeHmacHex(cfg.bridgeSecret, `${ts}.${nonce}.${rawBody}`);
+    const resp = await fetch(cfg.whatsAdsEventsUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Genuis-Bridge-Version': EXPLORER_BRIDGE_HEADER_VERSION,
+        'X-Genuis-Key-Id': cfg.keyId,
+        'X-Genuis-Timestamp': ts,
+        'X-Genuis-Nonce': nonce,
+        'X-Genuis-Signature': `sha256=${sig}`,
+      },
+      body: rawBody,
+      signal: AbortSignal.timeout(3500),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1451,3 +1710,115 @@ export function getExplorerStatusForSite(siteId: string) {
     .resources.find((r) => r.sourcePlatform === 'genius-seo' && (r.sourceId === siteId || r.namespacedId === namespacedId));
   return res || null;
 }
+
+/**
+ * GENIUS OWNER INSIGHTS (Addendum §9) :
+ * Agrège uniquement les événements réels mesurés pour les fiches du propriétaire.
+ * Ne confond jamais vue, impression, clic, contact, demande et vente.
+ */
+export function getOwnerInsightsForResources(
+  resources: ExplorerResource[],
+  alertsCount: number,
+  opportunitiesCount: number
+): ExplorerOwnerInsights {
+  const ownedIds = new Set(resources.map((r) => r.explorerId));
+  const resourceMap = new Map(resources.map((r) => [r.explorerId, r]));
+  const events = explorerStore.getSnapshot().ownerMetricEvents.filter((e) => ownedIds.has(e.explorerId));
+
+  let views = 0;
+  let impressions = 0;
+  let clicks = 0;
+  let profileOpens = 0;
+  let contacts = 0;
+  let demandsReceived = 0;
+
+  const perRes = new Map<
+    string,
+    { explorerId: string; title: string; resourceType: ExplorerResourceType; views: number; impressions: number; clicks: number; contacts: number }
+  >();
+  const termCounts = new Map<string, number>();
+  const locCounts = new Map<string, number>();
+  const dailyMap = new Map<string, { date: string; views: number; impressions: number; clicks: number; contacts: number }>();
+
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
+    dailyMap.set(d, { date: d, views: 0, impressions: 0, clicks: 0, contacts: 0 });
+  }
+
+  for (const r of resources) {
+    perRes.set(r.explorerId, {
+      explorerId: r.explorerId,
+      title: r.title,
+      resourceType: r.resourceType,
+      views: 0,
+      impressions: 0,
+      clicks: 0,
+      contacts: 0,
+    });
+  }
+
+  for (const e of events) {
+    const day = e.createdAt.slice(0, 10);
+    const dayBucket = dailyMap.get(day);
+    const resBucket = perRes.get(e.explorerId);
+
+    if (e.eventType === 'view') {
+      views += 1;
+      if (resBucket) resBucket.views += 1;
+      if (dayBucket) dayBucket.views += 1;
+    } else if (e.eventType === 'impression') {
+      impressions += 1;
+      if (resBucket) resBucket.impressions += 1;
+      if (dayBucket) dayBucket.impressions += 1;
+    } else if (e.eventType === 'click') {
+      clicks += 1;
+      if (resBucket) resBucket.clicks += 1;
+      if (dayBucket) dayBucket.clicks += 1;
+    } else if (e.eventType === 'profile_open') {
+      profileOpens += 1;
+    } else if (e.eventType === 'contact_click') {
+      contacts += 1;
+      if (resBucket) resBucket.contacts += 1;
+      if (dayBucket) dayBucket.contacts += 1;
+    } else if (e.eventType === 'demand_received') {
+      demandsReceived += 1;
+    }
+
+    if (e.term && e.term.trim().length >= 2) {
+      const t = e.term.trim().toLowerCase();
+      termCounts.set(t, (termCounts.get(t) || 0) + 1);
+    }
+    if (e.city && e.city.trim().length >= 2) {
+      const c = e.city.trim();
+      locCounts.set(c, (locCounts.get(c) || 0) + 1);
+    } else {
+      const fallbackCity = resourceMap.get(e.explorerId)?.publishableLocation?.city;
+      if (fallbackCity && e.eventType === 'profile_open') {
+        locCounts.set(fallbackCity, (locCounts.get(fallbackCity) || 0) + 1);
+      }
+    }
+  }
+
+  return {
+    contractVersion: EXPLORER_CONTRACT_VERSION,
+    generatedAt: new Date().toISOString(),
+    totals: { views, impressions, clicks, profileOpens, contacts, demandsReceived },
+    disclaimer:
+      'Données issues exclusivement des événements réels mesurés. Une vue, une impression ou un clic ne constitue jamais une vente ni une conversion confirmée.',
+    topResources: Array.from(perRes.values())
+      .sort((a, b) => b.views + b.clicks + b.impressions - (a.views + a.clicks + a.impressions))
+      .slice(0, 10),
+    topSearchedTerms: Array.from(termCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([term, count]) => ({ term, count })),
+    topLocations: Array.from(locCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([location, count]) => ({ location, count })),
+    dailySeries: Array.from(dailyMap.values()),
+    alertsCount,
+    opportunitiesCount,
+  };
+}
+

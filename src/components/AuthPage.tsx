@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNotifications } from '../lib/notifications';
 import { BrandLogo } from './BrandLogo';
+import { ExplorerButton } from './ExplorerButton';
 import {
   ArrowLeft,
   ArrowRight,
@@ -45,6 +46,7 @@ interface AuthPageProps {
   user: AuthSessionUser | null;
   onToggleTheme: () => void;
   onBackHome: () => void;
+  onOpenExplorer?: () => void;
   onAuthSuccess: (user: AuthSessionUser, redirectView?: 'overview' | 'specialty' | 'admin' | 'agencyHome') => void;
   onQuickTestLogin: (accountType: 'user' | 'agency', password?: string) => Promise<void>;
   testAccountsEnabled?: boolean;
@@ -136,6 +138,7 @@ export function AuthPage({
   user,
   onToggleTheme,
   onBackHome,
+  onOpenExplorer,
   onAuthSuccess,
   onQuickTestLogin,
   testAccountsEnabled = false,
@@ -771,6 +774,7 @@ export function AuthPage({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
             <button
               type="button"
               onClick={onBackHome}

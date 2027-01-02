@@ -13,7 +13,7 @@ import {
   formatExplorerNamespacedId,
   getCountryAdminLabels,
 } from '../shared/explorerContracts.js';
-import { computeHmacHex } from '../server/security.js';
+import { computeHmacHex, verifyBridgeV1Signature } from '../server/security.js';
 import { sanitizeResourceForPublicView } from '../server/explorerService.js';
 
 const TEST_BRIDGE_SECRET = 'explorer_verify_hmac_secret_9876543210';
@@ -162,6 +162,29 @@ async function main() {
     assert.equal(sanitized.publishableLocation?.city, 'Cotonou');
   });
 
+  await test('Unit 4: Rotation double clé HMAC (verifyBridgeV1Signature fallbackKeys)', () => {
+    const prevKeyId = 'genius-seo-explorer-prev';
+    const prevSecret = 'previous_rotation_hmac_secret_1234567890';
+    const rawBody = JSON.stringify({ eventId: 'evt_rot_01' });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const nonce = `rot_${crypto.randomBytes(6).toString('hex')}`;
+    const sig = `sha256=${computeHmacHex(prevSecret, `${ts}.${nonce}.${rawBody}`)}`;
+
+    const res = verifyBridgeV1Signature({
+      secret: TEST_BRIDGE_SECRET,
+      expectedKeyId: TEST_KEY_ID,
+      fallbackKeys: [{ keyId: prevKeyId, secret: prevSecret }],
+      rawBody,
+      versionHeader: 'v1',
+      keyIdHeader: prevKeyId,
+      timestampHeader: ts,
+      nonceHeader: nonce,
+      signatureHeader: sig,
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.matchedKeyId, prevKeyId);
+  });
+
   // 2. Serveur Express isolé pour tests HTTP complets (Auth, HMAC, Workflow croisé, Geo Demand, Modération)
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -205,14 +228,33 @@ async function main() {
       Authorization: `Bearer ${adminToken}`,
     };
 
-    // Security 1: Unauthenticated Explorer endpoint blocked fail-closed (401)
-    await test('Security 1: Endpoint Explorer protégé refuse l’accès anonyme (401)', async () => {
-      const r = await fetch(`${baseUrl}/api/explorer/search`, {
+    const reviewerToken = mintSessionToken({ userId: 'usr_test_reviewer', email: 'reviewer@genuis-seo.test', role: 'editor' });
+    const reviewerHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${reviewerToken}`,
+    };
+
+    // Security 1: Protected private/mutation endpoints return 401; public read-only search returns 200
+    await test('Security 1: Endpoints privés/mutations refusent l’anonyme (401), recherche publique v1 autorisée (200)', async () => {
+      const rMy = await fetch(`${baseUrl}/api/v1/explorer/my-profiles`);
+      assert.equal(rMy.status, 401);
+      const rAdmin = await fetch(`${baseUrl}/api/v1/explorer/admin/overview`);
+      assert.equal(rAdmin.status, 401);
+      const rPub = await fetch(`${baseUrl}/api/v1/explorer/profiles/publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ siteId: 'x', explicitConsent: true }),
+      });
+      assert.equal(rPub.status, 401);
+
+      const rSearchPublic = await fetch(`${baseUrl}/api/v1/explorer/search`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: 'Cotonou' }),
       });
-      assert.equal(r.status, 401);
+      assert.equal(rSearchPublic.status, 200);
+      const jPub = (await rSearchPublic.json()) as { ok: boolean };
+      assert.equal(jPub.ok, true);
     });
 
     // Security 2: Webhook rejects invalid HMAC, expired timestamp, and replayed nonce (401)
@@ -293,6 +335,51 @@ async function main() {
       assert.equal(r.status, 422);
       const json = (await r.json()) as { error: string };
       assert.equal(json.error, 'private_or_recruited_agent_cannot_be_published');
+
+      // Also verify Zod rejects javascript: & SSRF URLs on webhook authorizedPayload
+      const badUrlBody = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_webhook_ssrf_01',
+        eventType: 'resource.published',
+        occurredAt: new Date().toISOString(),
+        sourcePlatform: 'whatsads',
+        sourceId: 'wa_ssrf_test',
+        namespacedId: 'whatsads:product:wa_ssrf_test',
+        organizationId: 'org-wa',
+        authorizedPayload: {
+          title: 'Malicious URL test',
+          shortDescription: 'Should be rejected by Zod SafePublicUrlSchema',
+          canonicalUrl: 'http://169.254.169.254/latest/meta-data',
+        },
+      });
+      const rSsrf = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, badUrlBody),
+        body: badUrlBody,
+      });
+      assert.equal(rSsrf.status, 400);
+
+      const jsUrlBody = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_webhook_js_01',
+        eventType: 'resource.published',
+        occurredAt: new Date().toISOString(),
+        sourcePlatform: 'whatsads',
+        sourceId: 'wa_js_test',
+        namespacedId: 'whatsads:product:wa_js_test',
+        organizationId: 'org-wa',
+        authorizedPayload: {
+          title: 'JS URL test',
+          shortDescription: 'Should be rejected by Zod SafePublicUrlSchema',
+          canonicalUrl: 'javascript:alert(1)',
+        },
+      });
+      const rJs = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, jsUrlBody),
+        body: jsUrlBody,
+      });
+      assert.equal(rJs.status, 400);
     });
 
     // Security 4: SSRF URL & confidential SEO blocker on publish endpoint
@@ -428,6 +515,35 @@ async function main() {
         body: geniisEvt,
       });
       assert.equal(genRes.status, 200);
+
+      // Idempotence stricte par eventId (nouveau nonce, même eventId)
+      const dupEvtRes = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, geniisEvt),
+        body: geniisEvt,
+      });
+      assert.equal(dupEvtRes.status, 200);
+      assert.equal(((await dupEvtRes.json()) as { duplicate?: boolean }).duplicate, true);
+
+      // Événement obsolète (occurredAt antérieur) ignoré
+      const staleEvt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_geniis_stale_01',
+        eventType: 'resource.updated',
+        occurredAt: new Date(Date.now() - 60_000).toISOString(),
+        sourcePlatform: 'geniis',
+        sourceId: 'agent_compta_pro',
+        namespacedId: 'geniis:ai_agent:agent_compta_pro',
+        organizationId: 'org-geniis-ai',
+        authorizedPayload: { title: 'Titre Obsolète' },
+      });
+      const staleRes = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, staleEvt),
+        body: staleEvt,
+      });
+      assert.equal(staleRes.status, 200);
+      assert.equal(((await staleRes.json()) as { staleIgnored?: boolean }).staleIgnored, true);
 
       // C. GENIUS SEO publie son site autorisé
       const myRes = await fetch(`${baseUrl}/api/explorer/my-profiles`, { headers: userHeaders });
@@ -672,14 +788,26 @@ async function main() {
       });
       assert.equal(badClaim.status, 403);
 
-      // Laisser un avis multi-critères + réponse du propriétaire + signalement
-      const revRes = await fetch(`${baseUrl}/api/explorer/reviews`, {
+      // Auto-avis du propriétaire strictement bloqué (403)
+      const selfRev = await fetch(`${baseUrl}/api/v1/explorer/reviews`, {
         method: 'POST',
         headers: userHeaders,
         body: JSON.stringify({
           explorerId: seoExplorerId,
           rating: 5,
-          criteriaScores: { accueil: 5, fiabilite: 5, qualite: 4, engagements: 5 },
+          comment: 'Auto-évaluation interdite',
+        }),
+      });
+      assert.equal(selfRev.status, 403);
+
+      // Avis multi-critères par un autre utilisateur + réponse du propriétaire
+      const revRes = await fetch(`${baseUrl}/api/v1/explorer/reviews`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({
+          explorerId: seoExplorerId,
+          rating: 5,
+          criteriaScores: { welcome: 5, reliability: 5, service_quality: 4, commitments: 5 },
           comment: 'Livraison rapide à Porto-Novo depuis Calavi, matériel conforme.',
         }),
       });
@@ -693,7 +821,7 @@ async function main() {
       });
       assert.equal(replyRes.status, 200);
 
-      // Admin suspend puis restaure
+      // Admin suspend -> avis sur ressource suspendue refusé (404) -> restaure
       const suspRes = await fetch(`${baseUrl}/api/explorer/admin/moderation/${encodeURIComponent(seoExplorerId)}`, {
         method: 'POST',
         headers: adminHeaders,
@@ -702,6 +830,17 @@ async function main() {
       assert.equal(suspRes.status, 200);
       assert.equal(((await suspRes.json()) as { resource: { status: string } }).resource.status, 'suspended');
 
+      const suspRev = await fetch(`${baseUrl}/api/v1/explorer/reviews`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({
+          explorerId: seoExplorerId,
+          rating: 4,
+          comment: 'Ne doit pas passer sur fiche suspendue',
+        }),
+      });
+      assert.equal(suspRev.status, 404);
+
       const restRes = await fetch(`${baseUrl}/api/explorer/admin/moderation/${encodeURIComponent(seoExplorerId)}`, {
         method: 'POST',
         headers: adminHeaders,
@@ -709,6 +848,49 @@ async function main() {
       });
       assert.equal(restRes.status, 200);
       assert.equal(((await restRes.json()) as { resource: { status: string } }).resource.status, 'verified');
+
+      // Agent IA recruté via resource.updated est automatiquement masqué de la recherche publique
+      const hideAgentEvt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_geniis_recruited_update',
+        eventType: 'resource.updated',
+        occurredAt: new Date(Date.now() + 5_000).toISOString(),
+        sourcePlatform: 'geniis',
+        sourceId: 'agent_compta_pro',
+        namespacedId: 'geniis:ai_agent:agent_compta_pro',
+        organizationId: 'org-geniis-ai',
+        authorizedPayload: {
+          availability: 'recruited',
+          agentDetails: {
+            agentName: 'FiscBot OHADA',
+            roleTitle: 'Agent IA Comptable',
+            isPrivateOrRecruited: true,
+          },
+        },
+      });
+      const rHideAgent = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, hideAgentEvt),
+        body: hideAgentEvt,
+      });
+      assert.equal(rHideAgent.status, 200);
+      const afterHideSearch = await fetch(`${baseUrl}/api/v1/explorer/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'FiscBot OHADA' }),
+      });
+      const afterHideJson = (await afterHideSearch.json()) as { results: Array<{ resource: { namespacedId: string } }> };
+      assert.ok(!afterHideJson.results.some((x) => x.resource.namespacedId === 'geniis:ai_agent:agent_compta_pro'));
+
+      // Réconciliation outbox ne duplique jamais les entrées
+      const beforeStatus = (await (
+        await fetch(`${baseUrl}/api/v1/explorer/connector/status`, { headers: adminHeaders })
+      ).json()) as { health: { outboxPendingCount: number } };
+      await fetch(`${baseUrl}/api/v1/explorer/connector/reconcile`, { method: 'POST', headers: adminHeaders });
+      const afterStatus = (await (
+        await fetch(`${baseUrl}/api/v1/explorer/connector/status`, { headers: adminHeaders })
+      ).json()) as { health: { outboxPendingCount: number } };
+      assert.ok(afterStatus.health.outboxPendingCount <= beforeStatus.health.outboxPendingCount);
 
       // Delete cleanup
       const delRes = await fetch(`${baseUrl}/api/explorer/profiles/${encodeURIComponent(seoExplorerId)}?mode=delete`, {
@@ -726,6 +908,685 @@ async function main() {
       assert.equal(rLinks.status, 200);
       const rConn = await fetch(`${baseUrl}/api/explorer/connector/status`, { headers: userHeaders });
       assert.equal(rConn.status, 200);
+    });
+
+    // Addendum 1: Product Hub sans boutique + confidentialité SEO + Stock Intelligence atomique
+    let hubProductId = '';
+    let firstVariantId = '';
+    await test('Addendum 1: Product Hub sans boutique (sourceOfTruth=explorer), variantes & Stock Intelligence atomique', async () => {
+      // Confidential SEO fields must be rejected on product creation
+      const leakProd = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Produit interdit',
+          shortDescription: 'Test fuite SEO',
+          category: 'electronics',
+          keywords: [{ term: 'secret' }],
+        }),
+      });
+      assert.equal(leakProd.status, 422);
+
+      // Valid standalone product with 2 variants & range stock display mode
+      const createRes = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Montre connectée Genius Watch Pro',
+          shortDescription: 'Montre connectée étanche vendue sans boutique en ligne à Cotonou',
+          category: 'electronics',
+          brand: 'Genius',
+          price: 45000,
+          wholesalePrice: 38000,
+          minOrderQty: 2,
+          currency: 'XOF',
+          skuRef: 'GWP-01',
+          minStockThreshold: 5,
+          stockDisplayMode: 'range',
+          initialStock: 10,
+          variantItems: [
+            { label: 'Noir / 42mm', sku: 'GWP-BLK-42', price: 45000, stockCount: 6 },
+            { label: 'Argent / 46mm', sku: 'GWP-SLV-46', price: 49000, stockCount: 4 },
+          ],
+          visibility: 'public',
+          publicWhatsapp: '+22997009988',
+          address: {
+            countryCode: 'BJ',
+            adminLevel1: 'Littoral',
+            adminLevel2: 'Cotonou',
+            addressKind: 'professional',
+            personalPrivacyLevel: 'city_only',
+          },
+        }),
+      });
+      assert.equal(createRes.status, 201);
+      const createJson = (await createRes.json()) as {
+        resource: {
+          explorerId: string;
+          sourceOfTruth: string;
+          productDetails: {
+            stockCount: number;
+            stockDisplayMode: string;
+            stockDeclaredManually: boolean;
+            variantItems: Array<{ id: string; stockCount: number }>;
+          };
+        };
+      };
+      hubProductId = createJson.resource.explorerId;
+      firstVariantId = createJson.resource.productDetails.variantItems[0].id;
+      assert.equal(createJson.resource.sourceOfTruth, 'explorer');
+      assert.equal(createJson.resource.productDetails.stockCount, 10);
+      assert.equal(createJson.resource.productDetails.stockDeclaredManually, true);
+
+      // Stock movement: negative stock MUST be blocked (409)
+      const negRes = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'sale',
+          quantity: 99,
+          note: 'Vente impossible au-delà du stock',
+        }),
+      });
+      assert.equal(negRes.status, 409);
+      assert.equal(((await negRes.json()) as { error: string }).error, 'negative_stock_not_allowed');
+
+      // Valid sale of 3 units on variant 1 -> total stock drops 10 -> 7 (variant 6 -> 3)
+      const saleRes = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'sale',
+          quantity: 3,
+          reference: 'VENTE-001',
+        }),
+      });
+      assert.equal(saleRes.status, 201);
+      const saleJson = (await saleRes.json()) as {
+        movement: { id: string; newStock: number };
+        resource: { productDetails: { stockCount: number } };
+      };
+      assert.equal(saleJson.movement.newStock, 3);
+      assert.equal(saleJson.resource.productDetails.stockCount, 7);
+
+      // Reversal entry restores stock without deleting history
+      const revMoveRes = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'reversal',
+          quantity: 3,
+          reversesMovementId: saleJson.movement.id,
+          note: 'Annulation écriture VENTE-001',
+        }),
+      });
+      assert.equal(revMoveRes.status, 201);
+
+      // History retains all entries (initial + sale + reversal)
+      const histRes = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movements`, {
+        headers: userHeaders,
+      });
+      assert.equal(histRes.status, 200);
+      const histJson = (await histRes.json()) as { movements: Array<{ type: string }>; stockCount: number };
+      assert.ok(histJson.movements.length >= 3);
+      assert.ok(histJson.movements.some((m) => m.type === 'reversal'));
+      assert.equal(histJson.stockCount, 10);
+
+      // Unauthorized user cannot modify owner's stock (403)
+      const unauthStock = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({ type: 'in', quantity: 5 }),
+      });
+      assert.equal(unauthStock.status, 403);
+    });
+
+    // Addendum 2: Seller Link & QR Code public sanitization (hides exact stockCount when mode != 'exact')
+    await test('Addendum 2: Seller Link public, QR code serveur et masquage strict du stock exact', async () => {
+      const saveLink = await fetch(`${baseUrl}/api/v1/explorer/seller-link/mine`, {
+        method: 'PUT',
+        headers: userHeaders,
+        body: JSON.stringify({
+          slug: 'boutique-genius-test',
+          displayName: 'Genius Test Seller',
+          tagline: 'Accessoires tech vérifiés à Cotonou',
+          publicWhatsapp: '+22997009988',
+          publicLocationLabel: 'Cotonou, Bénin',
+          active: true,
+        }),
+      });
+      assert.equal(saveLink.status, 200);
+      const saveJson = (await saveLink.json()) as { sellerLink: { slug: string }; qrDataUrl: string | null };
+      assert.equal(saveJson.sellerLink.slug, 'boutique-genius-test');
+      assert.ok(saveJson.qrDataUrl?.startsWith('data:image/png;base64,'));
+
+      // Another user cannot hijack the same slug (409)
+      const hijackSlug = await fetch(`${baseUrl}/api/v1/explorer/seller-link/mine`, {
+        method: 'PUT',
+        headers: reviewerHeaders,
+        body: JSON.stringify({ slug: 'boutique-genius-test', displayName: 'Impostor' }),
+      });
+      assert.equal(hijackSlug.status, 409);
+
+      // Public showcase honors stockDisplayMode='range': exact stockCount MUST be null & variant stockCount masked to 0
+      const pubRes = await fetch(`${baseUrl}/api/v1/explorer/public/seller/boutique-genius-test`);
+      assert.equal(pubRes.status, 200);
+      const pubJson = (await pubRes.json()) as {
+        resources: Array<{
+          explorerId: string;
+          publicStockDisplay: { label: string; manualNote: string } | null;
+          productDetails?: { stockCount: number | null; variantItems?: Array<{ stockCount: number }> };
+        }>;
+      };
+      const shown = pubJson.resources.find((r) => r.explorerId === hubProductId);
+      assert.ok(shown);
+      assert.equal(shown.productDetails?.stockCount, null);
+      assert.ok(shown.publicStockDisplay?.label);
+      assert.ok(shown.publicStockDisplay?.manualNote.toLowerCase().includes('déclaré'));
+      for (const v of shown.productDetails?.variantItems || []) {
+        assert.equal(v.stockCount, 0);
+      }
+    });
+
+    // Addendum 3: Claim Center OTP challenge, rejection reason & appeal workflow
+    await test('Addendum 3: Claim Center — OTP haché, rejet motivé et recours avec historique', async () => {
+      // Seed an unclaimed business profile via webhook
+      const unclaimedEvt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_unclaimed_claim_test',
+        eventType: 'resource.published',
+        occurredAt: new Date().toISOString(),
+        sourcePlatform: 'whatsads',
+        sourceId: 'biz_unclaimed_claim_1',
+        namespacedId: 'whatsads:business:biz_unclaimed_claim_1',
+        organizationId: DEFAULT_ORG_ID,
+        authorizedPayload: {
+          resourceType: 'business',
+          category: 'electronics',
+          title: 'Atelier Réparation Test Claim',
+          shortDescription: 'Fiche publique prête à être revendiquée',
+          claimedByOwner: false,
+        },
+      });
+      const seedRes = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, unclaimedEvt),
+        body: unclaimedEvt,
+      });
+      assert.equal(seedRes.status, 200);
+      const { explorerId: unclaimedId } = (await seedRes.json()) as { explorerId: string };
+
+      const claimRes = await fetch(`${baseUrl}/api/v1/explorer/profiles/${encodeURIComponent(unclaimedId)}/claim`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          verificationMethod: 'business_email_otp',
+          evidenceNote: 'Preuve de propriété domaine atelier-test.bj',
+        }),
+      });
+      assert.equal(claimRes.status, 201);
+      const claimId = ((await claimRes.json()) as { claim: { claimId: string } }).claim.claimId;
+
+      // Request OTP -> must NOT expose raw code
+      const otpReq = await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/request-otp`, {
+        method: 'POST',
+        headers: userHeaders,
+      });
+      assert.equal(otpReq.status, 200);
+      const otpJson = (await otpReq.json()) as Record<string, unknown>;
+      assert.equal(otpJson.code, undefined);
+
+      // Invalid OTP rejected (403)
+      const badOtp = await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/verify-otp`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({ code: '000000' }),
+      });
+      assert.equal(badOtp.status, 403);
+
+      // Invalid decision string rejected (400)
+      const invalidDecRes = await fetch(`${baseUrl}/api/v1/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ decision: 'reject', reason: 'Invalid value test' }),
+      });
+      assert.equal(invalidDecRes.status, 400);
+
+      // Admin rejects with reason
+      const rejectRes = await fetch(`${baseUrl}/api/v1/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ decision: 'rejected', reason: 'Justificatif incomplet, merci de fournir le RCCM.' }),
+      });
+      assert.equal(rejectRes.status, 200);
+      const rejJson = (await rejectRes.json()) as { claim: { status: string; rejectionReason?: string } };
+      assert.equal(rejJson.claim.status, 'rejected');
+      assert.ok(rejJson.claim.rejectionReason?.includes('RCCM'));
+
+      // Double decision on already-rejected claim returns 409
+      const doubleDecRes = await fetch(`${baseUrl}/api/v1/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ decision: 'approved', reason: 'Should fail' }),
+      });
+      assert.equal(doubleDecRes.status, 409);
+
+      // Owner submits appeal
+      const appealRes = await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/appeal`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({ appealNote: 'Voici la référence RCCM complète RB/COT/2026/B/1234.' }),
+      });
+      assert.equal(appealRes.status, 200);
+      const appJson = (await appealRes.json()) as { claim: { status: string; history: unknown[] } };
+      assert.equal(appJson.claim.status, 'appealed');
+      assert.ok(appJson.claim.history.length >= 2);
+    });
+
+    // Addendum 4: Alert Center, Demand privacy & Owner Insights (no fake conversions)
+    await test('Addendum 4: Alert Center (11 catégories & préférences), Demand Center privacy & Owner Insights réels', async () => {
+      const alertsRes = await fetch(`${baseUrl}/api/v1/explorer/alerts`, { headers: userHeaders });
+      assert.equal(alertsRes.status, 200);
+      const alertsJson = (await alertsRes.json()) as {
+        alerts: Array<{ category: string }>;
+        preferences: { categories: Record<string, boolean> };
+      };
+      assert.equal(Object.keys(alertsJson.preferences.categories).length, 11);
+      assert.ok(alertsJson.alerts.some((a) => a.category === 'products'));
+
+      // Pause alerts preference
+      const prefRes = await fetch(`${baseUrl}/api/v1/explorer/alerts/preferences`, {
+        method: 'PUT',
+        headers: userHeaders,
+        body: JSON.stringify({ frequency: 'daily', paused: true }),
+      });
+      assert.equal(prefRes.status, 200);
+      const prefJson = (await prefRes.json()) as { preferences: { frequency: string; paused: boolean } };
+      assert.equal(prefJson.preferences.frequency, 'daily');
+      assert.equal(prefJson.preferences.paused, true);
+
+      // Record a real contact click metric -> check Owner Insights separates metrics strictly
+      const metricRes = await fetch(`${baseUrl}/api/v1/explorer/profiles/${encodeURIComponent(hubProductId)}/metric`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventType: 'contact_click', channel: 'whatsapp' }),
+      });
+      assert.equal(metricRes.status, 200);
+
+      const insRes = await fetch(`${baseUrl}/api/v1/explorer/insights/owner`, { headers: userHeaders });
+      assert.equal(insRes.status, 200);
+      const insJson = (await insRes.json()) as {
+        insights: {
+          totals: {
+            views: number;
+            impressions: number;
+            clicks: number;
+            profileOpens: number;
+            contacts: number;
+            demandsReceived: number;
+          };
+          disclaimer: string;
+        };
+      };
+      assert.ok(insJson.insights.totals.contacts >= 1);
+      assert.ok(insJson.insights.disclaimer.toLowerCase().includes('vente'));
+
+      // Demand Center never exposes requester contact without consent
+      const demRes = await fetch(`${baseUrl}/api/v1/explorer/demands/mine`, { headers: userHeaders });
+      assert.equal(demRes.status, 200);
+      const demJson = (await demRes.json()) as {
+        demands: Array<{ requesterContactSharedWithConsent: boolean }>;
+      };
+      for (const d of demJson.demands) {
+        assert.equal(d.requesterContactSharedWithConsent, false);
+      }
+    });
+
+    // Audit Regression Suite: verify all audit hardening fixes
+    await test('Audit Regression 1: Stock rules (negative variant correction, zero correction, duplicate reversal)', async () => {
+      // Negative correction on variant MUST be rejected (409)
+      const negCorr = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'correction',
+          quantity: -5,
+          note: 'Correction négative interdite',
+        }),
+      });
+      assert.equal(negCorr.status, 409);
+      assert.equal(((await negCorr.json()) as { error: string }).error, 'negative_stock_not_allowed');
+
+      // Zero correction IS allowed (set variant stock to 0), then restore to 6
+      const zeroCorr = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'correction',
+          quantity: 0,
+          note: 'Rupture inventaire',
+        }),
+      });
+      assert.equal(zeroCorr.status, 201);
+      const zeroMoveId = ((await zeroCorr.json()) as { movement: { id: string; newStock: number } }).movement.id;
+
+      // Reversing once succeeds
+      const rev1 = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'reversal',
+          quantity: 0,
+          reversesMovementId: zeroMoveId,
+        }),
+      });
+      assert.equal(rev1.status, 201);
+
+      // Reversing the same movement twice MUST fail (409 movement_already_reversed)
+      const rev2 = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'reversal',
+          quantity: 0,
+          reversesMovementId: zeroMoveId,
+        }),
+      });
+      assert.equal(rev2.status, 409);
+      assert.equal(((await rev2.json()) as { error: string }).error, 'movement_already_reversed');
+
+      // Reversing a reversal MUST fail (409 cannot_reverse_reversal)
+      const rev1Id = ((await rev1.json()) as { movement: { id: string } }).movement.id;
+      const revOfRev = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(hubProductId)}/stock-movement`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          variantId: firstVariantId,
+          type: 'reversal',
+          quantity: 0,
+          reversesMovementId: rev1Id,
+        }),
+      });
+      assert.equal(revOfRev.status, 409);
+      assert.equal(((await revOfRev.json()) as { error: string }).error, 'cannot_reverse_reversal');
+
+      // Invalid promoPrice > price rejected (400)
+      const badPromo = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Produit Promo Invalide',
+          shortDescription: 'Test promo supérieure au prix standard',
+          category: 'electronics',
+          price: 10000,
+          promoPrice: 15000,
+        }),
+      });
+      assert.equal(badPromo.status, 400);
+      assert.equal(((await badPromo.json()) as { error: string }).error, 'promo_price_exceeds_price');
+    });
+
+    await test('Audit Regression 2: Paused Seller Link slug reservation & public stock masking in search/profile', async () => {
+      // Pause owner's seller link
+      const pauseRes = await fetch(`${baseUrl}/api/v1/explorer/seller-link/mine`, {
+        method: 'PUT',
+        headers: userHeaders,
+        body: JSON.stringify({
+          slug: 'boutique-genius-test',
+          displayName: 'Genius Test Seller',
+          active: false,
+        }),
+      });
+      assert.equal(pauseRes.status, 200);
+
+      // Public endpoint returns 404 when paused
+      const pubPaused = await fetch(`${baseUrl}/api/v1/explorer/public/seller/boutique-genius-test`);
+      assert.equal(pubPaused.status, 404);
+
+      // Another user STILL cannot hijack the paused slug (409)
+      const hijackPaused = await fetch(`${baseUrl}/api/v1/explorer/seller-link/mine`, {
+        method: 'PUT',
+        headers: reviewerHeaders,
+        body: JSON.stringify({ slug: 'boutique-genius-test', displayName: 'Hijacker' }),
+      });
+      assert.equal(hijackPaused.status, 409);
+
+      // Public search & GET /profiles/:id mask exact stockCount when mode='range' while exposing publicStockDisplay
+      const sRes = await fetch(`${baseUrl}/api/v1/explorer/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'Genius Watch Pro' }),
+      });
+      assert.equal(sRes.status, 200);
+      const sJson = (await sRes.json()) as {
+        results: Array<{
+          resource: {
+            explorerId: string;
+            publicStockDisplay?: { label: string } | null;
+            productDetails?: { stockCount: number | null; variantItems?: Array<{ stockCount: number }> };
+          };
+        }>;
+      };
+      const foundInSearch = sJson.results.find((x) => x.resource.explorerId === hubProductId)?.resource;
+      assert.ok(foundInSearch);
+      assert.equal(foundInSearch.productDetails?.stockCount, null);
+      assert.ok(foundInSearch.publicStockDisplay?.label);
+      for (const v of foundInSearch.productDetails?.variantItems || []) {
+        assert.equal(v.stockCount, 0);
+      }
+
+      const pubGet = await fetch(`${baseUrl}/api/v1/explorer/profiles/${encodeURIComponent(hubProductId)}`);
+      assert.equal(pubGet.status, 200);
+      const pubGetJson = (await pubGet.json()) as {
+        resource: {
+          publicStockDisplay?: { label: string } | null;
+          productDetails?: { stockCount: number | null };
+        };
+      };
+      assert.equal(pubGetJson.resource.productDetails?.stockCount, null);
+      assert.ok(pubGetJson.resource.publicStockDisplay?.label);
+    });
+
+    await test('Audit Regression 3: Claim OTP lockout after 5 failed attempts & review report dedupe', async () => {
+      // Create a fresh unclaimed resource & claim for OTP brute-force lockout test
+      const evt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_otp_lockout_test',
+        eventType: 'resource.published',
+        occurredAt: new Date().toISOString(),
+        sourcePlatform: 'whatsads',
+        sourceId: 'biz_otp_lockout_1',
+        namespacedId: 'whatsads:business:biz_otp_lockout_1',
+        organizationId: DEFAULT_ORG_ID,
+        authorizedPayload: {
+          resourceType: 'business',
+          category: 'electronics',
+          title: 'Atelier OTP Lockout Test',
+          shortDescription: 'Fiche pour vérification du verrouillage OTP',
+          claimedByOwner: false,
+        },
+      });
+      const rSeed = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, evt),
+        body: evt,
+      });
+      assert.equal(rSeed.status, 200);
+      const { explorerId: lockResId } = (await rSeed.json()) as { explorerId: string };
+
+      const claimRes = await fetch(`${baseUrl}/api/v1/explorer/profiles/${encodeURIComponent(lockResId)}/claim`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          verificationMethod: 'business_email_otp',
+          evidenceNote: 'Preuve test verrouillage OTP',
+        }),
+      });
+      assert.equal(claimRes.status, 201);
+      const claimId = ((await claimRes.json()) as { claim: { claimId: string } }).claim.claimId;
+
+      await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/request-otp`, {
+        method: 'POST',
+        headers: userHeaders,
+      });
+
+      // Attempts 1..4 -> 403 invalid_otp_code; Attempt 5 -> 429 otp_max_attempts_exceeded
+      for (let i = 1; i <= 4; i++) {
+        const res = await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/verify-otp`, {
+          method: 'POST',
+          headers: userHeaders,
+          body: JSON.stringify({ code: `11111${i}` }),
+        });
+        assert.equal(res.status, 403);
+      }
+      const lockedRes = await fetch(`${baseUrl}/api/v1/explorer/claims/${encodeURIComponent(claimId)}/verify-otp`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({ code: '999999' }),
+      });
+      assert.equal(lockedRes.status, 429);
+      assert.equal(((await lockedRes.json()) as { error: string }).error, 'otp_max_attempts_exceeded');
+
+      // Duplicate review reports by the same user must be deduped (use a third-party org resource so reviewer != owner org)
+      const revTargetEvt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_review_dedupe_target',
+        eventType: 'resource.published',
+        occurredAt: new Date().toISOString(),
+        sourcePlatform: 'whatsads',
+        sourceId: 'biz_rev_dedupe_1',
+        namespacedId: 'whatsads:business:biz_rev_dedupe_1',
+        organizationId: 'org-whatsads-review-dedupe',
+        authorizedPayload: {
+          resourceType: 'business',
+          category: 'electronics',
+          title: 'Boutique Avis Déduplication',
+          shortDescription: 'Boutique tierce pour tester la déduplication des signalements',
+          claimedByOwner: false,
+        },
+      });
+      const rRevTarget = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, revTargetEvt),
+        body: revTargetEvt,
+      });
+      assert.equal(rRevTarget.status, 200);
+      const { explorerId: revTargetId } = (await rRevTarget.json()) as { explorerId: string };
+
+      const revCreate = await fetch(`${baseUrl}/api/v1/explorer/reviews`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({
+          explorerId: revTargetId,
+          rating: 4,
+          comment: 'Avis pour vérifier la déduplication des signalements.',
+        }),
+      });
+      assert.equal(revCreate.status, 201);
+      const revId = ((await revCreate.json()) as { review: { id: string } }).review.id;
+
+      const rep1 = await fetch(`${baseUrl}/api/v1/explorer/reviews/${encodeURIComponent(revId)}/report`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({ notes: 'Premier signalement' }),
+      });
+      assert.equal(rep1.status, 200);
+      const rep1Json = (await rep1.json()) as { review: { abuseReportsCount: number } };
+      assert.equal(rep1Json.review.abuseReportsCount, 1);
+
+      const rep2 = await fetch(`${baseUrl}/api/v1/explorer/reviews/${encodeURIComponent(revId)}/report`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({ notes: 'Doublon signalement même compte' }),
+      });
+      assert.equal(rep2.status, 200);
+      const rep2Json = (await rep2.json()) as { duplicate?: boolean; review: { abuseReportsCount: number } };
+      assert.equal(rep2Json.duplicate, true);
+      assert.equal(rep2Json.review.abuseReportsCount, 1);
+    });
+
+    await test('Audit Regression 4: Private address filter oracle, webhook source-of-truth & foreign demand reply guard', async () => {
+      // Create a product with private residential address (district = SecretDistrict99)
+      const privProd = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Article Domicile Privé Test',
+          shortDescription: 'Produit vendu depuis un domicile strictement privé',
+          category: 'other',
+          visibility: 'public',
+          address: {
+            countryCode: 'BJ',
+            adminLevel1: 'SecretRegion99',
+            adminLevel2: 'Cotonou',
+            adminLevel3: 'SecretArrond99',
+            locality: 'SecretDistrict99',
+            addressKind: 'personal',
+            personalPrivacyLevel: 'private',
+          },
+        }),
+      });
+      assert.equal(privProd.status, 201);
+      const privJson = (await privProd.json()) as { resource: { explorerId: string; namespacedId: string } };
+
+      // Probing via adminLevel1 / arrondissement / district filters MUST return 0 matches
+      const probe = await fetch(`${baseUrl}/api/v1/explorer/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'Article Domicile Privé', district: 'SecretDistrict99' }),
+      });
+      assert.equal(probe.status, 200);
+      const probeJson = (await probe.json()) as { results: Array<{ resource: { explorerId: string } }> };
+      assert.ok(!probeJson.results.some((x) => x.resource.explorerId === privJson.resource.explorerId));
+
+      // Webhook cannot overwrite an Explorer-native (sourceOfTruth='explorer') resource (409)
+      const overwriteEvt = JSON.stringify({
+        contractVersion: EXPLORER_CONTRACT_VERSION,
+        eventId: 'evt_overwrite_native_explorer',
+        eventType: 'resource.updated',
+        occurredAt: new Date(Date.now() + 10_000).toISOString(),
+        sourcePlatform: 'genius-seo',
+        sourceId: privJson.resource.explorerId.replace(/^exp_/, ''),
+        namespacedId: privJson.resource.namespacedId,
+        organizationId: DEFAULT_ORG_ID,
+        authorizedPayload: {
+          title: 'Hijacked Native Product',
+          price: 1,
+        },
+      });
+      const overwriteRes = await fetch(`${baseUrl}/api/v1/explorer/webhook`, {
+        method: 'POST',
+        headers: signWebhookHeaders(TEST_BRIDGE_SECRET, overwriteEvt),
+        body: overwriteEvt,
+      });
+      assert.equal(overwriteRes.status, 409);
+      assert.equal(((await overwriteRes.json()) as { error: string }).error, 'explorer_is_source_of_truth');
+
+      // Demand respond with a foreign explorerId returns 403
+      const myDemands = (await (
+        await fetch(`${baseUrl}/api/v1/explorer/demands/mine`, { headers: adminHeaders })
+      ).json()) as { demands: Array<{ id: string }> };
+      if (myDemands.demands.length > 0) {
+        const badDemResp = await fetch(
+          `${baseUrl}/api/v1/explorer/demands/${encodeURIComponent(myDemands.demands[0].id)}/respond`,
+          {
+            method: 'POST',
+            headers: userHeaders,
+            body: JSON.stringify({
+              explorerId: waProductExplorerId,
+              message: 'Réponse utilisant une ressource tierce interdite',
+            }),
+          }
+        );
+        assert.equal(badDemResp.status, 403);
+      }
     });
   } finally {
     if (proc?.pid) {

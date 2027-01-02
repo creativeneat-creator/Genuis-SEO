@@ -38,6 +38,7 @@ import type {
   WhatsAdsWorthPrediction,
 } from '../../shared/types';
 import { api } from '../lib/api';
+import { ExplorerButton } from './ExplorerButton';
 
 interface WhatsAdsStudioModalProps {
   open: boolean;
@@ -46,6 +47,7 @@ interface WhatsAdsStudioModalProps {
   context?: WhatsAdsContextPrefill | null;
   embeddedMode?: boolean;
   wpEmbedToken?: string;
+  onOpenExplorer?: () => void;
 }
 
 const ALL_SOURCES: Array<{ id: WhatsAdsCampaignSource; labelFr: string; labelEn: string }> = [
@@ -170,6 +172,7 @@ export function WhatsAdsStudioModal({
   context,
   embeddedMode = false,
   wpEmbedToken,
+  onOpenExplorer,
 }: WhatsAdsStudioModalProps) {
   const isFr = lang === 'fr';
   const [resolvedPrefill, setResolvedPrefill] = useState<WhatsAdsContextPrefill | null>(context || null);
@@ -1033,6 +1036,7 @@ export function WhatsAdsStudioModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            {onOpenExplorer && <ExplorerButton variant="solid" onClick={onOpenExplorer} />}
             {status?.connected && (
               <>
                 <button

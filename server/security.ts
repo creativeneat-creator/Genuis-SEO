@@ -121,14 +121,24 @@ export function getWhatsAdsBridgeSecret(): string {
 
 export function getExplorerBridgeConfig() {
   const apiUrl = String(process.env.EXPLORER_API_URL || '').trim().replace(/\/+$/, '');
+  const eventsPath = String(process.env.EXPLORER_EVENTS_PATH || '/api/v1/explorer/webhook').trim();
   const keyId = String(process.env.EXPLORER_KEY_ID || 'genius-seo-explorer-v1').trim();
   const bridgeSecret = String(process.env.EXPLORER_BRIDGE_SECRET || '').trim();
   const webhookSecret = String(process.env.EXPLORER_WEBHOOK_SECRET || bridgeSecret).trim();
+  const previousKeyId = String(process.env.EXPLORER_PREVIOUS_KEY_ID || '').trim();
+  const previousWebhookSecret = String(
+    process.env.EXPLORER_PREVIOUS_WEBHOOK_SECRET || process.env.EXPLORER_PREVIOUS_BRIDGE_SECRET || ''
+  ).trim();
+  const whatsAdsEventsUrl = String(process.env.WHATSADS_EXPLORER_STATS_URL || '').trim().replace(/\/+$/, '');
   return {
     apiUrl,
+    eventsPath: eventsPath.startsWith('/') ? eventsPath : `/${eventsPath}`,
     keyId,
     bridgeSecret,
     webhookSecret,
+    previousKeyId,
+    previousWebhookSecret,
+    whatsAdsEventsUrl,
     remoteConfigured: Boolean(apiUrl && bridgeSecret),
   };
 }
@@ -225,16 +235,18 @@ export function verifyBridgeSignature(options: {
 export function verifyBridgeV1Signature(options: {
   secret: string;
   expectedKeyId?: string;
+  fallbackKeys?: Array<{ keyId?: string; secret: string }>;
   rawBody: string;
   versionHeader?: string;
   keyIdHeader?: string;
   timestampHeader?: string;
   nonceHeader?: string;
   signatureHeader?: string;
-}): { ok: boolean; reason?: string } {
+}): { ok: boolean; reason?: string; matchedKeyId?: string } {
   const {
     secret,
     expectedKeyId: explicitKeyId,
+    fallbackKeys = [],
     rawBody,
     versionHeader,
     keyIdHeader,
@@ -243,22 +255,36 @@ export function verifyBridgeV1Signature(options: {
     signatureHeader,
   } = options;
 
-  if (!secret) return { ok: false, reason: 'bridge_secret_not_configured' };
-  if (!versionHeader || !['v1', '1', '1.0'].includes(versionHeader.trim().toLowerCase())) {
-    return { ok: false, reason: 'invalid_bridge_version' };
-  }
-  if (!keyIdHeader || !keyIdHeader.trim()) {
-    return { ok: false, reason: 'missing_key_id' };
-  }
-  const expectedKeyId = (
+  const primaryKeyId = (
     explicitKeyId ||
     process.env.GENIIS_BRIDGE_KEY_ID ||
     process.env.GENUIS_BRIDGE_KEY_ID ||
     ''
   ).trim();
-  if (expectedKeyId && keyIdHeader.trim() !== expectedKeyId) {
+
+  const candidateKeys: Array<{ keyId: string; secret: string }> = [];
+  if (secret) candidateKeys.push({ keyId: primaryKeyId, secret });
+  for (const fk of fallbackKeys) {
+    if (fk.secret && fk.secret.trim()) {
+      candidateKeys.push({ keyId: (fk.keyId || '').trim(), secret: fk.secret.trim() });
+    }
+  }
+
+  if (candidateKeys.length === 0) return { ok: false, reason: 'bridge_secret_not_configured' };
+  if (!versionHeader || !['v1', '1', '1.0'].includes(versionHeader.trim().toLowerCase())) {
+    return { ok: false, reason: 'invalid_bridge_version' };
+  }
+  const incomingKeyId = (keyIdHeader || '').trim();
+  if (!incomingKeyId) {
+    return { ok: false, reason: 'missing_key_id' };
+  }
+
+  // Match active or rotation-window previous key by keyId
+  const matchingCandidates = candidateKeys.filter((k) => !k.keyId || k.keyId === incomingKeyId);
+  if (matchingCandidates.length === 0) {
     return { ok: false, reason: 'unknown_bridge_key_id' };
   }
+
   if (!timestampHeader) return { ok: false, reason: 'missing_timestamp_header' };
   const tsNum = Number(timestampHeader);
   const parsedMs = Number.isFinite(tsNum)
@@ -278,8 +304,18 @@ export function verifyBridgeV1Signature(options: {
     for (const [k, exp] of seenBridgeNonces.entries()) {
       if (exp < now) seenBridgeNonces.delete(k);
     }
+    // Hard cap against memory exhaustion if flooded with valid nonces inside TTL
+    if (seenBridgeNonces.size > 20000) {
+      const excess = seenBridgeNonces.size - 15000;
+      let removed = 0;
+      for (const k of seenBridgeNonces.keys()) {
+        seenBridgeNonces.delete(k);
+        removed += 1;
+        if (removed >= excess) break;
+      }
+    }
   }
-  const nonceKey = `${keyIdHeader.trim()}:${nonce}`;
+  const nonceKey = `${incomingKeyId}:${nonce}`;
   const existingExp = seenBridgeNonces.get(nonceKey);
   if (existingExp && existingExp > now) {
     return { ok: false, reason: 'nonce_replay_detected' };
@@ -290,13 +326,14 @@ export function verifyBridgeV1Signature(options: {
   }
 
   // Strictly bind HMAC signature to timestamp, nonce, and rawBody to guarantee replay protection integrity
-  const expectedSig = computeHmacHex(secret, `${timestampHeader}.${nonce}.${rawBody}`);
-  if (!safeCompareHex(signatureHeader, expectedSig)) {
+  const signedInput = `${timestampHeader}.${nonce}.${rawBody}`;
+  const validCandidate = matchingCandidates.find((c) => safeCompareHex(signatureHeader, computeHmacHex(c.secret, signedInput)));
+  if (!validCandidate) {
     return { ok: false, reason: 'invalid_hmac_signature' };
   }
 
   seenBridgeNonces.set(nonceKey, now + NONCE_TTL_MS);
-  return { ok: true };
+  return { ok: true, matchedKeyId: incomingKeyId };
 }
 
 export function signSsoSessionCookie(payload: {

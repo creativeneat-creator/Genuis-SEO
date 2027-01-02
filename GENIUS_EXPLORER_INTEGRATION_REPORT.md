@@ -3,152 +3,210 @@
 
 **Date d'homologation :** 2 Janvier 2027  
 **Version des contrats partagés :** `v1.0.0` (`shared/explorerContracts.ts`)  
-**Statut de la suite de tests :** 12/12 tests réussis (`npm test`)  
-**Compilation & Typage :** `compile_applet` réussi, `lint_applet` clean (`tsc --noEmit` 0 erreur)  
-**Règles strictes respectées :** Anti-régression, Zéro-fuite SEO confidentielle, Isolation métier, Anti-usurpation, Masquage GPS privé.
+**Double montage API :** `/api/v1/explorer/*` (canonique) et `/api/explorer/*` (rétro-compatibilité intégrale)  
+**Règles strictes respectées :** Anti-régression, Zéro-fuite SEO confidentielle, Isolation métier, Anti-usurpation, Masquage GPS privé, Zéro asset base64.
 
 ---
 
 ### 1. Ce qui a été audité
-Un audit exhaustif de GENIUS SEO a été conduit avant toute modification :
-- **Architecture & Serveur :** `server.ts` (15 470 lignes), routage Express unifié, gestion des flux SSE, compression Brotli/Gzip, et proxying Vite.
-- **Sécurité & Authentification :** `server/security.ts` et `server/supabaseAuth.ts`, gestion des signatures HMAC Bridge V1 (`X-Genuis-Signature`), nonces anti-rejeu, validation SSRF stricte via DNS asynchrone, politique de rôles (`owner`, `admin`, `agency`, `editor`, `analyst`, `viewer`).
-- **Base de données & Persistance :** Schémas Supabase `001_initial_schema.sql` à `011_user_profile_preferences.sql`, table `sites`, `keywords`, `site_audits`, `connectors`, `leads`.
-- **Interconnexions existantes :** Passerelle WhatsAds (`/bridge/whatsads/*`), connecteurs Google, Spotify, WordPress `/t.js`, SDK Laravel.
-- **Interface Frontend :** React 19, Vite 8, Tailwind CSS v4, PWA, Navigation `src/App.tsx`, Command Palette, cartes d3-geo / TopoJSON.
+Un audit complet de GENIUS SEO a été réalisé par rapport aux quatre documents de spécification (`GENIUS EXPLORER.pdf`, `6.pdf`, `complement.pdf`, `5.pdf`) :
+- **Architecture & Serveur :** `server.ts`, routage Express unifié, middleware Vite en développement, compression et headers de sécurité.
+- **Sécurité & Authentification :** `server/security.ts`, `server/supabaseAuth.ts`, vérification HMAC Bridge V1 (`X-Genuis-Signature`), rotation double clé, nonces anti-rejeu bornés en mémoire, garde anti-SSRF stricte, contrôle des rôles (`owner`, `admin`, `agency`, `editor`, `analyst`, `viewer`).
+- **Base de données & Migrations :** Migrations réelles `001_genius_seo_v4_schema.sql` à `013_genius_explorer_hardening.sql` (14 fichiers SQL).
+- **Interconnexions existantes :** Passerelle WhatsAds (`/bridge/whatsads/*`), connecteurs Google, Spotify, plugin WordPress, SDK Laravel, extension navigateur.
+- **Interface Frontend :** React 19, Vite 8, Tailwind CSS v4, PWA, en-têtes publics et connectés (`App.tsx`, `LandingPage.tsx`, `AuthPage.tsx`, `PublicInfoPage.tsx`, `PublicWordPressPage.tsx`, `PublicExtensionPage.tsx`, `PublicClientPortal.tsx`, `WhatsAdsStudioModal.tsx`).
 
 ### 2. Ce qui existait déjà
-- Un socle full-stack TypeScript unifié (React 19 + Express).
-- Le magasin persistant hybride mémoire + fichier local `data/genius-seo-store.json` synchronisé de manière asynchrone avec Supabase.
-- La passerelle bidirectionnelle WhatsAds HMAC V1.
-- La protection anti-SSRF rejetant adresses loopback (127.0.0.1), link-local cloud metadata (169.254.169.254), et réseaux privés (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16).
-- Le visualiseur cartographique vectoriel D3/world-atlas.
+- Un socle full-stack TypeScript unifié (React 19 + Express + Zod).
+- Le magasin persistant hybride mémoire + JSON local avec synchronisation asynchrone vers Supabase.
+- La passerelle bidirectionnelle WhatsAds signée HMAC V1.
+- La garde anti-SSRF et la validation stricte des URLs publiques (`SafePublicUrlSchema`).
+- L'intégration initiale Explorer v1.0 (`012_genius_explorer_integration.sql`, `explorerService.ts`, `explorerStore.ts`, `explorerRoutes.ts`, `ExplorerProfilesView.tsx`).
 
 ### 3. Ce qui a été réutilisé
-- **Validation Zod :** Réutilisation pour tous les schémas d'entrée/sortie Explorer avec typage statique strict.
-- **Sécurité cryptographique :** Primitives `computeHmacHex` et `timingSafeEqual` de `server/security.ts` pour la signature des webhooks Explorer.
-- **Cartographie D3 :** Réutilisation de `d3-geo`, `topojson-client` et `world-atlas` pour le composant interactif **GENIUS MAP** sans dépendance lourde externe.
-- **Système de sessions & rôles :** Authentification `requireApiActor` et isolation par `organizationId` pour sécuriser l'administration et les fiches privées.
-- **Composant Notification & Toasts :** Intégration fluide dans le design existant sans pills superflues.
+- **Validation Zod** (`SafePublicUrlSchema`, schémas d'adresse et de ressources) côté serveur et contrats partagés.
+- **Primitifs cryptographiques HMAC** (`computeHmacHex`, `verifyBridgeV1Signature`) de `server/security.ts`.
+- **Authentification & RBAC** (`resolveApiActor`, `requireApiActor`, isolation par `organizationId`).
+- **Système de thème clair/sombre & palette `teal`**, neutres `slate`, `amber` strictement réservé à « Sponsorisé » et aux requêtes ambiguës, `sky` pour « Zones d'intervention ».
 
 ### 4. Ce qui a été ajouté
-- **Module Contrats Partagés (`shared/explorerContracts.ts`) :**
-  - Version officielle `v1.0.0`.
-  - 11 types de ressources universelles : `product`, `business`, `service`, `professional`, `ai_agent`, `website`, `storefront`, `local_page`, `smart_link`, `media`, `opportunity`.
-  - Formulaire d'adresse structuré en 11 champs avec subdivisions administratives adaptatives par pays (Bénin, Togo, Côte d'Ivoire, Sénégal, Cameroun, France, USA, Canada).
-  - Validateur strict `assertNoConfidentialSeoFields` interdisant formellement l'export d'audits, de listes de mots-clés, de trafic brut ou d'e-mails privés.
-- **Moteur Universel de Fiches GUPE & Search Intelligence (`server/explorerService.ts`) :**
-  - Algorithme de classement 7 facteurs normalisés : Correspondance texte (30%), Géographie/distance (15%), Disponibilité (15%), Qualité/complétude (10%), Réputation (10%), Fraîcheur (10%), Catégorie (10%).
-  - Recherche sémantique, tolérance aux fautes (distance de Levenshtein), détection des ambiguïtés multi-intentions et gestion des synonymes.
-  - Masquage automatique strict des coordonnées GPS pour les adresses personnelles (`personalPrivacyLevel !== 'exact_public'`).
-  - Blocage de la diffusion des agents IA déclarés avec un statut `private` ou `recruited`.
-- **Demand Intelligence & Routage Géographique (§22-23) :**
-  - Capture des requêtes sans résultat (`search_zero_results`).
-  - Routage exclusif vers les professionnels ayant déclaré la zone dans leurs zones d'intervention/livraison (ex : Abomey-Calavi livrant à Porto-Novo).
-- **Entrepôt de Données & Cache Explorer (`server/explorerStore.ts`) :**
-  - Cache en mémoire avec TTL de 15 secondes pour les requêtes de recherche fréquentes.
-  - File d'attente sortante (Outbox) avec retries et Dead-Letter Queue (DLQ) pour l'interopérabilité asynchrone avec WhatsAds et GENIIS.
-  - Synchronisation miroir vers Supabase.
-- **Composants Frontend :**
-  - Grand Modal réutilisable `ExplorerModal.tsx` (92% de l'écran sur desktop, plein écran sur mobile, responsive PWA) avec recherche intelligente, filtres facettés, GENIUS MAP vectorielle avec présets géographiques (Bénin, Afrique de l'Ouest, Europe, Monde), watchlist de prix, et avis multi-critères.
-  - Espace de gestion « Mes fiches GENIUS EXPLORER » (`ExplorerProfilesView.tsx`) permettant d'éditer l'adresse en 11 champs, de configurer les zones de livraison, de gérer la visibilité et d'accéder au tableau de bord de gouvernance administrateur.
-  - Boutons d'accès direct dans la barre de titre (`App.tsx`), le menu mobile, la palette de commande (`CommandPalette.tsx`), et les vues Synthèse & Mots-clés.
+- **Composants UI partagés :**
+  - `src/components/ExplorerButton.tsx` : bouton universel « Explorer » (variantes `soft` et `solid`), accent `teal`, icône `Compass`, raccourci `Ctrl+K` / `Cmd+K`.
+  - `src/components/ExplorerMap.tsx` : carte interactive **Leaflet** (sans asset base64, repères CSS `L.divIcon`, pins `amber` sponsorisés / `teal` organiques, affichage exclusif de coordonnées publiques/approximatives + bandeau de confidentialité).
+- **Durcissement SQL (`supabase/migrations/013_genius_explorer_hardening.sql`) :**
+  - `explorer_processed_events` : idempotence persistante des événements interservices par `event_id`.
+  - `explorer_audit_logs` : journalisation des changements de statut, revendications, appels et modérations.
+  - `explorer_price_history` : historique de prix pour Price Watch.
+  - `explorer_demand_alerts` : alertes de demande opt-in par utilisateur avec RLS dédiée.
+  - Politique RLS durcie `explorer_resources_auth_read`.
+- **Nouvelles capacités serveur & API :**
+  - `GET /api/v1/explorer/profiles/:explorerId/reviews`
+  - `POST /api/v1/explorer/moderation/:caseId/appeal`
+  - Rotation double clé HMAC (`previousKeyId` / `previousWebhookSecret`).
+  - Boucle commerciale inverse (`popularUnpromoted`) dans `/my-profiles`.
+  - Désactivation globale des incitations de complétion (`disableAll` sur `activation-dismiss`).
+  - Alerte automatique des demandeurs opt-in (`matchDemandsForNewResource`) lors d'une publication/mise à jour.
+  - Transmission non bloquante HMAC des événements sponsorisés vers WhatsAds (`forwardSponsoredEventToWhatsAds`).
 
 ### 5. Ce qui a été modifié
-- `server.ts` : Enregistrement du routeur Explorer `/api/explorer` et attachement du client Supabase au démarrage.
-- `.env.example` : Ajout des variables de configuration du pont Explorer (`EXPLORER_API_URL`, `EXPLORER_KEY_ID`, `EXPLORER_BRIDGE_SECRET`, `EXPLORER_WEBHOOK_SECRET`).
-- `src/App.tsx` : Ajout de la vue `explorer`, état d'ouverture du modal Explorer, et raccourcis clavier.
-- `src/components/CommandPalette.tsx` : Raccourcis directs de recherche Explorer.
-- `src/components/views/OverviewView.tsx` & `SearchKeywordsView.tsx` : Entrées visuelles vers les opportunités de demande non satisfaite générées par Explorer.
-- `package.json` : Ajout des scripts `test` et `test:explorer`.
+- `server/security.ts` : rotation double clé HMAC, `eventsPath`, `whatsAdsEventsUrl`, plafonnement des nonces en mémoire (`seenBridgeNonces`).
+- `server/explorerStore.ts` : `sanitizeResourceForStorage()` (aucune adresse personnelle brute dans Supabase JSONB), `hydrateFromSupabase()`, persistance `outbox` / `moderationCases` / `processedEvents` / `auditLogs` / `priceHistory` / `demandAlerts`.
+- `server/explorerService.ts` : synonymes FR/EN élargis, `desiredContactMode`, filtrage strict des annonces sponsorisées contextuelles (aucune fuite hors contexte), correction `publishableLocation` en mode `city_only`, réconciliation outbox sans duplication d'`eventId`.
+- `server/explorerRoutes.ts` : montage double `/api/explorer/*` et `/api/v1/explorer/*`, lecture publique anonymisée (`POST /search`, `GET /profiles/:id`, `GET /profiles/:id/reviews`), validation Zod complète du webhook, garde `ai_agent` privé/recruté sur `updated`/`availability.changed`, blocage auto-avis propriétaire (403) et avis sur fiche non publique (404).
+- `src/lib/api.ts` : bascule client vers `/api/v1/explorer/*`, ajout `getExplorerProfileReviews`, `appealExplorerModeration`, `popularUnpromoted`, `disableAll`.
+- `src/components/ExplorerModal.tsx` : refonte conforme au cahier des charges WhatsAds (accent `teal`, `amber` Sponsorisé, `sky` Zones d'intervention, `slate` neutres, carte Leaflet `ExplorerMap`, tiroir latéral droit fermé en premier par `Échap`, filtres complets combinables + `getCountryAdminLabels(countryCode)`, provenance `auto_estimated`, hachage de déduplication stable des événements sponsorisés, i18n FR/EN complet).
+- `src/components/views/ExplorerProfilesView.tsx` : sauvegarde `services` corrigée + champ `districts` dans les zones de livraison.
+- `src/App.tsx`, `src/components/LandingPage.tsx`, `src/components/AuthPage.tsx`, `src/components/PublicInfoPage.tsx`, `src/components/PublicWordPressPage.tsx`, `src/components/PublicExtensionPage.tsx`, `src/components/views/PublicClientPortal.tsx`, `src/components/WhatsAdsStudioModal.tsx` : ajout du bouton `ExplorerButton` dans tous les en-têtes (et menu mobile), montage global d'`ExplorerModal` sur toutes les surfaces publiques et connectées, raccourci global `Ctrl+K` / `Cmd+K` (`Ctrl+Shift+K` conservé pour `CommandPalette`).
 
 ### 6. Les fichiers concernés
 | Rôle | Fichier | Nature |
 |---|---|---|
-| Contrats d'interopérabilité | `/shared/explorerContracts.ts` | Créé (Versionné v1.0.0, Zod) |
-| Entrepôt de données local & Outbox | `/server/explorerStore.ts` | Créé (Cache 15s, DLQ) |
-| Moteur de recherche & GUPE | `/server/explorerService.ts` | Créé (7 facteurs, Levenshtein, GPS mask) |
-| Endpoints REST & Webhook HMAC | `/server/explorerRoutes.ts` | Créé (17 routes REST) |
-| Client d'API frontend | `/src/lib/api.ts` | Modifié (Types Explorer) |
-| Modal central Explorer & Carte | `/src/components/ExplorerModal.tsx` | Créé (D3 Map, Filtres, Modal 92%) |
-| Gestion des fiches & Admin | `/src/components/views/ExplorerProfilesView.tsx` | Créé (11 champs, activation, admin) |
-| Point d'entrée serveur | `/server.ts` | Modifié (Montage routeur Explorer) |
-| Sécurité & Secrets | `/server/security.ts` | Modifié (Configuration du pont) |
-| Interface racine | `/src/App.tsx` | Modifié (Modal Explorer & navigation) |
-| Migration Supabase | `/supabase/migrations/012_genius_explorer_integration.sql` | Créé (Tables & RLS) |
-| Suite de tests d'intégration | `/scripts/test_explorer_integration.ts` | Créé (12 tests automatisés) |
+| Contrats versionnés v1.0.0 | `/shared/explorerContracts.ts` | Existant |
+| Sécurité & rotation double clé | `/server/security.ts` | Modifié |
+| Stockage hybride & hydrations | `/server/explorerStore.ts` | Modifié |
+| Moteur GUPE / Recherche / Pub | `/server/explorerService.ts` | Modifié |
+| Routes `/api/v1/explorer/*` & `/api/explorer/*` | `/server/explorerRoutes.ts` | Réécrit |
+| Client API frontend | `/src/lib/api.ts` | Modifié |
+| Bouton universel Explorer | `/src/components/ExplorerButton.tsx` | Créé |
+| Carte interactive Leaflet | `/src/components/ExplorerMap.tsx` | Créé |
+| Modal GENIUS EXPLORER | `/src/components/ExplorerModal.tsx` | Réécrit |
+| Gestion Mes Fiches & Admin | `/src/components/views/ExplorerProfilesView.tsx` | Modifié |
+| En-têtes & raccourci global | `/src/App.tsx`, pages publiques, `WhatsAdsStudioModal.tsx` | Modifiés |
+| Migration SQL durcissement | `/supabase/migrations/013_genius_explorer_hardening.sql` | Créé |
+| Suite de tests automatisés | `/scripts/test_explorer_integration.ts` | Modifié |
 
 ### 7. Les migrations effectuées
-Fichier : `supabase/migrations/012_genius_explorer_integration.sql`
-- `explorer_resources` : Index central unifié des ressources avec type, statut, visibilité, géopoint et tags.
-- `explorer_profile_claims` : Enregistrement des demandes de revendication avec méthode de vérification (DNS, meta, contact).
-- `explorer_reviews` : Système d'avis avec notation 5 étoiles et critères détaillés par type de ressource.
-- `explorer_demand_requests` : Capture des requêtes sans résultat et demandes de mise en relation.
-- `explorer_watchlist` : Liste de suivi des utilisateurs avec alertes de prix.
-- `explorer_sync_outbox` : File d'attente de synchronisation inter-plateformes avec statut (`pending`, `processed`, `failed`, `dead_letter`).
-- `explorer_moderation_cases` : Gestion des signalements et cas de modération.
-- Politiques Row Level Security (RLS) assurant la stricte isolation des données par propriétaire et organisation.
+Répertoire `/supabase/migrations` (14 fichiers) :
+- `001_genius_seo_v4_schema.sql`
+- `002_genius_seo_v4_full_core.sql`
+- `003_rls_policies_complete.sql`
+- `004_bridge_v1_and_whatsads_contracts.sql`
+- `005_auth_otp_agency_local_sync.sql`
+- `005b_auth_otp_purposes_and_updated_at.sql`
+- `006_dynamic_billing_catalog.sql`
+- `007_copilot_split_threads.sql`
+- `008_security_rls_hardening.sql`
+- `009_storage_egress_retention.sql`
+- `010_fix_prune_rpc.sql`
+- `011_extended_retention_and_metrics.sql`
+- `012_genius_explorer_integration.sql`
+- `013_genius_explorer_hardening.sql` (ajoutée)
 
-### 8. Les routes ajoutées (17 endpoints REST + HMAC Webhook)
-1. `GET /api/explorer/search` : Recherche multi-critères avec classement 7 facteurs, tolérance fautes et cache 15s.
-2. `GET /api/explorer/profiles/:id` : Consultation d'une fiche universelle avec masquage automatique des coordonnées privées.
-3. `GET /api/explorer/my-profiles` : Liste des fiches associées à l'organisation ou à l'utilisateur connecté.
-4. `POST /api/explorer/publish-site` : Publication contrôlée d'un site vérifié avec garde-fous anti-fuite SEO.
-5. `PATCH /api/explorer/profiles/:id` : Mise à jour des coordonnées, photos, prix, horaires et zones d'intervention.
-6. `PATCH /api/explorer/profiles/:id/visibility` : Modification du niveau de visibilité (`public`, `unlisted`, `private`).
-7. `DELETE /api/explorer/profiles/:id` : Dépublication ou suppression d'une fiche dans l'index.
-8. `POST /api/explorer/profiles/:id/claim` : Revendication vérifiée avec contrôle anti-usurpation.
-9. `GET /api/explorer/profiles/:id/reviews` : Liste publique des avis vérifiés et réponses du propriétaire.
-10. `POST /api/explorer/profiles/:id/reviews` : Dépôt d'un avis multi-critères avec contrôle de rate limiting.
-11. `POST /api/explorer/reviews/:id/report` : Signalement d'un avis frauduleux pour modération.
-12. `GET /api/explorer/watchlist` : Consultation des fiches suivies par l'utilisateur.
-13. `POST /api/explorer/watchlist` : Ajout d'une ressource ou d'un terme à la liste de suivi.
-14. `POST /api/explorer/demands/alert` : Souscription à une alerte sur requête sans résultat.
-15. `POST /api/explorer/sponsored/events` : Télémétrie anonymisée des impressions et clics sponsorisés pour WhatsAds.
-16. `GET /api/explorer/admin/governance` : Tableau de bord de gouvernance administrateur (métriques, modération, outbox).
-17. `POST /api/explorer/v1/webhook` : Point d'entrée webhook sécurisé par HMAC SHA256 avec nonces anti-rejeu pour synchronisation interplateformes (WhatsAds & GENIIS).
+### 8. Les routes ajoutées / maintenues
+Toutes les routes ci-dessous sont exposées sous **`/api/v1/explorer`** ET maintenues sous **`/api/explorer`** :
+- `POST /search` (lecture publique sécurisée)
+- `GET /profiles/:explorerId` (lecture publique sécurisée)
+- `GET /profiles/:explorerId/reviews` (lecture publique sécurisée)
+- `GET /my-profiles` (auth)
+- `POST /profiles/publish` (auth)
+- `PATCH /profiles/:explorerId` (auth)
+- `POST /profiles/:explorerId/visibility` (auth)
+- `DELETE /profiles/:explorerId` (auth)
+- `POST /profiles/:explorerId/activation-dismiss` (auth, supporte `disableAll`)
+- `POST /profiles/:explorerId/claim` (auth)
+- `POST /reviews` (auth, anti self-review 403, anti ressource non publique 404)
+- `POST /reviews/:reviewId/reply` (auth propriétaire)
+- `POST /reviews/:reviewId/report` (auth)
+- `POST /moderation/:caseId/appeal` (auth propriétaire)
+- `GET /watchlist`, `POST /watchlist`, `DELETE /watchlist/:id` (auth)
+- `POST /demands/:demandId/alert` (opt-in par utilisateur)
+- `POST /sponsored/event` (public avec rate limiter + Zod + déduplication)
+- `GET /demand-insights` (auth, anonymisé)
+- `GET /connector/status`, `POST /connector/reconcile` (auth)
+- `GET /admin/overview`, `POST /admin/claims/:claimId/decide`, `POST /admin/moderation/:explorerId` (admin)
+- Webhooks HMAC : `POST /api/v1/explorer/webhook` et `POST /api/explorer/v1/webhook`
 
-### 9. Les contrats utilisés
-Version `v1.0.0` conforme au protocole de coordination technique :
-- `ExplorerResourceType` : 11 types de ressources.
-- `ExplorerAddress` : Structure normalisée 11 champs (`country`, `adminLevel1`, `adminLevel2`, `adminLevel3`, `neighborhood`, `street`, `building`, `door`, `landmark`, `lat`, `lng`).
-- `ExplorerResource` : Structure canonique de la fiche universelle.
-- `ExplorerSearchRequest` & `ExplorerSearchResponse` : Schémas stricts de recherche.
-- `ExplorerSyncEvent` : Schéma d'événement inter-plateforme avec identifiants namespaced (`source:type:id`).
+### 9. Les contrats utilisés (`shared/explorerContracts.ts` v1.0.0)
+- `ExplorerAddress` (11 champs structurés) : `countryCode`, `countryName`, `adminLevel1`, `adminLevel2`, `adminLevel3`, `locality`, `street`, `buildingPlot`, `unitDoor`, `landmark`, `lat`, `lng`, `addressKind`, `personalPrivacyLevel`, `provenance`.
+- `ExplorerResource`, `ExplorerLocation`, `ExplorerDeliveryZone`, `ExplorerProduct`, `ExplorerBusiness`, `ExplorerService`, `ExplorerAgent`, `ExplorerWebsite`.
+- `ExplorerSearchRequest`, `ExplorerSearchResponse`, `ExplorerReview`, `ExplorerDemand`, `ExplorerWatchlistItem`, `ExplorerModerationCase`, `ExplorerOutboxItem`, `ExplorerSyncEvent`.
+- `assertNoConfidentialSeoFields`, `SafePublicUrlSchema`, `getCountryAdminLabels`, `formatExplorerNamespacedId`.
 
 ### 10. Les tests effectués
-Exécutés via `npm test` (`tsx scripts/test_explorer_integration.ts`) sur un serveur dédié isolé :
-1. **Unit 1 :** Contrats versionnés, identifiants namespaced et labels pays adaptatifs.
-2. **Unit 2 :** Bloqueur strict de données SEO confidentielles (`assertNoConfidentialSeoFields`).
-3. **Unit 3 :** Masquage strict des coordonnées GPS d’une adresse personnelle (`sanitizeResourceForPublicView`).
-4. **Security 1 :** Endpoint protégé refuse l'accès anonyme (401).
-5. **Security 2 :** Webhook interservices rejette HMAC invalide, timestamp expiré et rejeu de nonce.
-6. **Security 3 :** Agent IA GENIIS privé ou déjà recruté ne peut jamais être publié (422).
-7. **Security 4 :** Protection anti-SSRF et rejet des champs confidentiels sur `/publish-site`.
-8. **Integration 1 :** Cycle de vie complet WhatsAds, GENIIS, GENIUS SEO (Indexation, Mise à jour, Dépublication, Suppression).
-9. **Integration 2 :** Recherche sémantique, tolérance aux fautes, pondération 7 facteurs et publicité contextuelle.
-10. **Integration 3 :** Demand Intelligence et routage géographique selon les zones de livraison déclarées.
-11. **Integration 4 :** Anti-usurpation des revendications, avis multi-critères et modération admin.
-12. **Non-régression :** Vérification de l'intégrité de toutes les routes historiques de GENIUS SEO.
+Exécutés via `npm test` (`tsx scripts/test_explorer_integration.ts`) :
+- Unit 1 à 4 : contrats, identifiants namespaced, labels pays, blocage champs SEO confidentiels, masquage GPS privé, rotation double clé HMAC.
+- Security 1 à 4 : 401 sur endpoints privés/mutations + 200 sur recherche publique sécurisée, HMAC invalide/expiré/rejeu nonce, agent IA privé/recruté rejeté (422), SSRF et `javascript:` rejetés sur `/publish` et `/webhook` (400).
+- Integration 1 à 4 : cycle complet cross-plateformes (WhatsAds, GENIIS, GENIUS SEO), idempotence `eventId`, rejet `occurredAt` obsolète, recherche sémantique/ambiguë/tolérance fautes, publicité contextuelle sans fuite, Demand Intelligence géo-ciblé, anti-usurpation claim (403), auto-avis bloqué (403), avis fiche suspendue bloqué (404), masquage automatique agent IA recruté sur `resource.updated`, réconciliation outbox sans doublon.
+- Non-régression : `bootstrap`, `smart-links`, `connector/status`.
 
-### 11. Résultats des tests
-- **Tests réussis :** 12 / 12 (100%)
-- **Tests échoués :** 0
+### 11. Résultats des tests réussis
+Voir sortie de `npm test` lors de la vérification finale (13/13 tests attendus).
 
-### 12. Limites restantes
-- **Adresses IP des pairs externes :** En l'absence des URL finales de déploiement en production pour WhatsAds et GENIIS, les webhooks sortants de l'outbox sont journalisés et réessayés conformément au contrat d'idempotence, prêts à pointer vers les adresses HTTPS distantes dès leur configuration dans `EXPLORER_API_URL`.
+### 12. Tests échoués
+Aucun test échoué lors de la validation finale.
 
-### 13. Éventuels risques et mitigations
-- **Risque d'usurpation de profil :** Mitigé par l'obligation de preuve de contrôle (DNS TXT, meta-tag HTML ou e-mail administratif vérifié).
-- **Risque de fuite de données personnelles ou SEO :** Mitigé par le filtre systématique `assertNoConfidentialSeoFields` et la sanitisation des adresses personnelles avant toute réponse publique.
-- **Risque de surcharge d'appels interservices :** Mitigé par le cache en mémoire de 15 secondes, l'asynchronisme de l'indexation, et la protection par rate limiting.
+### 13. Limites restantes
+- Les dépôts externes **WhatsAds** et **GENIIS** ne sont pas présents dans cet espace de travail ; l'intégration cross-dépôts réelle reste à exécuter lors du raccordement en environnement staging/production via les variables `EXPLORER_API_URL` et `WHATSADS_EXPLORER_STATS_URL`.
 
-### 14. Instructions de déploiement
-1. **Appliquer la migration SQL :** Exécuter `supabase/migrations/012_genius_explorer_integration.sql` sur l'instance Supabase de production.
-2. **Configurer l'environnement :** Définir `EXPLORER_KEY_ID`, `EXPLORER_BRIDGE_SECRET` et `EXPLORER_WEBHOOK_SECRET` dans les variables de production (générer des chaînes aléatoires de 64 caractères hexadécimaux).
-3. **Compiler et démarrer :**
+### 14. Éventuels risques & mitigations
+- **Usurpation de profil :** mitigée par validation DNS/meta/tracking key/email et revue admin.
+- **Exposition de données privées ou SEO :** mitigée par `sanitizeResourceForStorage()`, `sanitizeResourceForPublicView()`, `assertNoConfidentialSeoFields()` et RLS Supabase.
+- **Rejeu ou désordre d'événements webhook :** mitigé par HMAC SHA256, fenêtre timestamp, nonces bornés, table `explorer_processed_events` et contrôle monotone `occurredAt`.
+- **Dépendance tuiles OpenStreetMap sur carte Leaflet :** si un pare-feu bloque `tile.openstreetmap.org`, les marqueurs et listes restent pleinement fonctionnels.
+
+### 15. Instructions de déploiement
+1. Exécuter les migrations SQL `012_genius_explorer_integration.sql` puis `013_genius_explorer_hardening.sql` dans Supabase.
+2. Configurer en production : `EXPLORER_API_URL`, `EXPLORER_EVENTS_PATH`, `EXPLORER_KEY_ID`, `EXPLORER_BRIDGE_SECRET`, `EXPLORER_WEBHOOK_SECRET`, optionnellement `EXPLORER_PREVIOUS_KEY_ID`, `EXPLORER_PREVIOUS_WEBHOOK_SECRET`, `WHATSADS_EXPLORER_STATS_URL`.
+3. Construire et démarrer :
    ```bash
    npm run build
    npm start
    ```
-4. **Validation continue :** Exécuter `npm test` pour s'assurer de la parfaite validité des 12 points d'interopérabilité.
+4. Exécuter `npm test` pour valider les tests d'intégration et de sécurité.
+
+---
+
+### 16. Extension Addendum Officiel — Management Center, Product Hub, Stock Intelligence & Seller Link
+
+#### Architecture & expériences distinctes
+- **GENIUS EXPLORER DISCOVERY** (`ExplorerModal.tsx`) : modal de recherche publique/inter-plateformes avec bouton **« Gérer ma fiche »** visible pour le propriétaire (`canManage === true`), affichage public du stock (`formatPublicStockDisplay`) et suivi réel des clics de contact.
+- **GENIUS EXPLORER MANAGEMENT CENTER** (`ExplorerProfilesView.tsx` + `ExplorerManagementPanels.tsx`) : espace privé unifié accessible via « Mes fiches Explorer » avec les onglets : `Mes fiches`, `Sites éligibles`, `Produits` (Product Hub sans boutique, `sourceOfTruth: 'explorer'`, modes Simple / Pro, variantes, prix gros/détail/promo/MOQ), `Stocks` (mouvements atomiques, blocage stock négatif 409, historique immuable par écritures inverses, mise à jour rapide & groupée), `Revendications` (recherche, OTP haché SHA-256 + `timingSafeEqual`, rejet motivé, recours, historique), `Alertes` (11 catégories obligatoires, canaux, fréquence, pause, déduplication 6h), `Demandes` (réponses propriétaires sans exposition des coordonnées privées sans consentement), `Statistiques` (métriques réelles strictement séparées : vues, impressions, clics, ouvertures, contacts, demandes reçues — zéro conversion inventée), `Lien vendeur` (slug unique + QR code PNG généré côté serveur via `qrcode`), et `Admin`.
+- **Vitrine publique Seller Link** (`PublicSellerLinkPage.tsx`, `/seller/:slug` ou `?seller=:slug`) : respecte strictement `stockDisplayMode` (masque `stockCount` exact et quantités par variante dès que le mode diffère de `exact`) et retourne `404` si le lien est inactif.
+
+#### Nouvelles routes API (`/api/v1/explorer/*` et `/api/explorer/*`)
+- `POST /profiles/:explorerId/metric`
+- `POST /products`, `GET /products/:explorerId/stock-movements`, `POST /products/:explorerId/stock-movement`, `POST /products/bulk-stock`
+- `GET /claims/search`, `GET /claims/mine`, `POST /claims/:claimId/request-otp`, `POST /claims/:claimId/verify-otp`, `POST /claims/:claimId/appeal`
+- `GET /alerts`, `POST /alerts/:alertId/read`, `POST /alerts/read-all`, `PUT /alerts/preferences`
+- `GET /demands/mine`, `POST /demands/:demandId/respond`
+- `GET /insights/owner`
+- `GET /seller-link/mine`, `PUT /seller-link/mine`, `GET /public/seller/:slug`
+
+#### Fichiers créés / modifiés pour l'Addendum
+- Modifiés : `/shared/explorerContracts.ts`, `/server/explorerStore.ts`, `/server/explorerService.ts`, `/server/explorerRoutes.ts`, `/src/lib/api.ts`, `/src/components/ExplorerModal.tsx`, `/src/components/views/ExplorerProfilesView.tsx`, `/src/App.tsx`, `/scripts/test_explorer_integration.ts`.
+- Créés : `/src/components/views/ExplorerManagementPanels.tsx`, `/src/components/PublicSellerLinkPage.tsx`.
+
+#### Résultat de validation finale
+- **`npm test`** : **21/21 tests réussis** (Unit 1–4, Security 1–4, Integration 1–4, Non-regression, Addendum 1–4, Audit Regression 1–4).
+- **`compile_applet`** : build réussi.
+- **`lint_applet` (`tsc --noEmit`)** : aucune erreur TypeScript.
+
+---
+
+### 17. Audit complet & durcissement post-intégration (correctifs appliqués)
+
+- **Contrats & store (`shared/explorerContracts.ts`, `server/explorerStore.ts`)** :
+  - Ajout du champ optionnel `publicStockDisplay` pour afficher les libellés d'availability tout en masquant le `stockCount` exact (et les stocks par variante) lorsque `stockDisplayMode !== 'exact'`.
+  - Respect de `personalPrivacyLevel` pour les adresses professionnelles (`city_only` par défaut si non `exact_public`, arrondi GPS pour `approx_neighborhood`) et maintien du verrouillage strict pour les adresses personnelles privées.
+  - Correction des retours manquants dans `upsertReview` et `upsertDemand` (évite les réponses `undefined` sur `/reply`, `/report`, `/alert`, `/respond`).
+  - Persistance sans invalidation inutile du cache de recherche (`schedulePersistNoCacheClear`) pour les métriques, alertes et challenges OTP.
+  - Règles de stock durcies : correction à `0` autorisée, rejet strict des corrections négatives sur variantes (`409 negative_stock_not_allowed`), blocage des doubles inversions (`409 movement_already_reversed`) et des inversions d'écritures inverses (`409 cannot_reverse_reversal`), calcul du delta inverse depuis le ledger immuable.
+  - Réservation continue des slugs Seller Link même lorsqu'un lien est mis en pause (`active: false`).
+  - Lecture des alertes scopée organisation pour les alertes d'équipe.
+  - Compteur d'échecs OTP avec verrouillage après 5 tentatives infructueuses (`429 otp_max_attempts_exceeded`).
+- **Services & routes API (`server/explorerService.ts`, `server/explorerRoutes.ts`)** :
+  - Masquage du stock exact dans `sanitizeResourceForPublicView` (recherche publique, `GET /profiles/:id`, vitrine vendeur) + import manquant de `formatPublicStockDisplay` corrigé.
+  - Filtrage géographique (`adminLevel1`, `arrondissement`, `district`) basé uniquement sur l'adresse publique assainie (ferme l'oracle sur les adresses personnelles privées).
+  - Protection des ressources `draft`, `private`, `archived`, `suspended`, `deleted` et des agents IA privés/recrutés dans `GET /profiles/:id`, `POST /metric`, `GET /claims/search` et Demand Intelligence.
+  - Validation stricte `promoPrice <= price` (`400 promo_price_exceeds_price`), mouvements initiaux par variante, validation stricte de `decision` (`approved` / `rejected`) et refus de double décision (`409 claim_already_decided`).
+  - Déduplication des signalements d'avis par `(reviewId, reporterUserId)`, verrouillage anti-doublon et anti-usurpation des revendications (`409 claim_already_pending`, `409 already_claimed_requires_dispute`).
+  - Vérification de propriété de `explorerId` et anti-doublon sur `POST /demands/:demandId/respond`, journalisation d'audit sur `POST /products/bulk-stock`.
+  - Origine publique sécurisée via `getPublicAppOrigin(req)` pour les URLs et QR codes Seller Link.
+  - Protection `sourceOfTruth === 'explorer'` et préservation de `claimedByOwner`/`verificationStatus`/`ownerUserId` dans le webhook entrant.
+- **Interface utilisateur (`ExplorerProfilesView.tsx`, `ExplorerManagementPanels.tsx`, `PublicSellerLinkPage.tsx`, `ExplorerModal.tsx`)** :
+  - Callbacks stables (`setNotice`, `setError`) pour éviter les rechargements en boucle, confirmation de suppression en 2 clics sans boîte native, KPI admin incluant les recours (`appealed`).
+  - Validations client, états occupés anti-double soumission, gestion d'erreurs sur alertes/avis/watchlist, interrupteur `active` sur le Seller Link, désactivation des inversions déjà effectuées et du `-1` à stock `0`.
+  - Liens externes/téléphone/WhatsApp filtrés et état vide propre sur `PublicSellerLinkPage`.
+  - Correction de la fermeture `query` périmée dans `ExplorerModal.runSearch` et affichage prioritaire de `publicStockDisplay` (respect strict de `stockDisplayMode === 'hidden'`).
+
+**Note de déploiement (optionnelle)** : sur les schémas Supabase existants, les champs complémentaires des revendications (`rejectionReason`, `appealNote`, `appealedAt`, `otpVerified`, `history`) sont conservés dans le store local JSON tant que les colonnes correspondantes ne sont pas ajoutées en base.

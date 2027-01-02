@@ -19,6 +19,15 @@ import {
   Trash2,
   Truck,
 } from 'lucide-react';
+import {
+  AlertCenterPanel,
+  ClaimCenterPanel,
+  DemandLeadCenterPanel,
+  OwnerInsightsPanel,
+  ProductHubPanel,
+  SellerLinkPanel,
+  StockIntelligencePanel,
+} from './ExplorerManagementPanels';
 import type { Lang, SiteRecord, WhatsAdsContextPrefill } from '../../../shared/types';
 import {
   EXPLORER_AVAILABILITIES,
@@ -48,6 +57,8 @@ interface ExplorerProfilesViewProps {
   sites: SiteRecord[];
   activeSite?: SiteRecord;
   isAdmin?: boolean;
+  initialExplorerId?: string | null;
+  onConsumeInitialExplorerId?: () => void;
   onOpenExplorer: (explorerId?: string) => void;
   onOpenWhatsAds?: (ctx?: WhatsAdsContextPrefill) => void;
   onRefresh?: () => void;
@@ -149,12 +160,19 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
   lang,
   activeSite,
   isAdmin,
+  initialExplorerId,
+  onConsumeInitialExplorerId,
   onOpenExplorer,
   onOpenWhatsAds,
   onRefresh,
 }) => {
   const isFr = lang === 'fr';
-  const [tab, setTab] = useState<'profiles' | 'eligible' | 'admin'>('profiles');
+  const [tab, setTab] = useState<
+    'profiles' | 'eligible' | 'products' | 'stocks' | 'claims' | 'alerts' | 'demands' | 'insights' | 'sellerLink' | 'admin'
+  >('profiles');
+  const [stockFocusId, setStockFocusId] = useState<string | null>(null);
+  const [unreadAlerts, setUnreadAlerts] = useState<number>(0);
+  const [claimRejectReasons, setClaimRejectReasons] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -170,6 +188,7 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
 
   // Selected profile editor
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [editorTab, setEditorTab] = useState<'general' | 'address' | 'zones'>('general');
   const [savingEdit, setSavingEdit] = useState(false);
   const [addressWarnings, setAddressWarnings] = useState<string[]>([]);
@@ -270,7 +289,23 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
 
   useEffect(() => {
     void loadProfiles();
+    void api
+      .getExplorerAlerts()
+      .then((res) => setUnreadAlerts(res.unreadCount))
+      .catch(() => {});
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (initialExplorerId && profiles.length > 0) {
+      const target = profiles.find((p) => p.resource.explorerId === initialExplorerId);
+      if (target) {
+        setTab('profiles');
+        openEditorFor(target.resource, 'general');
+        onConsumeInitialExplorerId?.();
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialExplorerId, profiles]);
 
   useEffect(() => {
     if (tab === 'admin' && isAdmin) {
@@ -371,6 +406,7 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
         publicWhatsapp: editWhatsapp.trim(),
         publicContactEmail: editEmail.trim(),
         images: imagesList,
+        services: servicesList,
         tags: servicesList,
         address: editAddress,
         deliveryZones: editZones,
@@ -427,7 +463,12 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
   };
 
   const handleDeleteMode = async (explorerId: string, mode: 'unpublish' | 'archive' | 'delete') => {
+    if (mode === 'delete' && confirmDeleteId !== explorerId) {
+      setConfirmDeleteId(explorerId);
+      return;
+    }
     try {
+      setConfirmDeleteId(null);
       await api.deleteExplorerProfile(explorerId, mode);
       if (editingId === explorerId && mode !== 'unpublish') {
         setEditingId(null);
@@ -470,9 +511,9 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
     }
   };
 
-  const handleClaimDecision = async (claimId: string, decision: 'approved' | 'rejected') => {
+  const handleClaimDecision = async (claimId: string, decision: 'approved' | 'rejected', reason?: string) => {
     try {
-      await api.decideExplorerClaim(claimId, decision);
+      await api.decideExplorerClaim(claimId, decision, reason);
       setNotice(isFr ? `Revendication ${decision === 'approved' ? 'approuvée' : 'rejetée'}.` : `Claim ${decision}.`);
       await Promise.all([loadAdmin(), loadProfiles()]);
     } catch (err) {
@@ -498,12 +539,12 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
         <div className="space-y-1">
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-white tracking-tight">
-            {isFr ? 'Mes fiches GENIUS EXPLORER' : 'My GENIUS EXPLORER Profiles'}
+            {isFr ? 'GENIUS EXPLORER Management Center' : 'GENIUS EXPLORER Management Center'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 max-w-2xl">
             {isFr
-              ? 'Publiez et gérez vos sites web, vitrines et fiches locales autorisées sans exposer vos audits SEO privés, mots-clés confidentiels ou données GPS personnelles.'
-              : 'Publish and manage authorized websites, storefronts, and business profiles without ever exposing private SEO audits, keyword strategies, or home GPS coordinates.'}
+              ? 'Gérez vos fiches publiques, produits sans boutique, stocks, revendications, alertes, demandes, statistiques et lien vendeur — sans jamais exposer vos audits SEO privés ou mots-clés confidentiels.'
+              : 'Manage public profiles, standalone products, stock, claims, alerts, demands, insights, and your seller link — without ever exposing private SEO audits or keywords.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -572,43 +613,35 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
         </div>
       )}
 
-      {/* Navigation par onglets (Contrôles interactifs) */}
-      <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-        <button
-          type="button"
-          onClick={() => setTab('profiles')}
-          className={`min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-            tab === 'profiles'
-              ? 'bg-white dark:bg-[#0D1320] text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          {isFr ? `Mes fiches publiées (${profiles.length})` : `Published profiles (${profiles.length})`}
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('eligible')}
-          className={`min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-            tab === 'eligible'
-              ? 'bg-white dark:bg-[#0D1320] text-slate-900 dark:text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-          }`}
-        >
-          {isFr ? `Sites éligibles (${eligibleSites.length})` : `Eligible sites (${eligibleSites.length})`}
-        </button>
-        {isAdmin && (
+      {/* Navigation unifiée du Management Center */}
+      <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
+        {(
+          [
+            { id: 'profiles', label: isFr ? `Mes fiches (${profiles.length})` : `Profiles (${profiles.length})` },
+            { id: 'eligible', label: isFr ? `Sites éligibles (${eligibleSites.length})` : `Eligible sites (${eligibleSites.length})` },
+            { id: 'products', label: isFr ? 'Produits' : 'Products' },
+            { id: 'stocks', label: isFr ? 'Stocks' : 'Stock' },
+            { id: 'claims', label: isFr ? 'Revendications' : 'Claims' },
+            { id: 'alerts', label: unreadAlerts > 0 ? (isFr ? `Alertes (${unreadAlerts})` : `Alerts (${unreadAlerts})`) : isFr ? 'Alertes' : 'Alerts' },
+            { id: 'demands', label: isFr ? 'Demandes' : 'Demands' },
+            { id: 'insights', label: isFr ? 'Statistiques' : 'Insights' },
+            { id: 'sellerLink', label: isFr ? 'Lien vendeur' : 'Seller Link' },
+            ...(isAdmin ? [{ id: 'admin', label: isFr ? 'Admin' : 'Admin' }] : []),
+          ] as Array<{ id: typeof tab; label: string }>
+        ).map((item) => (
           <button
+            key={item.id}
             type="button"
-            onClick={() => setTab('admin')}
-            className={`min-h-[36px] px-3.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-              tab === 'admin'
-                ? 'bg-white dark:bg-[#0D1320] text-slate-900 dark:text-white shadow-xs'
+            onClick={() => setTab(item.id)}
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              tab === item.id
+                ? 'bg-teal-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            {isFr ? 'Gouvernance Admin' : 'Admin Governance'}
+            {item.label}
           </button>
-        )}
+        ))}
       </div>
 
       {/* TAB 1: MES FICHES PUBLIÉES */}
@@ -1253,7 +1286,7 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
                               </div>
                             )}
 
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
                               <select
                                 value={newZoneRole}
                                 onChange={(e) => setNewZoneRole(e.target.value as ExplorerZoneRole)}
@@ -1276,6 +1309,12 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
                                 value={newZoneCity}
                                 onChange={(e) => setNewZoneCity(e.target.value)}
                                 placeholder={isFr ? 'Ville (ex: Porto-Novo)' : 'City'}
+                                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                              />
+                              <input
+                                value={newZoneDistricts}
+                                onChange={(e) => setNewZoneDistricts(e.target.value)}
+                                placeholder={isFr ? 'Quartiers (virgules)' : 'Districts (comma)'}
                                 className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
                               />
                               <input
@@ -1316,11 +1355,32 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleDeleteMode(resource.explorerId, 'delete')}
-                              className="min-h-[36px] px-3 rounded-lg border border-rose-200 dark:border-rose-900/60 text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1"
+                              className={`min-h-[36px] px-3 rounded-lg border text-xs inline-flex items-center gap-1 cursor-pointer ${
+                                confirmDeleteId === resource.explorerId
+                                  ? 'border-rose-600 bg-rose-600 text-white font-semibold'
+                                  : 'border-rose-200 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30'
+                              }`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                              <span>{isFr ? 'Supprimer de l’index' : 'Remove from index'}</span>
+                              <span>
+                                {confirmDeleteId === resource.explorerId
+                                  ? isFr
+                                    ? 'Confirmer ?'
+                                    : 'Confirm?'
+                                  : isFr
+                                  ? 'Supprimer de l’index'
+                                  : 'Remove from index'}
+                              </span>
                             </button>
+                            {confirmDeleteId === resource.explorerId && (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 cursor-pointer"
+                              >
+                                {isFr ? 'Annuler' : 'Cancel'}
+                              </button>
+                            )}
                           </div>
                           <button
                             type="submit"
@@ -1500,7 +1560,10 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
             <>
               <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
                 {[
-                  { label: isFr ? 'Revendications' : 'Claims', val: adminData.claims.filter((c) => c.status === 'pending').length },
+                  {
+                    label: isFr ? 'Revendications' : 'Claims',
+                    val: adminData.claims.filter((c) => c.status === 'pending' || c.status === 'appealed').length,
+                  },
                   { label: isFr ? 'Modération ouverte' : 'Open Reports', val: adminData.moderationCases.filter((m) => m.status === 'open').length },
                   { label: isFr ? 'Doublons à valider' : 'Duplicate Checks', val: adminData.duplicateCandidates.length },
                   { label: isFr ? 'Demandes 0 résultat' : 'Zero-Result Demands', val: adminData.demands.length },
@@ -1538,19 +1601,29 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
                             Méthode : {c.verificationMethod} · Statut : {c.status} · {c.evidenceNote}
                           </p>
                         </div>
-                        {c.status === 'pending' && (
-                          <div className="flex items-center gap-2 shrink-0">
+                        {(c.status === 'pending' || c.status === 'appealed') && (
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            <input
+                              value={claimRejectReasons[c.claimId] || ''}
+                              onChange={(e) =>
+                                setClaimRejectReasons((p) => ({ ...p, [c.claimId]: e.target.value }))
+                              }
+                              placeholder={isFr ? 'Motif si rejet…' : 'Rejection reason…'}
+                              className="h-8 w-40 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                            />
                             <button
                               type="button"
                               onClick={() => handleClaimDecision(c.claimId, 'approved')}
-                              className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+                              className="min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-medium cursor-pointer"
                             >
                               {isFr ? 'Approuver' : 'Approve'}
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleClaimDecision(c.claimId, 'rejected')}
-                              className="min-h-[34px] px-3 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 font-medium"
+                              onClick={() =>
+                                handleClaimDecision(c.claimId, 'rejected', claimRejectReasons[c.claimId])
+                              }
+                              className="min-h-[34px] px-3 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 font-medium cursor-pointer"
                             >
                               {isFr ? 'Rejeter' : 'Reject'}
                             </button>
@@ -1654,6 +1727,69 @@ export const ExplorerProfilesView: React.FC<ExplorerProfilesViewProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {tab === 'products' && (
+        <ProductHubPanel
+          isFr={isFr}
+          products={profiles.filter((p) => p.resource.resourceType === 'product').map((p) => p.resource)}
+          onCreated={loadProfiles}
+          onOpenStock={(id) => {
+            setStockFocusId(id);
+            setTab('stocks');
+          }}
+          onOpenExplorer={onOpenExplorer}
+          onNotify={setNotice}
+          onError={setError}
+        />
+      )}
+
+      {tab === 'stocks' && (
+        <StockIntelligencePanel
+          isFr={isFr}
+          products={profiles.filter((p) => p.resource.resourceType === 'product').map((p) => p.resource)}
+          initialProductId={stockFocusId}
+          onRefreshProfiles={loadProfiles}
+          onNotify={setNotice}
+          onError={setError}
+        />
+      )}
+
+      {tab === 'claims' && (
+        <ClaimCenterPanel
+          isFr={isFr}
+          onNotify={setNotice}
+          onError={setError}
+        />
+      )}
+
+      {tab === 'alerts' && (
+        <AlertCenterPanel
+          isFr={isFr}
+          onNotify={setNotice}
+          onError={setError}
+          onUnreadChange={setUnreadAlerts}
+        />
+      )}
+
+      {tab === 'demands' && (
+        <DemandLeadCenterPanel
+          isFr={isFr}
+          onNotify={setNotice}
+          onError={setError}
+        />
+      )}
+
+      {tab === 'insights' && (
+        <OwnerInsightsPanel isFr={isFr} onError={setError} />
+      )}
+
+      {tab === 'sellerLink' && (
+        <SellerLinkPanel
+          isFr={isFr}
+          onNotify={setNotice}
+          onError={setError}
+        />
       )}
     </div>
   );

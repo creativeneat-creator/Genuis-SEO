@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { BrandLogo } from './BrandLogo';
+import { ExplorerButton } from './ExplorerButton';
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,6 +31,7 @@ interface PublicWordPressPageProps {
   onEnterWorkspace: () => void;
   onOpenWhatsAds?: () => void;
   onOpenGeniis?: () => void;
+  onOpenExplorer?: () => void;
 }
 
 type FeatureKey = 'copilot' | 'shield' | 'timemachine' | 'migration' | 'watch';
@@ -43,6 +45,7 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
   onEnterWorkspace,
   onOpenWhatsAds,
   onOpenGeniis,
+  onOpenExplorer,
 }) => {
   const { showLogo, showText } = getBrandDisplayFlags(identity);
   const activeLogo = resolveBrandAssetUrl(
@@ -164,18 +167,21 @@ export const PublicWordPressPage: React.FC<PublicWordPressPageProps> = ({
             )}
             {showText && <span className="truncate">{lang === 'fr' ? `Accueil ${brandName}` : `${brandName} Home`}</span>}
           </button>
-          <button
-            type="button"
-            onClick={onEnterWorkspace}
-            className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <span>
-              {isAuthenticated
-                ? lang === 'fr' ? 'Ouvrir mon espace' : 'Open Workspace'
-                : lang === 'fr' ? 'Se connecter' : 'Sign in'}
-            </span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenExplorer && <ExplorerButton onClick={onOpenExplorer} />}
+            <button
+              type="button"
+              onClick={onEnterWorkspace}
+              className="min-h-[38px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span>
+                {isAuthenticated
+                  ? lang === 'fr' ? 'Ouvrir mon espace' : 'Open Workspace'
+                  : lang === 'fr' ? 'Se connecter' : 'Sign in'}
+              </span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
 

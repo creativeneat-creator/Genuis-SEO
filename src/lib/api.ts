@@ -147,6 +147,11 @@ import type {
 } from '../../shared/types';
 import type {
   ExplorerAddress,
+  ExplorerAlert,
+  ExplorerAlertCategory,
+  ExplorerAlertChannel,
+  ExplorerAlertFrequency,
+  ExplorerAlertPreference,
   ExplorerAvailability,
   ExplorerConnectorHealth,
   ExplorerDeliveryZone,
@@ -154,11 +159,17 @@ import type {
   ExplorerDemandInsightsSummary,
   ExplorerModerationCase,
   ExplorerOutboxItem,
+  ExplorerOwnerInsights,
+  ExplorerProductVariant,
   ExplorerResource,
   ExplorerResourceType,
   ExplorerReview,
   ExplorerSearchRequest,
   ExplorerSearchResponse,
+  ExplorerSellerLink,
+  ExplorerStockDisplayMode,
+  ExplorerStockMovement,
+  ExplorerStockMovementType,
   ExplorerVisibility,
   ExplorerWatchlistItem,
   ProfileClaim,
@@ -3889,10 +3900,10 @@ export const api = {
   },
 
   // ============================================================================
-  // GENIUS EXPLORER API Client (Additif — Connecteur & Découverte)
+  // GENIUS EXPLORER API Client (Contrats partagés v1.0 — /api/v1/explorer/*)
   // ============================================================================
   explorerSearch: (payload: Partial<ExplorerSearchRequest>) =>
-    apiJson<ExplorerSearchResponse>('/api/explorer/search', {
+    apiJson<ExplorerSearchResponse>('/api/v1/explorer/search', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -3904,7 +3915,12 @@ export const api = {
       reviews: ExplorerReview[];
       confidentLinks: ExplorerResource['linkedSources'];
       canManage: boolean;
-    }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}`),
+    }>(`/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}`),
+
+  getExplorerProfileReviews: (explorerId: string) =>
+    apiJson<{ ok: boolean; reviews: ExplorerReview[] }>(
+      `/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}/reviews`
+    ),
 
   getMyExplorerProfiles: () =>
     apiJson<{
@@ -3913,6 +3929,7 @@ export const api = {
       profiles: Array<{
         resource: ExplorerResource;
         activationPrompts: Array<{ id: string; titleFr: string; titleEn: string; ctaFr: string; ctaEn: string }>;
+        popularUnpromoted?: boolean;
         confidentLinks: ExplorerResource['linkedSources'];
         uncertainDuplicates: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
       }>;
@@ -3929,7 +3946,7 @@ export const api = {
       }>;
       watchlistCount: number;
       connectorHealth: ExplorerConnectorHealth;
-    }>('/api/explorer/my-profiles'),
+    }>('/api/v1/explorer/my-profiles'),
 
   publishExplorerSite: (payload: {
     siteId: string;
@@ -3956,7 +3973,7 @@ export const api = {
       resource: ExplorerResource;
       sync: { status: string; eventId: string; remoteDispatched: boolean; lastError?: string };
       uncertainDuplicates: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
-    }>('/api/explorer/profiles/publish', {
+    }>('/api/v1/explorer/profiles/publish', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -3968,14 +3985,14 @@ export const api = {
       addressWarnings: string[];
       activationPrompts: Array<{ id: string; titleFr: string; titleEn: string; ctaFr: string; ctaEn: string }>;
       sync: { status: string; eventId: string; remoteDispatched: boolean };
-    }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}`, {
+    }>(`/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}`, {
       method: 'PATCH',
       body: JSON.stringify(patch),
     }),
 
   setExplorerVisibility: (explorerId: string, visibility: ExplorerVisibility, indexAuthorized?: boolean) =>
     apiJson<{ ok: boolean; resource: ExplorerResource }>(
-      `/api/explorer/profiles/${encodeURIComponent(explorerId)}/visibility`,
+      `/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}/visibility`,
       {
         method: 'POST',
         body: JSON.stringify({ visibility, indexAuthorized }),
@@ -3984,14 +4001,14 @@ export const api = {
 
   deleteExplorerProfile: (explorerId: string, mode: 'unpublish' | 'archive' | 'delete' = 'unpublish') =>
     apiJson<{ ok: boolean; mode: string; resource?: ExplorerResource }>(
-      `/api/explorer/profiles/${encodeURIComponent(explorerId)}?mode=${encodeURIComponent(mode)}`,
+      `/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}?mode=${encodeURIComponent(mode)}`,
       { method: 'DELETE' }
     ),
 
-  dismissExplorerPrompt: (explorerId: string, promptId: string) =>
-    apiJson<{ ok: boolean }>(`/api/explorer/profiles/${encodeURIComponent(explorerId)}/activation-dismiss`, {
+  dismissExplorerPrompt: (explorerId: string, promptId: string, disableAll?: boolean) =>
+    apiJson<{ ok: boolean }>(`/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}/activation-dismiss`, {
       method: 'POST',
-      body: JSON.stringify({ promptId }),
+      body: JSON.stringify({ promptId, disableAll }),
     }),
 
   claimExplorerProfile: (
@@ -4002,7 +4019,7 @@ export const api = {
     }
   ) =>
     apiJson<{ ok: boolean; claim: ProfileClaim; resource: ExplorerResource; note?: string }>(
-      `/api/explorer/profiles/${encodeURIComponent(explorerId)}/claim`,
+      `/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}/claim`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -4016,27 +4033,36 @@ export const api = {
     comment: string;
     photos?: string[];
   }) =>
-    apiJson<{ ok: boolean; review: ExplorerReview; resource?: ExplorerResource }>('/api/explorer/reviews', {
+    apiJson<{ ok: boolean; review: ExplorerReview; resource?: ExplorerResource }>('/api/v1/explorer/reviews', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   replyExplorerReview: (reviewId: string, text: string) =>
-    apiJson<{ ok: boolean; review: ExplorerReview }>(`/api/explorer/reviews/${encodeURIComponent(reviewId)}/reply`, {
+    apiJson<{ ok: boolean; review: ExplorerReview }>(`/api/v1/explorer/reviews/${encodeURIComponent(reviewId)}/reply`, {
       method: 'POST',
       body: JSON.stringify({ text }),
     }),
 
   reportExplorerReview: (reviewId: string, notes: string) =>
     apiJson<{ ok: boolean; review: ExplorerReview; moderationCaseId: string }>(
-      `/api/explorer/reviews/${encodeURIComponent(reviewId)}/report`,
+      `/api/v1/explorer/reviews/${encodeURIComponent(reviewId)}/report`,
       {
         method: 'POST',
         body: JSON.stringify({ notes }),
       }
     ),
 
-  listExplorerWatchlist: () => apiJson<{ ok: boolean; items: ExplorerWatchlistItem[] }>('/api/explorer/watchlist'),
+  appealExplorerModeration: (caseId: string, note: string) =>
+    apiJson<{ ok: boolean; moderationCase: ExplorerModerationCase }>(
+      `/api/v1/explorer/moderation/${encodeURIComponent(caseId)}/appeal`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ note }),
+      }
+    ),
+
+  listExplorerWatchlist: () => apiJson<{ ok: boolean; items: ExplorerWatchlistItem[] }>('/api/v1/explorer/watchlist'),
 
   addExplorerWatchlist: (payload: {
     kind: 'resource' | 'category' | 'region' | 'query';
@@ -4046,36 +4072,36 @@ export const api = {
     targetMaxPrice?: number | null;
     currency?: string;
   }) =>
-    apiJson<{ ok: boolean; item: ExplorerWatchlistItem }>('/api/explorer/watchlist', {
+    apiJson<{ ok: boolean; item: ExplorerWatchlistItem }>('/api/v1/explorer/watchlist', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   removeExplorerWatchlist: (id: string) =>
-    apiJson<{ ok: boolean }>(`/api/explorer/watchlist/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    apiJson<{ ok: boolean }>(`/api/v1/explorer/watchlist/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   enableExplorerDemandAlert: (demandId: string) =>
-    apiJson<{ ok: boolean; demand: ExplorerDemand }>(`/api/explorer/demands/${encodeURIComponent(demandId)}/alert`, {
+    apiJson<{ ok: boolean; demand: ExplorerDemand }>(`/api/v1/explorer/demands/${encodeURIComponent(demandId)}/alert`, {
       method: 'POST',
     }),
 
   trackExplorerSponsoredEvent: (
     payload: Omit<SponsoredCampaignEvent, 'contractVersion' | 'occurredAt'> & { occurredAt?: string }
   ) =>
-    apiJson<{ ok: boolean; recorded: boolean }>('/api/explorer/sponsored/event', {
+    apiJson<{ ok: boolean; recorded: { duplicate: boolean } }>('/api/v1/explorer/sponsored/event', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   getExplorerDemandInsights: () =>
-    apiJson<{ ok: boolean; insights: ExplorerDemandInsightsSummary }>('/api/explorer/demand-insights'),
+    apiJson<{ ok: boolean; insights: ExplorerDemandInsightsSummary }>('/api/v1/explorer/demand-insights'),
 
   getExplorerConnectorStatus: () =>
-    apiJson<{ ok: boolean; health: ExplorerConnectorHealth }>('/api/explorer/connector/status'),
+    apiJson<{ ok: boolean; health: ExplorerConnectorHealth }>('/api/v1/explorer/connector/status'),
 
   reconcileExplorerOutbox: () =>
     apiJson<{ ok: boolean; processed: number; succeeded: number; remaining: number; health: ExplorerConnectorHealth }>(
-      '/api/explorer/connector/reconcile',
+      '/api/v1/explorer/connector/reconcile',
       { method: 'POST' }
     ),
 
@@ -4095,20 +4121,237 @@ export const api = {
       }>;
       insights: ExplorerDemandInsightsSummary;
       sponsoredEventsCount: number;
-    }>('/api/explorer/admin/overview'),
+    }>('/api/v1/explorer/admin/overview'),
 
-  decideExplorerClaim: (claimId: string, decision: 'approved' | 'rejected') =>
-    apiJson<{ ok: boolean; claim: ProfileClaim }>(`/api/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
+  decideExplorerClaim: (claimId: string, decision: 'approved' | 'rejected', reason?: string) =>
+    apiJson<{ ok: boolean; claim: ProfileClaim }>(`/api/v1/explorer/admin/claims/${encodeURIComponent(claimId)}/decide`, {
       method: 'POST',
-      body: JSON.stringify({ decision }),
+      body: JSON.stringify({ decision, reason }),
     }),
+
+  // --- Addendum Officiel : Management Center API ---
+  recordExplorerMetric: (explorerId: string, eventType: 'click' | 'contact_click' | 'view', channel?: string) =>
+    apiJson<{ ok: boolean }>(`/api/v1/explorer/profiles/${encodeURIComponent(explorerId)}/metric`, {
+      method: 'POST',
+      body: JSON.stringify({ eventType, channel }),
+    }),
+
+  createExplorerProduct: (payload: {
+    title: string;
+    shortDescription: string;
+    fullDescription?: string;
+    category: string;
+    subcategory?: string;
+    brand?: string;
+    skuRef?: string;
+    barcodeOrQr?: string;
+    price?: number | null;
+    promoPrice?: number | null;
+    wholesalePrice?: number | null;
+    minOrderQty?: number;
+    currency?: string;
+    initialStock: number;
+    minStockThreshold?: number;
+    stockDisplayMode?: ExplorerStockDisplayMode;
+    condition?: 'new' | 'used' | 'refurbished' | 'digital';
+    deliveryAvailable?: boolean;
+    deliveryConditions?: string;
+    warranty?: string;
+    variantItems?: ExplorerProductVariant[];
+    images?: string[];
+    publicPhone?: string;
+    publicWhatsapp?: string;
+    publicEmail?: string;
+    visibility?: ExplorerVisibility;
+    address?: ExplorerAddress;
+    deliveryZones?: ExplorerDeliveryZone[];
+  }) =>
+    apiJson<{
+      ok: boolean;
+      resource: ExplorerResource;
+      uncertainDuplicates: Array<{ explorerId: string; namespacedId: string; title: string; reason: string }>;
+    }>('/api/v1/explorer/products', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getExplorerStockMovements: (explorerId: string) =>
+    apiJson<{
+      ok: boolean;
+      movements: ExplorerStockMovement[];
+      stockCount: number;
+      variantItems: ExplorerProductVariant[];
+    }>(`/api/v1/explorer/products/${encodeURIComponent(explorerId)}/stock-movements`),
+
+  recordExplorerStockMovement: (
+    explorerId: string,
+    payload: {
+      variantId?: string;
+      type: ExplorerStockMovementType;
+      quantity: number;
+      reference?: string;
+      note?: string;
+      reversesMovementId?: string;
+    }
+  ) =>
+    apiJson<{
+      ok: boolean;
+      movement: ExplorerStockMovement;
+      resource: ExplorerResource;
+      alertCreated?: ExplorerAlert;
+    }>(`/api/v1/explorer/products/${encodeURIComponent(explorerId)}/stock-movement`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  bulkUpdateExplorerStock: (
+    items: Array<{
+      explorerId: string;
+      variantId?: string;
+      type: ExplorerStockMovementType;
+      quantity: number;
+      note?: string;
+    }>
+  ) =>
+    apiJson<{
+      ok: boolean;
+      results: Array<{ explorerId: string; ok: boolean; error?: string; newStock?: number }>;
+    }>('/api/v1/explorer/products/bulk-stock', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    }),
+
+  searchClaimableExplorerProfiles: (q: string) =>
+    apiJson<{ ok: boolean; resources: ExplorerResource[] }>(
+      `/api/v1/explorer/claims/search?q=${encodeURIComponent(q)}`
+    ),
+
+  getMyExplorerClaims: () =>
+    apiJson<{
+      ok: boolean;
+      claims: Array<ProfileClaim & { resourceTitle: string; resourceType: ExplorerResourceType }>;
+    }>('/api/v1/explorer/claims/mine'),
+
+  requestExplorerClaimOtp: (claimId: string) =>
+    apiJson<{ ok: boolean; expiresAt: string; deliveryNote: string }>(
+      `/api/v1/explorer/claims/${encodeURIComponent(claimId)}/request-otp`,
+      { method: 'POST' }
+    ),
+
+  verifyExplorerClaimOtp: (claimId: string, code: string) =>
+    apiJson<{ ok: boolean; claim: ProfileClaim }>(
+      `/api/v1/explorer/claims/${encodeURIComponent(claimId)}/verify-otp`,
+      { method: 'POST', body: JSON.stringify({ code }) }
+    ),
+
+  appealExplorerClaim: (claimId: string, appealNote: string) =>
+    apiJson<{ ok: boolean; claim: ProfileClaim }>(
+      `/api/v1/explorer/claims/${encodeURIComponent(claimId)}/appeal`,
+      { method: 'POST', body: JSON.stringify({ appealNote }) }
+    ),
+
+  getExplorerAlerts: () =>
+    apiJson<{
+      ok: boolean;
+      alerts: ExplorerAlert[];
+      unreadCount: number;
+      preferences: ExplorerAlertPreference;
+    }>('/api/v1/explorer/alerts'),
+
+  markExplorerAlertRead: (alertId: string) =>
+    apiJson<{ ok: boolean }>(`/api/v1/explorer/alerts/${encodeURIComponent(alertId)}/read`, {
+      method: 'POST',
+    }),
+
+  markAllExplorerAlertsRead: () =>
+    apiJson<{ ok: boolean; updated: number }>('/api/v1/explorer/alerts/read-all', { method: 'POST' }),
+
+  saveExplorerAlertPreferences: (payload: {
+    categories?: Partial<Record<ExplorerAlertCategory, boolean>>;
+    channels?: Partial<Record<ExplorerAlertChannel, boolean>>;
+    frequency?: ExplorerAlertFrequency;
+    paused?: boolean;
+  }) =>
+    apiJson<{ ok: boolean; preferences: ExplorerAlertPreference }>('/api/v1/explorer/alerts/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  getMyExplorerDemands: () =>
+    apiJson<{ ok: boolean; demands: ExplorerDemand[] }>('/api/v1/explorer/demands/mine'),
+
+  respondToExplorerDemand: (demandId: string, message: string, explorerId?: string) =>
+    apiJson<{ ok: boolean; demand: ExplorerDemand }>(
+      `/api/v1/explorer/demands/${encodeURIComponent(demandId)}/respond`,
+      { method: 'POST', body: JSON.stringify({ message, explorerId }) }
+    ),
+
+  getExplorerOwnerInsights: () =>
+    apiJson<{ ok: boolean; insights: ExplorerOwnerInsights }>('/api/v1/explorer/insights/owner'),
+
+  getMyExplorerSellerLink: () =>
+    apiJson<{
+      ok: boolean;
+      sellerLink: ExplorerSellerLink | null;
+      shareUrl: string | null;
+      qrDataUrl: string | null;
+    }>('/api/v1/explorer/seller-link/mine'),
+
+  saveMyExplorerSellerLink: (payload: {
+    slug: string;
+    displayName: string;
+    tagline?: string;
+    publicPhone?: string;
+    publicWhatsapp?: string;
+    publicEmail?: string;
+    publicLocationLabel?: string;
+    websiteUrl?: string;
+    active?: boolean;
+  }) =>
+    apiJson<{
+      ok: boolean;
+      sellerLink: ExplorerSellerLink;
+      shareUrl: string;
+      qrDataUrl: string | null;
+    }>('/api/v1/explorer/seller-link/mine', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  getPublicSellerShowcase: (slug: string) =>
+    apiJson<{
+      ok: boolean;
+      seller: {
+        slug: string;
+        displayName: string;
+        tagline?: string;
+        publicPhone?: string;
+        publicWhatsapp?: string;
+        publicEmail?: string;
+        publicLocationLabel?: string;
+        websiteUrl?: string;
+      };
+      resources: Array<
+        ExplorerResource & {
+          publicStockDisplay?: {
+            label: string;
+            tone: 'emerald' | 'amber' | 'rose' | 'slate';
+            lastUpdated?: string;
+            manualNote: string;
+          } | null;
+        }
+      >;
+      reviews: ExplorerReview[];
+      shareUrl: string;
+      qrDataUrl: string | null;
+    }>(`/api/v1/explorer/public/seller/${encodeURIComponent(slug)}`),
 
   moderateExplorerResource: (
     explorerId: string,
     payload: { action: 'approve' | 'suspend' | 'restore'; note?: string; caseId?: string }
   ) =>
     apiJson<{ ok: boolean; resource: ExplorerResource }>(
-      `/api/explorer/admin/moderation/${encodeURIComponent(explorerId)}`,
+      `/api/v1/explorer/admin/moderation/${encodeURIComponent(explorerId)}`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
