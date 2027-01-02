@@ -57,6 +57,8 @@ function hashTokenForRevocation(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+const REVOCATION_MAX_ENTRIES = 1500;
+
 export function revokeSessionToken(token: string): void {
   if (!token || token.length < 16) return;
   const now = Date.now();
@@ -64,6 +66,13 @@ export function revokeSessionToken(token: string): void {
     if (exp <= now) revokedTokenHashes.delete(k);
   }
   revokedTokenHashes.set(hashTokenForRevocation(token), now + REVOCATION_TTL_MS);
+  if (revokedTokenHashes.size > REVOCATION_MAX_ENTRIES) {
+    const entries = Array.from(revokedTokenHashes.entries()).sort((a, b) => a[1] - b[1]);
+    const removeCount = entries.length - REVOCATION_MAX_ENTRIES;
+    for (let i = 0; i < removeCount; i += 1) {
+      revokedTokenHashes.delete(entries[i][0]);
+    }
+  }
   persistRevokedTokens();
 }
 

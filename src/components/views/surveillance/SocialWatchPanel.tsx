@@ -28,6 +28,7 @@ interface SocialWatchPanelProps {
 }
 
 const PLATFORM_LABELS: Record<SocialPlatform, string> = {
+  whatsapp: 'WhatsApp',
   youtube: 'YouTube',
   facebook: 'Facebook',
   instagram: 'Instagram',

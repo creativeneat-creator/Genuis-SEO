@@ -650,12 +650,22 @@ export function WhatsAdsStudioModal({
 
   const handleOpenExternalSso = async (targetPath = '/dashboard') => {
     setSsoOpening(true);
+    setOauthPopupBlockedUrl('');
     try {
       const res = await api.whatsadsCockpit.createSsoTicket(targetPath, wpEmbedToken);
-      window.open(res.url, '_blank', 'noopener,noreferrer');
+      const popup = window.open(res.url, '_blank', 'noopener,noreferrer');
+      if (!popup || popup.closed || typeof popup.closed === 'undefined') {
+        setOauthPopupBlockedUrl(res.url);
+      }
     } catch {
       if (status?.whatsadsWebUrl) {
-        window.open(status.whatsadsWebUrl, '_blank', 'noopener,noreferrer');
+        setOauthPopupBlockedUrl(status.whatsadsWebUrl);
+      } else {
+        setErrorBanner(
+          isFr
+            ? 'Impossible d’ouvrir l’espace externe WhatsAds pour le moment.'
+            : 'Unable to open WhatsAds external workspace right now.'
+        );
       }
     } finally {
       setSsoOpening(false);
@@ -1069,8 +1079,8 @@ export function WhatsAdsStudioModal({
               <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50 dark:bg-amber-950/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                 <span className="text-amber-900 dark:text-amber-200">
                   {isFr
-                    ? 'Votre navigateur a bloqué la fenêtre d’autorisation OAuth PKCE. Cliquez ci-contre pour autoriser l’ouverture — votre brouillon restera intact.'
-                    : 'Your browser blocked the OAuth popup. Open it below to continue without losing your draft.'}
+                    ? 'Votre navigateur a bloqué l’ouverture de la fenêtre WhatsAds. Cliquez ci-contre pour continuer — votre brouillon restera intact.'
+                    : 'Your browser blocked the external WhatsAds window. Open it below to continue without losing your draft.'}
                 </span>
                 <a
                   href={oauthPopupBlockedUrl}

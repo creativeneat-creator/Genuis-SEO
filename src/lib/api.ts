@@ -82,6 +82,9 @@ import type {
   SocialChannelRecord,
   SocialCommentInsight,
   SocialPlatform,
+  SmartLinkPlatform,
+  SmartLinkRecord,
+  SmartLinksPayload,
   GeneralSettingsConfig,
   ManagedUserRecord,
   ManagedUserRole,
@@ -1310,6 +1313,175 @@ export const api = {
     apiJson<{ ok: boolean }>(`/api/social/channels/${encodeURIComponent(channelId)}`, {
       method: 'DELETE',
     }),
+
+  getSmartLinks: (params?: { siteId?: string; lang?: 'fr' | 'en' }) => {
+    const qs = new URLSearchParams();
+    if (params?.siteId) qs.set('siteId', params.siteId);
+    if (params?.lang) qs.set('lang', params.lang);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiJson<{ ok: boolean } & SmartLinksPayload>(`/api/smart-links${suffix}`);
+  },
+
+  createSmartLink: (payload: {
+    siteId?: string;
+    platform: SmartLinkPlatform;
+    title: string;
+    originalInput: string;
+    slug?: string;
+    prefillMessage?: string;
+    channelLabel?: string;
+    revenueCurrency?: string;
+    linkedStorefrontId?: string;
+    linkedStorefrontUrl?: string;
+  }) =>
+    apiJson<{ ok: boolean; link: SmartLinkRecord & { shortUrl: string; qrShortUrl: string } }>(
+      '/api/smart-links',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  trackSmartLinkWhatsAdsClick: (linkId?: string) =>
+    apiJson<{ ok: boolean; total: number }>('/api/smart-links/whatsads-click', {
+      method: 'POST',
+      body: JSON.stringify(linkId ? { linkId } : {}),
+    }),
+
+  adminGetSmartLinksOverview: () =>
+    apiJson<{ ok: boolean } & import('../../shared/types').SmartLinksAdminOverviewPayload>(
+      '/api/admin/smart-links/overview'
+    ),
+
+  adminUpdateSmartLinksConfig: (patch: Partial<import('../../shared/types').SmartLinksAdminConfig>) =>
+    apiJson<{ ok: boolean; config: import('../../shared/types').SmartLinksAdminConfig }>(
+      '/api/admin/smart-links/config',
+      { method: 'PUT', body: JSON.stringify(patch) }
+    ),
+
+  adminModerateSmartLink: (
+    id: string,
+    action: 'pause' | 'suspend' | 'restore' | 'clear_flag',
+    reason?: string
+  ) =>
+    apiJson<{ ok: boolean; link: SmartLinkRecord }>(
+      `/api/admin/smart-links/${encodeURIComponent(id)}/moderate`,
+      { method: 'POST', body: JSON.stringify({ action, reason }) }
+    ),
+
+  adminSyncWhatsAdsSmartLinks: () =>
+    apiJson<{ ok: boolean; remotePulled: number; remoteMode: string; synced: number }>(
+      '/api/admin/smart-links/sync-whatsads',
+      { method: 'POST' }
+    ),
+
+  adminCleanupSmartLinkClicks: (retentionDays?: number) =>
+    apiJson<{ ok: boolean; removed: number; remaining: number }>(
+      '/api/admin/smart-links/cleanup-clicks',
+      { method: 'POST', body: JSON.stringify(retentionDays ? { retentionDays } : {}) }
+    ),
+
+  checkLocalPageDuplicates: (payload: {
+    siteId: string;
+    city: string;
+    district?: string;
+    targetKeyword: string;
+    title?: string;
+    bodyParagraph?: string;
+    excludePageId?: string;
+  }) =>
+    apiJson<{ ok: boolean } & import('../../shared/types').DuplicateCheckResult>(
+      '/api/duplicates/check-local-page',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  checkSmartLinkDuplicates: (payload: {
+    platform: string;
+    originalInput: string;
+    title?: string;
+    channelLabel?: string;
+    excludeLinkId?: string;
+  }) =>
+    apiJson<{ ok: boolean } & import('../../shared/types').DuplicateCheckResult>(
+      '/api/duplicates/check-smart-link',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  generateTwoVoices: (payload: {
+    siteId?: string;
+    businessName?: string;
+    city: string;
+    district?: string;
+    targetKeyword: string;
+    phone?: string;
+    baseText?: string;
+  }) =>
+    apiJson<{ ok: boolean } & import('../../shared/types').TwoVoiceRewriteResult>(
+      '/api/duplicates/two-voices',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  runDuplicateScan: (payload: { siteId: string; includeLiveFetch?: boolean }) =>
+    apiJson<{ ok: boolean } & import('../../shared/types').DuplicateScanReport>(
+      '/api/duplicates/scan',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  setCanonicalPrimary: (payload: {
+    siteId?: string;
+    pairKey: string;
+    primaryKind: import('../../shared/types').DuplicateEntityKind;
+    primaryId: string;
+    primaryLabel: string;
+    primaryUrl?: string;
+    secondaryKind: import('../../shared/types').DuplicateEntityKind;
+    secondaryId: string;
+    secondaryLabel: string;
+    secondaryUrl?: string;
+  }) =>
+    apiJson<{ ok: boolean; decision: import('../../shared/types').DuplicateCanonicalDecision }>(
+      '/api/duplicates/canonical',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  adminGetDuplicateRadar: () =>
+    apiJson<{ ok: boolean } & import('../../shared/types').AdminDuplicateRadarPayload>(
+      '/api/admin/duplicates/radar'
+    ),
+
+  updateSmartLink: (
+    id: string,
+    patch: {
+      title?: string;
+      platform?: SmartLinkPlatform;
+      originalInput?: string;
+      prefillMessage?: string;
+      channelLabel?: string;
+      status?: 'active' | 'paused';
+      revenueCurrency?: string;
+    }
+  ) =>
+    apiJson<{ ok: boolean; link: SmartLinkRecord }>(
+      `/api/smart-links/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    ),
+
+  deleteSmartLink: (id: string) =>
+    apiJson<{ ok: boolean }>(`/api/smart-links/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  recordSmartLinkConversion: (
+    id: string,
+    payload: { count?: number; revenueAmount?: number; revenueCurrency?: string }
+  ) =>
+    apiJson<{ ok: boolean; link: SmartLinkRecord }>(
+      `/api/smart-links/${encodeURIComponent(id)}/conversion`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  checkSmartLinkHealth: (id: string) =>
+    apiJson<{ ok: boolean; link: SmartLinkRecord; error?: string }>(
+      `/api/smart-links/${encodeURIComponent(id)}/health-check`,
+      { method: 'POST' }
+    ),
 
   analyzeSocialComment: (payload: {
     siteId: string;

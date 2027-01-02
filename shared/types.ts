@@ -653,7 +653,7 @@ export interface SemanticSurveillanceOpportunity {
   diffGuardId?: string;
 }
 
-export type SocialPlatform = 'youtube' | 'facebook' | 'instagram' | 'linkedin' | 'tiktok' | 'x' | 'pinterest';
+export type SocialPlatform = 'whatsapp' | 'youtube' | 'facebook' | 'instagram' | 'linkedin' | 'tiktok' | 'x' | 'pinterest';
 export type SocialCommentIntent = 'purchase' | 'question' | 'objection' | 'comparison' | 'support' | 'positive';
 
 export interface SocialChannelRecord {
@@ -2748,7 +2748,7 @@ export type WhatsAdsCampaignObjective =
   | 'awareness';
 
 export interface WhatsAdsContextPrefill {
-  sourceType?: 'site' | 'audit' | 'keyword' | 'page' | 'wp_post' | 'woo_product';
+  sourceType?: 'site' | 'audit' | 'keyword' | 'page' | 'wp_post' | 'woo_product' | 'smart_link';
   siteId?: string;
   siteName?: string;
   sourceUrl?: string;
@@ -2958,4 +2958,355 @@ export interface AppNotificationListResponse {
   syncedAt: string;
   storageMode: 'supabase_live' | 'local_store';
 }
+
+export type SmartLinkPlatform =
+  | 'whatsapp'
+  | 'whatsapp_channel'
+  | 'facebook'
+  | 'tiktok'
+  | 'x'
+  | 'instagram'
+  | 'youtube'
+  | 'linkedin'
+  | 'telegram'
+  | 'other';
+
+export interface SmartLinkRecord {
+  id: string;
+  organizationId: string;
+  ownerUserId?: string;
+  siteId?: string;
+  slug: string;
+  platform: SmartLinkPlatform;
+  title: string;
+  destinationUrl: string;
+  originalInput: string;
+  prefillMessage?: string;
+  refTag: string;
+  channelLabel?: string;
+  status: 'active' | 'paused';
+  sourceProduct?: 'genuis' | 'whatsads';
+  linkedStorefrontId?: string;
+  linkedStorefrontUrl?: string;
+  humanClicks: number;
+  botClicks: number;
+  conversions: number;
+  revenueAmount: number;
+  verifiedConversions?: number;
+  verifiedRevenueAmount?: number;
+  manualConversions?: number;
+  manualRevenueAmount?: number;
+  whatsAdsBoostClicks?: number;
+  revenueCurrency: string;
+  adminSuspended?: boolean;
+  adminSuspendReason?: string;
+  adminSuspendedAt?: string;
+  abuseFlag?: 'none' | 'suspicious_traffic' | 'blocked_domain' | 'manual_review';
+  abuseFlagReason?: string;
+  flaggedAt?: string;
+  lastHealthStatus?: 'ok' | 'broken' | 'slow' | 'unchecked';
+  lastHealthHttpCode?: number;
+  lastHealthLatencyMs?: number;
+  lastHealthCheckedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastClickAt?: string;
+}
+
+export interface SmartLinkClickEvent {
+  id: string;
+  linkId: string;
+  organizationId: string;
+  siteId?: string;
+  timestamp: string;
+  isBot: boolean;
+  botReason?: string;
+  countryCode: string;
+  device: 'mobile' | 'desktop' | 'tablet';
+  os: string;
+  browser: string;
+  referrerSource: string;
+  viaQr: boolean;
+  hourOfDay: number;
+  dayOfWeek: number;
+}
+
+export interface SmartLinkRecommendation {
+  id: string;
+  severity: 'info' | 'warning' | 'opportunity' | 'boost';
+  title: string;
+  message: string;
+  actionLabel: string;
+  actionKind: 'whatsads' | 'edit_link' | 'qr' | 'health' | 'copy';
+  whatsAdsPrefill?: WhatsAdsContextPrefill;
+}
+
+export interface SmartLinkEnriched extends SmartLinkRecord {
+  shortUrl: string;
+  qrShortUrl: string;
+  topDevice: string;
+  topOs: string;
+  topCountry: string;
+  topReferrer: string;
+  peakHour: number | null;
+  qrScans: number;
+  clicks7d: number;
+  clicks30d: number;
+  conversionRatePct: number;
+  needsWhatsAdsBoost: boolean;
+  recommendations: SmartLinkRecommendation[];
+  dailySpark: Array<{ day: string; human: number; bot: number }>;
+}
+
+export interface SmartLinksPlanLimits {
+  free: number;
+  starter: number;
+  pro: number;
+  agency: number;
+  enterprise: number;
+}
+
+export interface SmartLinksAdminConfig {
+  shortDomain: string;
+  lowTrafficMonthlyVisitorsThreshold: number;
+  lowClicks7dThreshold: number;
+  autoBoostZeroSales: boolean;
+  whatsAdsBoostPromptEnabled: boolean;
+  autoSyncWhatsAdsStorefronts: boolean;
+  retentionDays: number;
+  blockSuspiciousDomains: boolean;
+  blockedDomains: string[];
+  planLimits: SmartLinksPlanLimits;
+  updatedAt?: string;
+}
+
+export interface SmartLinksSyncedStorefrontOption {
+  id: string;
+  label: string;
+  url: string;
+  source: 'whatsads_site' | 'whatsads_link';
+}
+
+export interface SmartLinksSummary {
+  totalLinks: number;
+  activeLinks: number;
+  suspendedLinks: number;
+  totalHumanClicks: number;
+  totalBotClicks: number;
+  totalConversions: number;
+  totalRevenue: number;
+  verifiedConversions: number;
+  verifiedRevenue: number;
+  manualConversions: number;
+  manualRevenue: number;
+  whatsAdsBoostClicks: number;
+  whatsAdsSyncedCount: number;
+  revenueCurrency: string;
+  totalQrScans: number;
+  clicks7d: number;
+  needsWhatsAdsBoostCount: number;
+  bestPlatform: SmartLinkPlatform | null;
+  peakHourGlobal: number | null;
+  globalRecommendations: SmartLinkRecommendation[];
+}
+
+export interface SmartLinksPayload {
+  links: SmartLinkEnriched[];
+  summary: SmartLinksSummary;
+  shortDomain: string;
+  shortDomainIsPreview: boolean;
+  whatsAdsBoostPromptEnabled: boolean;
+  thresholds: {
+    lowTrafficMonthlyVisitorsThreshold: number;
+    lowClicks7dThreshold: number;
+    autoBoostZeroSales: boolean;
+  };
+  syncedStorefronts: SmartLinksSyncedStorefrontOption[];
+  planLimit: number | null;
+  remainingLinks: number | null;
+}
+
+export interface SmartLinksAdminAlert {
+  id: string;
+  linkId: string;
+  linkTitle: string;
+  slug: string;
+  organizationId: string;
+  severity: 'critical' | 'warning' | 'info';
+  kind: 'broken' | 'bot_spike' | 'click_burst' | 'flagged' | 'suspended';
+  message: string;
+  timestamp: string;
+}
+
+export interface SmartLinksAdminLinkRow {
+  id: string;
+  slug: string;
+  title: string;
+  platform: SmartLinkPlatform;
+  organizationId: string;
+  organizationName: string;
+  ownerUserId?: string;
+  ownerEmail?: string;
+  siteId?: string;
+  siteName?: string;
+  destinationUrl: string;
+  shortUrl: string;
+  sourceProduct: 'genuis' | 'whatsads';
+  status: 'active' | 'paused';
+  adminSuspended: boolean;
+  adminSuspendReason?: string;
+  abuseFlag?: 'none' | 'suspicious_traffic' | 'blocked_domain' | 'manual_review';
+  abuseFlagReason?: string;
+  humanClicks: number;
+  botClicks: number;
+  qrScans: number;
+  verifiedConversions: number;
+  verifiedRevenue: number;
+  manualConversions: number;
+  manualRevenue: number;
+  whatsAdsBoostClicks: number;
+  revenueCurrency: string;
+  lastHealthStatus?: 'ok' | 'broken' | 'slow' | 'unchecked';
+  lastHealthHttpCode?: number;
+  createdAt: string;
+  lastClickAt?: string;
+}
+
+export interface SmartLinksAdminOverviewPayload {
+  config: SmartLinksAdminConfig;
+  effectiveShortDomain: string;
+  shortDomainIsPreview: boolean;
+  bridgeSecretConfigured: boolean;
+  totalClickEventsStored: number;
+  summary: {
+    totalLinks: number;
+    activeLinks: number;
+    pausedLinks: number;
+    suspendedLinks: number;
+    brokenLinks: number;
+    whatsAdsSyncedCount: number;
+    flaggedCount: number;
+    totalHumanClicks: number;
+    totalBotClicks: number;
+    totalQrScans: number;
+    verifiedConversions: number;
+    verifiedRevenue: number;
+    manualConversions: number;
+    manualRevenue: number;
+    totalConversions: number;
+    totalRevenue: number;
+    whatsAdsBoostClicks: number;
+    revenueCurrency: string;
+  };
+  byPlatform: Array<{ platform: SmartLinkPlatform; links: number; humanClicks: number; conversions: number }>;
+  alerts: SmartLinksAdminAlert[];
+  links: SmartLinksAdminLinkRow[];
+}
+
+export type DuplicateSeverity = 'unique' | 'similar' | 'duplicate';
+
+export type DuplicateKind =
+  | 'text_overlap'
+  | 'local_cannibalization'
+  | 'link_duplicate'
+  | 'nap_duplicate'
+  | 'cross_site_storefront';
+
+export type DuplicateEntityKind = 'local_page' | 'smart_link' | 'branch' | 'site_url' | 'whatsads_storefront';
+
+export interface DuplicateMatchItem {
+  id: string;
+  pairKey: string;
+  kind: DuplicateKind;
+  severity: DuplicateSeverity;
+  scorePct: number;
+  sourceKind: DuplicateEntityKind;
+  sourceId: string;
+  sourceLabel: string;
+  sourceUrl?: string;
+  targetKind: DuplicateEntityKind;
+  targetId: string;
+  targetLabel: string;
+  targetUrl?: string;
+  reason: string;
+  recommendation: string;
+  resolvedCanonicalId?: string;
+}
+
+export interface DuplicateCheckResult {
+  status: DuplicateSeverity;
+  scorePct: number;
+  uniqueScorePct: number;
+  matches: DuplicateMatchItem[];
+}
+
+export interface DuplicateCanonicalDecision {
+  id: string;
+  organizationId: string;
+  siteId?: string;
+  pairKey: string;
+  primaryKind: DuplicateEntityKind;
+  primaryId: string;
+  primaryLabel: string;
+  primaryUrl?: string;
+  secondaryKind: DuplicateEntityKind;
+  secondaryId: string;
+  secondaryLabel: string;
+  secondaryUrl?: string;
+  updatedAt: string;
+}
+
+export interface TwoVoiceRewriteResult {
+  similarityPct: number;
+  googleVoice: {
+    title: string;
+    h1: string;
+    metaDescription: string;
+    bodyParagraph: string;
+    faqQuestion: string;
+    faqAnswer: string;
+  };
+  salesVoice: {
+    headline: string;
+    bodyParagraph: string;
+    ctaLine: string;
+    whatsappPrefill: string;
+  };
+}
+
+export interface DuplicateScanReport {
+  scannedAt: string;
+  uniqueScorePct: number;
+  totalChecked: number;
+  livePagesScanned: number;
+  duplicatesCount: number;
+  similarCount: number;
+  matches: DuplicateMatchItem[];
+  canonicalDecisions: DuplicateCanonicalDecision[];
+}
+
+export interface AdminDuplicateRadarPayload {
+  summary: {
+    totalSites: number;
+    totalLocalPages: number;
+    totalLinks: number;
+    totalMatches: number;
+    duplicatesCount: number;
+    similarCount: number;
+    canonicalResolvedCount: number;
+    avgUniqueScorePct: number;
+  };
+  byKind: Record<DuplicateKind, number>;
+  items: Array<
+    DuplicateMatchItem & {
+      organizationId: string;
+      organizationName: string;
+      siteId?: string;
+      siteName?: string;
+    }
+  >;
+}
+
+
+
 

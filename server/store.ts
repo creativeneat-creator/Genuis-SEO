@@ -77,6 +77,20 @@ import type {
   SocialCommentInsight,
   SocialCommentIntent,
   SocialPlatform,
+  SmartLinkClickEvent,
+  SmartLinkEnriched,
+  SmartLinkPlatform,
+  SmartLinkRecommendation,
+  SmartLinkRecord,
+  SmartLinksAdminAlert,
+  SmartLinksAdminConfig,
+  SmartLinksAdminLinkRow,
+  SmartLinksAdminOverviewPayload,
+  SmartLinksPayload,
+  SmartLinksPlanLimits,
+  SmartLinksSyncedStorefrontOption,
+  DuplicateCanonicalDecision,
+  WhatsAdsContextPrefill,
   DynamicPricingMatrixConfig,
   GeneralSettingsConfig,
   SecurityPolicyConfig,
@@ -242,6 +256,12 @@ interface StoreState {
   semanticOpportunities: SemanticSurveillanceOpportunity[];
   socialChannels: SocialChannelRecord[];
   socialComments: SocialCommentInsight[];
+  smartLinks?: SmartLinkRecord[];
+  smartLinkClicks?: SmartLinkClickEvent[];
+  smartLinksAdminConfig?: SmartLinksAdminConfig;
+  smartLinksGlobalBoostClicks?: number;
+  processedSmartLinkOrderIds?: string[];
+  duplicateCanonicalDecisions?: DuplicateCanonicalDecision[];
   paymentTransactions: PaymentTransactionRecord[];
   plans: PlanConfig[];
   planFeatureCatalog?: PlanFeatureCatalogItem[];
@@ -508,6 +528,11 @@ export function buildEmptyProductionState(): StoreState {
     semanticOpportunities: [],
     socialChannels: [],
     socialComments: [],
+    smartLinks: [],
+    smartLinkClicks: [],
+    smartLinksGlobalBoostClicks: 0,
+    processedSmartLinkOrderIds: [],
+    duplicateCanonicalDecisions: [],
     scheduledAudits: [],
     agencyProfilesByOwner: {},
     agencyQuotes: [],
@@ -814,6 +839,22 @@ class GeniusSeoStore {
       semanticOpportunities: raw.semanticOpportunities ?? base.semanticOpportunities,
       socialChannels: raw.socialChannels ?? base.socialChannels,
       socialComments: raw.socialComments ?? base.socialComments,
+      smartLinks: Array.isArray(raw.smartLinks) ? raw.smartLinks : [],
+      smartLinkClicks: Array.isArray(raw.smartLinkClicks) ? raw.smartLinkClicks : [],
+      smartLinksAdminConfig:
+        raw.smartLinksAdminConfig && typeof raw.smartLinksAdminConfig === 'object'
+          ? raw.smartLinksAdminConfig
+          : undefined,
+      smartLinksGlobalBoostClicks:
+        typeof raw.smartLinksGlobalBoostClicks === 'number' && Number.isFinite(raw.smartLinksGlobalBoostClicks)
+          ? Math.max(0, Math.round(raw.smartLinksGlobalBoostClicks))
+          : 0,
+      processedSmartLinkOrderIds: Array.isArray(raw.processedSmartLinkOrderIds)
+        ? raw.processedSmartLinkOrderIds.slice(-5000)
+        : [],
+      duplicateCanonicalDecisions: Array.isArray(raw.duplicateCanonicalDecisions)
+        ? raw.duplicateCanonicalDecisions
+        : [],
       paymentTransactions: raw.paymentTransactions ?? base.paymentTransactions,
       copilotSessions: Array.isArray(raw.copilotSessions) ? raw.copilotSessions : [],
       copilotPermissionsByUser:
@@ -1246,15 +1287,21 @@ class GeniusSeoStore {
     this.supabaseRetryTimer.unref?.();
   }
 
-  private scheduleSupabasePersist() {
+  private scheduleSupabasePersist(delayMs = 3000) {
     if (!this.supabase || !this.supabaseSynced || this.supabaseStartupReadFailed) return;
-    if (this.syncTimer) clearTimeout(this.syncTimer);
-    // Debounce 3s to slash redundant Supabase writes & egress
+    if (this.syncTimer) {
+      // Never delay an already-scheduled faster write (e.g. user mutation) with a slower click batch
+      if (delayMs >= 30_000) return;
+      clearTimeout(this.syncTimer);
+    }
+    // Debounce to slash redundant Supabase writes & egress
     this.syncTimer = setTimeout(() => {
+      this.syncTimer = null;
       this.pushStateToSupabase().catch((err) => {
         console.error('[Supabase sync warning]', err instanceof Error ? err.message : err);
       });
-    }, 3000);
+    }, delayMs);
+    this.syncTimer.unref?.();
   }
 
   public flushSupabaseNow() {
@@ -1493,6 +1540,27 @@ class GeniusSeoStore {
       copilotSessions: this.copilotSplitTableAvailable
         ? []
         : this.compactCopilotSessionsPerUser(this.state.copilotSessions || []),
+      smartLinkClicks: (this.state.smartLinkClicks || [])
+        .filter((c) => {
+          const rawDays = Math.min(30, Math.max(7, Number(this.state.smartLinksAdminConfig?.retentionDays || 14)));
+          return !c.timestamp || Date.parse(c.timestamp) >= Date.now() - rawDays * 86_400_000;
+        })
+        .slice(0, 1200),
+      duplicateCanonicalDecisions: (this.state.duplicateCanonicalDecisions || []).slice(0, 300),
+      // Ephemeral/transient technical entries pruned safely (real user/site/link/page entities are NEVER truncated!)
+      ssoTokens: (this.state.ssoTokens || [])
+        .filter((t) => !t.usedAt && (!t.expiresAt || Date.parse(t.expiresAt) >= Date.now() - 86_400_000))
+        .slice(-200),
+      processedSmartLinkOrderIds: (this.state.processedSmartLinkOrderIds || []).slice(-1000),
+      recoveryIncidents: (this.state.recoveryIncidents || []).filter(
+        (inc) => inc.status !== 'closed' || !inc.detectedAt || Date.parse(inc.detectedAt) >= Date.now() - 30 * 86_400_000
+      ),
+      audienceSurveys: (this.state.audienceSurveys || [])
+        .filter((s) => !s.occurredAt || Date.parse(s.occurredAt) >= Date.now() - 60 * 86_400_000)
+        .slice(-500),
+      ideaAnalyses: (this.state.ideaAnalyses || [])
+        .filter((i) => !i.createdAt || Date.parse(i.createdAt) >= Date.now() - 180 * 86_400_000)
+        .slice(0, 300),
     };
     const { cleaned, blockedCount } = scrubBase64MediaPayload(compact);
     if (blockedCount > 0) {
@@ -9802,6 +9870,1420 @@ class GeniusSeoStore {
 
   public setUserNotifications(userId: string, prefs: UserNotificationPrefs): ManagedUserRecord | null {
     return this.updateManagedUser(userId, { notifications: prefs }, userId);
+  }
+
+  // ==================== SMART LINKS & SOCIAL TRACKING (ZERO DEMO DATA) ====================
+
+  private ensureSmartLinksState(): { links: SmartLinkRecord[]; clicks: SmartLinkClickEvent[] } {
+    if (!Array.isArray(this.state.smartLinks)) this.state.smartLinks = [];
+    if (!Array.isArray(this.state.smartLinkClicks)) this.state.smartLinkClicks = [];
+    return { links: this.state.smartLinks, clicks: this.state.smartLinkClicks };
+  }
+
+  private normalizeSlug(raw: string, fallbackPrefix: string): string {
+    const cleaned = raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+    if (cleaned.length >= 2) return cleaned;
+    return `${fallbackPrefix}-${crypto.randomBytes(2).toString('hex')}`;
+  }
+
+  private makeRefTag(platform: SmartLinkPlatform, seqHint: number): string {
+    const prefixes: Record<SmartLinkPlatform, string> = {
+      whatsapp: 'WA',
+      whatsapp_channel: 'WAC',
+      facebook: 'FB',
+      tiktok: 'TTK',
+      x: 'X',
+      instagram: 'IG',
+      youtube: 'YT',
+      linkedin: 'LI',
+      telegram: 'TG',
+      other: 'LK',
+    };
+    const code = `${prefixes[platform] || 'LK'}${Math.max(1, seqHint)}${crypto.randomBytes(1).toString('hex').toUpperCase()}`;
+    return code.slice(0, 10);
+  }
+
+  public getSmartLinks(scope?: { organizationId?: string; siteId?: string; isAdmin?: boolean }): SmartLinkRecord[] {
+    const { links } = this.ensureSmartLinksState();
+    return links.filter((l) => {
+      if (!scope) return true;
+      if (!scope.isAdmin && scope.organizationId && l.organizationId !== scope.organizationId) return false;
+      if (scope.siteId && l.siteId && l.siteId !== scope.siteId) return false;
+      return true;
+    });
+  }
+
+  public getSmartLinkById(id: string): SmartLinkRecord | undefined {
+    const { links } = this.ensureSmartLinksState();
+    return links.find((l) => l.id === id);
+  }
+
+  public getSmartLinkBySlug(slug: string): SmartLinkRecord | undefined {
+    const clean = slug.trim().toLowerCase();
+    if (!clean) return undefined;
+    const { links } = this.ensureSmartLinksState();
+    return links.find((l) => l.slug.toLowerCase() === clean);
+  }
+
+  public buildSmartLinkDestination(payload: {
+    platform: SmartLinkPlatform;
+    input: string;
+    prefillMessage?: string;
+    refTag: string;
+  }): { destinationUrl: string; finalMessage?: string } {
+    const raw = payload.input.trim();
+    if (payload.platform === 'whatsapp') {
+      if (/^https?:\/\//i.test(raw)) {
+        const u = new URL(raw);
+        if (payload.prefillMessage?.trim()) {
+          const msg = payload.prefillMessage.includes(`[ref:${payload.refTag}]`)
+            ? payload.prefillMessage.trim()
+            : `${payload.prefillMessage.trim()} [ref:${payload.refTag}]`;
+          if (/(^|\.)wa\.me$/i.test(u.hostname) || /api\.whatsapp\.com$/i.test(u.hostname)) {
+            u.searchParams.set('text', msg);
+            return { destinationUrl: u.toString(), finalMessage: msg };
+          }
+        }
+        return { destinationUrl: u.toString(), finalMessage: payload.prefillMessage?.trim() || undefined };
+      }
+      const digits = raw.replace(/[^0-9]/g, '');
+      if (digits.length < 6 || digits.length > 18) {
+        throw new Error('invalid_whatsapp_phone');
+      }
+      const baseMsg = payload.prefillMessage?.trim() || 'Bonjour, je vous contacte suite à votre lien';
+      const msg = baseMsg.includes(`[ref:${payload.refTag}]`) ? baseMsg : `${baseMsg} [ref:${payload.refTag}]`;
+      return {
+        destinationUrl: `https://wa.me/${digits}?text=${encodeURIComponent(msg)}`,
+        finalMessage: msg,
+      };
+    }
+
+    const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, '')}`;
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('invalid_destination_protocol');
+    }
+    return { destinationUrl: parsed.toString() };
+  }
+
+  public getDefaultSmartLinksAdminConfig(): SmartLinksAdminConfig {
+    return {
+      shortDomain: '',
+      lowTrafficMonthlyVisitorsThreshold: 100,
+      lowClicks7dThreshold: 10,
+      autoBoostZeroSales: true,
+      whatsAdsBoostPromptEnabled: true,
+      autoSyncWhatsAdsStorefronts: true,
+      retentionDays: 90,
+      blockSuspiciousDomains: true,
+      blockedDomains: [],
+      planLimits: {
+        free: 5,
+        starter: 25,
+        pro: 100,
+        agency: 500,
+        enterprise: 5000,
+      },
+    };
+  }
+
+  public getSmartLinksAdminConfig(): SmartLinksAdminConfig {
+    const defaults = this.getDefaultSmartLinksAdminConfig();
+    const raw = this.state.smartLinksAdminConfig;
+    if (!raw || typeof raw !== 'object') return defaults;
+    return {
+      shortDomain: typeof raw.shortDomain === 'string' ? raw.shortDomain : '',
+      lowTrafficMonthlyVisitorsThreshold:
+        typeof raw.lowTrafficMonthlyVisitorsThreshold === 'number' && Number.isFinite(raw.lowTrafficMonthlyVisitorsThreshold)
+          ? Math.max(0, Math.min(1000000, Math.round(raw.lowTrafficMonthlyVisitorsThreshold)))
+          : defaults.lowTrafficMonthlyVisitorsThreshold,
+      lowClicks7dThreshold:
+        typeof raw.lowClicks7dThreshold === 'number' && Number.isFinite(raw.lowClicks7dThreshold)
+          ? Math.max(0, Math.min(100000, Math.round(raw.lowClicks7dThreshold)))
+          : defaults.lowClicks7dThreshold,
+      autoBoostZeroSales: typeof raw.autoBoostZeroSales === 'boolean' ? raw.autoBoostZeroSales : defaults.autoBoostZeroSales,
+      whatsAdsBoostPromptEnabled:
+        typeof raw.whatsAdsBoostPromptEnabled === 'boolean' ? raw.whatsAdsBoostPromptEnabled : defaults.whatsAdsBoostPromptEnabled,
+      autoSyncWhatsAdsStorefronts:
+        typeof raw.autoSyncWhatsAdsStorefronts === 'boolean' ? raw.autoSyncWhatsAdsStorefronts : defaults.autoSyncWhatsAdsStorefronts,
+      retentionDays:
+        typeof raw.retentionDays === 'number' && Number.isFinite(raw.retentionDays)
+          ? Math.max(7, Math.min(365, Math.round(raw.retentionDays)))
+          : defaults.retentionDays,
+      blockSuspiciousDomains:
+        typeof raw.blockSuspiciousDomains === 'boolean' ? raw.blockSuspiciousDomains : defaults.blockSuspiciousDomains,
+      blockedDomains: Array.isArray(raw.blockedDomains)
+        ? raw.blockedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean).slice(0, 200)
+        : [],
+      planLimits: {
+        free: Number.isFinite(raw.planLimits?.free) ? Math.max(0, Math.min(10000, Math.round(raw.planLimits.free))) : defaults.planLimits.free,
+        starter: Number.isFinite(raw.planLimits?.starter) ? Math.max(0, Math.min(10000, Math.round(raw.planLimits.starter))) : defaults.planLimits.starter,
+        pro: Number.isFinite(raw.planLimits?.pro) ? Math.max(0, Math.min(10000, Math.round(raw.planLimits.pro))) : defaults.planLimits.pro,
+        agency: Number.isFinite(raw.planLimits?.agency) ? Math.max(0, Math.min(100000, Math.round(raw.planLimits.agency))) : defaults.planLimits.agency,
+        enterprise: Number.isFinite(raw.planLimits?.enterprise) ? Math.max(0, Math.min(100000, Math.round(raw.planLimits.enterprise))) : defaults.planLimits.enterprise,
+      },
+      updatedAt: raw.updatedAt,
+    };
+  }
+
+  public updateSmartLinksAdminConfig(patch: Partial<SmartLinksAdminConfig>): SmartLinksAdminConfig {
+    const current = this.getSmartLinksAdminConfig();
+    let shortDomain = current.shortDomain;
+    if (typeof patch.shortDomain === 'string') {
+      const trimmed = patch.shortDomain.trim().replace(/\/+$/, '');
+      if (!trimmed) {
+        shortDomain = '';
+      } else {
+        let parsed: URL;
+        try {
+          parsed = new URL(trimmed.startsWith('http://') || trimmed.startsWith('https://') ? trimmed : `https://${trimmed}`);
+        } catch {
+          throw new Error('invalid_short_domain');
+        }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('invalid_short_domain');
+        }
+        shortDomain = parsed.origin;
+      }
+    }
+
+    const blockedDomains = Array.isArray(patch.blockedDomains)
+      ? Array.from(
+          new Set(
+            patch.blockedDomains
+              .map((d) =>
+                String(d)
+                  .trim()
+                  .toLowerCase()
+                  .replace(/^https?:\/\//, '')
+                  .replace(/\/.*$/, '')
+                  .replace(/^www\./, '')
+              )
+              .filter((d) => d.length >= 3 && d.includes('.'))
+          )
+        ).slice(0, 200)
+      : current.blockedDomains;
+
+    const nextLimits: SmartLinksPlanLimits = {
+      free: typeof patch.planLimits?.free === 'number' ? Math.max(0, Math.min(10000, Math.round(patch.planLimits.free))) : current.planLimits.free,
+      starter: typeof patch.planLimits?.starter === 'number' ? Math.max(0, Math.min(10000, Math.round(patch.planLimits.starter))) : current.planLimits.starter,
+      pro: typeof patch.planLimits?.pro === 'number' ? Math.max(0, Math.min(10000, Math.round(patch.planLimits.pro))) : current.planLimits.pro,
+      agency: typeof patch.planLimits?.agency === 'number' ? Math.max(0, Math.min(100000, Math.round(patch.planLimits.agency))) : current.planLimits.agency,
+      enterprise: typeof patch.planLimits?.enterprise === 'number' ? Math.max(0, Math.min(100000, Math.round(patch.planLimits.enterprise))) : current.planLimits.enterprise,
+    };
+
+    const updated: SmartLinksAdminConfig = {
+      shortDomain,
+      lowTrafficMonthlyVisitorsThreshold:
+        typeof patch.lowTrafficMonthlyVisitorsThreshold === 'number' && Number.isFinite(patch.lowTrafficMonthlyVisitorsThreshold)
+          ? Math.max(0, Math.min(1000000, Math.round(patch.lowTrafficMonthlyVisitorsThreshold)))
+          : current.lowTrafficMonthlyVisitorsThreshold,
+      lowClicks7dThreshold:
+        typeof patch.lowClicks7dThreshold === 'number' && Number.isFinite(patch.lowClicks7dThreshold)
+          ? Math.max(0, Math.min(100000, Math.round(patch.lowClicks7dThreshold)))
+          : current.lowClicks7dThreshold,
+      autoBoostZeroSales: typeof patch.autoBoostZeroSales === 'boolean' ? patch.autoBoostZeroSales : current.autoBoostZeroSales,
+      whatsAdsBoostPromptEnabled:
+        typeof patch.whatsAdsBoostPromptEnabled === 'boolean' ? patch.whatsAdsBoostPromptEnabled : current.whatsAdsBoostPromptEnabled,
+      autoSyncWhatsAdsStorefronts:
+        typeof patch.autoSyncWhatsAdsStorefronts === 'boolean' ? patch.autoSyncWhatsAdsStorefronts : current.autoSyncWhatsAdsStorefronts,
+      retentionDays:
+        typeof patch.retentionDays === 'number' && Number.isFinite(patch.retentionDays)
+          ? Math.max(7, Math.min(365, Math.round(patch.retentionDays)))
+          : current.retentionDays,
+      blockSuspiciousDomains:
+        typeof patch.blockSuspiciousDomains === 'boolean' ? patch.blockSuspiciousDomains : current.blockSuspiciousDomains,
+      blockedDomains,
+      planLimits: nextLimits,
+      updatedAt: new Date().toISOString(),
+    };
+
+    this.state.smartLinksAdminConfig = updated;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return updated;
+  }
+
+  public getSmartLinkLimitForPlan(planCode?: string): number {
+    const cfg = this.getSmartLinksAdminConfig();
+    const key = String(planCode || 'free').toLowerCase() as keyof SmartLinksPlanLimits;
+    return cfg.planLimits[key] ?? cfg.planLimits.free;
+  }
+
+  private assertSmartLinkDestinationAllowed(destinationUrl: string): void {
+    const cfg = this.getSmartLinksAdminConfig();
+    let parsed: URL;
+    try {
+      parsed = new URL(destinationUrl);
+    } catch {
+      throw new Error('invalid_destination_url');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('invalid_destination_protocol');
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (cfg.blockedDomains.some((b) => host === b || host.endsWith(`.${b}`))) {
+      throw new Error('blocked_destination_domain');
+    }
+    if (cfg.blockSuspiciousDomains) {
+      const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+      if (host === 'localhost' || host.endsWith('.local') || isIp) {
+        throw new Error('suspicious_destination_domain');
+      }
+    }
+  }
+
+  public isPreviewDomainUrl(url: string): boolean {
+    try {
+      const h = new URL(url).hostname.toLowerCase();
+      return (
+        h === 'localhost' ||
+        h === '127.0.0.1' ||
+        h.startsWith('ais-dev-') ||
+        h.startsWith('ais-pre-') ||
+        h.endsWith('.local') ||
+        h.endsWith('.test')
+      );
+    } catch {
+      return true;
+    }
+  }
+
+  public createSmartLink(payload: {
+    organizationId: string;
+    ownerUserId?: string;
+    siteId?: string;
+    platform: SmartLinkPlatform;
+    title: string;
+    originalInput: string;
+    slug?: string;
+    prefillMessage?: string;
+    channelLabel?: string;
+    revenueCurrency?: string;
+    sourceProduct?: 'genuis' | 'whatsads';
+    linkedStorefrontId?: string;
+    linkedStorefrontUrl?: string;
+  }): SmartLinkRecord {
+    const { links } = this.ensureSmartLinksState();
+    const refTag = this.makeRefTag(payload.platform, links.length + 1);
+    const { destinationUrl, finalMessage } = this.buildSmartLinkDestination({
+      platform: payload.platform,
+      input: payload.originalInput,
+      prefillMessage: payload.prefillMessage,
+      refTag,
+    });
+    this.assertSmartLinkDestinationAllowed(destinationUrl);
+
+    const baseSlug = this.normalizeSlug(
+      payload.slug?.trim() || `${payload.platform === 'whatsapp_channel' ? 'wa-ch' : payload.platform}-${payload.title}`,
+      payload.platform.slice(0, 2)
+    );
+    let uniqueSlug = baseSlug;
+    let attempt = 0;
+    while (links.some((l) => l.slug.toLowerCase() === uniqueSlug.toLowerCase())) {
+      attempt += 1;
+      uniqueSlug = `${baseSlug.slice(0, 40)}-${attempt + crypto.randomInt(10, 99)}`;
+    }
+
+    const now = new Date().toISOString();
+    const record: SmartLinkRecord = {
+      id: `sml_${crypto.randomBytes(5).toString('hex')}`,
+      organizationId: payload.organizationId,
+      ownerUserId: payload.ownerUserId,
+      siteId: payload.siteId || undefined,
+      slug: uniqueSlug,
+      platform: payload.platform,
+      title: payload.title.trim().slice(0, 120),
+      destinationUrl,
+      originalInput: payload.originalInput.trim().slice(0, 500),
+      prefillMessage: finalMessage,
+      refTag,
+      channelLabel: payload.channelLabel?.trim().slice(0, 80) || undefined,
+      status: 'active',
+      sourceProduct: payload.sourceProduct || 'genuis',
+      linkedStorefrontId: payload.linkedStorefrontId?.trim().slice(0, 120) || undefined,
+      linkedStorefrontUrl: payload.linkedStorefrontUrl?.trim().slice(0, 500) || undefined,
+      humanClicks: 0,
+      botClicks: 0,
+      conversions: 0,
+      revenueAmount: 0,
+      verifiedConversions: 0,
+      verifiedRevenueAmount: 0,
+      manualConversions: 0,
+      manualRevenueAmount: 0,
+      whatsAdsBoostClicks: 0,
+      revenueCurrency: (payload.revenueCurrency || 'XOF').toUpperCase().slice(0, 6),
+      adminSuspended: false,
+      abuseFlag: 'none',
+      lastHealthStatus: 'unchecked',
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    links.unshift(record);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return record;
+  }
+
+  public syncWhatsAdsStorefrontSmartLink(opts: {
+    storefrontId: string;
+    organizationId?: string;
+    siteId?: string;
+    title: string;
+    url: string;
+    channelLabel?: string;
+    revenueCurrency?: string;
+  }): SmartLinkRecord | null {
+    const cfg = this.getSmartLinksAdminConfig();
+    if (!cfg.autoSyncWhatsAdsStorefronts) return null;
+    const { links } = this.ensureSmartLinksState();
+    const orgId = opts.organizationId || this.getOrganization().id;
+
+    let safeUrl = '';
+    try {
+      const parsed = new URL(opts.url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        safeUrl = parsed.toString();
+      }
+    } catch {
+      return null;
+    }
+    if (!safeUrl) return null;
+
+    const existing = links.find(
+      (l) =>
+        (l.linkedStorefrontId && l.linkedStorefrontId === opts.storefrontId) ||
+        (l.sourceProduct === 'whatsads' && l.destinationUrl === safeUrl)
+    );
+    if (existing) {
+      let changed = false;
+      if (opts.title.trim() && existing.title !== opts.title.trim().slice(0, 120)) {
+        existing.title = opts.title.trim().slice(0, 120);
+        changed = true;
+      }
+      if (existing.destinationUrl !== safeUrl) {
+        existing.destinationUrl = safeUrl;
+        existing.originalInput = safeUrl;
+        existing.linkedStorefrontUrl = safeUrl;
+        changed = true;
+      }
+      if (opts.siteId && existing.siteId !== opts.siteId) {
+        existing.siteId = opts.siteId;
+        changed = true;
+      }
+      if (!existing.linkedStorefrontId) {
+        existing.linkedStorefrontId = opts.storefrontId;
+        changed = true;
+      }
+      if (changed) {
+        existing.updatedAt = new Date().toISOString();
+        this.saveLocal();
+        this.flushSupabaseNow();
+      }
+      return existing;
+    }
+
+    return this.createSmartLink({
+      organizationId: orgId,
+      siteId: opts.siteId,
+      platform: 'other',
+      title: opts.title.trim().slice(0, 120) || 'Vitrine WhatsAds',
+      originalInput: safeUrl,
+      slug: `wa-vitrine-${opts.title}`,
+      channelLabel: opts.channelLabel || 'Vitrine locale WhatsAds',
+      revenueCurrency: opts.revenueCurrency || 'XOF',
+      sourceProduct: 'whatsads',
+      linkedStorefrontId: opts.storefrontId,
+      linkedStorefrontUrl: safeUrl,
+    });
+  }
+
+  public updateSmartLink(
+    id: string,
+    patch: {
+      title?: string;
+      platform?: SmartLinkPlatform;
+      originalInput?: string;
+      prefillMessage?: string;
+      channelLabel?: string;
+      status?: 'active' | 'paused';
+      revenueCurrency?: string;
+    }
+  ): SmartLinkRecord | null {
+    const { links } = this.ensureSmartLinksState();
+    const existing = links.find((l) => l.id === id);
+    if (!existing) return null;
+
+    if (patch.status === 'active' && existing.adminSuspended) {
+      throw new Error('link_suspended_by_admin');
+    }
+
+    const nextPlatform = patch.platform || existing.platform;
+    const nextInput = patch.originalInput !== undefined ? patch.originalInput : existing.originalInput;
+    const nextMsg = patch.prefillMessage !== undefined ? patch.prefillMessage : existing.prefillMessage;
+
+    if (patch.originalInput !== undefined || patch.platform !== undefined || patch.prefillMessage !== undefined) {
+      const built = this.buildSmartLinkDestination({
+        platform: nextPlatform,
+        input: nextInput,
+        prefillMessage: nextMsg,
+        refTag: existing.refTag,
+      });
+      this.assertSmartLinkDestinationAllowed(built.destinationUrl);
+      existing.platform = nextPlatform;
+      existing.originalInput = nextInput.trim().slice(0, 500);
+      existing.destinationUrl = built.destinationUrl;
+      existing.prefillMessage = built.finalMessage;
+      existing.lastHealthStatus = 'unchecked';
+    }
+    if (patch.title !== undefined && patch.title.trim()) existing.title = patch.title.trim().slice(0, 120);
+    if (patch.channelLabel !== undefined) existing.channelLabel = patch.channelLabel.trim().slice(0, 80) || undefined;
+    if (patch.status === 'active' || patch.status === 'paused') existing.status = patch.status;
+    if (patch.revenueCurrency) existing.revenueCurrency = patch.revenueCurrency.toUpperCase().slice(0, 6);
+    existing.updatedAt = new Date().toISOString();
+
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return existing;
+  }
+
+  public moderateSmartLink(
+    id: string,
+    action: 'pause' | 'suspend' | 'restore' | 'clear_flag',
+    reason?: string
+  ): SmartLinkRecord | null {
+    const { links } = this.ensureSmartLinksState();
+    const link = links.find((l) => l.id === id);
+    if (!link) return null;
+    const now = new Date().toISOString();
+    if (action === 'pause') {
+      link.status = 'paused';
+    } else if (action === 'suspend') {
+      link.status = 'paused';
+      link.adminSuspended = true;
+      link.adminSuspendReason = reason?.trim().slice(0, 240) || 'Suspendu par l’administrateur';
+      link.adminSuspendedAt = now;
+      link.abuseFlag = 'manual_review';
+      link.abuseFlagReason = link.adminSuspendReason;
+      link.flaggedAt = now;
+    } else if (action === 'restore') {
+      link.status = 'active';
+      link.adminSuspended = false;
+      link.adminSuspendReason = undefined;
+      link.adminSuspendedAt = undefined;
+    } else if (action === 'clear_flag') {
+      link.abuseFlag = 'none';
+      link.abuseFlagReason = undefined;
+      link.flaggedAt = undefined;
+    }
+    link.updatedAt = now;
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return link;
+  }
+
+  public deleteSmartLink(id: string): boolean {
+    const { links, clicks } = this.ensureSmartLinksState();
+    const before = links.length;
+    this.state.smartLinks = links.filter((l) => l.id !== id);
+    this.state.smartLinkClicks = clicks.filter((c) => c.linkId !== id);
+    const changed = this.state.smartLinks.length !== before;
+    if (changed) {
+      this.saveLocal();
+      this.flushSupabaseNow();
+    }
+    return changed;
+  }
+
+  public recordSmartLinkClick(
+    linkId: string,
+    meta: {
+      isBot: boolean;
+      botReason?: string;
+      countryCode: string;
+      device: 'mobile' | 'desktop' | 'tablet';
+      os: string;
+      browser: string;
+      referrerSource: string;
+      viaQr: boolean;
+    }
+  ): SmartLinkClickEvent | null {
+    const { links, clicks } = this.ensureSmartLinksState();
+    const link = links.find((l) => l.id === linkId);
+    if (!link) return null;
+
+    const nowDate = new Date();
+    const evt: SmartLinkClickEvent = {
+      id: `smc_${crypto.randomBytes(5).toString('hex')}`,
+      linkId: link.id,
+      organizationId: link.organizationId,
+      siteId: link.siteId,
+      timestamp: nowDate.toISOString(),
+      isBot: meta.isBot,
+      botReason: meta.botReason,
+      countryCode: (meta.countryCode || 'XX').toUpperCase().slice(0, 4),
+      device: meta.device,
+      os: meta.os.slice(0, 40),
+      browser: meta.browser.slice(0, 40),
+      referrerSource: meta.referrerSource.slice(0, 48),
+      viaQr: meta.viaQr,
+      hourOfDay: nowDate.getHours(),
+      dayOfWeek: nowDate.getDay(),
+    };
+
+    clicks.unshift(evt);
+    // Keep raw event buffer lean to protect server RAM, disk, and Supabase snapshot egress
+    const retentionCapDays = Math.min(30, Math.max(7, Number(this.state.smartLinksAdminConfig?.retentionDays || 14)));
+    const clickCutoffMs = Date.now() - retentionCapDays * 86_400_000;
+    if (clicks.length > 3000) {
+      clicks.length = 3000;
+    } else if (clicks.length > 400 && clicks.length % 50 === 0) {
+      const pruned = clicks.filter((c) => !c.timestamp || Date.parse(c.timestamp) >= clickCutoffMs);
+      if (pruned.length !== clicks.length) {
+        this.state.smartLinkClicks = pruned;
+      }
+    }
+
+    if (meta.isBot) {
+      link.botClicks += 1;
+    } else {
+      link.humanClicks += 1;
+      link.lastClickAt = evt.timestamp;
+    }
+
+    // Automatic suspicious traffic flag if a link experiences an extreme bot spike
+    if (link.botClicks >= 25 && link.botClicks > link.humanClicks * 4 && (!link.abuseFlag || link.abuseFlag === 'none')) {
+      link.abuseFlag = 'suspicious_traffic';
+      link.abuseFlagReason = `Pic de robots détecté (${link.botClicks} bots / ${link.humanClicks} humains)`;
+      link.flaggedAt = evt.timestamp;
+    }
+
+    link.updatedAt = evt.timestamp;
+    // Do NOT invalidate bootstrap cache or push full Supabase snapshot on every single click — batch softly!
+    this.writeLocalOnly(false);
+    this.scheduleSupabasePersist(60_000);
+    return evt;
+  }
+
+  public recordSmartLinkWhatsAdsClick(linkId?: string): { total: number } {
+    const { links } = this.ensureSmartLinksState();
+    if (linkId) {
+      const link = links.find((l) => l.id === linkId);
+      if (link) {
+        link.whatsAdsBoostClicks = (link.whatsAdsBoostClicks || 0) + 1;
+        link.updatedAt = new Date().toISOString();
+      }
+    }
+    this.state.smartLinksGlobalBoostClicks = (this.state.smartLinksGlobalBoostClicks || 0) + 1;
+    this.saveLocal();
+    return { total: this.state.smartLinksGlobalBoostClicks };
+  }
+
+  public recordSmartLinkConversion(
+    linkId: string,
+    payload: {
+      count?: number;
+      revenueAmount?: number;
+      revenueCurrency?: string;
+      source?: 'manual' | 'verified_auto';
+      externalOrderId?: string;
+    }
+  ): { link: SmartLinkRecord | null; duplicate?: boolean } {
+    const { links } = this.ensureSmartLinksState();
+    const link = links.find((l) => l.id === linkId);
+    if (!link) return { link: null };
+
+    if (payload.externalOrderId) {
+      if (!Array.isArray(this.state.processedSmartLinkOrderIds)) {
+        this.state.processedSmartLinkOrderIds = [];
+      }
+      const key = `${link.id}:${payload.externalOrderId.trim()}`;
+      if (this.state.processedSmartLinkOrderIds.includes(key)) {
+        return { link, duplicate: true };
+      }
+      this.state.processedSmartLinkOrderIds.push(key);
+      if (this.state.processedSmartLinkOrderIds.length > 5000) {
+        this.state.processedSmartLinkOrderIds = this.state.processedSmartLinkOrderIds.slice(-5000);
+      }
+    }
+
+    const inc = Math.max(1, Math.min(100, Math.round(payload.count || 1)));
+    const amount =
+      typeof payload.revenueAmount === 'number' && Number.isFinite(payload.revenueAmount) && payload.revenueAmount > 0
+        ? Number(payload.revenueAmount.toFixed(2))
+        : 0;
+    const isVerified = payload.source === 'verified_auto';
+
+    // Backward-compatible hydration for records created before verified/manual split
+    const prevVerified = typeof link.verifiedConversions === 'number' ? link.verifiedConversions : 0;
+    const prevManual =
+      typeof link.manualConversions === 'number' ? link.manualConversions : Math.max(0, link.conversions - prevVerified);
+    const prevVerifiedRev = typeof link.verifiedRevenueAmount === 'number' ? link.verifiedRevenueAmount : 0;
+    const prevManualRev =
+      typeof link.manualRevenueAmount === 'number'
+        ? link.manualRevenueAmount
+        : Math.max(0, Number((link.revenueAmount - prevVerifiedRev).toFixed(2)));
+
+    if (isVerified) {
+      link.verifiedConversions = prevVerified + inc;
+      link.verifiedRevenueAmount = Number((prevVerifiedRev + amount).toFixed(2));
+      link.manualConversions = prevManual;
+      link.manualRevenueAmount = prevManualRev;
+    } else {
+      link.manualConversions = prevManual + inc;
+      link.manualRevenueAmount = Number((prevManualRev + amount).toFixed(2));
+      link.verifiedConversions = prevVerified;
+      link.verifiedRevenueAmount = prevVerifiedRev;
+    }
+
+    link.conversions = (link.verifiedConversions || 0) + (link.manualConversions || 0);
+    link.revenueAmount = Number(((link.verifiedRevenueAmount || 0) + (link.manualRevenueAmount || 0)).toFixed(2));
+    if (payload.revenueCurrency) {
+      link.revenueCurrency = payload.revenueCurrency.toUpperCase().slice(0, 6);
+    }
+    link.updatedAt = new Date().toISOString();
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return { link };
+  }
+
+  public findSmartLinkForAutoConversion(match: {
+    linkId?: string;
+    slug?: string;
+    refTag?: string;
+    storefrontId?: string;
+    siteId?: string;
+  }): SmartLinkRecord | null {
+    const { links } = this.ensureSmartLinksState();
+    if (match.linkId) {
+      const byId = links.find((l) => l.id === match.linkId);
+      if (byId) return byId;
+    }
+    if (match.slug) {
+      const bySlug = links.find((l) => l.slug.toLowerCase() === match.slug!.trim().toLowerCase());
+      if (bySlug) return bySlug;
+    }
+    if (match.refTag) {
+      const normalized = match.refTag.trim().toUpperCase().replace(/^\[REF:/, '').replace(/\]$/, '');
+      const byRef = links.find((l) => l.refTag.toUpperCase() === normalized);
+      if (byRef) return byRef;
+    }
+    if (match.storefrontId) {
+      const byStorefront = links.find((l) => l.linkedStorefrontId === match.storefrontId);
+      if (byStorefront) return byStorefront;
+    }
+    if (match.siteId) {
+      const bySite = links.find((l) => l.siteId === match.siteId && l.sourceProduct === 'whatsads');
+      if (bySite) return bySite;
+    }
+    return null;
+  }
+
+  public cleanupOldSmartLinkClicks(retentionDays?: number): { removed: number; remaining: number } {
+    const { clicks } = this.ensureSmartLinksState();
+    const days = retentionDays ?? this.getSmartLinksAdminConfig().retentionDays;
+    const cutoffMs = Date.now() - Math.max(7, Math.min(365, days)) * 86400000;
+    const before = clicks.length;
+    this.state.smartLinkClicks = clicks.filter((c) => Date.parse(c.timestamp) >= cutoffMs);
+    const removed = before - this.state.smartLinkClicks.length;
+    if (removed > 0) {
+      this.saveLocal();
+      this.flushSupabaseNow();
+    }
+    return { removed, remaining: this.state.smartLinkClicks.length };
+  }
+
+  public updateSmartLinkHealth(
+    linkId: string,
+    health: { status: 'ok' | 'broken' | 'slow'; httpCode?: number; latencyMs?: number }
+  ): SmartLinkRecord | null {
+    const { links } = this.ensureSmartLinksState();
+    const link = links.find((l) => l.id === linkId);
+    if (!link) return null;
+
+    link.lastHealthStatus = health.status;
+    link.lastHealthHttpCode = health.httpCode;
+    link.lastHealthLatencyMs = health.latencyMs;
+    link.lastHealthCheckedAt = new Date().toISOString();
+    link.updatedAt = link.lastHealthCheckedAt;
+    this.saveLocal();
+    return link;
+  }
+
+  public buildSmartLinkAnalyticsPayload(opts: {
+    baseUrl: string;
+    organizationId?: string;
+    siteId?: string;
+    isAdmin?: boolean;
+    planCode?: string;
+    lang?: 'fr' | 'en';
+  }): SmartLinksPayload {
+    const lang = opts.lang === 'en' ? 'en' : 'fr';
+    const isFr = lang === 'fr';
+    const cfg = this.getSmartLinksAdminConfig();
+    const links = this.getSmartLinks({
+      organizationId: opts.organizationId,
+      siteId: opts.siteId,
+      isAdmin: opts.isAdmin,
+    });
+    const { clicks } = this.ensureSmartLinksState();
+    const nowMs = Date.now();
+    const ms7d = 7 * 24 * 60 * 60 * 1000;
+    const ms30d = 30 * 24 * 60 * 60 * 1000;
+
+    const cleanBase = (cfg.shortDomain || opts.baseUrl).replace(/\/+$/, '');
+    const shortDomainIsPreview = this.isPreviewDomainUrl(cleanBase);
+    const defaultCurrency = links[0]?.revenueCurrency || 'XOF';
+    const siteName = opts.siteId ? this.getSiteById(opts.siteId)?.siteName : undefined;
+
+    const dayBuckets: string[] = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(nowMs - i * 86400000);
+      dayBuckets.push(d.toISOString().slice(0, 10));
+    }
+
+    const platformLabel = (p: SmartLinkPlatform): string => {
+      const map: Record<SmartLinkPlatform, string> = {
+        whatsapp: 'WhatsApp',
+        whatsapp_channel: isFr ? 'Chaîne WhatsApp' : 'WhatsApp Channel',
+        facebook: 'Facebook',
+        tiktok: 'TikTok',
+        x: 'X',
+        instagram: 'Instagram',
+        youtube: 'YouTube',
+        linkedin: 'LinkedIn',
+        telegram: 'Telegram',
+        other: isFr ? 'Vitrine / Lien' : 'Storefront / Link',
+      };
+      return map[p] || p;
+    };
+
+    const topKey = (counts: Record<string, number>): string => {
+      const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      return sorted[0]?.[0] || '—';
+    };
+
+    const globalHours: Record<number, number> = {};
+    const platformTotals: Record<string, number> = {};
+    let totalQrScans = 0;
+    let totalClicks7d = 0;
+
+    const lowClicksThreshold = cfg.lowClicks7dThreshold;
+
+    const enriched: SmartLinkEnriched[] = links.map((link) => {
+      const linkClicks = clicks.filter((c) => c.linkId === link.id);
+      const humanEvents = linkClicks.filter((c) => !c.isBot);
+      const deviceCounts: Record<string, number> = {};
+      const osCounts: Record<string, number> = {};
+      const countryCounts: Record<string, number> = {};
+      const refCounts: Record<string, number> = {};
+      const hourCounts: Record<number, number> = {};
+      const dayHuman: Record<string, number> = {};
+      const dayBot: Record<string, number> = {};
+
+      let qrScans = 0;
+      let clicks7d = 0;
+      let clicks30d = 0;
+
+      for (const c of linkClicks) {
+        const ts = Date.parse(c.timestamp);
+        const dayKey = c.timestamp.slice(0, 10);
+        if (c.isBot) {
+          dayBot[dayKey] = (dayBot[dayKey] || 0) + 1;
+          continue;
+        }
+        dayHuman[dayKey] = (dayHuman[dayKey] || 0) + 1;
+        if (nowMs - ts <= ms7d) clicks7d += 1;
+        if (nowMs - ts <= ms30d) clicks30d += 1;
+        if (c.viaQr) qrScans += 1;
+        deviceCounts[c.device] = (deviceCounts[c.device] || 0) + 1;
+        osCounts[c.os || 'Autre'] = (osCounts[c.os || 'Autre'] || 0) + 1;
+        countryCounts[c.countryCode || '—'] = (countryCounts[c.countryCode || '—'] || 0) + 1;
+        refCounts[c.referrerSource || 'Direct'] = (refCounts[c.referrerSource || 'Direct'] || 0) + 1;
+        hourCounts[c.hourOfDay] = (hourCounts[c.hourOfDay] || 0) + 1;
+        globalHours[c.hourOfDay] = (globalHours[c.hourOfDay] || 0) + 1;
+      }
+
+      totalQrScans += qrScans;
+      totalClicks7d += clicks7d;
+      platformTotals[link.platform] = (platformTotals[link.platform] || 0) + link.humanClicks;
+
+      const sortedHours = Object.entries(hourCounts).sort((a, b) => b[1] - a[1]);
+      const peakHour = sortedHours.length ? Number(sortedHours[0][0]) : null;
+      const conversionRatePct =
+        link.humanClicks > 0 ? Number(((link.conversions / link.humanClicks) * 100).toFixed(1)) : 0;
+
+      const verifiedConversions = typeof link.verifiedConversions === 'number' ? link.verifiedConversions : 0;
+      const manualConversions =
+        typeof link.manualConversions === 'number'
+          ? link.manualConversions
+          : Math.max(0, link.conversions - verifiedConversions);
+      const verifiedRevenueAmount = typeof link.verifiedRevenueAmount === 'number' ? link.verifiedRevenueAmount : 0;
+      const manualRevenueAmount =
+        typeof link.manualRevenueAmount === 'number'
+          ? link.manualRevenueAmount
+          : Math.max(0, Number((link.revenueAmount - verifiedRevenueAmount).toFixed(2)));
+
+      const ageDays = Math.max(0, (nowMs - Date.parse(link.createdAt)) / 86400000);
+      const shortUrl = `${cleanBase}/r/${encodeURIComponent(link.slug)}`;
+      const qrShortUrl = `${shortUrl}?qr=1`;
+
+      const recs: SmartLinkRecommendation[] = [];
+      let needsWhatsAdsBoost = false;
+
+      if (link.adminSuspended) {
+        recs.push({
+          id: `${link.id}_suspended`,
+          severity: 'warning',
+          title: isFr ? 'Lien suspendu par la modération' : 'Link suspended by moderation',
+          message:
+            link.adminSuspendReason ||
+            (isFr
+              ? 'Ce lien est temporairement bloqué par l’administrateur de la plateforme.'
+              : 'This link is temporarily suspended by the platform administrator.'),
+          actionLabel: isFr ? 'Vérifier la destination' : 'Check destination',
+          actionKind: 'edit_link',
+        });
+      }
+
+      if (link.lastHealthStatus === 'broken') {
+        recs.push({
+          id: `${link.id}_broken`,
+          severity: 'warning',
+          title: isFr ? 'Lien de destination inaccessible' : 'Broken destination link',
+          message: isFr
+            ? `La vérification directe a renvoyé une erreur${link.lastHealthHttpCode ? ` (HTTP ${link.lastHealthHttpCode})` : ''}. Mettez à jour la destination sans réimprimer votre QR code.`
+            : `Live check returned an error${link.lastHealthHttpCode ? ` (HTTP ${link.lastHealthHttpCode})` : ''}. Update the destination without reprinting your QR code.`,
+          actionLabel: isFr ? 'Corriger le lien' : 'Fix link',
+          actionKind: 'edit_link',
+        });
+      }
+
+      if (
+        cfg.whatsAdsBoostPromptEnabled &&
+        !link.adminSuspended &&
+        link.status === 'active' &&
+        (link.humanClicks < Math.max(1, lowClicksThreshold) || (ageDays >= 2 && clicks7d < lowClicksThreshold))
+      ) {
+        needsWhatsAdsBoost = true;
+        const pLabel = platformLabel(link.platform);
+        const boostMsg =
+          link.humanClicks === 0
+            ? isFr
+              ? `Votre lien ${pLabel} « ${link.title} » n’a pas encore reçu de visiteur humain. Partagez-le en statut/bio ou lancez un boost ciblé sur WhatsAds pour attirer vos premiers clients réels.`
+              : `Your ${pLabel} link "${link.title}" has no human clicks yet. Share it in your bio/status or launch a targeted WhatsAds boost to attract your first real visitors.`
+            : isFr
+              ? `Trafic faible détecté (${link.humanClicks} clic${link.humanClicks > 1 ? 's' : ''} humain${link.humanClicks > 1 ? 's' : ''}). Un boost WhatsAds ciblé sur votre zone peut accélérer votre visibilité et générer des contacts qualifiés.`
+              : `Low traffic detected (${link.humanClicks} human click${link.humanClicks > 1 ? 's' : ''}). A targeted WhatsAds boost in your area can accelerate reach and generate qualified leads.`;
+        recs.push({
+          id: `${link.id}_wa_traffic`,
+          severity: 'boost',
+          title: isFr ? 'Accélérer ce lien avec WhatsAds' : 'Boost this link with WhatsAds',
+          message: boostMsg,
+          actionLabel: isFr ? 'Booster via WhatsAds' : 'Boost via WhatsAds',
+          actionKind: 'whatsads',
+          whatsAdsPrefill: {
+            sourceType: 'smart_link',
+            siteId: link.siteId,
+            siteName: siteName || link.title,
+            sourceUrl: shortUrl,
+            title: link.title,
+            excerpt: isFr
+              ? `Lien ${pLabel} (${link.humanClicks} clic(s) · ${link.conversions} vente(s)). Attirez plus de clients qualifiés via WhatsApp.`
+              : `${pLabel} link (${link.humanClicks} click(s) · ${link.conversions} sale(s)). Drive more qualified leads via WhatsApp.`,
+            currency: link.revenueCurrency || defaultCurrency,
+            trackerActive: true,
+          },
+        });
+      } else if (
+        cfg.whatsAdsBoostPromptEnabled &&
+        cfg.autoBoostZeroSales &&
+        !link.adminSuspended &&
+        link.humanClicks >= Math.max(10, lowClicksThreshold) &&
+        link.conversions === 0
+      ) {
+        needsWhatsAdsBoost = true;
+        recs.push({
+          id: `${link.id}_wa_conv`,
+          severity: 'boost',
+          title: isFr ? 'Clics actifs, 0 vente enregistrée' : 'Active clicks, 0 sales recorded',
+          message: isFr
+            ? `${link.humanClicks} visiteurs humains ont cliqué, mais aucune vente n’a été confirmée. Relancez votre offre avec une campagne WhatsAds axée conversion WhatsApp ou laissez vos ventes remonter automatiquement depuis votre vitrine.`
+            : `${link.humanClicks} human visitors clicked, with 0 confirmed sales. Relaunch your offer with a conversion-focused WhatsAds campaign or connect your storefront for automatic sales sync.`,
+          actionLabel: isFr ? 'Convertir via WhatsAds' : 'Convert with WhatsAds',
+          actionKind: 'whatsads',
+          whatsAdsPrefill: {
+            sourceType: 'smart_link',
+            siteId: link.siteId,
+            siteName: siteName || link.title,
+            sourceUrl: shortUrl,
+            title: link.title,
+            excerpt: isFr
+              ? `Offre déjà cliquée ${link.humanClicks} fois sur ${platformLabel(link.platform)} : transformez cet intérêt en commandes WhatsApp.`
+              : `Offer already clicked ${link.humanClicks} times on ${platformLabel(link.platform)}: turn that interest into WhatsApp orders.`,
+            currency: link.revenueCurrency || defaultCurrency,
+            trackerActive: true,
+          },
+        });
+      }
+
+      if (peakHour !== null && humanEvents.length >= 3) {
+        const hh = String(peakHour).padStart(2, '0');
+        const publishHh = String((peakHour + 23) % 24).padStart(2, '0');
+        recs.push({
+          id: `${link.id}_peak`,
+          severity: 'opportunity',
+          title: isFr ? `Meilleure heure détectée : ${hh}h` : `Peak hour detected: ${hh}:00`,
+          message: isFr
+            ? `Vos vrais clics culminent autour de ${hh}h. Publiez ou partagez ce lien vers ${publishHh}h30 pour capter le maximum d’attention.`
+            : `Your real clicks peak around ${hh}:00. Publish or share this link around ${publishHh}:30 to capture peak attention.`,
+          actionLabel: isFr ? 'Copier le lien' : 'Copy link',
+          actionKind: 'copy',
+        });
+      }
+
+      if (link.botClicks > 0 && link.botClicks >= link.humanClicks && link.humanClicks > 0) {
+        recs.push({
+          id: `${link.id}_bots`,
+          severity: 'info',
+          title: isFr ? 'Robots d’aperçu filtrés automatiquement' : 'Preview bots automatically filtered',
+          message: isFr
+            ? `${link.botClicks} visites de robots (aperçus Facebook/WhatsApp/X) ont été écartées afin que vos chiffres restent 100 % fiables.`
+            : `${link.botClicks} preview bot hits were filtered out so your metrics stay 100% accurate.`,
+          actionLabel: isFr ? 'Télécharger le QR' : 'Download QR',
+          actionKind: 'qr',
+        });
+      }
+
+      if (link.platform === 'whatsapp' && qrScans === 0 && link.humanClicks < 30) {
+        recs.push({
+          id: `${link.id}_qr`,
+          severity: 'info',
+          title: isFr ? 'Astuce comptoir & flyers : QR Code vivant' : 'In-store tip: Dynamic QR Code',
+          message: isFr
+            ? 'Imprimez le QR Code sur votre vitrine, vos emballages ou vos flyers pour capter aussi vos clients physiques.'
+            : 'Print the QR Code on your storefront, packaging, or flyers to capture walk-in customers too.',
+          actionLabel: isFr ? 'Afficher le QR Code' : 'View QR Code',
+          actionKind: 'qr',
+        });
+      }
+
+      return {
+        ...link,
+        verifiedConversions,
+        verifiedRevenueAmount,
+        manualConversions,
+        manualRevenueAmount,
+        whatsAdsBoostClicks: link.whatsAdsBoostClicks || 0,
+        shortUrl,
+        qrShortUrl,
+        topDevice: topKey(deviceCounts),
+        topOs: topKey(osCounts),
+        topCountry: topKey(countryCounts),
+        topReferrer: topKey(refCounts),
+        peakHour,
+        qrScans,
+        clicks7d,
+        clicks30d,
+        conversionRatePct,
+        needsWhatsAdsBoost,
+        recommendations: recs,
+        dailySpark: dayBuckets.map((day) => ({
+          day: day.slice(5),
+          human: dayHuman[day] || 0,
+          bot: dayBot[day] || 0,
+        })),
+      };
+    });
+
+    const totalHumanClicks = enriched.reduce((sum, l) => sum + l.humanClicks, 0);
+    const totalBotClicks = enriched.reduce((sum, l) => sum + l.botClicks, 0);
+    const verifiedConversions = enriched.reduce((sum, l) => sum + (l.verifiedConversions || 0), 0);
+    const verifiedRevenue = Number(enriched.reduce((sum, l) => sum + (l.verifiedRevenueAmount || 0), 0).toFixed(2));
+    const manualConversions = enriched.reduce((sum, l) => sum + (l.manualConversions || 0), 0);
+    const manualRevenue = Number(enriched.reduce((sum, l) => sum + (l.manualRevenueAmount || 0), 0).toFixed(2));
+    const totalConversions = verifiedConversions + manualConversions;
+    const totalRevenue = Number((verifiedRevenue + manualRevenue).toFixed(2));
+    const whatsAdsBoostClicks = enriched.reduce((sum, l) => sum + (l.whatsAdsBoostClicks || 0), 0);
+    const whatsAdsSyncedCount = enriched.filter((l) => l.sourceProduct === 'whatsads').length;
+    const needsWhatsAdsBoostCount = enriched.filter((l) => l.needsWhatsAdsBoost).length;
+    const bestPlatformEntry = Object.entries(platformTotals).sort((a, b) => b[1] - a[1])[0];
+    const bestPlatform = bestPlatformEntry && bestPlatformEntry[1] > 0 ? (bestPlatformEntry[0] as SmartLinkPlatform) : null;
+    const peakGlobalEntry = Object.entries(globalHours).sort((a, b) => b[1] - a[1])[0];
+    const peakHourGlobal = peakGlobalEntry ? Number(peakGlobalEntry[0]) : null;
+
+    const globalRecommendations: SmartLinkRecommendation[] = [];
+    const activeSite = opts.siteId ? this.getSiteById(opts.siteId) : undefined;
+    const lowOverallTraffic =
+      cfg.whatsAdsBoostPromptEnabled &&
+      (enriched.length === 0 ||
+        totalHumanClicks < Math.max(10, lowClicksThreshold * 2) ||
+        (cfg.autoBoostZeroSales && totalHumanClicks >= Math.max(10, lowClicksThreshold) && totalConversions === 0) ||
+        Boolean(activeSite && activeSite.monthlyVisitors < cfg.lowTrafficMonthlyVisitorsThreshold));
+
+    if (lowOverallTraffic) {
+      const targetUrl = enriched[0]?.shortUrl || activeSite?.siteUrl || '';
+      const msg =
+        enriched.length === 0
+          ? isFr
+            ? 'Créez votre premier lien WhatsApp ou réseau social pour mesurer vos vrais clics — ou lancez directement une visibilité ciblée via WhatsAds pour générer du trafic dès aujourd’hui.'
+            : 'Create your first WhatsApp or social link to measure real clicks — or launch targeted reach via WhatsAds to bring visitors today.'
+          : totalHumanClicks === 0
+            ? isFr
+              ? 'Vos liens sont prêts mais n’ont reçu aucun clic humain pour le moment. Diffusez-les immédiatement à une audience réelle et locale grâce à WhatsAds.'
+              : 'Your links are ready but have zero human clicks yet. Reach a real local audience immediately with WhatsAds.'
+            : totalConversions === 0
+              ? isFr
+                ? `Vous avez ${totalHumanClicks} clic(s) humain(s) mais 0 vente confirmée. Lancez une campagne WhatsAds orientée contacts WhatsApp pour convertir vos premiers clients.`
+                : `You have ${totalHumanClicks} human click(s) and 0 confirmed sales. Launch a WhatsApp-lead WhatsAds campaign to convert your first buyers.`
+              : isFr
+                ? `Votre trafic actuel (${totalHumanClicks} clic(s) humain(s)) peut être multiplié rapidement. Propulsez vos meilleurs liens sur les statuts WhatsApp, TikTok et Instagram avec WhatsAds.`
+                : `Your current reach (${totalHumanClicks} human clicks) can grow quickly. Promote your best links across WhatsApp Status, TikTok, and Instagram with WhatsAds.`;
+
+      globalRecommendations.push({
+        id: 'global_whatsads_boost',
+        severity: 'boost',
+        title:
+          totalConversions === 0 && totalHumanClicks > 0
+            ? isFr ? 'Transformez vos clics en ventes avec WhatsAds' : 'Turn clicks into sales with WhatsAds'
+            : isFr ? 'Pas assez de trafic ou de clics ? Activez WhatsAds' : 'Need more traffic or clicks? Launch WhatsAds',
+        message: msg,
+        actionLabel: isFr ? 'Lancer un boost WhatsAds' : 'Launch WhatsAds boost',
+        actionKind: 'whatsads',
+        whatsAdsPrefill: {
+          sourceType: 'smart_link',
+          siteId: activeSite?.id || enriched[0]?.siteId,
+          siteName: activeSite?.siteName || enriched[0]?.title || this.state.organization?.name,
+          sourceUrl: targetUrl,
+          title: activeSite?.siteName || enriched[0]?.title || (isFr ? 'Campagne commerciale WhatsApp' : 'WhatsApp business campaign'),
+          excerpt: msg,
+          currency: defaultCurrency,
+          trackerActive: true,
+        },
+      });
+    }
+
+    // Collect synced WhatsAds storefronts so users can target them directly from TikTok/Facebook/X links
+    const storefrontMap = new Map<string, SmartLinksSyncedStorefrontOption>();
+    for (const s of this.getSites(false)) {
+      if (s.sourceProduct === 'whatsads' && (!opts.organizationId || opts.isAdmin || s.organizationId === opts.organizationId)) {
+        storefrontMap.set(s.siteUrl, {
+          id: s.id,
+          label: s.siteName,
+          url: s.siteUrl,
+          source: 'whatsads_site',
+        });
+      }
+    }
+    for (const l of enriched) {
+      if (l.sourceProduct === 'whatsads' && l.destinationUrl && !storefrontMap.has(l.destinationUrl)) {
+        storefrontMap.set(l.destinationUrl, {
+          id: l.linkedStorefrontId || l.id,
+          label: l.title,
+          url: l.destinationUrl,
+          source: 'whatsads_link',
+        });
+      }
+    }
+
+    const planLimit = opts.isAdmin ? null : this.getSmartLinkLimitForPlan(opts.planCode);
+    const remainingLinks = planLimit === null ? null : Math.max(0, planLimit - links.length);
+
+    return {
+      links: enriched,
+      summary: {
+        totalLinks: enriched.length,
+        activeLinks: enriched.filter((l) => l.status === 'active').length,
+        suspendedLinks: enriched.filter((l) => Boolean(l.adminSuspended)).length,
+        totalHumanClicks,
+        totalBotClicks,
+        totalConversions,
+        totalRevenue,
+        verifiedConversions,
+        verifiedRevenue,
+        manualConversions,
+        manualRevenue,
+        whatsAdsBoostClicks,
+        whatsAdsSyncedCount,
+        revenueCurrency: defaultCurrency,
+        totalQrScans,
+        clicks7d: totalClicks7d,
+        needsWhatsAdsBoostCount,
+        bestPlatform,
+        peakHourGlobal,
+        globalRecommendations,
+      },
+      shortDomain: cleanBase,
+      shortDomainIsPreview,
+      whatsAdsBoostPromptEnabled: cfg.whatsAdsBoostPromptEnabled,
+      thresholds: {
+        lowTrafficMonthlyVisitorsThreshold: cfg.lowTrafficMonthlyVisitorsThreshold,
+        lowClicks7dThreshold: cfg.lowClicks7dThreshold,
+        autoBoostZeroSales: cfg.autoBoostZeroSales,
+      },
+      syncedStorefronts: Array.from(storefrontMap.values()),
+      planLimit,
+      remainingLinks,
+    };
+  }
+
+  public buildSmartLinksAdminOverview(opts: {
+    baseUrl: string;
+    bridgeSecretConfigured: boolean;
+  }): SmartLinksAdminOverviewPayload {
+    const cfg = this.getSmartLinksAdminConfig();
+    const { links, clicks } = this.ensureSmartLinksState();
+    const effectiveShortDomain = (cfg.shortDomain || opts.baseUrl).replace(/\/+$/, '');
+    const shortDomainIsPreview = this.isPreviewDomainUrl(effectiveShortDomain);
+    const nowMs = Date.now();
+    const ms1h = 60 * 60 * 1000;
+
+    const sitesById = new Map(this.getSites(true).map((s) => [s.id, s]));
+    const usersById = new Map((this.state.managedUsers || []).map((u) => [u.id, u]));
+    const defaultOrg = this.getOrganization();
+
+    const platformMap = new Map<SmartLinkPlatform, { links: number; humanClicks: number; conversions: number }>();
+    const alerts: SmartLinksAdminAlert[] = [];
+
+    let totalHumanClicks = 0;
+    let totalBotClicks = 0;
+    let totalQrScans = 0;
+    let verifiedConversions = 0;
+    let verifiedRevenue = 0;
+    let manualConversions = 0;
+    let manualRevenue = 0;
+    let whatsAdsBoostClicks = 0;
+
+    const rows: SmartLinksAdminLinkRow[] = links.map((link) => {
+      const linkClicks = clicks.filter((c) => c.linkId === link.id);
+      const qrScans = linkClicks.filter((c) => !c.isBot && c.viaQr).length;
+      const lastHourClicks = linkClicks.filter((c) => nowMs - Date.parse(c.timestamp) <= ms1h).length;
+      const vConv = typeof link.verifiedConversions === 'number' ? link.verifiedConversions : 0;
+      const mConv = typeof link.manualConversions === 'number' ? link.manualConversions : Math.max(0, link.conversions - vConv);
+      const vRev = typeof link.verifiedRevenueAmount === 'number' ? link.verifiedRevenueAmount : 0;
+      const mRev =
+        typeof link.manualRevenueAmount === 'number'
+          ? link.manualRevenueAmount
+          : Math.max(0, Number((link.revenueAmount - vRev).toFixed(2)));
+      const boostClicks = link.whatsAdsBoostClicks || 0;
+
+      totalHumanClicks += link.humanClicks;
+      totalBotClicks += link.botClicks;
+      totalQrScans += qrScans;
+      verifiedConversions += vConv;
+      verifiedRevenue += vRev;
+      manualConversions += mConv;
+      manualRevenue += mRev;
+      whatsAdsBoostClicks += boostClicks;
+
+      const pStat = platformMap.get(link.platform) || { links: 0, humanClicks: 0, conversions: 0 };
+      pStat.links += 1;
+      pStat.humanClicks += link.humanClicks;
+      pStat.conversions += vConv + mConv;
+      platformMap.set(link.platform, pStat);
+
+      const site = link.siteId ? sitesById.get(link.siteId) : undefined;
+      const owner = link.ownerUserId ? usersById.get(link.ownerUserId) : undefined;
+      const orgName =
+        link.organizationId === defaultOrg.id
+          ? defaultOrg.name
+          : site?.siteName || owner?.fullName || link.organizationId;
+
+      if (link.lastHealthStatus === 'broken') {
+        alerts.push({
+          id: `alt_broken_${link.id}`,
+          linkId: link.id,
+          linkTitle: link.title,
+          slug: link.slug,
+          organizationId: link.organizationId,
+          severity: 'warning',
+          kind: 'broken',
+          message: `Lien cassé${link.lastHealthHttpCode ? ` (HTTP ${link.lastHealthHttpCode})` : ''}`,
+          timestamp: link.lastHealthCheckedAt || link.updatedAt,
+        });
+      }
+      if (link.adminSuspended) {
+        alerts.push({
+          id: `alt_susp_${link.id}`,
+          linkId: link.id,
+          linkTitle: link.title,
+          slug: link.slug,
+          organizationId: link.organizationId,
+          severity: 'critical',
+          kind: 'suspended',
+          message: link.adminSuspendReason || 'Suspendu par la modération',
+          timestamp: link.adminSuspendedAt || link.updatedAt,
+        });
+      } else if (link.abuseFlag && link.abuseFlag !== 'none') {
+        alerts.push({
+          id: `alt_flag_${link.id}`,
+          linkId: link.id,
+          linkTitle: link.title,
+          slug: link.slug,
+          organizationId: link.organizationId,
+          severity: 'critical',
+          kind: 'flagged',
+          message: link.abuseFlagReason || 'Lien signalé pour vérification',
+          timestamp: link.flaggedAt || link.updatedAt,
+        });
+      }
+      if (lastHourClicks >= 200) {
+        alerts.push({
+          id: `alt_burst_${link.id}`,
+          linkId: link.id,
+          linkTitle: link.title,
+          slug: link.slug,
+          organizationId: link.organizationId,
+          severity: 'warning',
+          kind: 'click_burst',
+          message: `Pic inhabituel : ${lastHourClicks} clics dans la dernière heure`,
+          timestamp: new Date().toISOString(),
+        });
+      } else if (link.botClicks >= 25 && link.botClicks > link.humanClicks * 4) {
+        alerts.push({
+          id: `alt_bot_${link.id}`,
+          linkId: link.id,
+          linkTitle: link.title,
+          slug: link.slug,
+          organizationId: link.organizationId,
+          severity: 'info',
+          kind: 'bot_spike',
+          message: `Taux de robots élevé (${link.botClicks} bots / ${link.humanClicks} humains)`,
+          timestamp: link.updatedAt,
+        });
+      }
+
+      return {
+        id: link.id,
+        slug: link.slug,
+        title: link.title,
+        platform: link.platform,
+        organizationId: link.organizationId,
+        organizationName: orgName,
+        ownerUserId: link.ownerUserId,
+        ownerEmail: owner?.email,
+        siteId: link.siteId,
+        siteName: site?.siteName,
+        destinationUrl: link.destinationUrl,
+        shortUrl: `${effectiveShortDomain}/r/${encodeURIComponent(link.slug)}`,
+        sourceProduct: link.sourceProduct || 'genuis',
+        status: link.status,
+        adminSuspended: Boolean(link.adminSuspended),
+        adminSuspendReason: link.adminSuspendReason,
+        abuseFlag: link.abuseFlag || 'none',
+        abuseFlagReason: link.abuseFlagReason,
+        humanClicks: link.humanClicks,
+        botClicks: link.botClicks,
+        qrScans,
+        verifiedConversions: vConv,
+        verifiedRevenue: vRev,
+        manualConversions: mConv,
+        manualRevenue: mRev,
+        whatsAdsBoostClicks: boostClicks,
+        revenueCurrency: link.revenueCurrency || 'XOF',
+        lastHealthStatus: link.lastHealthStatus,
+        lastHealthHttpCode: link.lastHealthHttpCode,
+        createdAt: link.createdAt,
+        lastClickAt: link.lastClickAt,
+      };
+    });
+
+    const totalBoostGlobal = Math.max(whatsAdsBoostClicks, this.state.smartLinksGlobalBoostClicks || 0);
+    const defaultCurrency = links[0]?.revenueCurrency || 'XOF';
+
+    return {
+      config: cfg,
+      effectiveShortDomain,
+      shortDomainIsPreview,
+      bridgeSecretConfigured: opts.bridgeSecretConfigured,
+      totalClickEventsStored: clicks.length,
+      summary: {
+        totalLinks: rows.length,
+        activeLinks: rows.filter((r) => r.status === 'active' && !r.adminSuspended).length,
+        pausedLinks: rows.filter((r) => r.status === 'paused' && !r.adminSuspended).length,
+        suspendedLinks: rows.filter((r) => r.adminSuspended).length,
+        brokenLinks: rows.filter((r) => r.lastHealthStatus === 'broken').length,
+        whatsAdsSyncedCount: rows.filter((r) => r.sourceProduct === 'whatsads').length,
+        flaggedCount: rows.filter((r) => r.abuseFlag && r.abuseFlag !== 'none').length,
+        totalHumanClicks,
+        totalBotClicks,
+        totalQrScans,
+        verifiedConversions,
+        verifiedRevenue: Number(verifiedRevenue.toFixed(2)),
+        manualConversions,
+        manualRevenue: Number(manualRevenue.toFixed(2)),
+        totalConversions: verifiedConversions + manualConversions,
+        totalRevenue: Number((verifiedRevenue + manualRevenue).toFixed(2)),
+        whatsAdsBoostClicks: totalBoostGlobal,
+        revenueCurrency: defaultCurrency,
+      },
+      byPlatform: Array.from(platformMap.entries())
+        .map(([platform, v]) => ({ platform, ...v }))
+        .sort((a, b) => b.humanClicks - a.humanClicks),
+      alerts: alerts.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)),
+      links: rows,
+    };
+  }
+
+  public getAllLocalPages(): LocalPageRecord[] {
+    return Array.isArray(this.state.localPages) ? this.state.localPages : [];
+  }
+
+  public getAllLocalBranches(): LocalBranchRecord[] {
+    return Array.isArray(this.state.localBranches) ? this.state.localBranches : [];
+  }
+
+  public getDuplicateCanonicalDecisions(opts?: { organizationId?: string; siteId?: string }): DuplicateCanonicalDecision[] {
+    const list = Array.isArray(this.state.duplicateCanonicalDecisions) ? this.state.duplicateCanonicalDecisions : [];
+    return list.filter((d) => {
+      if (opts?.organizationId && d.organizationId !== opts.organizationId) return false;
+      if (opts?.siteId && d.siteId !== opts.siteId) return false;
+      return true;
+    });
+  }
+
+  public upsertDuplicateCanonicalDecision(
+    payload: Omit<DuplicateCanonicalDecision, 'id' | 'updatedAt'>
+  ): DuplicateCanonicalDecision {
+    if (!Array.isArray(this.state.duplicateCanonicalDecisions)) {
+      this.state.duplicateCanonicalDecisions = [];
+    }
+    const now = new Date().toISOString();
+    const existing = this.state.duplicateCanonicalDecisions.find(
+      (d) => d.pairKey === payload.pairKey && d.organizationId === payload.organizationId
+    );
+    if (existing) {
+      existing.primaryKind = payload.primaryKind;
+      existing.primaryId = payload.primaryId;
+      existing.primaryLabel = payload.primaryLabel;
+      existing.primaryUrl = payload.primaryUrl;
+      existing.secondaryKind = payload.secondaryKind;
+      existing.secondaryId = payload.secondaryId;
+      existing.secondaryLabel = payload.secondaryLabel;
+      existing.secondaryUrl = payload.secondaryUrl;
+      existing.siteId = payload.siteId;
+      existing.updatedAt = now;
+      this.saveLocal();
+      this.flushSupabaseNow();
+      return existing;
+    }
+    const rec: DuplicateCanonicalDecision = {
+      id: `dup_can_${crypto.randomBytes(5).toString('hex')}`,
+      ...payload,
+      updatedAt: now,
+    };
+    this.state.duplicateCanonicalDecisions.unshift(rec);
+    this.saveLocal();
+    this.flushSupabaseNow();
+    return rec;
   }
 }
 

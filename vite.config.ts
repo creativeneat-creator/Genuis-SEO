@@ -14,8 +14,8 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'GENIUS SEO — Plateforme SEO & IA',
-          short_name: 'Genius SEO',
+          name: 'Genuis SEO — Plateforme SEO & IA',
+          short_name: 'Genuis SEO',
           description: 'Plateforme SaaS de référencement naturel, analytics, audit technique et IA connectée à WhatsAds et Geniis.',
           theme_color: '#0D9488',
           background_color: '#090D16',
@@ -62,7 +62,19 @@ export default defineConfig(() => {
             '**/SurveillanceView-*.js',
           ],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/auth\//,
+            /^\/r\//,
+            /^\/site\//,
+            /^\/t\.js$/,
+            /^\/survey\.js$/,
+            /^\/geniis-embed\.js$/,
+            /^\/robots\.txt$/,
+            /^\/sitemap\.xml$/,
+            /^\/llms\.txt$/,
+            /^\/manifest\.webmanifest$/,
+          ],
           runtimeCaching: [
             {
               urlPattern: /\/assets\/.*\.(?:js|css)$/i,

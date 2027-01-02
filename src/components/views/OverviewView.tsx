@@ -670,49 +670,87 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
       {/* Non-intrusive Ecosystem Cross-links (no ads management inside GENIUS SEO) */}
       <section className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
-        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
-          <div className="min-w-0">
-            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Passerelle WhatsAds</p>
-            <p className="text-[13px] sm:text-sm font-medium text-slate-900 dark:text-white mt-0.5 leading-snug">
-              {lang === 'fr'
-                ? 'Développer votre visibilité publicitaire sans quitter votre autonomie SEO'
-                : 'Amplify paid visibility while keeping SEO data fully separate'}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                onOpenWhatsAds
-                  ? onOpenWhatsAds(
-                      activeSite
-                        ? {
-                            sourceType: 'site',
-                            siteId: activeSite.id,
-                            siteName: activeSite.siteName,
-                            sourceUrl: activeSite.siteUrl,
-                            title: activeSite.siteName,
-                            seoScore: activeSite.seoScore,
-                            loadSpeedMs: activeSite.loadSpeedMs,
-                            trackerActive: activeSite.trackingStatus === 'tracking_active',
-                          }
-                        : undefined
-                    )
-                  : onNavigate('integrations')
-              }
-              className="min-h-[40px] px-3 sm:px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 text-center"
+        {(() => {
+          const isLowTraffic = Boolean(activeSite && (activeSite.monthlyVisitors || 0) < 100);
+          return (
+            <div
+              className={`rounded-2xl border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs ${
+                isLowTraffic
+                  ? 'border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/25'
+                  : 'border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320]'
+              }`}
             >
-              {lang === 'fr' ? 'Ouvrir WhatsAds' : 'Open WhatsAds'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('integrations')}
-              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11.5px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-center"
-            >
-              {lang === 'fr' ? 'Configurer' : 'Configure'}
-            </button>
-          </div>
-        </div>
+              <div className="min-w-0">
+                <p
+                  className={`text-[11px] sm:text-xs font-medium ${
+                    isLowTraffic
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {isLowTraffic
+                    ? lang === 'fr'
+                      ? 'Trafic encore faible · Boost WhatsAds recommandé'
+                      : 'Low traffic detected · WhatsAds boost recommended'
+                    : 'Passerelle WhatsAds'}
+                </p>
+                <p className="text-[13px] sm:text-sm font-medium text-slate-900 dark:text-white mt-0.5 leading-snug">
+                  {isLowTraffic
+                    ? lang === 'fr'
+                      ? `${activeSite?.siteName || 'Ce site'} reçoit encore peu de visites. Lancez une campagne WhatsAds ciblée et suivez vos liens WhatsApp et réseaux.`
+                      : `${activeSite?.siteName || 'This site'} still has low traffic. Launch a targeted WhatsAds campaign and track your WhatsApp and social links.`
+                    : lang === 'fr'
+                    ? 'Développer votre visibilité publicitaire sans quitter votre autonomie SEO'
+                    : 'Amplify paid visibility while keeping SEO data fully separate'}
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenWhatsAds
+                      ? onOpenWhatsAds(
+                          activeSite
+                            ? {
+                                sourceType: 'site',
+                                siteId: activeSite.id,
+                                siteName: activeSite.siteName,
+                                sourceUrl: activeSite.siteUrl,
+                                title: activeSite.siteName,
+                                seoScore: activeSite.seoScore,
+                                loadSpeedMs: activeSite.loadSpeedMs,
+                                trackerActive: activeSite.trackingStatus === 'tracking_active',
+                                excerpt: isLowTraffic
+                                  ? lang === 'fr'
+                                    ? `Trafic mensuel actuel : ${activeSite.monthlyVisitors || 0} visites. Objectif : générer des clics qualifiés et des messages WhatsApp.`
+                                    : `Current monthly traffic: ${activeSite.monthlyVisitors || 0} visits. Goal: drive qualified clicks and WhatsApp leads.`
+                                  : undefined,
+                              }
+                            : undefined
+                        )
+                      : onNavigate('integrations')
+                  }
+                  className="min-h-[40px] px-3 sm:px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 text-center"
+                >
+                  {isLowTraffic
+                    ? lang === 'fr'
+                      ? 'Booster via WhatsAds'
+                      : 'Boost on WhatsAds'
+                    : lang === 'fr'
+                    ? 'Ouvrir WhatsAds'
+                    : 'Open WhatsAds'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('smartLinks')}
+                  className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white/80 dark:bg-slate-900/60 text-[11.5px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-center"
+                >
+                  {lang === 'fr' ? 'Liens & Réseaux' : 'Smart Links'}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
         <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
           <div className="min-w-0">
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Passerelle Geniis</p>

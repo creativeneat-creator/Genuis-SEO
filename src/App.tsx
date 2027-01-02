@@ -27,6 +27,7 @@ import {
   Search,
   Server,
   Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
   Store,
@@ -106,6 +107,12 @@ const CompetitorsView = lazy(() =>
 const SurveillanceView = lazy(() =>
   import('./components/views/SurveillanceView').then((m) => ({ default: m.SurveillanceView }))
 );
+const SmartLinksView = lazy(() =>
+  import('./components/views/SmartLinksView').then((m) => ({ default: m.SmartLinksView }))
+);
+const AdminSmartLinksPanel = lazy(() =>
+  import('./components/admin/AdminSmartLinksPanel').then((m) => ({ default: m.AdminSmartLinksPanel }))
+);
 const IntelligenceHubView = lazy(() =>
   import('./components/views/IntelligenceHubView').then((m) => ({ default: m.IntelligenceHubView }))
 );
@@ -140,6 +147,7 @@ const VALID_VIEWS: ViewId[] = [
   'innovations',
   'competitors',
   'surveillance',
+  'smartLinks',
   'audit',
   'keywords',
   'media',
@@ -152,6 +160,7 @@ const VALID_VIEWS: ViewId[] = [
   'adminHome',
   'adminUsers',
   'adminSites',
+  'adminSmartLinks',
   'adminBilling',
   'adminIdentity',
   'adminPages',
@@ -185,6 +194,7 @@ const ADMIN_GLOBAL_VIEWS: ViewId[] = [
   'adminHome',
   'adminUsers',
   'adminSites',
+  'adminSmartLinks',
   'adminBilling',
   'adminIdentity',
   'adminPages',
@@ -261,6 +271,9 @@ export default function App() {
       innovations: 'innovations',
       competitors: 'competitors',
       surveillance: 'surveillance',
+      smart_links: 'smartLinks',
+      links: 'smartLinks',
+      smartLinks: 'smartLinks',
     };
     const mapped = rawTab ? tabMap[rawTab] || rawTab : null;
     return mapped && VALID_VIEWS.includes(mapped as ViewId) ? (mapped as ViewId) : 'overview';
@@ -1378,14 +1391,14 @@ export default function App() {
   const activeSiteForPolling = data?.sites.find((s) => s.id === activeSiteId) || data?.sites[0];
   const isPollingAuthorized = Boolean(data) && isSiteTrackingAuthorized(activeSiteForPolling);
 
-  // Lightweight live activity polling (45s) when workspace is visible and active site is authorized
+  // Low-egress live activity polling (120s) when workspace is visible and active site is authorized
   useEffect(() => {
     if (surface !== 'workspace' || !activeSiteId || !isPollingAuthorized) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadBootstrap(activeSiteId, { silent: true });
       }
-    }, 45_000);
+    }, 120_000);
     return () => window.clearInterval(timer);
   }, [surface, activeSiteId, isPollingAuthorized, loadBootstrap]);
 
@@ -1729,6 +1742,7 @@ export default function App() {
         { id: 'innovations', label: t.nav.innovations, icon: Sparkles },
         { id: 'competitors', label: t.nav.competitors, icon: Swords },
         { id: 'surveillance', label: t.nav.surveillance, icon: Radar },
+        { id: 'smartLinks', label: t.nav.smartLinks, icon: Share2 },
         { id: 'audit', label: t.nav.audit, icon: ShieldCheck },
         { id: 'keywords', label: t.nav.keywords, icon: Search },
       ],
@@ -1805,6 +1819,7 @@ export default function App() {
   ];
   const adminBottomNavItems: Array<{ id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'adminSites', label: t.nav.adminSites, icon: Layers },
+    { id: 'adminSmartLinks', label: t.nav.adminSmartLinks, icon: Share2 },
     { id: 'adminBilling', label: t.nav.adminBilling, icon: CreditCard },
     { id: 'adminIdentity', label: t.nav.adminIdentity, icon: Palette },
     { id: 'adminPages', label: t.nav.adminPages, icon: FileText },
@@ -2559,6 +2574,13 @@ export default function App() {
             />
           )}
 
+          {isAdminRole && view === 'adminSmartLinks' && (
+            <AdminSmartLinksPanel
+              lang={lang}
+              onNotify={(msg, isError) => notifyLegacy(msg, isError, { category: 'system' })}
+            />
+          )}
+
           {isAdminRole &&
             (view === 'adminUsers' ||
               view === 'adminSites' ||
@@ -2971,6 +2993,13 @@ export default function App() {
               onOpenAdmin={() => go('admin')}
             />
           )}
+          {view === 'smartLinks' && (
+            <SmartLinksView
+              lang={lang}
+              site={activeSite}
+              onOpenWhatsAds={openWhatsAdsModal}
+            />
+          )}
           {view === 'audit' && (
             <AuditView
               lang={lang}
@@ -3243,7 +3272,7 @@ export default function App() {
               onClick={() => setMoreSheetOpen(true)}
               className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
                 moreSheetOpen ||
-                ['innovations', 'comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
+                ['innovations', 'comparator', 'competitors', 'surveillance', 'smartLinks', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
                   ? 'text-teal-600 dark:text-teal-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
@@ -3411,6 +3440,7 @@ export default function App() {
                     { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
                     { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
                     { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
+                    { id: 'smartLinks' as const, label: t.nav.smartLinks, icon: Share2 },
                     { id: 'siteToolkit' as const, label: t.nav.siteToolkit, icon: Wand2 },
                     { id: 'media' as const, label: t.nav.media, icon: HardDrive },
                     { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },

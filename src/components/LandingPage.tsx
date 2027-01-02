@@ -4081,7 +4081,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       >
         <div className="grid grid-cols-4 h-[60px] items-center">
           <a
-            href="#"
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
             className="flex flex-col items-center justify-center min-h-[48px] text-teal-600 dark:text-teal-400"
           >
             <Globe className="w-5 h-5" />

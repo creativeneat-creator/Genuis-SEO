@@ -51,6 +51,36 @@ function formatXof(amount: number, currency: 'XOF' | 'XAF' = 'XOF'): string {
   return `${Math.round(amount).toLocaleString('fr-FR')} ${currency === 'XAF' ? 'FCFA' : 'FCFA'}`;
 }
 
+const PaymentCountdown: React.FC<{ deadlineMs: number }> = ({ deadlineMs }) => {
+  const [remaining, setRemaining] = useState<number>(() =>
+    Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000))
+  );
+
+  useEffect(() => {
+    const update = () => setRemaining(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        update();
+      }
+    }, 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') update();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [deadlineMs]);
+
+  return (
+    <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+      {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+    </span>
+  );
+};
+
 export const FeexPayModal: React.FC<FeexPayModalProps> = ({
   open,
   onClose,
@@ -102,7 +132,8 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
   const [tx, setTx] = useState<PaymentTransactionRecord | null>(null);
   const [remoteRef, setRemoteRef] = useState<string | undefined>();
   const [paymentUrl, setPaymentUrl] = useState<string | undefined>();
-  const [countdown, setCountdown] = useState<number>(120);
+  const [pendingDeadlineMs, setPendingDeadlineMs] = useState<number>(() => Date.now() + 120_000);
+  const [pollWarning, setPollWarning] = useState<string>('');
   const [checkingManual, setCheckingManual] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -123,7 +154,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
     setTx(null);
     setRemoteRef(undefined);
     setPaymentUrl(undefined);
-    setCountdown(120);
+    setPollWarning('');
     setKind(mission ? 'expert_mission' : defaultKind);
     setPlanCode(defaultPlanCode);
     setBillingCycle(defaultBillingCycle);
@@ -159,44 +190,64 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
       clearPoller();
       return;
     }
-    let expired = false;
-    const deadlineMs = Date.now() + Math.max(0, countdown) * 1000;
-    const tickCountdown = window.setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
-      setCountdown(remaining);
-      if (remaining <= 0) {
-        expired = true;
-        window.clearInterval(tickCountdown);
-        clearPoller();
-      }
-    }, 1000);
+    const deadlineMs = Date.now() + 120_000;
+    setPendingDeadlineMs(deadlineMs);
+    setPollWarning('');
+    let cancelled = false;
+    let inFlight = false;
+    let consecutiveErrors = 0;
 
-    if (deadlineMs > Date.now()) {
-      pollTimerRef.current = window.setInterval(() => {
-        if (expired || Date.now() >= deadlineMs) {
-          clearPoller();
-          return;
-        }
-        api
-          .checkFeexPayPaymentStatus(tx.id)
-          .then((res) => {
-            setTx(res.transaction);
-            if (res.remoteStatus === 'SUCCESSFUL' || res.transaction.status === 'confirmed') {
-              clearPoller();
-              setStep('confirmed');
-              onSuccess?.(res.transaction);
-            } else if (res.remoteStatus === 'FAILED' || res.remoteStatus === 'CANCELLED' || res.transaction.status === 'failed') {
-              clearPoller();
-              setErrorMsg(res.reason || res.transaction.failureReason || (isFr ? 'Transaction refusée ou annulée.' : 'Payment declined or cancelled.'));
-              setStep('failed');
-            }
-          })
-          .catch(() => {});
-      }, 3500);
-    }
+    const pollOnce = () => {
+      if (cancelled || Date.now() >= deadlineMs) {
+        clearPoller();
+        return;
+      }
+      if (document.visibilityState !== 'visible' || inFlight) return;
+      inFlight = true;
+      api
+        .checkFeexPayPaymentStatus(tx.id)
+        .then((res) => {
+          if (cancelled) return;
+          consecutiveErrors = 0;
+          setPollWarning('');
+          setTx(res.transaction);
+          if (res.remoteStatus === 'SUCCESSFUL' || res.transaction.status === 'confirmed') {
+            clearPoller();
+            setStep('confirmed');
+            onSuccess?.(res.transaction);
+          } else if (res.remoteStatus === 'FAILED' || res.remoteStatus === 'CANCELLED' || res.transaction.status === 'failed') {
+            clearPoller();
+            setErrorMsg(res.reason || res.transaction.failureReason || (isFr ? 'Transaction refusée ou annulée.' : 'Payment declined or cancelled.'));
+            setStep('failed');
+          }
+        })
+        .catch(() => {
+          if (cancelled) return;
+          consecutiveErrors += 1;
+          if (consecutiveErrors >= 3) {
+            setPollWarning(
+              isFr
+                ? 'Réseau instable pendant la vérification automatique. Utilisez « Vérifier le statut maintenant ».'
+                : 'Unstable connection during automatic verification. Use "Check status now".'
+            );
+          }
+        })
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+
+    pollTimerRef.current = window.setInterval(pollOnce, 4500);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        pollOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      window.clearInterval(tickCountdown);
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       clearPoller();
     };
   }, [step, tx?.id, isFr, onSuccess]);
@@ -381,7 +432,7 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
         setStep('confirmed');
         if (res.transaction) onSuccess?.(res.transaction);
       } else {
-        setCountdown(120);
+        setPendingDeadlineMs(Date.now() + 120_000);
         setStep('pending');
       }
     } catch (err) {
@@ -1025,11 +1076,16 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">{isFr ? 'Temps restant' : 'Time remaining'}</span>
-                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
-                    {Math.floor(countdown / 60)}:{String(countdown % 60).padStart(2, '0')}
-                  </span>
+                  <PaymentCountdown deadlineMs={pendingDeadlineMs} />
                 </div>
               </div>
+
+              {pollWarning && (
+                <div className="max-w-sm mx-auto rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2 text-left">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pollWarning}</span>
+                </div>
+              )}
 
               {paymentUrl && (
                 <a

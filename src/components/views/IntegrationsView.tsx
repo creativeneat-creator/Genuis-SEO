@@ -196,7 +196,7 @@ export const IntegrationsView: React.FC<IntegrationsViewProps> = ({
       if (document.visibilityState === 'visible') {
         loadWpLive(true);
       }
-    }, 35_000);
+    }, 90_000);
     return () => window.clearInterval(id);
   }, [liveAutoRefresh, loadWpLive]);
 

@@ -130,7 +130,17 @@ import {
 } from './server/adapters.js';
 import { executeGeniisTool } from './server/geniisTools.js';
 import {
+  buildSiteDuplicateStats,
+  buildTwoVoiceVariants,
+  checkLocalPageDraftDuplicates,
+  checkSmartLinkDraftDuplicates,
+  emptyByKind,
+  extractPlainTextFromHtml,
+  runCrossEntityDuplicateScan,
+} from './server/duplicateShield.js';
+import {
   computeHmacHex,
+  consumeSoftRateLimit,
   decryptVaultPayload,
   encryptVaultPayload,
   getGeniisAllowedOrigins,
@@ -138,6 +148,7 @@ import {
   getGeniisBridgeKeyId,
   getGeniisBridgeSecret,
   getOrCreateRuntimeSecret,
+  getWhatsAdsBridgeSecret,
   parseCookieHeader,
   rateLimitMiddleware,
   signSsoSessionCookie,
@@ -466,7 +477,13 @@ app.use((req, res, next) => {
           jsonStr,
           { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
           (err, compressed) => {
-            if (err || res.headersSent) return origJson(body);
+            if (res.headersSent || res.destroyed || req.aborted) return;
+            if (err) {
+              store.trackEgress(rawBytes, rawBytes);
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.send(jsonStr);
+              return;
+            }
             store.trackEgress(compressed.length, rawBytes);
             res.setHeader('Content-Encoding', 'br');
             res.setHeader('Vary', 'Accept-Encoding');
@@ -478,7 +495,13 @@ app.use((req, res, next) => {
       }
       if (rawBytes > 1024 && acceptEnc.includes('gzip')) {
         zlib.gzip(jsonStr, { level: 6 }, (err, compressed) => {
-          if (err || res.headersSent) return origJson(body);
+          if (res.headersSent || res.destroyed || req.aborted) return;
+          if (err) {
+            store.trackEgress(rawBytes, rawBytes);
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.send(jsonStr);
+            return;
+          }
           store.trackEgress(compressed.length, rawBytes);
           res.setHeader('Content-Encoding', 'gzip');
           res.setHeader('Vary', 'Accept-Encoding');
@@ -488,6 +511,8 @@ app.use((req, res, next) => {
         return res;
       }
       store.trackEgress(rawBytes, rawBytes);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.send(jsonStr);
     } catch {
       // fallback to default express json
     }
@@ -514,15 +539,10 @@ let lastBrandingRecovery: {
 } = { status: 'skipped', foundCount: 0, recoveredFields: [] };
 
 app.get('/api/health', (_req, res) => {
-  const infra = store.getInfrastructureMetrics();
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ok: true,
     service: 'genuis-seo-v1',
-    storageMode: infra.storageMode,
-    supabaseDiskUsagePct: infra.supabase.diskUsagePct,
-    b2Configured: infra.backblazeB2.configured,
-    brandingRecovery: lastBrandingRecovery,
-    uptimeSeconds: infra.render.uptimeSeconds,
     timestamp: new Date().toISOString(),
   });
 });
@@ -5083,7 +5103,7 @@ app.post('/api/surveillance/:id/dismiss', requireApiActor('editor'), (req: Authe
 app.post('/api/social/channels', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     siteId: z.string().min(1),
-    platform: z.enum(['youtube', 'facebook', 'instagram', 'linkedin', 'tiktok', 'x', 'pinterest']),
+    platform: z.enum(['whatsapp', 'youtube', 'facebook', 'instagram', 'linkedin', 'tiktok', 'x', 'pinterest']),
     ownerKind: z.enum(['own', 'competitor']).default('own'),
     name: z.string().min(2).max(120),
     url: z.string().url().refine((u) => /^https?:\/\//i.test(u), { message: 'http_or_https_required' }),
@@ -5112,11 +5132,855 @@ app.delete('/api/social/channels/:id', requireApiActor('editor'), (req: Authenti
   return res.json({ ok: true });
 });
 
+// ==================== SMART LINKS & SOCIAL TRACKING (PUBLIC REDIRECT + PROTECTED CRUD) ====================
+
+function parseSmartLinkUserAgent(uaRaw: string): {
+  isBot: boolean;
+  botReason?: string;
+  device: 'mobile' | 'desktop' | 'tablet';
+  os: string;
+  browser: string;
+} {
+  const ua = uaRaw || '';
+  const botMatch = ua.match(
+    /(facebookexternalhit|facebot|whatsapp|twitterbot|telegrambot|slackbot|discordbot|linkedinbot|pinterest|tiktok|bytespider|googlebot|bingbot|yandexbot|duckduckbot|petalbot|applebot|crawler|spider|curl\/|wget\/|python-requests|node-fetch|headlesschrome|lighthouse)/i
+  );
+  if (botMatch) {
+    return { isBot: true, botReason: botMatch[1], device: 'desktop', os: 'Bot', browser: botMatch[1] };
+  }
+  const isTablet = /ipad|tablet|playbook|silk/i.test(ua);
+  const isMobile = !isTablet && /mobi|android|iphone|ipod|blackberry|iemobile|opera mini/i.test(ua);
+  const device: 'mobile' | 'desktop' | 'tablet' = isTablet ? 'tablet' : isMobile ? 'mobile' : 'desktop';
+
+  let os = 'Autre';
+  if (/android/i.test(ua)) os = 'Android';
+  else if (/iphone|ipad|ipod/i.test(ua)) os = 'iOS';
+  else if (/windows/i.test(ua)) os = 'Windows';
+  else if (/mac os x|macintosh/i.test(ua)) os = 'macOS';
+  else if (/linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Navigateur';
+  if (/tiktok|bytedance/i.test(ua)) browser = 'TikTok App';
+  else if (/fban|fbav|fb_iab/i.test(ua)) browser = 'Facebook App';
+  else if (/instagram/i.test(ua)) browser = 'Instagram App';
+  else if (/whatsapp/i.test(ua)) browser = 'WhatsApp';
+  else if (/edg\//i.test(ua)) browser = 'Edge';
+  else if (/chrome|crios/i.test(ua)) browser = 'Chrome';
+  else if (/safari/i.test(ua)) browser = 'Safari';
+  else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+
+  return { isBot: false, device, os, browser };
+}
+
+function resolveSmartLinkReferrer(refererHeader: string, viaQr: boolean, ua: string): string {
+  if (viaQr) return 'QR Code';
+  const ref = (refererHeader || '').toLowerCase();
+  if (ref.includes('tiktok')) return 'TikTok';
+  if (ref.includes('facebook') || ref.includes('fb.com') || ref.includes('m.facebook')) return 'Facebook';
+  if (ref.includes('instagram')) return 'Instagram';
+  if (ref.includes('t.co') || ref.includes('twitter') || ref.includes('x.com')) return 'X';
+  if (ref.includes('whatsapp') || ref.includes('wa.me')) return 'WhatsApp';
+  if (ref.includes('youtube') || ref.includes('youtu.be')) return 'YouTube';
+  if (ref.includes('linkedin')) return 'LinkedIn';
+  if (ref.includes('telegram') || ref.includes('t.me')) return 'Telegram';
+  if (ref.includes('google.')) return 'Google';
+  if (/tiktok|bytedance/i.test(ua)) return 'TikTok';
+  if (/fban|fbav|fb_iab/i.test(ua)) return 'Facebook';
+  if (/instagram/i.test(ua)) return 'Instagram';
+  if (ref) {
+    try {
+      return new URL(refererHeader).hostname.replace(/^www\./, '').slice(0, 40);
+    } catch {
+      return 'Web';
+    }
+  }
+  return 'Direct';
+}
+
+function resolveSmartLinkCountry(req: express.Request): string {
+  const candidates = [
+    req.headers['cf-ipcountry'],
+    req.headers['x-appengine-country'],
+    req.headers['x-vercel-ip-country'],
+    req.headers['x-country-code'],
+  ];
+  for (const val of candidates) {
+    const s = String(val || '').trim().toUpperCase();
+    if (/^[A-Z]{2}$/.test(s) && s !== 'XX') return s;
+  }
+  const al = String(req.headers['accept-language'] || '');
+  const m = al.match(/[-_]([A-Z]{2})\b/i);
+  if (m) return m[1].toUpperCase();
+  return '—';
+}
+
+function canActorAccessSmartLink(actor: AuthenticatedRequest['actor'], link: { organizationId: string; siteId?: string }): boolean {
+  if (!actor) return false;
+  if (actor.role === 'admin') return true;
+  if (link.siteId && canActorAccessSite(actor, link.siteId)) return true;
+  return Boolean(actor.organizationId && link.organizationId === actor.organizationId);
+}
+
+// Public redirect endpoint: tracks real human vs preview bot clicks, QR scans, then redirects safely (302)
+app.get('/r/:slug', (req, res) => {
+  const slug = String(req.params.slug || '').trim().slice(0, 64);
+  const link = store.getSmartLinkBySlug(slug);
+  if (!link) {
+    return res
+      .status(404)
+      .type('html')
+      .send('<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lien introuvable</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#0f172a;margin:0;padding:24px;text-align:center"><div><h1 style="font-size:20px;margin:0 0 8px">Lien introuvable</h1><p style="color:#475569;font-size:14px;margin:0">Ce lien court n’existe plus ou a été supprimé.</p></div></body></html>');
+  }
+
+  let safeDest = '';
+  try {
+    const parsed = new URL(link.destinationUrl);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      safeDest = parsed.toString();
+    }
+  } catch {
+    safeDest = '';
+  }
+  if (!safeDest) {
+    return res.status(400).type('text/plain').send('Invalid destination URL');
+  }
+
+  if (link.adminSuspended) {
+    const safeTitle = escapeHtmlText(link.title);
+    const safeReason = escapeHtmlText(link.adminSuspendReason || 'Ce lien est temporairement suspendu par la modération.');
+    return res
+      .status(403)
+      .type('html')
+      .send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#0f172a;margin:0;padding:24px;text-align:center"><div><h1 style="font-size:20px;margin:0 0 8px">${safeTitle}</h1><p style="color:#475569;font-size:14px;margin:0">${safeReason}</p></div></body></html>`);
+  }
+
+  if (link.status === 'paused') {
+    const safeTitle = escapeHtmlText(link.title);
+    return res
+      .status(410)
+      .type('html')
+      .send(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safeTitle}</title></head><body style="font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#f8fafc;color:#0f172a;margin:0;padding:24px;text-align:center"><div><h1 style="font-size:20px;margin:0 0 8px">${safeTitle}</h1><p style="color:#475569;font-size:14px;margin:0">Ce lien est temporairement mis en pause par son propriétaire.</p></div></body></html>`);
+  }
+
+  const ua = String(req.headers['user-agent'] || '');
+  const viaQr = String(req.query.qr || '') === '1';
+  const parsedUa = parseSmartLinkUserAgent(ua);
+  const referrerSource = resolveSmartLinkReferrer(String(req.headers.referer || ''), viaQr, ua);
+  const countryCode = resolveSmartLinkCountry(req);
+  const visitorIp = req.ip || req.socket.remoteAddress || 'unknown';
+
+  // Always let the visitor redirect through, while softly capping click-event writes per IP/min to protect DB & Supabase egress
+  if (consumeSoftRateLimit('smartlink_r', visitorIp, 60_000, 60)) {
+    store.recordSmartLinkClick(link.id, {
+      isBot: parsedUa.isBot,
+      botReason: parsedUa.botReason,
+      countryCode,
+      device: parsedUa.device,
+      os: parsedUa.os,
+      browser: parsedUa.browser,
+      referrerSource,
+      viaQr,
+    });
+  }
+
+  // Preview crawlers (WhatsApp, Facebook, X, Telegram, etc.) get crisp OG tags without being miscounted as human clicks
+  if (parsedUa.isBot) {
+    const safeTitle = escapeHtmlText(link.title);
+    const safeDesc = escapeHtmlText(link.prefillMessage || link.channelLabel || `Lien officiel partagé via Genuis SEO (${link.platform})`);
+    const safeUrl = escapeHtmlText(safeDest);
+    return res
+      .status(200)
+      .type('html')
+      .send(
+        `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>${safeTitle}</title>` +
+          `<meta property="og:title" content="${safeTitle}">` +
+          `<meta property="og:description" content="${safeDesc}">` +
+          `<meta property="og:type" content="website">` +
+          `<meta property="og:url" content="${safeUrl}">` +
+          `<meta name="twitter:card" content="summary">` +
+          `</head><body><a href="${safeUrl}">${safeTitle}</a></body></html>`
+      );
+  }
+
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  return res.redirect(302, safeDest);
+});
+
+const smartLinkPlatformSchema = z.enum([
+  'whatsapp',
+  'whatsapp_channel',
+  'facebook',
+  'tiktok',
+  'x',
+  'instagram',
+  'youtube',
+  'linkedin',
+  'telegram',
+  'other',
+]);
+
+app.get('/api/smart-links', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const siteId = typeof req.query.siteId === 'string' && req.query.siteId.trim() ? req.query.siteId.trim() : undefined;
+  const lang = req.query.lang === 'en' ? 'en' : 'fr';
+  if (siteId && !canActorAccessSite(req.actor, siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const plan = getActorPlan(req.actor);
+  const payload = store.buildSmartLinkAnalyticsPayload({
+    baseUrl: getEffectiveAppUrl(req),
+    organizationId: req.actor?.organizationId || store.getOrganization().id,
+    siteId,
+    isAdmin: req.actor?.role === 'admin',
+    planCode: plan?.code,
+    lang,
+  });
+  return res.json({ ok: true, ...payload });
+});
+
+app.post('/api/smart-links/whatsads-click', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const linkId = typeof req.body?.linkId === 'string' && req.body.linkId.trim() ? req.body.linkId.trim() : undefined;
+  if (linkId) {
+    const existing = store.getSmartLinkById(linkId);
+    if (existing && !canActorAccessSmartLink(req.actor, existing)) {
+      return res.status(403).json({ ok: false, error: 'forbidden' });
+    }
+  }
+  const result = store.recordSmartLinkWhatsAdsClick(linkId);
+  return res.json({ ok: true, ...result });
+});
+
+app.post('/api/smart-links', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().max(100).optional(),
+    platform: smartLinkPlatformSchema,
+    title: z.string().min(2).max(120),
+    originalInput: z.string().min(3).max(500),
+    slug: z.string().max(48).optional(),
+    prefillMessage: z.string().max(320).optional(),
+    channelLabel: z.string().max(80).optional(),
+    revenueCurrency: z.string().min(3).max(6).optional(),
+    linkedStorefrontId: z.string().max(120).optional(),
+    linkedStorefrontUrl: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: 'invalid_smart_link_payload' });
+  }
+  if (parsed.data.siteId && !canActorAccessSite(req.actor, parsed.data.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const orgId = req.actor?.organizationId || store.getOrganization().id;
+  const isAdmin = req.actor?.role === 'admin' || req.actor?.role === 'owner';
+  if (!isAdmin) {
+    const plan = getActorPlan(req.actor);
+    const limit = store.getSmartLinkLimitForPlan(plan?.code);
+    const currentCount = store.getSmartLinks({ organizationId: orgId, isAdmin: false }).length;
+    if (limit > 0 && currentCount >= limit) {
+      return res.status(403).json({
+        ok: false,
+        error: 'smart_link_limit_reached',
+        message: `Limite de ${limit} lien(s) atteinte pour votre forfait (${plan?.name || 'Gratuit'}).`,
+      });
+    }
+  }
+  try {
+    const link = store.createSmartLink({
+      organizationId: orgId,
+      ownerUserId: req.actor?.userId,
+      siteId: parsed.data.siteId || undefined,
+      platform: parsed.data.platform,
+      title: parsed.data.title,
+      originalInput: parsed.data.originalInput,
+      slug: parsed.data.slug,
+      prefillMessage: parsed.data.prefillMessage,
+      channelLabel: parsed.data.channelLabel,
+      revenueCurrency: parsed.data.revenueCurrency,
+      sourceProduct: 'genuis',
+      linkedStorefrontId: parsed.data.linkedStorefrontId,
+      linkedStorefrontUrl: parsed.data.linkedStorefrontUrl,
+    });
+    const cfg = store.getSmartLinksAdminConfig();
+    const baseUrl = (cfg.shortDomain || getEffectiveAppUrl(req)).replace(/\/+$/, '');
+    return res.status(201).json({
+      ok: true,
+      link: {
+        ...link,
+        shortUrl: `${baseUrl}/r/${encodeURIComponent(link.slug)}`,
+        qrShortUrl: `${baseUrl}/r/${encodeURIComponent(link.slug)}?qr=1`,
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'invalid_smart_link';
+    return res.status(400).json({ ok: false, error: msg });
+  }
+});
+
+app.patch('/api/smart-links/:id', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const existing = store.getSmartLinkById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'smart_link_not_found' });
+  if (!canActorAccessSmartLink(req.actor, existing)) return res.status(403).json({ ok: false, error: 'forbidden' });
+
+  const schema = z.object({
+    title: z.string().min(2).max(120).optional(),
+    platform: smartLinkPlatformSchema.optional(),
+    originalInput: z.string().min(3).max(500).optional(),
+    prefillMessage: z.string().max(320).optional(),
+    channelLabel: z.string().max(80).optional(),
+    status: z.enum(['active', 'paused']).optional(),
+    revenueCurrency: z.string().min(3).max(6).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_smart_link_patch' });
+
+  try {
+    const updated = store.updateSmartLink(existing.id, parsed.data);
+    return res.json({ ok: true, link: updated });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'invalid_smart_link';
+    return res.status(msg === 'link_suspended_by_admin' ? 403 : 400).json({ ok: false, error: msg });
+  }
+});
+
+app.delete('/api/smart-links/:id', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const existing = store.getSmartLinkById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'smart_link_not_found' });
+  if (!canActorAccessSmartLink(req.actor, existing)) return res.status(403).json({ ok: false, error: 'forbidden' });
+  store.deleteSmartLink(existing.id);
+  return res.json({ ok: true });
+});
+
+app.post('/api/smart-links/:id/conversion', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const existing = store.getSmartLinkById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'smart_link_not_found' });
+  if (!canActorAccessSmartLink(req.actor, existing)) return res.status(403).json({ ok: false, error: 'forbidden' });
+
+  const schema = z.object({
+    count: z.number().int().min(1).max(100).optional(),
+    revenueAmount: z.number().min(0).max(1000000000).optional(),
+    revenueCurrency: z.string().min(3).max(6).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_conversion_payload' });
+
+  const { link: updated } = store.recordSmartLinkConversion(existing.id, { ...parsed.data, source: 'manual' });
+  return res.json({ ok: true, link: updated });
+});
+
+// ==============================================================================
+// Admin Smart Links Configuration, Supervision & Moderation
+// ==============================================================================
+app.get('/api/admin/smart-links/overview', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const overview = store.buildSmartLinksAdminOverview({
+    baseUrl: getEffectiveAppUrl(req),
+    bridgeSecretConfigured: Boolean(getWhatsAdsBridgeSecret()),
+  });
+  return res.json({ ok: true, ...overview });
+});
+
+app.put('/api/admin/smart-links/config', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    shortDomain: z.string().max(240).optional(),
+    lowTrafficMonthlyVisitorsThreshold: z.number().int().min(0).max(1000000).optional(),
+    lowClicks7dThreshold: z.number().int().min(0).max(100000).optional(),
+    autoBoostZeroSales: z.boolean().optional(),
+    whatsAdsBoostPromptEnabled: z.boolean().optional(),
+    autoSyncWhatsAdsStorefronts: z.boolean().optional(),
+    retentionDays: z.number().int().min(7).max(365).optional(),
+    blockSuspiciousDomains: z.boolean().optional(),
+    blockedDomains: z.array(z.string().max(120)).max(200).optional(),
+    planLimits: z
+      .object({
+        free: z.number().int().min(0).max(10000).optional(),
+        starter: z.number().int().min(0).max(10000).optional(),
+        pro: z.number().int().min(0).max(10000).optional(),
+        agency: z.number().int().min(0).max(100000).optional(),
+        enterprise: z.number().int().min(0).max(100000).optional(),
+      })
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_admin_smart_links_config' });
+  try {
+    const config = store.updateSmartLinksAdminConfig({
+      ...parsed.data,
+      planLimits: parsed.data.planLimits
+        ? {
+            ...store.getSmartLinksAdminConfig().planLimits,
+            ...parsed.data.planLimits,
+          }
+        : undefined,
+    });
+    return res.json({ ok: true, config });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'invalid_config';
+    return res.status(400).json({ ok: false, error: msg });
+  }
+});
+
+app.post('/api/admin/smart-links/:id/moderate', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    action: z.enum(['pause', 'suspend', 'restore', 'clear_flag']),
+    reason: z.string().max(240).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_moderation_payload' });
+  const updated = store.moderateSmartLink(req.params.id, parsed.data.action, parsed.data.reason);
+  if (!updated) return res.status(404).json({ ok: false, error: 'smart_link_not_found' });
+  return res.json({ ok: true, link: updated });
+});
+
+app.post('/api/admin/smart-links/sync-whatsads', requireApiActor('admin'), async (_req: AuthenticatedRequest, res) => {
+  let remotePulled = 0;
+  let remoteMode = 'local_only';
+  try {
+    const pull = await whatsAdsBridgeService.pullCanonicalAssets();
+    remotePulled = pull.pulled;
+    remoteMode = pull.mode;
+  } catch {
+    remoteMode = 'local_only';
+  }
+  let synced = 0;
+  for (const s of store.getSites(false)) {
+    if (s.sourceProduct === 'whatsads') {
+      const link = store.syncWhatsAdsStorefrontSmartLink({
+        storefrontId: s.externalSiteId || s.id,
+        organizationId: s.organizationId,
+        siteId: s.id,
+        title: s.siteName,
+        url: s.siteUrl,
+        channelLabel: s.assetKind === 'local_store' ? 'Vitrine locale WhatsAds' : 'Site synchronisé WhatsAds',
+      });
+      if (link) synced += 1;
+    }
+  }
+  return res.json({ ok: true, remotePulled, remoteMode, synced });
+});
+
+app.post('/api/admin/smart-links/cleanup-clicks', requireApiActor('admin'), (req: AuthenticatedRequest, res) => {
+  const days =
+    typeof req.body?.retentionDays === 'number' && Number.isFinite(req.body.retentionDays)
+      ? Math.max(7, Math.min(365, Math.round(req.body.retentionDays)))
+      : undefined;
+  const result = store.cleanupOldSmartLinkClicks(days);
+  return res.json({ ok: true, ...result });
+});
+
+// ==============================================================================
+// HMAC-Protected Bridge Endpoints for Automatic WhatsAds Sales & Storefronts
+// ==============================================================================
+function requireWhatsAdsBridgeHmac(req: RawBodyRequest, res: Response): boolean {
+  const secret = getWhatsAdsBridgeSecret();
+  const rawBody = req.rawBody || JSON.stringify(req.body || {});
+  const signature = req.header('X-WhatsAds-Signature') || req.header('X-Geniis-Signature');
+  const timestamp = req.header('X-WhatsAds-Timestamp') || req.header('X-Geniis-Timestamp');
+  const check = verifyBridgeSignature({
+    secret,
+    rawBody,
+    signatureHeader: signature,
+    timestampHeader: timestamp,
+    requireTimestamp: true,
+  });
+  if (!check.ok) {
+    res.status(check.reason === 'bridge_secret_not_configured' ? 503 : 401).json({
+      ok: false,
+      error: check.reason,
+    });
+    return false;
+  }
+  return true;
+}
+
+app.post('/api/bridge/smart-links/conversion', (req: RawBodyRequest, res) => {
+  if (!requireWhatsAdsBridgeHmac(req, res)) return;
+  const schema = z.object({
+    linkId: z.string().max(100).optional(),
+    slug: z.string().max(80).optional(),
+    refTag: z.string().max(40).optional(),
+    storefrontId: z.string().max(120).optional(),
+    siteId: z.string().max(120).optional(),
+    count: z.number().int().min(1).max(100).optional(),
+    revenueAmount: z.number().min(0).max(1000000000).optional(),
+    revenueCurrency: z.string().min(3).max(6).optional(),
+    externalOrderId: z.string().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_bridge_conversion' });
+
+  const matched = store.findSmartLinkForAutoConversion(parsed.data);
+  if (!matched) return res.status(404).json({ ok: false, error: 'smart_link_not_matched' });
+
+  const { link, duplicate } = store.recordSmartLinkConversion(matched.id, {
+    count: parsed.data.count,
+    revenueAmount: parsed.data.revenueAmount,
+    revenueCurrency: parsed.data.revenueCurrency,
+    source: 'verified_auto',
+    externalOrderId: parsed.data.externalOrderId,
+  });
+  return res.json({ ok: true, duplicate: Boolean(duplicate), linkId: link?.id, verifiedConversions: link?.verifiedConversions || 0 });
+});
+
+app.post('/api/bridge/smart-links/sync-storefront', (req: RawBodyRequest, res) => {
+  if (!requireWhatsAdsBridgeHmac(req, res)) return;
+  const schema = z.object({
+    storefrontId: z.string().min(2).max(120),
+    organizationId: z.string().max(120).optional(),
+    siteId: z.string().max(120).optional(),
+    title: z.string().min(2).max(120),
+    url: z.string().url().max(500),
+    channelLabel: z.string().max(80).optional(),
+    revenueCurrency: z.string().min(3).max(6).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_storefront_sync' });
+
+  const link = store.syncWhatsAdsStorefrontSmartLink(parsed.data);
+  if (!link) return res.status(400).json({ ok: false, error: 'storefront_sync_disabled_or_invalid_url' });
+  const cfg = store.getSmartLinksAdminConfig();
+  const baseUrl = (cfg.shortDomain || getEffectiveAppUrl(req)).replace(/\/+$/, '');
+  return res.json({
+    ok: true,
+    link: {
+      ...link,
+      shortUrl: `${baseUrl}/r/${encodeURIComponent(link.slug)}`,
+      qrShortUrl: `${baseUrl}/r/${encodeURIComponent(link.slug)}?qr=1`,
+    },
+  });
+});
+
+app.post('/api/smart-links/:id/health-check', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const existing = store.getSmartLinkById(req.params.id);
+  if (!existing) return res.status(404).json({ ok: false, error: 'smart_link_not_found' });
+  if (!canActorAccessSmartLink(req.actor, existing)) return res.status(403).json({ ok: false, error: 'forbidden' });
+
+  const safeCheck = await validateSafePublicUrl(existing.destinationUrl);
+  if (!safeCheck.ok || !safeCheck.normalizedUrl) {
+    const updated = store.updateSmartLinkHealth(existing.id, { status: 'broken', httpCode: 0, latencyMs: 0 });
+    return res.json({ ok: true, link: updated, error: safeCheck.reason || 'blocked_url' });
+  }
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const resp = await fetch(safeCheck.normalizedUrl, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: { 'User-Agent': 'GenuisSEO-LinkHealth/1.0' },
+    }).catch(async () =>
+      fetch(safeCheck.normalizedUrl!, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'GenuisSEO-LinkHealth/1.0' },
+      })
+    );
+    const latencyMs = Date.now() - started;
+    const isBroken = resp.status >= 404 || resp.status >= 500;
+    const status: 'ok' | 'broken' | 'slow' = isBroken ? 'broken' : latencyMs > 2800 ? 'slow' : 'ok';
+    const updated = store.updateSmartLinkHealth(existing.id, { status, httpCode: resp.status, latencyMs });
+    return res.json({ ok: true, link: updated });
+  } catch {
+    const latencyMs = Date.now() - started;
+    const updated = store.updateSmartLinkHealth(existing.id, { status: 'broken', latencyMs });
+    return res.json({ ok: true, link: updated });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+// ==============================================================================
+// Bouclier Anti-Doublon Croisé (Local Pages ↔ Site Web ↔ Vitrine WhatsAds ↔ Liens)
+// ==============================================================================
+async function fetchSafePublicPageText(url: string): Promise<string> {
+  const check = await validateSafePublicUrl(url);
+  if (!check.ok || !check.normalizedUrl) return '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5500);
+  try {
+    const resp = await fetch(check.normalizedUrl, {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'GenuisSEO-DuplicateShield/1.0',
+        Accept: 'text/html,text/plain;q=0.8',
+      },
+    });
+    if (!resp.ok || resp.status >= 300) return '';
+    const html = await resp.text();
+    return extractPlainTextFromHtml(html);
+  } catch {
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post('/api/duplicates/check-local-page', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().min(1).max(120),
+    city: z.string().max(120).default(''),
+    district: z.string().max(120).optional(),
+    targetKeyword: z.string().max(160).default(''),
+    title: z.string().max(180).optional(),
+    bodyParagraph: z.string().max(4000).optional(),
+    excludePageId: z.string().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_duplicate_check' });
+  if (!canActorAccessSite(req.actor, parsed.data.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = store.getSiteById(parsed.data.siteId);
+  const orgId = site?.organizationId || req.actor?.organizationId || store.getOrganization().id;
+  const result = checkLocalPageDraftDuplicates({
+    siteId: parsed.data.siteId,
+    siteName: site?.siteName,
+    city: parsed.data.city,
+    district: parsed.data.district,
+    targetKeyword: parsed.data.targetKeyword,
+    title: parsed.data.title,
+    bodyParagraph: parsed.data.bodyParagraph,
+    existingPages: store.getAllLocalPages().filter((p) => p.siteId === parsed.data.siteId),
+    existingLinks: store.getSmartLinks({ organizationId: orgId, isAdmin: false }),
+    existingBranches: store.getAllLocalBranches().filter((b) => b.siteId === parsed.data.siteId),
+    excludePageId: parsed.data.excludePageId,
+    canonicalDecisions: store.getDuplicateCanonicalDecisions({ organizationId: orgId, siteId: parsed.data.siteId }),
+  });
+  return res.json({ ok: true, ...result });
+});
+
+app.post('/api/duplicates/check-smart-link', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    platform: z.string().min(1).max(40),
+    originalInput: z.string().max(500).default(''),
+    title: z.string().max(120).optional(),
+    channelLabel: z.string().max(80).optional(),
+    excludeLinkId: z.string().max(120).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_link_duplicate_check' });
+  const orgId = req.actor?.organizationId || store.getOrganization().id;
+  const result = checkSmartLinkDraftDuplicates({
+    platform: parsed.data.platform,
+    originalInput: parsed.data.originalInput,
+    title: parsed.data.title,
+    channelLabel: parsed.data.channelLabel,
+    existingLinks: store.getSmartLinks({ organizationId: orgId, isAdmin: false }),
+    excludeLinkId: parsed.data.excludeLinkId,
+  });
+  return res.json({ ok: true, ...result });
+});
+
+app.post('/api/duplicates/two-voices', requireApiActor('viewer'), (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().max(120).optional(),
+    businessName: z.string().max(120).optional(),
+    city: z.string().min(1).max(120),
+    district: z.string().max(120).optional(),
+    targetKeyword: z.string().min(1).max(160),
+    phone: z.string().max(40).optional(),
+    baseText: z.string().max(2000).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_two_voices_payload' });
+  if (parsed.data.siteId && !canActorAccessSite(req.actor, parsed.data.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = parsed.data.siteId ? store.getSiteById(parsed.data.siteId) : undefined;
+  const variants = buildTwoVoiceVariants({
+    businessName: parsed.data.businessName || site?.siteName || store.getOrganization().name,
+    city: parsed.data.city,
+    district: parsed.data.district,
+    targetKeyword: parsed.data.targetKeyword,
+    phone: parsed.data.phone || site?.localProfile?.phone,
+    baseText: parsed.data.baseText,
+  });
+  return res.json({ ok: true, ...variants });
+});
+
+app.post('/api/duplicates/scan', requireApiActor('editor'), async (req: AuthenticatedRequest, res) => {
+  const schema = z.object({
+    siteId: z.string().min(1).max(120),
+    includeLiveFetch: z.boolean().optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_scan_payload' });
+  if (!canActorAccessSite(req.actor, parsed.data.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = store.getSiteById(parsed.data.siteId);
+  if (!site) return res.status(404).json({ ok: false, error: 'site_not_found' });
+  const orgId = site.organizationId || req.actor?.organizationId || store.getOrganization().id;
+
+  const pages = store.getAllLocalPages().filter((p) => p.siteId === site.id);
+  const branches = store.getAllLocalBranches().filter((b) => b.siteId === site.id);
+  const links = store.getSmartLinks({ organizationId: orgId, isAdmin: false });
+  const canonicalDecisions = store.getDuplicateCanonicalDecisions({ organizationId: orgId, siteId: site.id });
+
+  const liveTexts: Array<{ kind: 'site_url' | 'whatsads_storefront'; id: string; label: string; url: string; text: string }> = [];
+  if (parsed.data.includeLiveFetch !== false) {
+    const candidates: Array<{ kind: 'site_url' | 'whatsads_storefront'; id: string; label: string; url: string }> = [];
+    if (site.siteUrl) {
+      candidates.push({
+        kind: site.sourceProduct === 'whatsads' ? 'whatsads_storefront' : 'site_url',
+        id: site.id,
+        label: site.siteName,
+        url: site.siteUrl,
+      });
+    }
+    const waLink = links.find((l) => l.sourceProduct === 'whatsads' && l.destinationUrl && l.destinationUrl !== site.siteUrl);
+    if (waLink) {
+      candidates.push({
+        kind: 'whatsads_storefront',
+        id: waLink.id,
+        label: waLink.title,
+        url: waLink.destinationUrl,
+      });
+    }
+    const results = await Promise.all(
+      candidates.slice(0, 2).map(async (c) => ({ ...c, text: await fetchSafePublicPageText(c.url) }))
+    );
+    for (const r of results) {
+      if (r.text) liveTexts.push(r);
+    }
+  }
+
+  const matches = runCrossEntityDuplicateScan({
+    pages,
+    links,
+    branches,
+    canonicalDecisions,
+    liveTexts,
+  });
+  const unresolvedPenalty = matches
+    .filter((m) => !m.resolvedCanonicalId)
+    .reduce((sum, m) => sum + (m.severity === 'duplicate' ? 18 : 8), 0);
+  const uniqueScorePct = Math.max(0, Math.min(100, 100 - unresolvedPenalty));
+
+  return res.json({
+    ok: true,
+    scannedAt: new Date().toISOString(),
+    uniqueScorePct,
+    totalChecked: pages.length + links.length + branches.length + liveTexts.length,
+    livePagesScanned: liveTexts.length,
+    duplicatesCount: matches.filter((m) => m.severity === 'duplicate' && !m.resolvedCanonicalId).length,
+    similarCount: matches.filter((m) => m.severity === 'similar' && !m.resolvedCanonicalId).length,
+    matches,
+    canonicalDecisions,
+  });
+});
+
+app.post('/api/duplicates/canonical', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
+  const kindSchema = z.enum(['local_page', 'smart_link', 'branch', 'site_url', 'whatsads_storefront']);
+  const schema = z.object({
+    siteId: z.string().max(120).optional(),
+    pairKey: z.string().min(4).max(64),
+    primaryKind: kindSchema,
+    primaryId: z.string().min(1).max(120),
+    primaryLabel: z.string().min(1).max(180),
+    primaryUrl: z.string().max(500).optional(),
+    secondaryKind: kindSchema,
+    secondaryId: z.string().min(1).max(120),
+    secondaryLabel: z.string().min(1).max(180),
+    secondaryUrl: z.string().max(500).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_canonical_payload' });
+  if (parsed.data.siteId && !canActorAccessSite(req.actor, parsed.data.siteId)) {
+    return res.status(403).json({ ok: false, error: 'site_access_denied' });
+  }
+  const site = parsed.data.siteId ? store.getSiteById(parsed.data.siteId) : undefined;
+  const orgId = site?.organizationId || req.actor?.organizationId || store.getOrganization().id;
+  const decision = store.upsertDuplicateCanonicalDecision({
+    organizationId: orgId,
+    ...parsed.data,
+  });
+  return res.json({ ok: true, decision });
+});
+
+app.get('/api/admin/duplicates/radar', requireApiActor('admin'), (_req: AuthenticatedRequest, res) => {
+  const sites = store.getSites(false);
+  const allPages = store.getAllLocalPages();
+  const allBranches = store.getAllLocalBranches();
+  const allLinks = store.getSmartLinks({ isAdmin: true });
+  const defaultOrg = store.getOrganization();
+  const usersByOrg = new Map<string, string>();
+  for (const s of sites) {
+    if (s.organizationId && !usersByOrg.has(s.organizationId)) {
+      usersByOrg.set(s.organizationId, s.organizationId === defaultOrg.id ? defaultOrg.name : s.siteName);
+    }
+  }
+
+  const byKind = emptyByKind();
+  const allItems: Array<
+    import('./shared/types.js').DuplicateMatchItem & {
+      organizationId: string;
+      organizationName: string;
+      siteId?: string;
+      siteName?: string;
+    }
+  > = [];
+  let totalScoreSum = 0;
+  let scoreCount = 0;
+  let canonicalResolvedCount = 0;
+
+  for (const site of sites) {
+    const pages = allPages.filter((p) => p.siteId === site.id);
+    const branches = allBranches.filter((b) => b.siteId === site.id);
+    const links = allLinks.filter((l) => l.organizationId === site.organizationId);
+    const decisions = store.getDuplicateCanonicalDecisions({ organizationId: site.organizationId, siteId: site.id });
+    canonicalResolvedCount += decisions.length;
+
+    const stats = buildSiteDuplicateStats({
+      site,
+      pages,
+      links,
+      branches,
+      canonicalDecisions: decisions,
+    });
+    totalScoreSum += stats.uniqueScorePct;
+    scoreCount += 1;
+
+    for (const m of stats.matches) {
+      byKind[m.kind] = (byKind[m.kind] || 0) + 1;
+      allItems.push({
+        ...m,
+        organizationId: site.organizationId,
+        organizationName: usersByOrg.get(site.organizationId) || defaultOrg.name,
+        siteId: site.id,
+        siteName: site.siteName,
+      });
+    }
+  }
+
+  const dedupedItems = Array.from(new Map(allItems.map((i) => [`${i.organizationId}:${i.pairKey}`, i])).values()).sort(
+    (a, b) => b.scorePct - a.scorePct
+  );
+
+  return res.json({
+    ok: true,
+    summary: {
+      totalSites: sites.length,
+      totalLocalPages: allPages.length,
+      totalLinks: allLinks.length,
+      totalMatches: dedupedItems.length,
+      duplicatesCount: dedupedItems.filter((i) => i.severity === 'duplicate' && !i.resolvedCanonicalId).length,
+      similarCount: dedupedItems.filter((i) => i.severity === 'similar' && !i.resolvedCanonicalId).length,
+      canonicalResolvedCount,
+      avgUniqueScorePct: scoreCount > 0 ? Math.round(totalScoreSum / scoreCount) : 100,
+    },
+    byKind,
+    items: dedupedItems.slice(0, 120),
+  });
+});
+
 app.post('/api/social/comments/analyze', requireApiActor('editor'), (req: AuthenticatedRequest, res) => {
   const schema = z.object({
     siteId: z.string().min(1),
     channelId: z.string().optional(),
-    platform: z.enum(['youtube', 'facebook', 'instagram', 'linkedin', 'tiktok', 'x', 'pinterest']),
+    platform: z.enum(['whatsapp', 'youtube', 'facebook', 'instagram', 'linkedin', 'tiktok', 'x', 'pinterest']),
     channelName: z.string().min(1).max(120),
     sourceTitle: z.string().min(1).max(180),
     authorLabel: z.string().max(80).optional(),

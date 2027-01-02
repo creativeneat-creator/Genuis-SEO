@@ -446,6 +446,28 @@ export function rateLimitMiddleware(options: { windowMs: number; max: number; pr
 }
 
 /**
+ * Non-blocking statistical rate guard: returns true if under budget, false if burst exceeded.
+ * Used on public redirects (/r/:slug) so shared mobile/CGNAT IPs are never blocked from reaching WhatsApp/storefronts,
+ * while excess bot/spam hits cannot bloat server RAM, disk, or Supabase snapshot egress.
+ */
+export function consumeSoftRateLimit(prefix: string, ipOrKey: string, windowMs = 60_000, max = 60): boolean {
+  const key = `${prefix}:${ipOrKey || 'unknown'}`;
+  const now = Date.now();
+  if (rateBuckets.size > 2000) {
+    for (const [k, b] of rateBuckets.entries()) {
+      if (now > b.resetAt) rateBuckets.delete(k);
+    }
+  }
+  const bucket = rateBuckets.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  bucket.count += 1;
+  return bucket.count <= max;
+}
+
+/**
  * Strips potentially malicious instruction-injection patterns from untrusted external HTML/text
  * before forwarding to Gemini.
  */

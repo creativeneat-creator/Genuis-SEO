@@ -74,7 +74,7 @@ services:
       - key: TRACKER_HASH_SALT
         generateValue: true
       - key: ALLOW_FIRST_USER_OWNER
-        value: "true"
+        value: "false"
       - key: ALLOW_OTP_SANDBOX
         value: "false"
       - key: ALLOW_TEST_ACCOUNTS

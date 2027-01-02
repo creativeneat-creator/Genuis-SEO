@@ -8,6 +8,7 @@ export type ViewId =
   | 'innovations'
   | 'competitors'
   | 'surveillance'
+  | 'smartLinks'
   | 'audit'
   | 'keywords'
   | 'media'
@@ -20,6 +21,7 @@ export type ViewId =
   | 'adminHome'
   | 'adminUsers'
   | 'adminSites'
+  | 'adminSmartLinks'
   | 'adminBilling'
   | 'adminIdentity'
   | 'adminPages'
@@ -56,6 +58,7 @@ export const DICT = {
       innovations: 'Suite SEO & GEO',
       competitors: 'Sites Concurrents',
       surveillance: 'Veille & Injection',
+      smartLinks: 'Liens & Réseaux',
       audit: 'Audit, Crawler & War Room',
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Médias',
@@ -68,6 +71,7 @@ export const DICT = {
       adminHome: 'Vue globale Admin',
       adminUsers: 'Utilisateurs & Agences',
       adminSites: 'Tous les sites',
+      adminSmartLinks: 'Liens courts & QR',
       adminBilling: 'Forfaits & Paiements',
       adminIdentity: 'Identité & Logos',
       adminPages: 'Pages légales & À propos',
@@ -141,6 +145,7 @@ export const DICT = {
       innovations: 'SEO & GEO Suite',
       competitors: 'Competitor Sites',
       surveillance: 'Watch & Injection',
+      smartLinks: 'Smart Links & Social',
       audit: 'Audit, Crawler & War Room',
       keywords: 'Genuis Keyword & SERP',
       media: 'Studio & Media',
@@ -153,6 +158,7 @@ export const DICT = {
       adminHome: 'Admin Overview',
       adminUsers: 'Users & Agencies',
       adminSites: 'All Sites',
+      adminSmartLinks: 'Smart Links & QR',
       adminBilling: 'Plans & Billing',
       adminIdentity: 'Identity & Logos',
       adminPages: 'Legal & About Pages',

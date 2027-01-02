@@ -959,6 +959,16 @@ class WhatsAdsBridgeService {
       city,
     });
 
+    // Automatically mirror the WhatsAds storefront/asset into Liens & Réseaux (no manual re-creation needed)
+    store.syncWhatsAdsStorefrontSmartLink({
+      storefrontId: asset.canonical_site_id || site.id,
+      organizationId: site.organizationId,
+      siteId: site.id,
+      title: asset.label,
+      url: safeUrl.normalizedUrl,
+      channelLabel: asset.asset_kind === 'local_store' ? 'Vitrine locale WhatsAds' : 'Site synchronisé WhatsAds',
+    });
+
     const sb = store.getSupabaseClient();
     if (sb) {
       const schemaJsonLd = asset.asset_kind === 'local_store'
