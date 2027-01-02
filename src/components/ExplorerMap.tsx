@@ -15,6 +15,15 @@ export interface ExplorerMapProps {
  * Carte interactive Leaflet — affiche uniquement les coordonnées publiques ou approximatives.
  * Aucune adresse personnelle privée n'est exposée, aucun asset image base64.
  */
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export const ExplorerMap: React.FC<ExplorerMapProps> = ({
   items,
   selectedId,
@@ -24,12 +33,24 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const lastBoundsKeyRef = useRef<string>('');
 
-  const geoItems = items.filter((item) => {
-    const loc = item.resource.publishableLocation;
-    if (!loc || loc.precision === 'hidden') return false;
-    return typeof loc.lat === 'number' && typeof loc.lng === 'number';
-  });
+  const geoItems = React.useMemo(
+    () =>
+      items.filter((item) => {
+        const loc = item.resource.publishableLocation;
+        if (!loc || loc.precision === 'hidden') return false;
+        return (
+          typeof loc.lat === 'number' &&
+          typeof loc.lng === 'number' &&
+          Number.isFinite(loc.lat) &&
+          Number.isFinite(loc.lng) &&
+          Math.abs(loc.lat) <= 90 &&
+          Math.abs(loc.lng) <= 180
+        );
+      }),
+    [items]
+  );
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -50,6 +71,7 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      lastBoundsKeyRef.current = '';
     };
   }, []);
 
@@ -60,6 +82,7 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
 
     layer.clearLayers();
     const bounds: L.LatLngExpression[] = [];
+    const boundsParts: string[] = [];
 
     for (const item of geoItems) {
       const r = item.resource;
@@ -67,6 +90,7 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
       const lat = loc.lat!;
       const lng = loc.lng!;
       bounds.push([lat, lng]);
+      boundsParts.push(`${r.explorerId}:${lat.toFixed(4)},${lng.toFixed(4)}`);
 
       const isSelected = selectedId === r.explorerId;
       const isSponsored = item.sponsored;
@@ -81,8 +105,8 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
       });
 
       const marker = L.marker([lat, lng], { icon });
-      const labelEsc = r.title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      const placeEsc = (loc.displayLabel || loc.city || loc.countryCode).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const labelEsc = escapeHtml(r.title);
+      const placeEsc = escapeHtml(loc.displayLabel || loc.city || loc.countryCode || '');
       marker.bindTooltip(
         `<div style="font-size:12px;font-weight:700;color:#0f172a;">${labelEsc}</div><div style="font-size:11px;color:#475569;">${placeEsc}${loc.precision === 'neighborhood' ? ' (approx.)' : ''}</div>`,
         { direction: 'top', offset: [0, -10] }
@@ -91,10 +115,14 @@ export const ExplorerMap: React.FC<ExplorerMapProps> = ({
       marker.addTo(layer);
     }
 
-    if (bounds.length === 1) {
-      map.setView(bounds[0], 13, { animate: true });
-    } else if (bounds.length > 1) {
-      map.fitBounds(L.latLngBounds(bounds).pad(0.18), { maxZoom: 13 });
+    const boundsKey = boundsParts.sort().join('|');
+    if (boundsKey !== lastBoundsKeyRef.current) {
+      lastBoundsKeyRef.current = boundsKey;
+      if (bounds.length === 1) {
+        map.setView(bounds[0], 13, { animate: true });
+      } else if (bounds.length > 1) {
+        map.fitBounds(L.latLngBounds(bounds).pad(0.18), { maxZoom: 13 });
+      }
     }
 
     const t = window.setTimeout(() => map.invalidateSize(), 80);

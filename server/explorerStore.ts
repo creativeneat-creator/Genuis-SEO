@@ -1436,6 +1436,7 @@ class ExplorerStore {
     };
 
     let signedDelta = input.quantity;
+    let effectiveVariantId = input.variantId;
     if (input.type === 'reversal') {
       if (!input.reversesMovementId) {
         return { ok: false, error: 'reversal_target_required' };
@@ -1455,22 +1456,28 @@ class ExplorerStore {
       if (alreadyReversed) {
         return { ok: false, error: 'movement_already_reversed' };
       }
-      // Enforce exact inverse delta from immutable ledger record
+      // Enforce exact inverse delta and target variant from immutable ledger record
       signedDelta = -target.quantity;
+      effectiveVariantId = target.variantId;
     } else if (['sale', 'out', 'loss'].includes(input.type)) {
       signedDelta = -Math.abs(input.quantity);
     } else if (['in', 'restock', 'return'].includes(input.type)) {
       signedDelta = Math.abs(input.quantity);
     }
 
+    const hasVariants = Array.isArray(productDetails.variantItems) && productDetails.variantItems.length > 0;
+    if (hasVariants && !effectiveVariantId && input.type !== 'reversal') {
+      return { ok: false, error: 'variant_selection_required' };
+    }
+
     let previousStock = typeof productDetails.stockCount === 'number' ? productDetails.stockCount : 0;
     let newStock = previousStock;
     let variantLabel: string | undefined;
 
-    if (input.variantId && Array.isArray(productDetails.variantItems) && productDetails.variantItems.length > 0) {
-      const idx = productDetails.variantItems.findIndex((v) => v.id === input.variantId);
+    if (effectiveVariantId && hasVariants) {
+      const idx = productDetails.variantItems!.findIndex((v) => v.id === effectiveVariantId);
       if (idx < 0) return { ok: false, error: 'variant_not_found' };
-      const variant = productDetails.variantItems[idx];
+      const variant = productDetails.variantItems![idx];
       variantLabel = variant.label;
       previousStock = variant.stockCount;
       newStock =
@@ -1480,7 +1487,7 @@ class ExplorerStore {
       if (newStock < 0) {
         return { ok: false, error: 'negative_stock_not_allowed' };
       }
-      const nextVariants = [...productDetails.variantItems];
+      const nextVariants = [...productDetails.variantItems!];
       nextVariants[idx] = { ...variant, stockCount: newStock };
       productDetails.variantItems = nextVariants;
       productDetails.stockCount = nextVariants.reduce((sum, v) => sum + v.stockCount, 0);
@@ -1500,7 +1507,7 @@ class ExplorerStore {
     const movement: ExplorerStockMovement = {
       id: `stk_${crypto.randomBytes(6).toString('hex')}`,
       explorerId: resource.explorerId,
-      variantId: input.variantId,
+      variantId: effectiveVariantId,
       variantLabel,
       type: input.type,
       quantity: input.type === 'correction' ? newStock - previousStock : signedDelta,
@@ -1541,7 +1548,7 @@ class ExplorerStore {
             ? `La variante « ${variantLabel} » est en rupture de stock.`
             : `Le stock déclaré est tombé à 0 unité.`,
           targetExplorerId: updatedResource.explorerId,
-          dedupeKey: `stock_out:${updatedResource.explorerId}:${input.variantId || 'main'}`,
+          dedupeKey: `stock_out:${updatedResource.explorerId}:${effectiveVariantId || 'main'}`,
           channel: 'in_app',
         });
       } else if (newStock <= minThreshold) {
@@ -1555,7 +1562,7 @@ class ExplorerStore {
             ? `Plus que ${newStock} unité(s) sur « ${variantLabel} » (seuil : ${minThreshold}).`
             : `Plus que ${newStock} unité(s) en stock (seuil : ${minThreshold}).`,
           targetExplorerId: updatedResource.explorerId,
-          dedupeKey: `stock_low:${updatedResource.explorerId}:${input.variantId || 'main'}:${newStock}`,
+          dedupeKey: `stock_low:${updatedResource.explorerId}:${effectiveVariantId || 'main'}:${newStock}`,
           channel: 'in_app',
         });
       } else if (previousStock <= 0 && newStock > 0) {
@@ -1575,6 +1582,39 @@ class ExplorerStore {
 
     this.schedulePersist();
     return { ok: true, movement, resource: updatedResource, alertCreated };
+  }
+
+  public recordInitialStockMovement(input: {
+    explorerId: string;
+    variantId?: string;
+    variantLabel?: string;
+    quantity: number;
+    authorId: string;
+    note?: string;
+  }): ExplorerStockMovement | null {
+    const qty = Math.floor(input.quantity);
+    if (!Number.isFinite(qty) || qty <= 0) return null;
+    const now = new Date().toISOString();
+    const movement: ExplorerStockMovement = {
+      id: `stk_${crypto.randomBytes(6).toString('hex')}`,
+      explorerId: input.explorerId,
+      variantId: input.variantId,
+      variantLabel: input.variantLabel,
+      type: 'in',
+      quantity: qty,
+      previousStock: 0,
+      newStock: qty,
+      authorId: input.authorId,
+      origin: 'initial',
+      note: input.note?.trim() || 'Stock initial à la création du produit',
+      createdAt: now,
+    };
+    this.state.stockMovements.unshift(movement);
+    if (this.state.stockMovements.length > 2000) {
+      this.state.stockMovements = this.state.stockMovements.slice(0, 2000);
+    }
+    this.schedulePersistNoCacheClear();
+    return movement;
   }
 
   public listStockMovements(explorerId: string): ExplorerStockMovement[] {
@@ -1705,9 +1745,7 @@ class ExplorerStore {
 
   // --- Seller Link (lien vendeur partageable) ---
   public upsertSellerLink(link: ExplorerSellerLink): ExplorerSellerLink {
-    const idx = this.state.sellerLinks.findIndex(
-      (s) => s.ownerUserId === link.ownerUserId || s.slug === link.slug
-    );
+    const idx = this.state.sellerLinks.findIndex((s) => s.ownerUserId === link.ownerUserId);
     if (idx >= 0) this.state.sellerLinks[idx] = link;
     else this.state.sellerLinks.unshift(link);
     this.schedulePersist();

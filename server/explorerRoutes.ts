@@ -258,7 +258,15 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
   app.get(`${prefix}/profiles/:explorerId/reviews`, searchLimiter, (req: AuthenticatedRequest, res: Response) => {
     const explorerId = String(req.params.explorerId || '').trim();
     const found = explorerStore.getSnapshot().resources.find((r) => r.explorerId === explorerId || r.namespacedId === explorerId);
-    if (!found || found.visibility === 'private' || found.status === 'suspended' || found.status === 'deleted') {
+    if (
+      !found ||
+      found.visibility === 'private' ||
+      found.status === 'draft' ||
+      found.status === 'private' ||
+      found.status === 'archived' ||
+      found.status === 'suspended' ||
+      found.status === 'deleted'
+    ) {
       return res.status(404).json({ ok: false, error: 'explorer_profile_not_found' });
     }
     return res.json({ ok: true, reviews: listPublicReviewsForResource(found.explorerId) });
@@ -662,6 +670,7 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
   // 8. Masquage d'une sollicitation ou désactivation globale (§26)
   app.post(
     `${prefix}/profiles/:explorerId/activation-dismiss`,
+    mutationLimiter,
     requireApiActor('editor'),
     (req: AuthenticatedRequest, res: Response) => {
       const explorerId = String(req.params.explorerId || '').trim();
@@ -806,6 +815,8 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
     }
     if (
       resource.visibility === 'private' ||
+      resource.status === 'draft' ||
+      resource.status === 'private' ||
       resource.status === 'suspended' ||
       resource.status === 'archived' ||
       resource.status === 'deleted'
@@ -994,6 +1005,18 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
     const targetRes = parsed.data.targetExplorerId
       ? snap.resources.find((r) => r.explorerId === parsed.data.targetExplorerId)
       : undefined;
+    const isTargetVisible = Boolean(
+      targetRes &&
+        ((targetRes.visibility === 'public' &&
+          targetRes.indexAuthorized !== false &&
+          targetRes.status !== 'draft' &&
+          targetRes.status !== 'private' &&
+          targetRes.status !== 'archived' &&
+          targetRes.status !== 'suspended' &&
+          targetRes.status !== 'deleted') ||
+          canManageExplorerResource(req, targetRes))
+    );
+    const visibleTarget = isTargetVisible ? targetRes : undefined;
 
     const item: ExplorerWatchlistItem = {
       id: `wt_${crypto.randomBytes(6).toString('hex')}`,
@@ -1002,10 +1025,12 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       kind: parsed.data.kind,
       targetExplorerId: parsed.data.targetExplorerId,
       targetTitle: parsed.data.targetTitle,
-      priceWatchEnabled: Boolean(parsed.data.priceWatchEnabled && targetRes?.price !== null && targetRes?.price !== undefined),
-      targetMaxPrice: parsed.data.targetMaxPrice ?? null,
-      currency: parsed.data.currency || targetRes?.currency || 'XOF',
-      lastObservedPrice: targetRes?.price ?? null,
+      priceWatchEnabled: Boolean(
+        parsed.data.priceWatchEnabled && visibleTarget?.price !== null && visibleTarget?.price !== undefined
+      ),
+      targetMaxPrice: visibleTarget ? (parsed.data.targetMaxPrice ?? null) : null,
+      currency: parsed.data.currency || visibleTarget?.currency || 'XOF',
+      lastObservedPrice: visibleTarget?.price ?? null,
       createdAt: new Date().toISOString(),
     };
     explorerStore.addWatchlistItem(item);
@@ -1201,6 +1226,9 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
     async (req: AuthenticatedRequest, res: Response) => {
       const explorerId = String(req.params.explorerId || '').trim();
       const action = String(req.body?.action || 'suspend');
+      if (action !== 'suspend' && action !== 'restore' && action !== 'approve') {
+        return res.status(400).json({ ok: false, error: 'invalid_moderation_action' });
+      }
       const note = String(req.body?.note || '').trim().slice(0, 400);
       const caseId = String(req.body?.caseId || '').trim();
       const snap = explorerStore.getSnapshot();
@@ -1264,7 +1292,7 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
   // =====================================================================
 
   // 17. Métriques publiques réelles (click / contact_click — jamais de fausse vente)
-  app.post(`${prefix}/profiles/:explorerId/metric`, sponsoredLimiter, (req: AuthenticatedRequest, res: Response) => {
+  app.post(`${prefix}/profiles/:explorerId/metric`, sponsoredLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const explorerId = String(req.params.explorerId || '').trim();
     const eventType = String(req.body?.eventType || '');
     if (eventType !== 'click' && eventType !== 'contact_click' && eventType !== 'view') {
@@ -1281,6 +1309,12 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       found.status === 'deleted'
     ) {
       return res.status(404).json({ ok: false, error: 'explorer_profile_not_found' });
+    }
+    // Ignore self-clicks/views from authenticated owner/admin so insights reflect real visitor activity
+    const actorRes = await resolveApiActor(req).catch(() => null);
+    if (actorRes && actorRes.ok) req.actor = actorRes.actor;
+    if (req.actor && canManageExplorerResource(req, found)) {
+      return res.json({ ok: true, ignored: 'owner_self_activity' });
     }
     const rawChannel = String(req.body?.channel || 'contact').trim().toLowerCase();
     const safeChannel = ALLOWED_METRIC_CHANNELS.has(rawChannel) ? rawChannel : 'contact';
@@ -1363,6 +1397,16 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
           error: 'promo_price_exceeds_price',
           message: 'Le prix promotionnel ne peut pas être supérieur au prix standard.',
         });
+      }
+      if (d.address) {
+        const coherence = validateExplorerAddressCoherence(d.address);
+        if (!coherence.valid) {
+          return res.status(400).json({
+            ok: false,
+            error: 'invalid_address_coherence',
+            warnings: coherence.warnings,
+          });
+        }
       }
       const now = new Date().toISOString();
       const sourceId = `prod_${crypto.randomBytes(6).toString('hex')}`;
@@ -1465,24 +1509,21 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       if (variantItems.length > 0) {
         for (const variant of variantItems) {
           if (variant.stockCount > 0) {
-            explorerStore.applyStockMovement({
+            explorerStore.recordInitialStockMovement({
               explorerId: saved.explorerId,
               variantId: variant.id,
-              type: 'correction',
+              variantLabel: variant.label,
               quantity: variant.stockCount,
               authorId: actor.userId,
-              origin: 'initial',
               note: `Stock initial variante ${variant.label}`,
             });
           }
         }
       } else if (totalStock > 0) {
-        explorerStore.applyStockMovement({
+        explorerStore.recordInitialStockMovement({
           explorerId: saved.explorerId,
-          type: 'correction',
           quantity: totalStock,
           authorId: actor.userId,
-          origin: 'initial',
           note: 'Stock initial à la création du produit',
         });
       }
@@ -1640,7 +1681,9 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
               .object({
                 explorerId: z.string().trim().min(1).max(120),
                 variantId: z.string().trim().max(80).optional(),
-                type: z.enum(EXPLORER_STOCK_MOVEMENT_TYPES).default('correction'),
+                type: z
+                  .enum(['in', 'sale', 'out', 'loss', 'return', 'correction', 'restock', 'adjustment'])
+                  .default('correction'),
                 quantity: z.number().int(),
                 note: z.string().trim().max(240).optional(),
               })
@@ -1742,6 +1785,9 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       if (!claim || (claim.claimantUserId !== req.actor!.userId && !isAdminActor(req))) {
         return res.status(404).json({ ok: false, error: 'claim_not_found' });
       }
+      if (claim.status !== 'pending' && claim.status !== 'appealed') {
+        return res.status(409).json({ ok: false, error: 'claim_not_pending' });
+      }
       const code = String(crypto.randomInt(100000, 999999));
       const codeHash = crypto.createHash('sha256').update(`${claimId}:${code}`).digest('hex');
       const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
@@ -1765,6 +1811,9 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       const claim = explorerStore.getSnapshot().claims.find((c) => c.claimId === claimId);
       if (!claim || (claim.claimantUserId !== req.actor!.userId && !isAdminActor(req))) {
         return res.status(404).json({ ok: false, error: 'claim_not_found' });
+      }
+      if (claim.status !== 'pending' && claim.status !== 'appealed') {
+        return res.status(409).json({ ok: false, error: 'claim_not_pending' });
       }
       const challenge = explorerStore.getClaimOtpChallenge(claimId);
       if (!challenge || Date.parse(challenge.expiresAt) < Date.now()) {
@@ -2024,7 +2073,7 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
     }
     const actor = req.actor!;
     const existingBySlug = explorerStore.getSellerLinkBySlug(parsed.data.slug);
-    if (existingBySlug && existingBySlug.ownerUserId !== actor.userId && !isAdminActor(req)) {
+    if (existingBySlug && existingBySlug.ownerUserId !== actor.userId) {
       return res.status(409).json({ ok: false, error: 'seller_slug_already_taken' });
     }
     const saved: ExplorerSellerLink = explorerStore.upsertSellerLink({
@@ -2054,6 +2103,9 @@ function mountExplorerPrefix(app: Express, prefix: string): void {
       .filter(
         (r) =>
           r.visibility === 'public' &&
+          r.indexAuthorized !== false &&
+          r.status !== 'draft' &&
+          r.status !== 'private' &&
           r.status !== 'suspended' &&
           r.status !== 'deleted' &&
           r.status !== 'archived' &&

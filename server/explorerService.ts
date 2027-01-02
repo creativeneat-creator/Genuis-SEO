@@ -1036,7 +1036,14 @@ export function buildAuthorizedExplorerResourceFromSite(params: {
     logoUrl: existing?.logoUrl,
     images: overrides?.images || existing?.images || [],
     visibility: overrides?.visibility || existing?.visibility || 'public',
-    status: site.ownershipVerified ? 'verified' : existing?.claimedByOwner ? 'claimed' : 'public',
+    status:
+      (overrides?.visibility || existing?.visibility || 'public') === 'private'
+        ? 'private'
+        : site.ownershipVerified
+          ? 'verified'
+          : existing?.claimedByOwner
+            ? 'claimed'
+            : 'public',
     availability: overrides?.availability || existing?.availability || 'available',
     verificationStatus: site.ownershipVerified ? 'verified' : existing?.verificationStatus || 'unverified',
     claimedByOwner: Boolean(site.ownershipVerified || existing?.claimedByOwner),

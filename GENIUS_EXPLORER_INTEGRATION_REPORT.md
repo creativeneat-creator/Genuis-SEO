@@ -177,7 +177,7 @@ Aucun test échoué lors de la validation finale.
 - Créés : `/src/components/views/ExplorerManagementPanels.tsx`, `/src/components/PublicSellerLinkPage.tsx`.
 
 #### Résultat de validation finale
-- **`npm test`** : **21/21 tests réussis** (Unit 1–4, Security 1–4, Integration 1–4, Non-regression, Addendum 1–4, Audit Regression 1–4).
+- **`npm test`** : **22/22 tests réussis** (Unit 1–4, Security 1–4, Integration 1–4, Non-regression, Addendum 1–4, Audit Regression 1–5).
 - **`compile_applet`** : build réussi.
 - **`lint_applet` (`tsc --noEmit`)** : aucune erreur TypeScript.
 
@@ -208,5 +208,28 @@ Aucun test échoué lors de la validation finale.
   - Validations client, états occupés anti-double soumission, gestion d'erreurs sur alertes/avis/watchlist, interrupteur `active` sur le Seller Link, désactivation des inversions déjà effectuées et du `-1` à stock `0`.
   - Liens externes/téléphone/WhatsApp filtrés et état vide propre sur `PublicSellerLinkPage`.
   - Correction de la fermeture `query` périmée dans `ExplorerModal.runSearch` et affichage prioritaire de `publicStockDisplay` (respect strict de `stockDisplayMode === 'hidden'`).
+
+---
+
+### 18. Deuxième passe d'audit approfondi (Round 2 — correctifs appliqués)
+
+- **Gestion des stocks & Ledger initial (`server/explorerRoutes.ts`, `server/explorerStore.ts`)** :
+  - **Correction du registre initial de stock** : `POST /products` enregistre désormais le mouvement initial comme entrée réelle `previousStock: 0 → newStock: qty` avec `quantity: qty` (au lieu de `qty → qty` / `quantity: 0`).
+  - **Inversion stricte par variante** : `applyStockMovement` avec `type === 'reversal'` récupère automatiquement le `variantId` exact du mouvement inversé dans le ledger immuable et répercute l'écriture inverse sur la bonne variante.
+  - **Sélection obligatoire de variante** : rejet explicite `409 variant_selection_required` si un mouvement manuel cible un produit multi-variantes sans spécifier de variante.
+  - **Auto-sélection de la première variante** dans `StockIntelligencePanel` lors du chargement d'un produit avec variantes.
+  - **Exclusion de `reversal` dans `POST /products/bulk-stock`** : les écritures inverses doivent être individuelles et pointées vers leur mouvement d'origine.
+- **Confidentialité & isolation des données (`server/explorerRoutes.ts`, `server/explorerService.ts`)** :
+  - **Statut cohérent à la publication** : la publication d'un site avec `visibility === 'private'` lui attribue désormais `status: 'private'` (et non `'public'`).
+  - **Vitrine vendeur (`GET /public/seller/:slug`)** : exclusion stricte des ressources en `draft`, `private`, `suspended`, `deleted`, `archived` ou `indexAuthorized: false`.
+  - **Avis (`GET /profiles/:id/reviews` et `POST /reviews`)** : blocage complet sur les ressources privées ou en brouillon (`404`).
+  - **Watchlist & Price Watch** : masquage de `lastObservedPrice` et désactivation de `priceWatchEnabled` si la ressource suivie est privée et que l'utilisateur n'en est pas le propriétaire.
+  - **Auto-clics propriétaire** : `POST /profiles/:id/metric` ignore les clics/vues du propriétaire connecté pour garantir des métriques visiteur réelles sans pollution interne.
+- **Sécurité des formulaires & anti-usurpation (`server/explorerRoutes.ts`, `src/components/ExplorerModal.tsx`)** :
+  - **Validation géographique stricte à la création de produit** : appel systématique à `validateExplorerAddressCoherence` sur `POST /products`.
+  - **Intégrité des slugs Seller Link** : interdiction absolue de réassigner le slug d'un autre utilisateur sur `PUT /seller-link/mine`.
+  - **Enregistrement OTP sur revendications actives uniquement** : rejet `409 claim_not_pending` si la revendication est déjà approuvée ou rejetée.
+  - **Actions de modération admin validées** : rejet `400 invalid_moderation_action` pour toute action en dehors de `suspend`, `restore`, `approve`.
+  - **Tiroir de filtres déroulant vertical** dans `ExplorerModal.tsx` restauré à côté du sélecteur Carte/Liste, synchronisation propre de la recherche initiale, protection contre l'annulation prématurée lors de la saisie IME, et validation stricte des protocoles d'images (`safeImageSrc`) et de messagerie (`safeMailtoHref`).
 
 **Note de déploiement (optionnelle)** : sur les schémas Supabase existants, les champs complémentaires des revendications (`rejectionReason`, `appealNote`, `appealedAt`, `otpVerified`, `history`) sont conservés dans le store local JSON tant que les colonnes correspondantes ne sont pas ajoutées en base.

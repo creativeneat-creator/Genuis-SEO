@@ -227,6 +227,21 @@ function safeExternalHref(raw?: string): string | null {
   return null;
 }
 
+function safeImageSrc(raw?: string): string | null {
+  if (!raw) return null;
+  const v = raw.trim();
+  if (/^https?:\/\//i.test(v)) return v;
+  if (v.startsWith('/') && !v.startsWith('//')) return v;
+  return null;
+}
+
+function safeMailtoHref(raw?: string): string | null {
+  if (!raw) return null;
+  const v = raw.trim();
+  if (!/^[^\s@?&#\r\n]+@[^\s@?&#\r\n]+\.[^\s@?&#\r\n]+$/.test(v)) return null;
+  return `mailto:${v}`;
+}
+
 function sanitizePhoneHref(raw?: string): string | null {
   if (!raw) return null;
   const cleaned = raw.replace(/[^+\d]/g, '');
@@ -464,8 +479,8 @@ export function ExplorerModal({
     setSelectedProfile(null);
     setShowWatchlist(false);
     setActionFeedback('');
-    if (initialQuery) setQuery(initialQuery);
-    void runSearch(1, undefined, initialQuery);
+    setQuery(initialQuery || '');
+    void runSearch(1, undefined, initialQuery || '');
     void loadWatchlist();
     if (initialExplorerId) {
       void openProfile(initialExplorerId);
@@ -478,6 +493,7 @@ export function ExplorerModal({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         if (selectedProfile) {
@@ -602,12 +618,7 @@ export function ExplorerModal({
     setContactMode('');
     setSortBy('relevance');
     setPage(1);
-    window.setTimeout(() => {
-      void api
-        .explorerSearch({ query: query.trim(), sortBy: 'relevance', page: 1, pageSize: 16 })
-        .then(setSearchData)
-        .catch(() => {});
-    }, 0);
+    setSearchError('');
   };
 
   const handleToggleWatch = async (res: ExplorerResource, withPriceWatch = false) => {
@@ -725,7 +736,7 @@ export function ExplorerModal({
     const avail = AVAILABILITY_LABELS[r.availability] || AVAILABILITY_LABELS.available;
     const hasZones = r.deliveryZones && r.deliveryZones.length > 0;
     const typeLabel = TYPE_LABELS[r.resourceType]?.[isFr ? 'fr' : 'en'] || r.resourceType;
-    const thumbSrc = safeExternalHref(r.images?.[0] || r.logoUrl) || (r.images?.[0]?.startsWith('/') ? r.images[0] : r.logoUrl?.startsWith('/') ? r.logoUrl : null);
+    const thumbSrc = safeImageSrc(r.images?.[0]) || safeImageSrc(r.logoUrl);
 
     return (
       <article
@@ -1158,231 +1169,360 @@ export function ExplorerModal({
                 )}
               </div>
             )}
-          {filtersOpen && (
-            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-2 text-xs">
-              {/* Ligne 1 : Pays, Région/Dépt., Ville, Quartier, Catégorie, Livraison */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                <select
-                  value={countryCode}
-                  onChange={(e) => setCountryCode(e.target.value)}
-                  aria-label={isFr ? 'Pays' : 'Country'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Tous les pays' : 'All countries'}</option>
-                  {COUNTRY_OPTIONS.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {isFr ? c.fr : c.en} ({c.code})
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  value={adminLevel1}
-                  onChange={(e) => setAdminLevel1(e.target.value)}
-                  placeholder={isFr ? adminLabels.level1Fr : adminLabels.level1En}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <input
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  placeholder={isFr ? `${adminLabels.level2Fr} (ex: Cotonou)` : `${adminLabels.level2En} (e.g. Cotonou)`}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <input
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                  placeholder={isFr ? adminLabels.localityFr : adminLabels.localityEn}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  aria-label={isFr ? 'Catégorie' : 'Category'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Toutes catégories' : 'All categories'}</option>
-                  {EXPLORER_CATEGORIES.map((c) => {
-                    const cnt = categoryCounts.get(c);
-                    return (
-                      <option key={c} value={c}>
-                        {c}
-                        {cnt !== undefined ? ` (${cnt})` : ''}
-                      </option>
-                    );
-                  })}
-                </select>
-
-                <select
-                  value={deliveryOnly ? 'yes' : ''}
-                  onChange={(e) => setDeliveryOnly(e.target.value === 'yes')}
-                  aria-label={isFr ? 'Livraison' : 'Delivery'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Livraison : Tout' : 'Delivery: Any'}</option>
-                  <option value="yes">{isFr ? 'Avec livraison / zone' : 'With delivery / area'}</option>
-                </select>
-              </div>
-
-              {/* Ligne 2 : Prix min., Prix max., Note, Disponibilité, Plateforme, Fraîcheur */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  value={priceMin}
-                  onChange={(e) => setPriceMin(e.target.value)}
-                  placeholder={isFr ? 'Prix min.' : 'Min price'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <input
-                  type="number"
-                  min={0}
-                  value={priceMax}
-                  onChange={(e) => setPriceMax(e.target.value)}
-                  placeholder={isFr ? 'Prix max.' : 'Max price'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <select
-                  value={minRating}
-                  onChange={(e) => setMinRating(e.target.value)}
-                  aria-label={isFr ? 'Note' : 'Rating'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Note : Toutes' : 'Rating: Any'}</option>
-                  <option value="4.5">4.5+</option>
-                  <option value="4">4.0+</option>
-                  <option value="3">3.0+</option>
-                </select>
-
-                <select
-                  value={availability}
-                  onChange={(e) => setAvailability(e.target.value as ExplorerAvailability | '')}
-                  aria-label={isFr ? 'Disponibilité' : 'Availability'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Disponibilité : Toutes' : 'Availability: Any'}</option>
-                  {EXPLORER_AVAILABILITIES.map((av) => (
-                    <option key={av} value={av}>
-                      {AVAILABILITY_LABELS[av][isFr ? 'fr' : 'en']}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={sourcePlatform}
-                  onChange={(e) => setSourcePlatform(e.target.value as ExplorerPlatform | '')}
-                  aria-label={isFr ? 'Plateforme' : 'Platform'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Plateforme : Toutes' : 'Platform: All'}</option>
-                  {EXPLORER_PLATFORMS.map((p) => (
-                    <option key={p} value={p}>
-                      {p.toUpperCase()}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  value={freshnessDays}
-                  onChange={(e) => setFreshnessDays(e.target.value)}
-                  aria-label={isFr ? 'Fraîcheur' : 'Freshness'}
-                  className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Fraîcheur : Tout' : 'Freshness: Any'}</option>
-                  <option value="7">{isFr ? '7 derniers jours' : 'Last 7 days'}</option>
-                  <option value="30">{isFr ? '30 derniers jours' : 'Last 30 days'}</option>
-                  <option value="90">{isFr ? '90 derniers jours' : 'Last 90 days'}</option>
-                </select>
-              </div>
-
-              {/* Ligne 3 : Propriétaire, Contact, Tri, Arrondissement, Distance, Vérifiées, Réinitialiser */}
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={ownerType}
-                  onChange={(e) => setOwnerType(e.target.value as typeof ownerType)}
-                  aria-label={isFr ? 'Propriétaire' : 'Owner type'}
-                  className="h-9 min-w-[155px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Propriétaire : Tous' : 'Owner: All'}</option>
-                  <option value="business">{isFr ? 'Entreprise' : 'Business'}</option>
-                  <option value="agency">{isFr ? 'Agence' : 'Agency'}</option>
-                  <option value="individual">{isFr ? 'Indépendant' : 'Individual'}</option>
-                  <option value="ai_org">{isFr ? 'Organisation IA' : 'AI Organization'}</option>
-                </select>
-
-                <select
-                  value={contactMode}
-                  onChange={(e) => setContactMode(e.target.value as typeof contactMode)}
-                  aria-label={isFr ? 'Contact' : 'Contact mode'}
-                  className="h-9 min-w-[145px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="">{isFr ? 'Contact : Tous' : 'Contact: Any'}</option>
-                  <option value="whatsapp">WhatsApp</option>
-                  <option value="phone">{isFr ? 'Téléphone' : 'Phone'}</option>
-                  <option value="email">Email</option>
-                  <option value="website_form">{isFr ? 'Formulaire web' : 'Website form'}</option>
-                </select>
-
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                  aria-label={isFr ? 'Tri' : 'Sort by'}
-                  className="h-9 min-w-[155px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                >
-                  <option value="relevance">{isFr ? 'Tri : Pertinence' : 'Sort: Relevance'}</option>
-                  <option value="distance">{isFr ? 'Tri : Distance' : 'Sort: Distance'}</option>
-                  <option value="rating">{isFr ? 'Tri : Meilleure note' : 'Sort: Rating'}</option>
-                  <option value="price_asc">{isFr ? 'Tri : Prix croissant' : 'Sort: Price asc'}</option>
-                  <option value="price_desc">{isFr ? 'Tri : Prix décroissant' : 'Sort: Price desc'}</option>
-                  <option value="newest">{isFr ? 'Tri : Plus récents' : 'Sort: Newest'}</option>
-                </select>
-
-                <input
-                  value={arrondissement}
-                  onChange={(e) => setArrondissement(e.target.value)}
-                  placeholder={isFr ? adminLabels.level3Fr : adminLabels.level3En}
-                  className="h-9 w-36 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={maxDistanceKm}
-                  onChange={(e) => setMaxDistanceKm(e.target.value)}
-                  placeholder={isFr ? 'Dist. km' : 'Dist. km'}
-                  className="h-9 w-24 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
-                />
-
-                <label className="inline-flex items-center gap-1.5 px-2 h-9 cursor-pointer select-none text-xs font-medium text-slate-700 dark:text-slate-300">
-                  <input
-                    type="checkbox"
-                    checked={verifiedOnly}
-                    onChange={(e) => setVerifiedOnly(e.target.checked)}
-                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
-                  />
-                  <span>{isFr ? 'Vérifiées' : 'Verified'}</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="ml-auto h-9 px-2.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-300 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>{isFr ? 'Réinitialiser' : 'Reset'}</span>
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Corps principal (pleine largeur sans colonne de filtres permanente) */}
+        {/* Corps principal avec panneau de filtres vertical déroulant */}
         <div className="flex-1 flex min-h-0 overflow-hidden relative">
+          {filtersOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30 bg-slate-950/35 lg:hidden"
+                onClick={() => setFiltersOpen(false)}
+                aria-hidden="true"
+              />
+              <aside className="fixed inset-y-0 left-0 z-40 w-[300px] max-w-[85vw] lg:static lg:z-auto lg:w-72 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 flex flex-col overflow-hidden shadow-2xl lg:shadow-none">
+                <div className="shrink-0 px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    <Filter className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                    <span>{isFr ? 'Filtres' : 'Filters'}</span>
+                    {activeFilterCount > 0 && (
+                      <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-teal-600 text-white text-[10px] font-bold tabular-nums">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isFr ? 'Réinitialiser' : 'Reset'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      aria-label={isFr ? 'Fermer les filtres' : 'Close filters'}
+                      className="lg:hidden h-7 w-7 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Tri' : 'Sort by'}
+                      </label>
+                      <select
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="relevance">{isFr ? 'Pertinence' : 'Relevance'}</option>
+                        <option value="distance">{isFr ? 'Distance' : 'Distance'}</option>
+                        <option value="rating">{isFr ? 'Meilleure note' : 'Best rating'}</option>
+                        <option value="price_asc">{isFr ? 'Prix croissant' : 'Price ascending'}</option>
+                        <option value="price_desc">{isFr ? 'Prix décroissant' : 'Price descending'}</option>
+                        <option value="newest">{isFr ? 'Plus récents' : 'Newest'}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Plateforme d’origine' : 'Source platform'}
+                      </label>
+                      <select
+                        value={sourcePlatform}
+                        onChange={(e) => setSourcePlatform(e.target.value as ExplorerPlatform | '')}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Toutes (WhatsAds, GENIIS, SEO)' : 'All platforms'}</option>
+                        {EXPLORER_PLATFORMS.map((p) => (
+                          <option key={p} value={p}>
+                            {p.toUpperCase()}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Type de ressource' : 'Resource type'}
+                      </label>
+                      <select
+                        value={resourceType}
+                        onChange={(e) => setResourceType(e.target.value as ExplorerResourceType | '')}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Tous les types' : 'All types'}</option>
+                        <option value="product">{isFr ? 'Produits' : 'Products'}</option>
+                        <option value="business">{isFr ? 'Entreprises' : 'Businesses'}</option>
+                        <option value="service">{isFr ? 'Services' : 'Services'}</option>
+                        <option value="professional">{isFr ? 'Professionnels' : 'Professionals'}</option>
+                        <option value="ai_agent">{isFr ? 'Agents IA' : 'AI Agents'}</option>
+                        <option value="website">{isFr ? 'Sites web' : 'Websites'}</option>
+                        <option value="media">{isFr ? 'Réseaux & Médias' : 'Social & Media'}</option>
+                        <option value="smart_link">{isFr ? 'Liens intelligents' : 'Smart Links'}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Catégorie' : 'Category'}
+                      </label>
+                      <select
+                        value={category}
+                        onChange={(e) => setCategory(e.target.value)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Toutes catégories' : 'All categories'}</option>
+                        {EXPLORER_CATEGORIES.map((c) => {
+                          const cnt = categoryCounts.get(c);
+                          return (
+                            <option key={c} value={c}>
+                              {c}
+                              {cnt !== undefined ? ` (${cnt})` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {isFr ? 'Localisation' : 'Location'}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Pays' : 'Country'}
+                      </label>
+                      <select
+                        value={countryCode}
+                        onChange={(e) => setCountryCode(e.target.value)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Tous les pays' : 'All countries'}</option>
+                        {COUNTRY_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {isFr ? c.fr : c.en} ({c.code})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? adminLabels.level1Fr : adminLabels.level1En}
+                      </label>
+                      <input
+                        value={adminLevel1}
+                        onChange={(e) => setAdminLevel1(e.target.value)}
+                        placeholder={isFr ? 'Ex : Littoral' : 'e.g. Littoral'}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? adminLabels.level2Fr : adminLabels.level2En}
+                      </label>
+                      <input
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder={isFr ? 'Ex : Cotonou' : 'e.g. Cotonou'}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? adminLabels.level3Fr : adminLabels.level3En}
+                      </label>
+                      <input
+                        value={arrondissement}
+                        onChange={(e) => setArrondissement(e.target.value)}
+                        placeholder={isFr ? adminLabels.level3Fr : adminLabels.level3En}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? adminLabels.localityFr : adminLabels.localityEn}
+                      </label>
+                      <input
+                        value={district}
+                        onChange={(e) => setDistrict(e.target.value)}
+                        placeholder={isFr ? 'Ex : Haie Vive' : 'e.g. Downtown'}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Distance max (km)' : 'Max distance (km)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={maxDistanceKm}
+                        onChange={(e) => setMaxDistanceKm(e.target.value)}
+                        placeholder="Ex : 15"
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {isFr ? 'Prix & Qualité' : 'Price & Quality'}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          {isFr ? 'Prix min.' : 'Min price'}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={priceMin}
+                          onChange={(e) => setPriceMin(e.target.value)}
+                          placeholder="0"
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                          {isFr ? 'Prix max.' : 'Max price'}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={priceMax}
+                          onChange={(e) => setPriceMax(e.target.value)}
+                          placeholder="∞"
+                          className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Disponibilité' : 'Availability'}
+                      </label>
+                      <select
+                        value={availability}
+                        onChange={(e) => setAvailability(e.target.value as ExplorerAvailability | '')}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Toutes' : 'Any'}</option>
+                        {EXPLORER_AVAILABILITIES.map((av) => (
+                          <option key={av} value={av}>
+                            {AVAILABILITY_LABELS[av][isFr ? 'fr' : 'en']}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Note minimale' : 'Minimum rating'}
+                      </label>
+                      <select
+                        value={minRating}
+                        onChange={(e) => setMinRating(e.target.value)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Toutes' : 'Any'}</option>
+                        <option value="4.5">4.5+</option>
+                        <option value="4">4.0+</option>
+                        <option value="3">3.0+</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Fraîcheur' : 'Freshness'}
+                      </label>
+                      <select
+                        value={freshnessDays}
+                        onChange={(e) => setFreshnessDays(e.target.value)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Toute période' : 'Any time'}</option>
+                        <option value="7">{isFr ? '7 derniers jours' : 'Last 7 days'}</option>
+                        <option value="30">{isFr ? '30 derniers jours' : 'Last 30 days'}</option>
+                        <option value="90">{isFr ? '90 derniers jours' : 'Last 90 days'}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Propriétaire' : 'Owner type'}
+                      </label>
+                      <select
+                        value={ownerType}
+                        onChange={(e) => setOwnerType(e.target.value as typeof ownerType)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Tous' : 'All'}</option>
+                        <option value="business">{isFr ? 'Entreprise' : 'Business'}</option>
+                        <option value="agency">{isFr ? 'Agence' : 'Agency'}</option>
+                        <option value="individual">{isFr ? 'Indépendant' : 'Individual'}</option>
+                        <option value="ai_org">{isFr ? 'Organisation IA' : 'AI Organization'}</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-1">
+                        {isFr ? 'Mode de contact' : 'Contact mode'}
+                      </label>
+                      <select
+                        value={contactMode}
+                        onChange={(e) => setContactMode(e.target.value as typeof contactMode)}
+                        className="w-full h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-xs focus:border-teal-500 focus:outline-none"
+                      >
+                        <option value="">{isFr ? 'Tous' : 'Any'}</option>
+                        <option value="whatsapp">WhatsApp</option>
+                        <option value="phone">{isFr ? 'Téléphone' : 'Phone'}</option>
+                        <option value="email">Email</option>
+                        <option value="website_form">{isFr ? 'Formulaire web' : 'Website form'}</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={deliveryOnly}
+                          onChange={(e) => setDeliveryOnly(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        <span>{isFr ? 'Livraison / zone déclarée' : 'Delivery / service area'}</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-medium text-slate-700 dark:text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={verifiedOnly}
+                          onChange={(e) => setVerifiedOnly(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                        />
+                        <span>{isFr ? 'Fiches vérifiées uniquement' : 'Verified profiles only'}</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            </>
+          )}
           {/* Zone centrale : Liste / Carte / Suivis */}
           <main className="flex-1 min-w-0 overflow-y-auto bg-slate-50 dark:bg-slate-950/60 p-3 sm:p-5 space-y-5">
             {searchError && (
@@ -1697,7 +1837,8 @@ export function ExplorerModal({
                   const waHref = sanitizeWhatsappHref(r.publicWhatsapp, r.title, isFr);
                   const telHref = sanitizePhoneHref(r.publicContactPhone);
                   const webHref = safeExternalHref(r.canonicalUrl);
-                  const logoSrc = safeExternalHref(r.logoUrl || r.images?.[0]) || (r.logoUrl?.startsWith('/') ? r.logoUrl : r.images?.[0]?.startsWith('/') ? r.images[0] : null);
+                  const mailHref = safeMailtoHref(r.publicContactEmail);
+                  const logoSrc = safeImageSrc(r.logoUrl) || safeImageSrc(r.images?.[0]);
 
                   return (
                     <div className="flex-1 overflow-y-auto p-4 space-y-5 text-xs">
@@ -1978,9 +2119,9 @@ export function ExplorerModal({
                               <span>{isFr ? 'Appeler' : 'Call'}</span>
                             </a>
                           )}
-                          {r.publicContactEmail && (
+                          {mailHref && (
                             <a
-                              href={`mailto:${r.publicContactEmail}`}
+                              href={mailHref}
                               onClick={() => {
                                 trackSponsored('contact_click', r, 'email');
                                 void api.recordExplorerMetric(r.explorerId, 'contact_click', 'email').catch(() => {});

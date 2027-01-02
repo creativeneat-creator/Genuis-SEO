@@ -643,6 +643,13 @@ export const StockIntelligencePanel: React.FC<{
       setMovements(res.movements);
       setVariants(res.variantItems);
       setStockCount(res.stockCount);
+      setMoveVariantId((prev) =>
+        res.variantItems.length > 0
+          ? res.variantItems.some((v) => v.id === prev)
+            ? prev
+            : res.variantItems[0].id
+          : ''
+      );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Erreur chargement stock');
     } finally {
@@ -724,7 +731,7 @@ export const StockIntelligencePanel: React.FC<{
             </div>
             <button
               type="button"
-              disabled={saving || selectedVariantStock <= 0}
+              disabled={saving || selectedVariantStock <= 0 || (variants.length > 0 && !moveVariantId)}
               onClick={() => void submitMovement('out', 1, moveVariantId, isFr ? 'Sortie rapide -1' : 'Quick -1')}
               className="h-11 w-11 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center justify-center hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               title="-1"
@@ -733,7 +740,7 @@ export const StockIntelligencePanel: React.FC<{
             </button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || (variants.length > 0 && !moveVariantId)}
               onClick={() => void submitMovement('restock', 1, moveVariantId, isFr ? 'Ajout rapide +1' : 'Quick +1')}
               className="h-11 w-11 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center cursor-pointer"
               title="+1"
@@ -1029,8 +1036,8 @@ export const ClaimCenterPanel: React.FC<{
                     onClick={() => {
                       const opening = targetId !== r.explorerId;
                       setTargetId(opening ? r.explorerId : null);
-                      if (opening && r.claimedByOwner) {
-                        setMethod('admin_review');
+                      if (opening) {
+                        setMethod(r.claimedByOwner ? 'admin_review' : 'business_email_otp');
                       }
                     }}
                     className="px-3 py-1.5 rounded-lg border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 text-xs font-semibold cursor-pointer"
@@ -1150,7 +1157,7 @@ export const ClaimCenterPanel: React.FC<{
                     />
                     <button
                       type="button"
-                      disabled={otpBusyId === c.claimId || (otpCodes[c.claimId] || '').trim().length < 4}
+                      disabled={otpBusyId === c.claimId || (otpCodes[c.claimId] || '').trim().length !== 6}
                       onClick={async () => {
                         setOtpBusyId(c.claimId);
                         try {

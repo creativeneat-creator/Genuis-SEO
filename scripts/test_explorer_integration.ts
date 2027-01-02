@@ -1588,6 +1588,134 @@ async function main() {
         assert.equal(badDemResp.status, 403);
       }
     });
+
+    await test('Audit Regression 5: Round 2 Hardening (initial stock ledger 0->qty, seller link filters, reviews guards, admin moderation action, bulk reversal reject, watchlist privacy, address coherence)', async () => {
+      // 1. Initial product stock movement ledger entry MUST be 0 -> qty (quantity = qty)
+      const r2ProdRes = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Produit Test Ledger Round 2',
+          shortDescription: 'Vérification du registre immuable de stock initial',
+          category: 'electronics',
+          price: 15000,
+          currency: 'XOF',
+          initialStock: 8,
+          visibility: 'public',
+        }),
+      });
+      assert.equal(r2ProdRes.status, 201);
+      const r2Prod = ((await r2ProdRes.json()) as { resource: { explorerId: string } }).resource;
+
+      const r2MovRes = await fetch(`${baseUrl}/api/v1/explorer/products/${encodeURIComponent(r2Prod.explorerId)}/stock-movements`, {
+        headers: userHeaders,
+      });
+      assert.equal(r2MovRes.status, 200);
+      const r2MovJson = (await r2MovRes.json()) as { movements: Array<{ previousStock: number; newStock: number; quantity: number; origin?: string }> };
+      assert.ok(r2MovJson.movements.length >= 1);
+      const initialEntry = r2MovJson.movements[r2MovJson.movements.length - 1];
+      assert.equal(initialEntry.previousStock, 0);
+      assert.equal(initialEntry.newStock, 8);
+      assert.equal(initialEntry.quantity, 8);
+      assert.equal(initialEntry.origin, 'initial');
+
+      // 2. Address coherence validation on product creation
+      const badAddrProd = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Produit GPS Incohérent',
+          shortDescription: 'Adresse avec pays BJ mais coordonnées en France',
+          category: 'electronics',
+          address: {
+            countryCode: 'BJ',
+            lat: 48.8566, // Paris coordinates
+            lng: 2.3522,
+          },
+        }),
+      });
+      assert.equal(badAddrProd.status, 400);
+      assert.equal(((await badAddrProd.json()) as { error: string }).error, 'invalid_address_coherence');
+
+      // 3. Draft/private product is excluded from public seller link
+      const draftProdRes = await fetch(`${baseUrl}/api/v1/explorer/products`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          title: 'Produit Brouillon Privé',
+          shortDescription: 'Ne doit jamais apparaître sur la vitrine publique du vendeur',
+          category: 'electronics',
+          visibility: 'private',
+        }),
+      });
+      assert.equal(draftProdRes.status, 201);
+      const draftProdId = ((await draftProdRes.json()) as { resource: { explorerId: string } }).resource.explorerId;
+
+      // Reactivate seller link for testing public showcase
+      await fetch(`${baseUrl}/api/v1/explorer/seller-link/mine`, {
+        method: 'PUT',
+        headers: userHeaders,
+        body: JSON.stringify({
+          slug: 'boutique-genius-test',
+          displayName: 'Genius Test Seller',
+          active: true,
+        }),
+      });
+      const sellerShowcaseRes = await fetch(`${baseUrl}/api/v1/explorer/public/seller/boutique-genius-test`);
+      assert.equal(sellerShowcaseRes.status, 200);
+      const sellerShowcase = (await sellerShowcaseRes.json()) as { resources: Array<{ explorerId: string }> };
+      assert.ok(!sellerShowcase.resources.some((r) => r.explorerId === draftProdId));
+
+      // 4. GET /profiles/:id/reviews and POST /reviews on draft/private resource return 404
+      const revGet404 = await fetch(`${baseUrl}/api/v1/explorer/profiles/${encodeURIComponent(draftProdId)}/reviews`);
+      assert.equal(revGet404.status, 404);
+
+      const revPost404 = await fetch(`${baseUrl}/api/v1/explorer/reviews`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({
+          explorerId: draftProdId,
+          rating: 5,
+          comment: 'Ne doit pas être autorisé sur fiche privée/brouillon',
+        }),
+      });
+      assert.equal(revPost404.status, 404);
+
+      // 5. Admin moderation action must be strictly validated ('suspend' | 'restore' | 'approve')
+      const invalidModAction = await fetch(`${baseUrl}/api/v1/explorer/admin/moderation/${encodeURIComponent(r2Prod.explorerId)}`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ action: 'ban_permanently' }),
+      });
+      assert.equal(invalidModAction.status, 400);
+      assert.equal(((await invalidModAction.json()) as { error: string }).error, 'invalid_moderation_action');
+
+      // 6. Bulk stock update rejects 'reversal' (only forward movement types allowed in bulk)
+      const bulkRev = await fetch(`${baseUrl}/api/v1/explorer/products/bulk-stock`, {
+        method: 'POST',
+        headers: userHeaders,
+        body: JSON.stringify({
+          items: [{ explorerId: r2Prod.explorerId, type: 'reversal', quantity: 1 }],
+        }),
+      });
+      assert.equal(bulkRev.status, 400);
+
+      // 7. Watchlist never leaks private resource prices to unauthorized users
+      const watchPriv = await fetch(`${baseUrl}/api/v1/explorer/watchlist`, {
+        method: 'POST',
+        headers: reviewerHeaders,
+        body: JSON.stringify({
+          kind: 'resource',
+          targetExplorerId: draftProdId,
+          targetTitle: 'Produit Privé Cible',
+          priceWatchEnabled: true,
+        }),
+      });
+      assert.equal(watchPriv.status, 201);
+      const watchPrivJson = (await watchPriv.json()) as { item: { lastObservedPrice: number | null; priceWatchEnabled: boolean } };
+      assert.equal(watchPrivJson.item.lastObservedPrice, null);
+      assert.equal(watchPrivJson.item.priceWatchEnabled, false);
+    });
   } finally {
     if (proc?.pid) {
       try {
