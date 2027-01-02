@@ -307,45 +307,49 @@ export const ComparatorView: React.FC<ComparatorViewProps> = ({
   const kwPosDelta = avgGenuisGooglePos !== null && avgGscPos !== null ? Number((avgGenuisGooglePos - avgGscPos).toFixed(1)) : null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
-            <GitCompare className="w-3.5 h-3.5" />
-            <span>{lang === 'fr' ? 'Comparaison transparente · Zéro fusion silencieuse' : 'Transparent comparison · Zero silent merge'}</span>
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-xs font-mono text-teal-700 dark:text-teal-400">
+            <GitCompare className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{lang === 'fr' ? 'Comparaison transparente · Zéro fusion silencieuse' : 'Transparent comparison · Zero silent merge'}</span>
           </div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
+          <h1 className="font-display text-lg sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
             {lang === 'fr' ? 'Comparateur Multi-Sources' : 'Multi-Source Comparator'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
             {lang === 'fr'
               ? 'Comparez côte à côte les statistiques et graphiques de vos deux sources : Genuis Analytics vs GA4, et Genuis SEO vs Search Console, Bing et Yandex.'
               : 'Compare stats and charts side-by-side: Genuis Analytics vs GA4, and Genuis SEO vs Search Console, Bing, and Yandex.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit shrink-0">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5 w-full lg:w-auto shrink-0">
+          <div className="w-full sm:w-auto grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => setMode('analytics')}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 sm:px-3.5 py-1.5 text-[11.5px] sm:text-xs font-medium rounded-lg whitespace-nowrap text-center truncate ${
                 mode === 'analytics' ? 'bg-white dark:bg-[#0F1623] text-slate-950 dark:text-white shadow-sm' : 'text-slate-500'
               }`}
             >
-              Genuis Analytics vs GA4
+              <span className="sm:hidden">Analytics vs GA4</span>
+              <span className="hidden sm:inline">Genuis Analytics vs GA4</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('search')}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg whitespace-nowrap ${
+              className={`min-h-[36px] px-2.5 sm:px-3.5 py-1.5 text-[11.5px] sm:text-xs font-medium rounded-lg whitespace-nowrap text-center truncate ${
                 mode === 'search' ? 'bg-white dark:bg-[#0F1623] text-slate-950 dark:text-white shadow-sm' : 'text-slate-500'
               }`}
             >
-              GSC vs Bing vs Yandex vs Genuis
+              <span className="sm:hidden">Search vs Genuis</span>
+              <span className="hidden sm:inline">GSC vs Bing vs Yandex vs Genuis</span>
             </button>
+          </div>
+          <div className="shrink-0">
+            <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
           </div>
         </div>
       </div>

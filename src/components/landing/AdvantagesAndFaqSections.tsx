@@ -3,9 +3,12 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Minus,
   Search,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import type {
   Lang,
@@ -16,6 +19,7 @@ import type {
 } from '../../../shared/types';
 import { getEffectivePlanPricing } from '../../../shared/pricing';
 import { formatMoneyConverted } from '../../../shared/worldData';
+import { AutoScrollCarousel } from '../ui/AutoScrollTrack';
 
 interface AdvantagesAndFaqSectionsProps {
   lang: Lang;
@@ -28,11 +32,11 @@ interface AdvantagesAndFaqSectionsProps {
 
 const FAQ_CATEGORIES: Array<{ id: 'all' | PlatformFaqCategory; labelFr: string; labelEn: string }> = [
   { id: 'all', labelFr: 'Toutes', labelEn: 'All' },
-  { id: 'start', labelFr: 'Démarrage & Simplicité', labelEn: 'Getting started' },
-  { id: 'seo', labelFr: 'SEO & Indexation', labelEn: 'SEO & Indexing' },
-  { id: 'wordpress', labelFr: 'WordPress & Sans code', labelEn: 'WordPress & No-code' },
-  { id: 'pricing', labelFr: 'Tarifs & Agences', labelEn: 'Pricing & Agencies' },
-  { id: 'privacy', labelFr: 'Confidentialité', labelEn: 'Privacy' },
+  { id: 'start', labelFr: 'Démarrage', labelEn: 'Getting started' },
+  { id: 'seo', labelFr: 'SEO & Index', labelEn: 'SEO & Indexing' },
+  { id: 'wordpress', labelFr: 'WordPress', labelEn: 'WordPress' },
+  { id: 'pricing', labelFr: 'Tarifs & Agence', labelEn: 'Pricing' },
+  { id: 'privacy', labelFr: 'Vie privée', labelEn: 'Privacy' },
 ];
 
 type StackTier = 'solo' | 'smb' | 'agency';
@@ -205,8 +209,8 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
   const [faqQuery, setFaqQuery] = useState('');
   const [faqCat, setFaqCat] = useState<'all' | PlatformFaqCategory>('all');
   const [openFaqId, setOpenFaqId] = useState<string | null>(null);
+  const [mobileFaqSheetIdx, setMobileFaqSheetIdx] = useState<number | null>(null);
 
-  // Real Genuis SEO plan price for selected tier (never fabricated!)
   const matchedPlan = useMemo(() => {
     if (!plans.length) return null;
     if (tier === 'solo') return plans.find((p) => p.code === 'starter') || plans[0];
@@ -218,7 +222,6 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
     ? getEffectivePlanPricing(matchedPlan, 'monthly').monthlyEquivalentEur
     : 0;
 
-  // Transparent indicative market ranges when buying separate categories of tools
   const marketStackEur = useMemo(() => {
     if (tier === 'solo') {
       return [
@@ -281,21 +284,38 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
         },
       })),
     });
-    return () => {
-      // keep valid schema while mounted
-    };
   }, [faqs, isFr]);
+
+  // Lock body scroll when mobile FAQ bottom sheet is open
+  useEffect(() => {
+    if (mobileFaqSheetIdx === null) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileFaqSheetIdx(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileFaqSheetIdx]);
+
+  const activeMobileFaq =
+    mobileFaqSheetIdx !== null && visibleFaqs[mobileFaqSheetIdx]
+      ? visibleFaqs[mobileFaqSheetIdx]
+      : null;
 
   return (
     <>
       {/* 1. Comparative Advantages vs Others (partially masked competitor names) */}
-      <section id="advantages" className="py-20 px-4 lg:px-8 max-w-7xl mx-auto border-t border-slate-200/80 dark:border-slate-800/80">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-12">
+      <section id="avantages" className="py-16 md:py-20 px-4 lg:px-8 max-w-7xl mx-auto border-t border-slate-200/80 dark:border-slate-800/80">
+        <div id="advantages" className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-10 md:mb-12">
           <div className="space-y-3 max-w-2xl">
             <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
               {isFr ? 'Comparatif transparent · Noms tiers partiellement masqués' : 'Transparent comparison · Third-party names partially masked'}
             </p>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white [text-wrap:balance]">
+            <h2 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white [text-wrap:balance]">
               {isFr ? 'Pourquoi Genuis SEO remplace plusieurs outils coûteux' : 'Why Genuis SEO replaces several costly tools'}
             </h2>
             <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -305,7 +325,7 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
             </p>
           </div>
 
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 self-start">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full sm:w-auto self-start">
             {(
               [
                 { id: 'solo', labelFr: 'Indépendant', labelEn: 'Solo' },
@@ -317,7 +337,7 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
                 key={opt.id}
                 type="button"
                 onClick={() => setTier(opt.id)}
-                className={`px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex-1 sm:flex-initial min-h-[38px] px-3.5 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   tier === opt.id
                     ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
@@ -329,20 +349,20 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
           </div>
         </div>
 
-        {/* Stack Cost Estimator (Real Genuis plan vs indicative market category sum) */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-12 items-stretch">
-          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-6 space-y-4">
+        {/* Stack Cost Estimator */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 md:gap-6 mb-10 md:mb-12 items-stretch">
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800/80">
               <p className="text-sm font-semibold text-slate-950 dark:text-white">
                 {isFr ? 'Empilement habituel d’outils séparés' : 'Typical separate tool stack'}
               </p>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                {isFr ? 'Ordres de grandeur indicatifs / mois' : 'Indicative monthly ranges'}
+              <span className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                {isFr ? 'Indicatif / mois' : 'Indicative / mo'}
               </span>
             </div>
             <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
               {marketStackEur.map((row) => (
-                <div key={row.labelFr} className="flex items-center justify-between py-3 gap-4 text-sm">
+                <div key={row.labelFr} className="flex items-center justify-between py-2.5 sm:py-3 gap-4 text-xs sm:text-sm">
                   <span className="text-slate-700 dark:text-slate-300">{isFr ? row.labelFr : row.labelEn}</span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-slate-200 whitespace-nowrap">
                     ~ {formatMoneyConverted(row.eur, 'EUR', localeCurrency, lang)}
@@ -352,7 +372,7 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
             </div>
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-sm font-semibold">
               <span className="text-slate-600 dark:text-slate-400">
-                {isFr ? 'Total cumulé estimé / mois' : 'Estimated combined total / mo'}
+                {isFr ? 'Total cumulé / mois' : 'Combined total / mo'}
               </span>
               <span className="font-mono tabular-nums text-lg text-slate-900 dark:text-white line-through decoration-rose-500/70">
                 ~ {formatMoneyConverted(totalMarketEur, 'EUR', localeCurrency, lang)}
@@ -360,43 +380,91 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
             </div>
           </div>
 
-          <div className="lg:col-span-5 rounded-2xl border border-teal-500/40 bg-slate-950 dark:bg-slate-900 text-white p-6 flex flex-col justify-between gap-6">
+          <div className="lg:col-span-5 rounded-2xl border border-teal-500/40 bg-slate-950 dark:bg-slate-900 text-white p-5 sm:p-6 flex flex-col justify-between gap-5">
             <div className="space-y-3">
               <p className="text-xs font-medium text-teal-300">
                 {isFr ? `Tout-en-un · Offre ${matchedPlan?.name || 'Genuis SEO'}` : `All-in-one · ${matchedPlan?.name || 'Genuis SEO'} plan`}
               </p>
-              <p className="font-mono text-4xl font-bold tabular-nums text-white">
+              <p className="font-mono text-3xl sm:text-4xl font-bold tabular-nums text-white">
                 {formatMoneyConverted(genuisMonthlyEur, 'EUR', localeCurrency, lang)}
                 <span className="text-sm font-sans font-normal text-slate-300"> / {isFr ? 'mois' : 'mo'}</span>
               </p>
-              <p className="text-sm text-slate-300 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
                 {isFr
                   ? 'Tarif réel synchronisé depuis la grille Genuis SEO. Inclut l’audit officiel Google, le Kit Web, la mesure sans cookie et les mises à jour.'
                   : 'Live price synced from the Genuis SEO plan grid. Includes official Google audits, Web Kit, cookie-free analytics, and updates.'}
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-white/10">
+            <div className="flex items-center justify-between gap-3 pt-4 border-t border-white/10">
               {totalMarketEur > genuisMonthlyEur && (
-                <p className="text-xs text-teal-300 font-mono tabular-nums">
+                <p className="text-xs text-teal-300 font-mono tabular-nums min-w-0 truncate">
                   {isFr
-                    ? `Économie estimée : ~ ${formatMoneyConverted(totalMarketEur - genuisMonthlyEur, 'EUR', localeCurrency, lang)} / mois`
-                    : `Est. savings: ~ ${formatMoneyConverted(totalMarketEur - genuisMonthlyEur, 'EUR', localeCurrency, lang)} / mo`}
+                    ? `~ ${formatMoneyConverted(totalMarketEur - genuisMonthlyEur, 'EUR', localeCurrency, lang)} éco/mois`
+                    : `~ ${formatMoneyConverted(totalMarketEur - genuisMonthlyEur, 'EUR', localeCurrency, lang)} saved/mo`}
                 </p>
               )}
               <button
                 type="button"
                 onClick={() => onOpenAuth('signup')}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span>{isFr ? 'Démarrer gratuitement' : 'Start free'}</span>
+                <span>{isFr ? 'Démarrer' : 'Start free'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
         </div>
 
-        {/* Clean Objective Comparison Matrix */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden mb-12">
+        {/* Mobile Auto-Scrolling Comparison Card Deck */}
+        <div className="md:hidden mb-10 space-y-2.5">
+          <AutoScrollCarousel
+            intervalMs={3800}
+            mobileItemClassName="w-[82vw] max-w-[320px]"
+            desktopClassName="hidden"
+            accentClassName="bg-teal-500"
+            ariaLabel={isFr ? 'Comparatif détaillé mobile' : 'Mobile comparison carousel'}
+          >
+            {COMPARISON_ROWS.map((row) => (
+              <div
+                key={`cm-${row.featureFr}`}
+                className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4"
+              >
+                <p className="font-display text-sm font-bold text-slate-950 dark:text-white leading-snug">
+                  {isFr ? row.featureFr : row.featureEn}
+                </p>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="font-semibold text-teal-700 dark:text-teal-400">Genuis SEO</span>
+                    <span className="font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isFr ? row.genuisFr : row.genuisEn}</span>
+                    </span>
+                  </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-slate-500">S***sh / A***fs</span>
+                    <span className="text-slate-700 dark:text-slate-300">{isFr ? row.suitesFr : row.suitesEn}</span>
+                  </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Y**st / R*** M**h</span>
+                    <span className="text-slate-700 dark:text-slate-300">{isFr ? row.wpPluginsFr : row.wpPluginsEn}</span>
+                  </div>
+                  <div className="py-2 flex items-center justify-between gap-2">
+                    <span className="text-slate-500">G***4</span>
+                    <span className="text-slate-500 dark:text-slate-400">{isFr ? row.classicAnalyticsFr : row.classicAnalyticsEn}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </AutoScrollCarousel>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            {isFr
+              ? 'Les marques tierces citées de façon partiellement masquée appartiennent à leurs propriétaires respectifs.'
+              : 'Partially masked third-party names belong to their respective owners.'}
+          </p>
+        </div>
+
+        {/* Desktop Objective Comparison Matrix */}
+        <div className="hidden md:block rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden mb-12">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[700px]">
               <thead>
@@ -448,57 +516,72 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
           </p>
         </div>
 
-        {/* 6 Crisp Editorial Advantage Items */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-8">
+        {/* 6 Editorial Advantage Items — Horizontal Auto-Scroll Carousel on mobile, grid on md+ */}
+        <AutoScrollCarousel
+          intervalMs={4000}
+          mobileItemClassName="w-[82vw] max-w-[320px]"
+          desktopClassName="md:grid md:grid-cols-2 lg:grid-cols-3 md:gap-x-8 md:gap-y-8 md:overflow-visible"
+          accentClassName="bg-teal-500"
+          ariaLabel={isFr ? '6 avantages clés' : '6 key advantages'}
+        >
           {ADVANTAGE_CARDS.map((card) => (
-            <div key={card.num} className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <p className="font-mono text-xs text-teal-700 dark:text-teal-400 tabular-nums">{card.num}.</p>
-              <h3 className="text-base font-semibold text-slate-950 dark:text-white">
+            <div
+              key={card.num}
+              className="h-full rounded-2xl md:rounded-none border border-slate-200 dark:border-slate-800 md:border-x-0 md:border-b-0 md:border-t bg-white dark:bg-[#0F1623] md:bg-transparent md:dark:bg-transparent p-5 md:p-0 md:pt-4 space-y-2"
+            >
+              <p className="font-mono text-xs font-bold text-teal-700 dark:text-teal-400 tabular-nums">{card.num}.</p>
+              <h3 className="text-base font-semibold text-slate-950 dark:text-white leading-snug">
                 {isFr ? card.titleFr : card.titleEn}
               </h3>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                 {isFr ? card.bodyFr : card.bodyEn}
               </p>
             </div>
           ))}
-        </div>
+        </AutoScrollCarousel>
       </section>
 
-      {/* 2. Modern Dynamic FAQs (synced from Admin + Schema.org FAQPage) */}
-      <section id="faqs" className="py-20 px-4 lg:px-8 max-w-5xl mx-auto border-t border-slate-200/80 dark:border-slate-800/80">
-        <div className="text-center space-y-3 mb-10">
+      {/* 2. Modern Dynamic FAQs — Ultra-compact Swipeable Deck + Sheet Reader on Mobile, Full Accordion on Desktop */}
+      <section id="faq" className="py-14 md:py-20 px-4 lg:px-8 max-w-5xl mx-auto border-t border-slate-200/80 dark:border-slate-800/80">
+        <div id="faqs" className="text-center space-y-2.5 mb-7 md:mb-10">
           <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-            {isFr ? 'Questions fréquentes · Données structurées FAQPage conformes Google' : 'Frequently asked questions · Google-compliant FAQPage schema'}
+            {isFr ? 'Questions fréquentes · Schema FAQPage conforme Google' : 'FAQs · Google-compliant FAQPage schema'}
           </p>
-          <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white [text-wrap:balance]">
+          <h2 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-slate-950 dark:text-white [text-wrap:balance]">
             {isFr ? 'Tout ce que vous voulez savoir avant de démarrer' : 'Everything you need to know before getting started'}
           </h2>
         </div>
 
-        {/* Search & Interactive Category Filters */}
-        <div className="space-y-4 mb-8">
+        {/* Search & Single-Line Horizontal Category Filters */}
+        <div className="space-y-3 mb-6 md:mb-8">
           <div className="relative max-w-xl mx-auto">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={faqQuery}
-              onChange={(e) => setFaqQuery(e.target.value)}
-              placeholder={isFr ? 'Rechercher : WordPress, sitemap, Google, tarifs…' : 'Search: WordPress, sitemap, Google, pricing…'}
+              onChange={(e) => {
+                setFaqQuery(e.target.value);
+                setMobileFaqSheetIdx(null);
+              }}
+              placeholder={isFr ? 'Rechercher : WordPress, tarifs, Google…' : 'Search: WordPress, pricing, Google…'}
               aria-label={isFr ? 'Rechercher dans la FAQ' : 'Search FAQs'}
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+              className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
+          <div className="flex flex-nowrap md:flex-wrap items-center md:justify-center gap-1.5 overflow-x-auto gseo-no-scrollbar -mx-4 px-4 md:mx-0 md:px-0 pb-0.5">
             {FAQ_CATEGORIES.map((cat) => (
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => setFaqCat(cat.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                onClick={() => {
+                  setFaqCat(cat.id);
+                  setMobileFaqSheetIdx(null);
+                }}
+                className={`min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   faqCat === cat.id
                     ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'bg-slate-100/80 dark:bg-slate-900/60 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
                 {isFr ? cat.labelFr : cat.labelEn}
@@ -507,8 +590,132 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
           </div>
         </div>
 
-        {/* Accordion List */}
-        <div className="divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
+        {/* MOBILE INNOVATIVE FAQ: Compact Horizontal Swipe Deck + Slide-Up Full Answer Reader */}
+        <div className="md:hidden">
+          {visibleFaqs.length === 0 ? (
+            <div className="py-8 text-center text-sm text-slate-500 dark:text-slate-400 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623]">
+              {isFr ? 'Aucune question ne correspond à votre recherche.' : 'No questions match your search.'}
+            </div>
+          ) : (
+            <AutoScrollCarousel
+              intervalMs={5500}
+              mobileItemClassName="w-[82vw] max-w-[320px]"
+              desktopClassName="hidden"
+              accentClassName="bg-teal-500"
+              paused={mobileFaqSheetIdx !== null}
+              ariaLabel={isFr ? 'Cartes FAQ' : 'FAQ cards'}
+            >
+              {visibleFaqs.map((item, idx) => {
+                const catMeta = FAQ_CATEGORIES.find((c) => c.id === item.category);
+                const answerText = isFr ? item.answerFr : item.answerEn || item.answerFr;
+                return (
+                  <button
+                    key={`mf-${item.id}`}
+                    type="button"
+                    onClick={() => setMobileFaqSheetIdx(idx)}
+                    className="h-full text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 flex flex-col justify-between gap-4 active:scale-[0.985] transition-transform"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <span className="font-mono font-bold text-teal-700 dark:text-teal-400">
+                          {String(idx + 1).padStart(2, '0')} · {isFr ? catMeta?.labelFr : catMeta?.labelEn}
+                        </span>
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                      </div>
+                      <h3 className="font-display text-sm font-bold text-slate-950 dark:text-white leading-snug line-clamp-2">
+                        {isFr ? item.questionFr : item.questionEn || item.questionFr}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-3">
+                        {answerText}
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1">
+                      <span>{isFr ? 'Lire la réponse complète' : 'Read full answer'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
+                );
+              })}
+            </AutoScrollCarousel>
+          )}
+        </div>
+
+        {/* Mobile Slide-Up FAQ Reader Sheet with Prev/Next */}
+        {activeMobileFaq && mobileFaqSheetIdx !== null && (
+          <div
+            className="md:hidden fixed inset-0 z-50 flex flex-col justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label={isFr ? activeMobileFaq.questionFr : activeMobileFaq.questionEn || activeMobileFaq.questionFr}
+          >
+            <div
+              className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
+              onClick={() => setMobileFaqSheetIdx(null)}
+            />
+            <div className="gseo-sheet-in relative z-10 max-h-[82dvh] flex flex-col rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] shadow-2xl pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
+              <div className="pt-3 px-5 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0 space-y-2.5">
+                <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-mono font-semibold text-teal-700 dark:text-teal-400">
+                    {mobileFaqSheetIdx + 1} / {visibleFaqs.length} ·{' '}
+                    {isFr
+                      ? FAQ_CATEGORIES.find((c) => c.id === activeMobileFaq.category)?.labelFr
+                      : FAQ_CATEGORIES.find((c) => c.id === activeMobileFaq.category)?.labelEn}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMobileFaqSheetIdx(null)}
+                    aria-label={isFr ? 'Fermer' : 'Close'}
+                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-5 overflow-y-auto gseo-scroll space-y-3">
+                <h3 className="font-display text-lg font-bold text-slate-950 dark:text-white leading-snug">
+                  {isFr ? activeMobileFaq.questionFr : activeMobileFaq.questionEn || activeMobileFaq.questionFr}
+                </h3>
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                  {isFr ? activeMobileFaq.answerFr : activeMobileFaq.answerEn || activeMobileFaq.answerFr}
+                </p>
+              </div>
+
+              <div className="px-5 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={visibleFaqs.length <= 1}
+                  onClick={() =>
+                    setMobileFaqSheetIdx((prev) =>
+                      prev === null ? 0 : (prev - 1 + visibleFaqs.length) % visibleFaqs.length
+                    )
+                  }
+                  className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 inline-flex items-center justify-center gap-1.5"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>{isFr ? 'Précédente' : 'Previous'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={visibleFaqs.length <= 1}
+                  onClick={() =>
+                    setMobileFaqSheetIdx((prev) =>
+                      prev === null ? 0 : (prev + 1) % visibleFaqs.length
+                    )
+                  }
+                  className="min-h-[44px] px-3 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                >
+                  <span>{isFr ? 'Suivante' : 'Next'}</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Desktop Accordion List */}
+        <div className="hidden md:block divide-y divide-slate-200 dark:divide-slate-800 border-t border-b border-slate-200 dark:border-slate-800">
           {visibleFaqs.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
               {isFr ? 'Aucune question ne correspond à votre recherche.' : 'No questions match your search.'}
@@ -555,19 +762,19 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
           )}
         </div>
 
-        {/* Soft bottom CTA */}
-        <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-600 dark:text-slate-400">
+        {/* Soft bottom CTA — Single horizontal row on mobile */}
+        <div className="mt-7 md:mt-8 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4 text-xs sm:text-sm text-slate-600 dark:text-slate-400 text-center sm:text-left">
           <p>
             {isFr
-              ? 'Vous avez une question spécifique sur votre site ou votre migration ?'
-              : 'Have a specific question about your site or migration?'}
+              ? 'Une question spécifique sur votre site ?'
+              : 'Have a specific question about your site?'}
           </p>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0">
             {onOpenPublicPage && (
               <button
                 type="button"
                 onClick={() => onOpenPublicPage('about')}
-                className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-teal-500 transition-colors whitespace-nowrap cursor-pointer"
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-teal-500 transition-colors whitespace-nowrap cursor-pointer"
               >
                 {isFr ? 'En savoir plus' : 'Learn more'}
               </button>
@@ -575,9 +782,11 @@ export const AdvantagesAndFaqSections: React.FC<AdvantagesAndFaqSectionsProps> =
             <button
               type="button"
               onClick={() => onOpenAuth('signup')}
-              className="px-4 py-2 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
+              className={`min-h-[42px] px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer ${
+                !onOpenPublicPage ? 'col-span-2' : ''
+              }`}
             >
-              {isFr ? 'Créer un compte gratuit' : 'Create free account'}
+              {isFr ? 'Créer un compte' : 'Create account'}
             </button>
           </div>
         </div>

@@ -3,6 +3,7 @@ import {
   BarChart3,
   Bot,
   Building2,
+  ChevronDown,
   Compass,
   CreditCard,
   Database,
@@ -2355,65 +2356,77 @@ export default function App() {
 
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64 rtl:lg:pl-0 rtl:lg:pr-64">
-        <header className="sticky top-0 z-30 h-[76px] lg:h-20 pt-safe px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-[#090D16]/90 backdrop-blur-md flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-30 h-14 lg:h-20 pt-safe px-3 sm:px-4 lg:px-8 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-[#090D16]/95 backdrop-blur-md flex items-center justify-between gap-2 lg:gap-4 shrink-0">
+          <div className="flex items-center gap-2 lg:gap-3 min-w-0 flex-1">
             {showLogo && (
               <BrandLogo
                 key={`mob-${versionedLogo}`}
                 src={versionedLogo}
                 alt={brandName}
-                className="h-12 sm:h-14 w-auto max-w-[180px] rounded-md object-contain lg:hidden shrink-0"
+                className="h-8 sm:h-10 w-auto max-w-[108px] sm:max-w-[128px] rounded-md object-contain lg:hidden shrink-0"
               />
             )}
-            <span className="font-display font-semibold text-sm lg:text-base text-slate-900 dark:text-white truncate">
-              {view === 'admin'
-                ? t.nav.adminHome
-                : ADMIN_GLOBAL_VIEWS.includes(view)
-                  ? t.nav[view]
-                  : AGENCY_GLOBAL_VIEWS.includes(view)
+            <div className="min-w-0 flex-1 lg:flex lg:items-center lg:gap-3">
+              <span className="block font-display font-semibold text-[13.5px] sm:text-[15px] lg:text-base text-slate-900 dark:text-white truncate leading-tight">
+                {view === 'admin'
+                  ? t.nav.adminHome
+                  : ADMIN_GLOBAL_VIEWS.includes(view)
                     ? t.nav[view]
-                    : (lt.nav[view as keyof typeof lt.nav] || t.nav[view])}
-            </span>
-            {isAdminGlobalView ? (
-              <>
-                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
-                <span className="hidden md:inline text-sm font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
-                  {lt.globalPlatform}
-                </span>
-              </>
-            ) : isAgencyGlobalView ? (
-              <>
-                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
-                <span className="hidden md:inline text-sm font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
-                  {data.agencyProfile?.agencyName || (lang === 'fr' ? 'Portefeuille Agence' : 'Agency Portfolio')}
-                </span>
-              </>
-            ) : (
-              <>
-                <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
-                <select
-                  aria-label="Site actif"
-                  value={activeSite?.id || ''}
-                  onChange={(e) => handleSelectSite(e.target.value)}
-                  className="hidden md:block max-w-[230px] bg-transparent text-sm text-slate-600 dark:text-slate-300 focus:outline-none truncate cursor-pointer"
+                    : AGENCY_GLOBAL_VIEWS.includes(view)
+                      ? t.nav[view]
+                      : (lt.nav[view as keyof typeof lt.nav] || t.nav[view])}
+              </span>
+              {!isAdminGlobalView && !isAgencyGlobalView && activeSite && (
+                <button
+                  type="button"
+                  onClick={() => setMoreSheetOpen(true)}
+                  className="lg:hidden inline-flex items-center gap-0.5 max-w-full text-[10.5px] font-medium text-teal-700 dark:text-teal-400 truncate leading-tight mt-0.5 text-left"
                 >
-                  {scopedSites.map((s) => (
-                    <option key={s.id} value={s.id} className="bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white">
-                      {s.siteName}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
+                  <span className="truncate">{activeSite.siteName}</span>
+                  <span aria-hidden="true" className="text-[9px] shrink-0">▾</span>
+                </button>
+              )}
+              {isAdminGlobalView ? (
+                <>
+                  <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                  <span className="hidden md:inline text-sm font-medium text-indigo-600 dark:text-indigo-400 whitespace-nowrap">
+                    {lt.globalPlatform}
+                  </span>
+                </>
+              ) : isAgencyGlobalView ? (
+                <>
+                  <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                  <span className="hidden md:inline text-sm font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                    {data.agencyProfile?.agencyName || (lang === 'fr' ? 'Portefeuille Agence' : 'Agency Portfolio')}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="hidden md:inline text-slate-300 dark:text-slate-700" aria-hidden="true">/</span>
+                  <select
+                    aria-label="Site actif"
+                    value={activeSite?.id || ''}
+                    onChange={(e) => handleSelectSite(e.target.value)}
+                    className="hidden md:block max-w-[230px] bg-transparent text-sm text-slate-600 dark:text-slate-300 focus:outline-none truncate cursor-pointer"
+                  >
+                    {scopedSites.map((s) => (
+                      <option key={s.id} value={s.id} className="bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white">
+                        {s.siteName}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1 lg:gap-2 shrink-0">
             <button
               onClick={() => setCmdOpen(true)}
               aria-label={t.common.searchCommand}
-              className="inline-flex items-center justify-center gap-2 min-h-[38px] lg:min-h-[40px] px-2.5 lg:px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F1623] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors"
+              className="inline-flex items-center justify-center gap-2 min-h-[38px] min-w-[38px] lg:min-h-[40px] lg:px-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0F1623] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors"
             >
-              <Search className="w-3.5 h-3.5" />
+              <Search className="w-4 h-4 lg:w-3.5 lg:h-3.5" />
               <span className="hidden lg:inline">{lang === 'fr' ? 'Accès rapide' : 'Quick jump'}</span>
               <kbd className="hidden lg:inline font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
                 ⌘K
@@ -2424,70 +2437,72 @@ export default function App() {
               <button
                 onClick={() => handleRunAudit('express')}
                 disabled={!activeSite || auditing}
-                className="inline-flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[40px] px-3.5 lg:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap shrink-0"
+                className="hidden lg:inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">{auditing ? t.auditing : t.runAudit}</span>
-                <span className="sm:hidden">{auditing ? '…' : 'Audit'}</span>
+                <span>{auditing ? t.auditing : t.runAudit}</span>
               </button>
             )}
           </div>
         </header>
 
         {liveSettings?.announcementEnabled && liveSettings.announcementText && (
-          <div className="bg-teal-600 text-white px-4 lg:px-8 py-2 text-xs font-medium text-center">
+          <div className="bg-teal-600 text-white px-3 sm:px-4 lg:px-8 py-1.5 sm:py-2 text-[11px] sm:text-xs font-medium text-center">
             {liveSettings.announcementText}
           </div>
         )}
 
-        <div className="px-4 lg:px-8 pt-4 max-w-7xl w-full mx-auto flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5">
-            <span>{data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.localNotice}</span>
-            <span>·</span>
+        <div className="px-3 sm:px-4 lg:px-8 pt-2 lg:pt-4 max-w-7xl w-full mx-auto flex items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-x-1.5 whitespace-nowrap shrink-0">
+            <span className="hidden sm:inline">{data.infrastructure.storageMode === 'supabase_live' ? t.liveNotice : t.localNotice}</span>
+            <span className="hidden sm:inline">·</span>
             <button
               type="button"
               onClick={() => handleOpenFeexPay({ kind: 'credits_pack', creditsAmount: 1500 })}
-              className="inline-flex items-center gap-1 font-medium text-teal-700 dark:text-teal-400 hover:underline"
+              className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-400 hover:underline min-h-[30px]"
               title={lang === 'fr' ? 'Recharger via FeexPay (Mobile Money / Carte)' : 'Top up via FeexPay (Mobile Money / Card)'}
             >
-              <span>
+              <span className="tabular-nums font-mono text-[11px] font-semibold">
                 {data.actorCreditsBalance ?? data.organization.creditsBalance} {t.common.credits.toLowerCase()}
               </span>
-              <span className="text-[10px] font-semibold">
-                {lang === 'fr' ? '+ Recharger' : '+ Top up'}
+              <span className="text-[10.5px] font-semibold">
+                {lang === 'fr' ? '· + Recharger' : '· + Top up'}
               </span>
             </button>
           </p>
-          <div className="flex flex-wrap items-center gap-3 text-[11px]">
+          <div className="flex items-center gap-3 text-[11px] whitespace-nowrap shrink-0">
             <button
               type="button"
               onClick={() => setSurface('wordpress')}
-              className="text-teal-700 dark:text-teal-400 hover:underline"
+              className="text-teal-700 dark:text-teal-400 hover:underline min-h-[30px] text-[10.5px] sm:text-[11px] font-medium"
             >
-              {lang === 'fr' ? 'Plugin WordPress V1.0.0' : 'WordPress Plugin V1.0.0'}
+              <span className="sm:hidden">Plugin WP</span>
+              <span className="hidden sm:inline">{lang === 'fr' ? 'Plugin WordPress V1.0.0' : 'WordPress Plugin V1.0.0'}</span>
             </button>
-            {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
-              .filter((slug) => isAdminRole || livePages.find((p) => p.slug === slug)?.published !== false)
-              .map((slug) => (
-                <button
-                  key={slug}
-                  type="button"
-                  onClick={() => handleOpenPublicPage(slug)}
-                  className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  {slug === 'about'
-                    ? lang === 'fr' ? 'À propos' : 'About'
-                    : slug === 'privacy'
-                      ? lang === 'fr' ? 'Confidentialité' : 'Privacy'
-                      : slug === 'legal'
-                        ? lang === 'fr' ? 'Mentions légales' : 'Legal'
-                        : lang === 'fr' ? 'CGU' : 'Terms'}
-                </button>
-              ))}
+            <div className="hidden sm:flex items-center gap-3">
+              {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
+                .filter((slug) => isAdminRole || livePages.find((p) => p.slug === slug)?.published !== false)
+                .map((slug) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    onClick={() => handleOpenPublicPage(slug)}
+                    className="text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    {slug === 'about'
+                      ? lang === 'fr' ? 'À propos' : 'About'
+                      : slug === 'privacy'
+                        ? lang === 'fr' ? 'Confidentialité' : 'Privacy'
+                        : slug === 'legal'
+                          ? lang === 'fr' ? 'Mentions légales' : 'Legal'
+                          : lang === 'fr' ? 'CGU' : 'Terms'}
+                  </button>
+                ))}
+            </div>
           </div>
         </div>
 
-        <main className="flex-1 px-4 lg:px-8 py-4 pb-24 lg:pb-12 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-3 sm:px-4 lg:px-8 py-3 sm:py-4 pb-24 lg:pb-12 max-w-7xl w-full mx-auto">
           <Suspense
             fallback={
               <div className="flex items-center justify-center py-24 text-sm text-slate-500 dark:text-slate-400">
@@ -3098,79 +3113,164 @@ export default function App() {
         </main>
       </div>
 
-      {/* Native-like Fixed Mobile Bottom Tab Bar */}
+      {/* Native App Fixed Mobile Bottom Tab Bar with Primary Center Action */}
       <nav
         aria-label="Navigation mobile"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-lg pb-safe shadow-[0_-4px_24px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.4)]"
       >
-        <div className="grid grid-cols-5 h-[58px]">
-          {(isAdminRole && !activeAdminAccount
-            ? [
-                { id: 'adminHome' as const, label: 'Admin', icon: ShieldCheck },
-                { id: 'adminUsers' as const, label: lang === 'fr' ? 'Comptes' : 'Accounts', icon: Users },
-                { id: 'adminBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: CreditCard },
-                { id: 'adminIdentity' as const, label: lang === 'fr' ? 'Identité' : 'Brand', icon: Palette },
-              ]
-            : isAgencyRole && !activeAgencyClient
-              ? [
-                  { id: 'agencyHome' as const, label: lang === 'fr' ? 'Agence' : 'Agency', icon: Building2 },
-                  { id: 'agencyClients' as const, label: lang === 'fr' ? 'Clients' : 'Clients', icon: Users },
-                  { id: 'agencyBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: FileText },
-                  { id: 'agencyBranding' as const, label: lang === 'fr' ? 'Marque' : 'Brand', icon: Palette },
-                ]
-              : [
-                  { id: 'overview' as const, label: t.mobileNav.overview, icon: LayoutDashboard },
-                  { id: 'analytics' as const, label: t.mobileNav.analytics, icon: BarChart3 },
-                  { id: 'searchControl' as const, label: t.mobileNav.searchControl, icon: Compass },
-                  { id: 'innovations' as const, label: t.mobileNav.innovations, icon: Sparkles },
-                ]
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const active = view === tab.id && !moreSheetOpen;
-            return (
+        {isAdminRole && !activeAdminAccount ? (
+          <div className="grid grid-cols-5 h-[58px] items-center">
+            {[
+              { id: 'adminHome' as const, label: 'Admin', icon: ShieldCheck },
+              { id: 'adminUsers' as const, label: lang === 'fr' ? 'Comptes' : 'Accounts', icon: Users },
+              { id: 'adminBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: CreditCard },
+              { id: 'adminIdentity' as const, label: lang === 'fr' ? 'Identité' : 'Brand', icon: Palette },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = view === tab.id && !moreSheetOpen;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => go(tab.id)}
+                  className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                    active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {active && <span className="absolute top-0 w-6 h-[2.5px] rounded-full bg-indigo-600 dark:bg-indigo-400" />}
+                  <Icon className="w-[19px] h-[19px] shrink-0" />
+                  <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{tab.label}</span>
+                </button>
+              );
+            })}
+            <button
+              onClick={() => setMoreSheetOpen(true)}
+              className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                moreSheetOpen ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Layers className="w-[19px] h-[19px] shrink-0" />
+              <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{t.mobileNav.more}</span>
+            </button>
+          </div>
+        ) : isAgencyRole && !activeAgencyClient ? (
+          <div className="grid grid-cols-5 h-[58px] items-center">
+            {[
+              { id: 'agencyHome' as const, label: lang === 'fr' ? 'Agence' : 'Agency', icon: Building2 },
+              { id: 'agencyClients' as const, label: lang === 'fr' ? 'Clients' : 'Clients', icon: Users },
+              { id: 'agencyBilling' as const, label: lang === 'fr' ? 'Factures' : 'Billing', icon: FileText },
+              { id: 'agencyBranding' as const, label: lang === 'fr' ? 'Marque' : 'Brand', icon: Palette },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = view === tab.id && !moreSheetOpen;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => go(tab.id)}
+                  className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                    active ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {active && <span className="absolute top-0 w-6 h-[2.5px] rounded-full bg-amber-600 dark:bg-amber-400" />}
+                  <Icon className="w-[19px] h-[19px] shrink-0" />
+                  <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{tab.label}</span>
+                </button>
+              );
+            })}
+            <button
+              onClick={() => setMoreSheetOpen(true)}
+              className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                moreSheetOpen ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Layers className="w-[19px] h-[19px] shrink-0" />
+              <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{t.mobileNav.more}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-5 h-[58px] items-center">
+            {[
+              { id: 'overview' as const, label: t.mobileNav.overview, icon: LayoutDashboard },
+              { id: 'analytics' as const, label: t.mobileNav.analytics, icon: BarChart3 },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = view === tab.id && !moreSheetOpen;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => go(tab.id)}
+                  className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                    active ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {active && <span className="absolute top-0 w-6 h-[2.5px] rounded-full bg-teal-600 dark:bg-teal-400" />}
+                  <Icon className="w-[19px] h-[19px] shrink-0" />
+                  <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{tab.label}</span>
+                </button>
+              );
+            })}
+
+            <div className="flex flex-col items-center justify-center">
               <button
-                key={tab.id}
-                onClick={() => go(tab.id)}
-                className={`flex flex-col items-center justify-center min-h-[44px] transition-colors ${
-                  active ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500 dark:text-slate-400'
-                }`}
+                type="button"
+                onClick={() => (activeSite ? handleRunAudit('express') : go('audit'))}
+                disabled={auditing}
+                aria-label={auditing ? t.auditing : t.runAudit}
+                className="-mt-4 w-11 h-11 rounded-2xl bg-teal-600 hover:bg-teal-700 active:scale-95 text-white shadow-lg shadow-teal-600/30 flex items-center justify-center transition-transform disabled:opacity-60 ring-[3px] ring-white dark:ring-[#0B101B]"
               >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-medium mt-0.5 tracking-tight">{tab.label}</span>
+                <RefreshCw className={`w-[19px] h-[19px] ${auditing ? 'animate-spin' : ''}`} />
               </button>
-            );
-          })}
-          <button
-            onClick={() => setMoreSheetOpen(true)}
-            className={`flex flex-col items-center justify-center min-h-[44px] transition-colors ${
-              moreSheetOpen ||
-              ['comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
-                ? 'text-teal-600 dark:text-teal-400'
-                : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Menu className="w-5 h-5" />
-            <span className="text-[10px] font-medium mt-0.5 tracking-tight">{t.mobileNav.more}</span>
-          </button>
-        </div>
+              <span className="text-[9.5px] font-semibold text-teal-700 dark:text-teal-400 mt-0.5 tracking-tight">
+                {auditing ? '…' : 'Audit'}
+              </span>
+            </div>
+
+            <button
+              onClick={() => go('searchControl')}
+              className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                view === 'searchControl' && !moreSheetOpen
+                  ? 'text-teal-600 dark:text-teal-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {view === 'searchControl' && !moreSheetOpen && (
+                <span className="absolute top-0 w-6 h-[2.5px] rounded-full bg-teal-600 dark:bg-teal-400" />
+              )}
+              <Compass className="w-[19px] h-[19px] shrink-0" />
+              <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{t.mobileNav.searchControl}</span>
+            </button>
+
+            <button
+              onClick={() => setMoreSheetOpen(true)}
+              className={`relative flex flex-col items-center justify-center min-h-[46px] px-0.5 transition-colors ${
+                moreSheetOpen ||
+                ['innovations', 'comparator', 'competitors', 'surveillance', 'audit', 'keywords', 'siteToolkit', 'media', 'intelligence', 'specialty', 'integrations', 'admin', 'agencyTeam'].includes(view)
+                  ? 'text-teal-600 dark:text-teal-400'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Layers className="w-[19px] h-[19px] shrink-0" />
+              <span className="text-[9.5px] font-medium mt-1 tracking-tight truncate max-w-full">{t.mobileNav.more}</span>
+            </button>
+          </div>
+        )}
       </nav>
 
-      {/* Mobile Native Slide-Up Bottom Sheet */}
+      {/* Mobile Native Home-Screen App Launcher Bottom Sheet */}
       {moreSheetOpen && (
-        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-sm">
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-[2px]">
           <div className="flex-1" onClick={() => setMoreSheetOpen(false)} />
-          <div className="rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[82vh] overflow-y-auto space-y-5">
-            <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
+          <div className="gseo-sheet-in rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 pt-2.5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] max-h-[88dvh] overflow-y-auto gseo-scroll space-y-4">
+            <div className="w-9 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
             <div className="flex items-center justify-between">
-              <span className="font-display font-semibold text-base text-slate-900 dark:text-white">
-                {lang === 'fr' ? 'Tous les modules & réglages' : 'All modules & settings'}
+              <span className="font-display font-bold text-[15px] text-slate-900 dark:text-white">
+                {lang === 'fr' ? 'Menu & Modules' : 'Menu & Modules'}
               </span>
               <button
                 onClick={() => setMoreSheetOpen(false)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500"
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                 aria-label="Fermer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4.5 h-4.5" />
               </button>
             </div>
 
@@ -3205,18 +3305,37 @@ export default function App() {
               </div>
             ) : (
               <div>
-                <label className="block text-xs text-slate-500 mb-1.5">Site actif</label>
-                <select
-                  value={activeSite?.id || ''}
-                  onChange={(e) => handleSelectSite(e.target.value)}
-                  className="w-full min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-sm text-slate-900 dark:text-white"
-                >
-                  {scopedSites.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.siteName} ({s.seoScore}/100)
-                    </option>
-                  ))}
-                </select>
+                <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  {lang === 'fr' ? 'Site actif' : 'Active site'}
+                </label>
+                <div className="relative flex items-center justify-between gap-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span className="text-[12.5px] font-medium text-slate-900 dark:text-white truncate">
+                      {activeSite?.siteName || (lang === 'fr' ? 'Sélectionner un site' : 'Select a site')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeSite && (
+                      <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {activeSite.seoScore}/100
+                      </span>
+                    )}
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </div>
+                  <select
+                    aria-label={lang === 'fr' ? 'Site actif' : 'Active site'}
+                    value={activeSite?.id || ''}
+                    onChange={(e) => handleSelectSite(e.target.value)}
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  >
+                    {scopedSites.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.siteName} ({s.seoScore}/100)
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             )}
 
@@ -3225,91 +3344,139 @@ export default function App() {
                 setMoreSheetOpen(false);
                 setCmdOpen(true);
               }}
-              className="w-full flex items-center gap-2.5 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-500 dark:text-slate-400"
+              className="w-full flex items-center gap-2.5 min-h-[40px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[12.5px] text-slate-500 dark:text-slate-400"
             >
               <Search className="w-4 h-4 shrink-0" />
               <span className="truncate">{t.common.searchCommand}</span>
             </button>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {isAdminRole &&
-                [...adminTopNavItems, ...adminBottomNavItems].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => go(item.id)}
-                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-indigo-800 dark:text-indigo-200"
-                    >
-                      <Icon className="w-4 h-4 text-indigo-500" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              {isAgencyRole &&
-                [...agencyTopNavItems, ...agencyBottomNavItems].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => go(item.id)}
-                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-amber-800 dark:text-amber-200"
-                    >
-                      <Icon className="w-4 h-4 text-amber-500" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
-              {(!isAgencyRole || activeAgencyClient) && (!isAdminRole || activeAdminAccount) &&
-                ([
-                  { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
-                  { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
-                  { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
-                  { id: 'audit' as const, label: t.nav.audit, icon: ShieldCheck },
-                  { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
-                  { id: 'media' as const, label: t.nav.media, icon: HardDrive },
-                  { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
-                  { id: 'siteToolkit' as const, label: t.nav.siteToolkit, icon: Wand2 },
-                  { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
-                  { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
-                  { id: 'pricing' as const, label: t.nav.pricing, icon: CreditCard },
-                ] as const).filter((item) => canViewModule(item.id)).map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      onClick={() => go(item.id)}
-                      className="w-full flex items-center gap-3 py-3.5 min-h-[48px] text-sm font-medium text-slate-800 dark:text-slate-200"
-                    >
-                      <Icon className="w-4 h-4 text-teal-500" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
+            <div className="space-y-3">
+              {isAdminRole && (
+                <div className="grid grid-cols-3 gap-2">
+                  {[...adminTopNavItems, ...adminBottomNavItems].map((item) => {
+                    const Icon = item.icon;
+                    const isActive = view === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => go(item.id)}
+                        className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border text-center min-h-[76px] transition-all active:scale-95 ${
+                          isActive
+                            ? 'border-indigo-500/60 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${isActive ? 'bg-indigo-600 text-white' : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400'}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <span className="text-[10.5px] font-medium leading-tight line-clamp-2">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {isAgencyRole && (
+                <div className="grid grid-cols-3 gap-2">
+                  {[...agencyTopNavItems, ...agencyBottomNavItems].map((item) => {
+                    const Icon = item.icon;
+                    const isActive = view === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => go(item.id)}
+                        className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border text-center min-h-[76px] transition-all active:scale-95 ${
+                          isActive
+                            ? 'border-amber-500/60 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${isActive ? 'bg-amber-600 text-white' : 'bg-amber-500/10 text-amber-600 dark:text-amber-400'}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <span className="text-[10.5px] font-medium leading-tight line-clamp-2">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {(!isAgencyRole || activeAgencyClient) && (!isAdminRole || activeAdminAccount) && (
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    { id: 'overview' as const, label: t.nav.overview, icon: LayoutDashboard },
+                    { id: 'analytics' as const, label: t.nav.analytics, icon: BarChart3 },
+                    { id: 'searchControl' as const, label: t.nav.searchControl, icon: Compass },
+                    { id: 'innovations' as const, label: t.nav.innovations, icon: Sparkles },
+                    { id: 'audit' as const, label: t.nav.audit, icon: ShieldCheck },
+                    { id: 'keywords' as const, label: t.nav.keywords, icon: Search },
+                    { id: 'comparator' as const, label: t.nav.comparator, icon: GitCompare },
+                    { id: 'competitors' as const, label: t.nav.competitors, icon: Swords },
+                    { id: 'surveillance' as const, label: t.nav.surveillance, icon: Radar },
+                    { id: 'siteToolkit' as const, label: t.nav.siteToolkit, icon: Wand2 },
+                    { id: 'media' as const, label: t.nav.media, icon: HardDrive },
+                    { id: 'intelligence' as const, label: t.nav.intelligence, icon: Bot },
+                    { id: 'specialty' as const, label: t.nav.specialty, icon: Store },
+                    { id: 'integrations' as const, label: t.nav.integrations, icon: Link2 },
+                    { id: 'pricing' as const, label: t.nav.pricing, icon: CreditCard },
+                  ] as const).filter((item) => canViewModule(item.id)).map((item) => {
+                    const Icon = item.icon;
+                    const isActive = view === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => go(item.id)}
+                        className={`flex flex-col items-center justify-center gap-1.5 p-2.5 rounded-2xl border text-center min-h-[76px] transition-all active:scale-95 ${
+                          isActive
+                            ? 'border-teal-500/60 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300'
+                            : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${isActive ? 'bg-teal-600 text-white' : 'bg-teal-500/10 text-teal-600 dark:text-teal-400'}`}>
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <span className="text-[10.5px] font-medium leading-tight line-clamp-2">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            <button
-              onClick={() => {
-                setMoreSheetOpen(false);
-                setSurface('landing');
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200"
-            >
-              <Home className="w-4 h-4 text-teal-500 shrink-0" />
-              <span>{lang === 'fr' ? 'Page d’accueil publique' : 'Public Homepage'}</span>
-            </button>
+            {/* Horizontal 2-Button Quick Links Row */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  setSurface('landing');
+                }}
+                className="min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap"
+              >
+                <Home className="w-3.5 h-3.5 text-teal-500 shrink-0" />
+                <span className="truncate">{lang === 'fr' ? 'Accueil public' : 'Public Home'}</span>
+              </button>
+              <button
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  setSurface('wordpress');
+                }}
+                className="min-h-[42px] px-3 rounded-xl border border-teal-200/80 dark:border-teal-800/60 bg-teal-50/50 dark:bg-teal-950/25 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium text-teal-800 dark:text-teal-300 whitespace-nowrap"
+              >
+                <Plug className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{lang === 'fr' ? 'Plugin WordPress' : 'WP Plugin'}</span>
+              </button>
+            </div>
 
+            {/* Account + Logout Single Horizontal Row */}
             <div className="flex items-center gap-2">
               <button
                 onClick={() => {
                   setMoreSheetOpen(false);
                   setAuthOpen(true);
                 }}
-                className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200"
+                className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex items-center gap-2 text-[12px] font-medium text-slate-800 dark:text-slate-200"
               >
                 <User className="w-4 h-4 text-teal-500 shrink-0" />
                 <span className="truncate">
-                  {authUser ? `${authUser.email} (${authUser.role})` : lang === 'fr' ? 'Connexion à votre compte' : 'Sign in'}
+                  {authUser ? `${authUser.email}` : lang === 'fr' ? 'Connexion compte' : 'Sign in'}
                 </span>
               </button>
               {authUser && (
@@ -3317,25 +3484,50 @@ export default function App() {
                   type="button"
                   onClick={handleLogout}
                   aria-label={lang === 'fr' ? 'Se déconnecter' : 'Sign out'}
-                  className="min-h-[44px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center gap-1.5 text-xs font-medium shrink-0"
+                  className="min-h-[42px] px-3 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 inline-flex items-center justify-center gap-1.5 text-[11.5px] font-medium shrink-0 whitespace-nowrap"
                 >
-                  <LogOut className="w-4 h-4" />
-                  <span>{lang === 'fr' ? 'Déconnexion' : 'Sign out'}</span>
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{lang === 'fr' ? 'Quitter' : 'Log out'}</span>
                 </button>
               )}
             </div>
 
             <PWAInstallButton lang={lang} />
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-[11.5px] font-medium text-slate-800 dark:text-slate-200 whitespace-nowrap"
               >
-                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{theme === 'dark' ? lt.lightTheme : lt.darkTheme}</span>
               </button>
-              <LocaleSwitcher compact className="min-h-[44px] w-full" />
+              <LocaleSwitcher compact className="min-h-[42px] w-full" />
+            </div>
+
+            {/* Single-Line Centered Legal Footer Links */}
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-center gap-x-3 text-[10.5px] text-slate-500 whitespace-nowrap overflow-x-auto gseo-no-scrollbar">
+              {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
+                .filter((slug) => isAdminRole || livePages.find((p) => p.slug === slug)?.published !== false)
+                .map((slug) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    onClick={() => {
+                      setMoreSheetOpen(false);
+                      handleOpenPublicPage(slug);
+                    }}
+                    className="hover:text-slate-900 dark:hover:text-white"
+                  >
+                    {slug === 'about'
+                      ? lang === 'fr' ? 'À propos' : 'About'
+                      : slug === 'privacy'
+                        ? lang === 'fr' ? 'Confidentialité' : 'Privacy'
+                        : slug === 'legal'
+                          ? lang === 'fr' ? 'Mentions' : 'Legal'
+                          : lang === 'fr' ? 'CGU' : 'Terms'}
+                  </button>
+                ))}
             </div>
           </div>
         </div>

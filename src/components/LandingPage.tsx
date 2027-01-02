@@ -100,6 +100,7 @@ import {
   type CockpitNavKey,
   type SpotlightModuleKey,
 } from './landing/DashboardPreviews';
+import { AutoScrollCarousel, AutoScrollTabStrip } from './ui/AutoScrollTrack';
 
 import {
   getEffectivePlanPricing,
@@ -641,6 +642,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [section01Nav, setSection01Nav] = useState<CockpitNavKey>('analytics');
   const [activeLens, setActiveLens] = useState<XrayLensKey>('speed');
   const [activeBusiness, setActiveBusiness] = useState<LocalBusinessKey>('bakery');
+  const [duelPlanA, setDuelPlanA] = useState<string>('starter');
+  const [duelPlanB, setDuelPlanB] = useState<string>('professional');
 
   useEffect(() => {
     if (heroSpotlightPaused) return;
@@ -661,6 +664,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }, 5200);
     return () => window.clearInterval(id);
   }, [heroSpotlightPaused]);
+
+  const [lensPaused, setLensPaused] = useState(false);
+  useEffect(() => {
+    if (lensPaused) return;
+    const order: XrayLensKey[] = ['speed', 'structure', 'links', 'schema', 'mobile'];
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setActiveLens((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      }
+    }, 4800);
+    return () => window.clearInterval(id);
+  }, [lensPaused]);
+
+  const [businessPaused, setBusinessPaused] = useState(false);
+  useEffect(() => {
+    if (businessPaused) return;
+    const order: LocalBusinessKey[] = ['bakery', 'restaurant', 'dentist', 'artisan', 'boutique'];
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        setActiveBusiness((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      }
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [businessPaused]);
 
   const isSpotlightKey = (nav: CockpitNavKey): nav is SpotlightModuleKey =>
     nav === 'analytics' ||
@@ -858,7 +885,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const CurrentBusinessIcon = currentBusiness.icon;
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-teal-500 selection:text-white">
+    <div className="min-h-screen pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] lg:pb-0 bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 font-sans antialiased selection:bg-teal-500 selection:text-white">
       {/* Optional Global Announcement Banner from Admin */}
       {settings?.announcementEnabled && settings.announcementText && (
         <div className="bg-teal-600 text-white text-xs font-medium text-center px-4 py-2">
@@ -866,22 +893,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
       )}
 
-      {/* Top Navigation Bar: Clean single-row contract */}
-      <header className="sticky top-0 z-40 h-20 sm:h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
-          <div className="flex items-center gap-3.5 shrink-0">
+      {/* Top Navigation Bar: Ultra-clean native mobile 3-zone contract */}
+      <header className="sticky top-0 z-40 h-16 sm:h-20 lg:h-24 pt-safe border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-4 lg:px-8 flex items-center justify-between gap-3 lg:gap-6">
+          <div className="flex items-center gap-2.5 lg:gap-3.5 shrink-0 min-w-0">
             {showLogo && (
               <BrandLogo
                 key={`hdr-${activeLogo}`}
                 src={activeLogo}
                 alt={brandName}
-                className={`${showText ? 'h-12 sm:h-[58px] max-w-[220px]' : 'h-[60px] sm:h-[72px] max-w-[260px]'} w-auto rounded-md object-contain shrink-0`}
+                className={`${showText ? 'h-9 sm:h-12 lg:h-[58px] max-w-[136px] sm:max-w-[190px] lg:max-w-[220px]' : 'h-10 sm:h-[58px] lg:h-[72px] max-w-[152px] sm:max-w-[220px] lg:max-w-[260px]'} w-auto rounded-md object-contain shrink-0`}
               />
             )}
             {showText && (
               <a
                 href="/"
-                className="font-display font-bold text-lg sm:text-xl tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
+                className="font-display font-bold text-base sm:text-lg lg:text-xl tracking-tight text-slate-950 dark:text-white whitespace-nowrap shrink-0 hover:opacity-90 transition-opacity"
               >
                 {brandName}
               </a>
@@ -909,23 +936,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="hidden sm:inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <LocaleSwitcher compact />
+            <div className="hidden sm:block">
+              <LocaleSwitcher compact />
+            </div>
             {isAuthenticated ? (
               <button
                 type="button"
                 onClick={() => onEnterWorkspace('overview')}
-                className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors shadow-xs"
+                className="min-h-[40px] px-3.5 sm:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 transition-colors shadow-xs"
               >
-                <span>{lang === 'fr' ? 'Mon tableau de bord' : lt.getStarted}</span>
+                <span className="sm:hidden">{lang === 'fr' ? 'Espace' : 'App'}</span>
+                <span className="hidden sm:inline">{lang === 'fr' ? 'Mon tableau de bord' : lt.getStarted}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
@@ -934,7 +964,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenAuth('login')}
-                    className="min-h-[40px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                    className="min-h-[40px] px-3 sm:px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                   >
                     <Lock className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
                     <span>{lang === 'fr' ? 'Connexion' : 'Sign in'}</span>
@@ -961,47 +991,99 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
         </div>
+      </header>
 
-        {/* Mobile Navigation Drawer */}
-        {mobileNavOpen && (
-          <nav
-            aria-label={lang === 'fr' ? 'Navigation mobile' : 'Mobile navigation'}
-            className="lg:hidden border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F19] px-4 py-3 space-y-1 shadow-lg"
-          >
-            <a href="#analytics-search" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Suivi des liens & Search Console+' : 'Links & Search Console+'}
-            </a>
-            <a href="#audit-xray" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Audit SEO Rayons X' : 'X-Ray SEO Audit'}
-            </a>
-            <a href="#reparation" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Réparation 1-Clic' : '1-Click Fix'}
-            </a>
-            <a href="#commerces-locaux" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Commerces locaux' : 'Local Businesses'}
-            </a>
-            <a href="#espace-agence" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Espace Agence' : 'Agency Studio'}
-            </a>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileNavOpen(false);
-                onOpenWordPressPage();
-              }}
-              className="w-full text-left py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              Plugin WordPress V1.0
-            </button>
-            <a href="#tarifs" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Tarifs & Crédits' : 'Plans & Credits'}
-            </a>
-            <a href="#avantages" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              {lang === 'fr' ? 'Avantages comparés' : 'Comparison'}
-            </a>
-            <a href="#faq" onClick={() => setMobileNavOpen(false)} className="block py-2.5 px-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
-              FAQ
-            </a>
+      {/* Native Mobile Slide-Up Menu Sheet */}
+      {mobileNavOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end" role="dialog" aria-modal="true" aria-label={lang === 'fr' ? 'Navigation mobile' : 'Mobile navigation'}>
+          <div className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]" onClick={() => setMobileNavOpen(false)} />
+          <nav className="gseo-sheet-in relative z-10 max-h-[86dvh] overflow-y-auto gseo-scroll rounded-t-3xl border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-5 pt-3 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] space-y-5 shadow-2xl">
+            <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
+            <div className="flex items-center justify-between">
+              <span className="font-display font-bold text-base text-slate-950 dark:text-white">
+                {brandName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Fermer"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                { href: '#analytics-search', label: lang === 'fr' ? 'Liens & Search+' : 'Links & Search+', icon: BarChart3 },
+                { href: '#audit-xray', label: lang === 'fr' ? 'Audit Rayons X' : 'X-Ray Audit', icon: ScanSearch },
+                { href: '#reparation', label: lang === 'fr' ? 'Réparation 1-Clic' : '1-Click Fix', icon: Wrench },
+                { href: '#commerces-locaux', label: lang === 'fr' ? 'Commerce local' : 'Local SEO', icon: Store },
+                { href: '#espace-agence', label: lang === 'fr' ? 'Espace Agence' : 'Agency Studio', icon: Building2 },
+                { href: '#tarifs', label: lang === 'fr' ? 'Tarifs & Crédits' : 'Pricing', icon: Zap },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <a
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMobileNavOpen(false)}
+                    className="flex items-center gap-2.5 min-h-[52px] px-3.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 text-xs font-semibold text-slate-800 dark:text-slate-100 active:scale-95 transition-transform"
+                  >
+                    <Icon className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </a>
+                );
+              })}
+            </div>
+
+            <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  onOpenWordPressPage();
+                }}
+                className="w-full min-h-[48px] px-4 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+              >
+                <span>Plugin WordPress V1.0</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </button>
+              {onOpenExtensionPage && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    onOpenExtensionPage();
+                  }}
+                  className="w-full min-h-[48px] px-4 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                >
+                  <span>{lang === 'fr' ? 'Extension Navigateur' : 'Browser Extension'}</span>
+                  <ChevronRight className="w-4 h-4 text-slate-400" />
+                </button>
+              )}
+              <a
+                href="#faq"
+                onClick={() => setMobileNavOpen(false)}
+                className="w-full min-h-[48px] px-4 flex items-center justify-between text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+              >
+                <span>FAQ</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </a>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
+              >
+                {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                <span>{theme === 'dark' ? (lang === 'fr' ? 'Mode clair' : 'Light') : (lang === 'fr' ? 'Mode sombre' : 'Dark')}</span>
+              </button>
+              <LocaleSwitcher compact className="min-h-[44px] w-full" />
+            </div>
+
             {!isAuthenticated && (
               <button
                 type="button"
@@ -1010,15 +1092,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   if (onOpenAuth) onOpenAuth('signup');
                   else onEnterWorkspace('overview');
                 }}
-                className="w-full mt-2 min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold flex items-center justify-center gap-2"
               >
                 <span>{lang === 'fr' ? 'Créer un compte gratuit' : 'Create free account'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             )}
           </nav>
-        )}
-      </header>
+        </div>
+      )}
 
       {/* HERO SECTION : Promesse Complète (Tracking Liens + Search Console+ + Audit + Réparation + Local) */}
       <section className="max-w-7xl mx-auto px-4 lg:px-8 pt-10 pb-16 lg:pt-14 lg:pb-22">
@@ -1048,40 +1130,42 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
             {/* Instant Test Accounts */}
             {anyTestVisible && (
-              <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/60 flex flex-wrap items-center gap-2 text-xs">
+              <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center gap-2 text-xs">
                 <span className="font-medium text-slate-600 dark:text-slate-300">
                   {lang === 'fr' ? 'Comptes test :' : 'Test accounts:'}
                 </span>
-                {showTestUser && (
-                  <button
-                    type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
-                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold hover:border-teal-500 hover:text-teal-600 transition-colors inline-flex items-center gap-1.5"
-                  >
-                    <span>Utilisateur</span>
-                    {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75" />}
-                  </button>
-                )}
-                {showTestAgency && (
-                  <button
-                    type="button"
-                    onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
-                    className="px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold hover:border-amber-500 transition-colors inline-flex items-center gap-1.5"
-                  >
-                    <span>Agence Pro</span>
-                    {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
-                  </button>
-                )}
+                <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+                  {showTestUser && (
+                    <button
+                      type="button"
+                      onClick={() => (onDemoLogin ? onDemoLogin('user') : onEnterWorkspace('overview'))}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-semibold hover:border-teal-500 hover:text-teal-600 transition-colors inline-flex items-center justify-center gap-1.5"
+                    >
+                      <span>Utilisateur</span>
+                      {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75" />}
+                    </button>
+                  )}
+                  {showTestAgency && (
+                    <button
+                      type="button"
+                      onClick={() => (onDemoLogin ? onDemoLogin('agency') : onEnterWorkspace('specialty'))}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 font-semibold hover:border-amber-500 transition-colors inline-flex items-center justify-center gap-1.5"
+                    >
+                      <span>Agence Pro</span>
+                      {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75" />}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
-            {/* Primary Signup & Login CTA directly under Demo Accounts and above Audit Bar */}
-            <div className="flex flex-wrap items-center gap-3">
+            {/* Primary Signup & Login CTA — 1 per line on mobile, row on sm+ */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
               {isAuthenticated ? (
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace('overview')}
-                  className="min-h-[46px] px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-xs"
+                  className="min-h-[46px] w-full sm:w-auto px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shadow-xs"
                 >
                   <span>{lang === 'fr' ? 'Ouvrir mon tableau de bord' : 'Open my dashboard'}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -1091,7 +1175,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => (onOpenAuth ? onOpenAuth('signup') : onEnterWorkspace('overview'))}
-                    className="min-h-[46px] px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center gap-2 transition-colors shadow-sm"
+                    className="min-h-[46px] w-full sm:w-auto px-6 rounded-xl bg-slate-950 dark:bg-white text-white dark:text-slate-950 hover:bg-slate-800 dark:hover:bg-slate-200 text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors shadow-sm"
                   >
                     <span>{lang === 'fr' ? 'Créer un compte gratuit' : 'Create free account'}</span>
                     <ArrowRight className="w-4 h-4" />
@@ -1100,7 +1184,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAuth('login')}
-                      className="min-h-[46px] px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-slate-900 dark:text-white text-sm font-semibold inline-flex items-center gap-2 transition-colors"
+                      className="min-h-[46px] w-full sm:w-auto px-5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:border-teal-500 text-slate-900 dark:text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
                     >
                       <Lock className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                       <span>{lang === 'fr' ? 'Se connecter' : 'Sign in'}</span>
@@ -1156,12 +1240,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               )}
             </form>
 
-            {/* Quick Capability Jump Row */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+            {/* Quick Capability Jump Ribbon — Single Horizontal Snap Ribbon on mobile */}
+            <div className="flex overflow-x-auto gseo-no-scrollbar gseo-snap-x gap-2 sm:grid sm:grid-cols-4 pt-1 text-xs -mx-1 px-1">
               <a
                 href="#analytics-search"
                 onClick={() => setCompareTab('analytics')}
-                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                className="gseo-snap-start shrink-0 min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 sm:border-0 sm:bg-transparent sm:p-0 flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
               >
                 <Link2 className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                 <span>Suivi des liens</span>
@@ -1169,21 +1253,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <a
                 href="#analytics-search"
                 onClick={() => setCompareTab('search')}
-                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                className="gseo-snap-start shrink-0 min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 sm:border-0 sm:bg-transparent sm:p-0 flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
               >
                 <Search className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                 <span>Search Console+</span>
               </a>
               <a
                 href="#audit-xray"
-                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                className="gseo-snap-start shrink-0 min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 sm:border-0 sm:bg-transparent sm:p-0 flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
               >
                 <ScanSearch className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                 <span>Audit Rayons X</span>
               </a>
               <a
                 href="#commerces-locaux"
-                className="flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors"
+                className="gseo-snap-start shrink-0 min-h-[38px] px-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white/70 dark:bg-slate-900/50 sm:border-0 sm:bg-transparent sm:p-0 flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300 hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap"
               >
                 <Store className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                 <span>Commerce local</span>
@@ -1192,44 +1276,52 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="lg:col-span-6 space-y-3">
-            {/* Highlighted 8-Module Interactive Spotlight Bar (2 clean rows right above Hero 1) */}
+            {/* Highlighted 8-Module Interactive Spotlight Bar — Single horizontal line auto-scrolling track on mobile */}
             <div
-              role="tablist"
+              role="region"
               aria-label={lang === 'fr' ? 'Modules en vedette' : 'Featured modules'}
               onMouseEnter={() => setHeroSpotlightPaused(true)}
-              className="space-y-1 p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0D1422]/90 backdrop-blur-sm"
+              className="p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0D1422]/90 backdrop-blur-sm"
             >
-              {[SPOTLIGHT_MODULES.slice(0, 4), SPOTLIGHT_MODULES.slice(4, 8)].map((row, rowIdx) => (
-                <div key={rowIdx} className="grid grid-cols-2 sm:flex sm:flex-wrap xl:flex-nowrap items-center justify-between gap-1">
-                  {row.map((mod) => {
-                    const Icon = mod.icon;
-                    const active = effectiveHeroNav === mod.id;
-                    return (
+              <AutoScrollTabStrip
+                items={SPOTLIGHT_MODULES.map((mod) => {
+                  const Icon = mod.icon;
+                  const active = effectiveHeroNav === mod.id;
+                  return {
+                    id: mod.id,
+                    content: (
                       <button
                         key={mod.id}
                         type="button"
                         role="tab"
                         aria-selected={active}
                         onClick={() => handleSelectHeroSpotlight(mod.id)}
-                        className={`relative overflow-hidden min-h-[34px] sm:flex-1 px-2 py-1.5 rounded-xl border text-[10px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+                        className={`relative overflow-hidden min-h-[36px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                           active
                             ? mod.activeClass
                             : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60'
                         }`}
                       >
-                        <Icon className={`w-3 h-3 shrink-0 transition-colors ${active ? mod.iconActiveClass : ''}`} />
+                        <Icon className={`w-3.5 h-3.5 shrink-0 transition-colors ${active ? mod.iconActiveClass : ''}`} />
                         <span>{lang === 'fr' ? mod.labelFr : mod.labelEn}</span>
                         {active && (
                           <span
                             aria-hidden="true"
-                            className={`absolute bottom-0 inset-x-2 h-[2px] rounded-full gseo-live-bar-x ${mod.barClass}`}
+                            className={`absolute bottom-0 inset-x-2.5 h-[2px] rounded-full gseo-live-bar-x ${mod.barClass}`}
                           />
                         )}
                       </button>
-                    );
-                  })}
-                </div>
-              ))}
+                    ),
+                  };
+                })}
+                activeId={effectiveHeroNav as SpotlightModuleKey}
+                onSelect={(id) => handleSelectHeroSpotlight(id as SpotlightModuleKey)}
+                desktopBreakpoint="lg"
+                desktopClassName="lg:grid lg:grid-cols-4 lg:gap-1"
+                trackClassName="gap-1.5"
+                accentClassName="bg-teal-500"
+                ariaLabel={lang === 'fr' ? 'Modules en vedette' : 'Featured modules'}
+              />
             </div>
 
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
@@ -1561,16 +1653,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
             </div>
 
-            {/* Interactive Segmented Switcher + Highlighted 4-Module Spotlight Dock */}
+            {/* Interactive Segmented Switcher + Highlighted 8-Module Spotlight Dock */}
             <div className="flex flex-col items-start lg:items-end gap-2.5 self-start shrink-0 w-full lg:w-auto">
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => {
                     setCompareTab('analytics');
                     setSection01Nav('analytics');
                   }}
-                  className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[42px] px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap text-center transition-colors ${
                     compareTab === 'analytics'
                       ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1584,7 +1676,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     setCompareTab('search');
                     setSection01Nav('search');
                   }}
-                  className={`px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors ${
+                  className={`min-h-[42px] px-3 sm:px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap text-center transition-colors ${
                     compareTab === 'search'
                       ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1595,16 +1687,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div
-                role="tablist"
+                role="region"
                 aria-label={lang === 'fr' ? 'Sélecteur rapide des 8 modules' : '8-module quick selector'}
-                className="space-y-1.5 p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B101B] w-full lg:w-auto"
+                className="p-1.5 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0B101B] w-full lg:w-auto"
               >
-                {[SPOTLIGHT_MODULES.slice(0, 4), SPOTLIGHT_MODULES.slice(4, 8)].map((row, rowIdx) => (
-                  <div key={rowIdx} className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center justify-between gap-1.5">
-                    {row.map((mod) => {
-                      const Icon = mod.icon;
-                      const active = compareTab === mod.id;
-                      return (
+                <AutoScrollTabStrip
+                  items={SPOTLIGHT_MODULES.map((mod) => {
+                    const Icon = mod.icon;
+                    const active = compareTab === mod.id;
+                    return {
+                      id: mod.id,
+                      content: (
                         <button
                           key={mod.id}
                           type="button"
@@ -1617,7 +1710,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             setHeroSpotlight(mod.id);
                             setHeroCockpitNav(mod.id);
                           }}
-                          className={`relative overflow-hidden min-h-[36px] sm:flex-1 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
+                          className={`relative overflow-hidden min-h-[40px] px-3 py-1.5 rounded-xl border text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 ${
                             active
                               ? mod.activeClass
                               : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-800/60'
@@ -1632,10 +1725,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                             />
                           )}
                         </button>
-                      );
-                    })}
-                  </div>
-                ))}
+                      ),
+                    };
+                  })}
+                  activeId={compareTab}
+                  onSelect={(id) => {
+                    const modId = id as SpotlightModuleKey;
+                    setCompareTab(modId);
+                    setSection01Nav(modId);
+                    setHeroSpotlightPaused(true);
+                    setHeroSpotlight(modId);
+                    setHeroCockpitNav(modId);
+                  }}
+                  desktopBreakpoint="sm"
+                  desktopClassName="sm:grid sm:grid-cols-4 sm:gap-1"
+                  trackClassName="gap-1.5"
+                  accentClassName="bg-teal-500"
+                  ariaLabel={lang === 'fr' ? 'Sélecteur rapide des 8 modules' : '8-module quick selector'}
+                />
               </div>
             </div>
           </div>
@@ -1669,46 +1776,54 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                {/* Creative Live Link Journey Breakdown */}
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Link2,
-                      title: 'Traquez chaque lien que vous partagez',
-                      desc: 'Bio Instagram, TikTok, LinkedIn, campagnes publicitaires, newsletters, signatures e-mail ou QR codes en boutique : vous savez exactement quel lien ramène des visiteurs… et des ventes.',
-                    },
-                    {
-                      icon: MousePointerClick,
-                      title: 'Voyez le parcours réel de chaque visiteur',
-                      desc: 'Là où Google Analytics s’arrête à une courbe floue, Genuis suit la profondeur de lecture, le temps d’hésitation avant d’envoyer un formulaire, les clics sur WhatsApp, téléphone et itinéraire.',
-                    },
-                    {
-                      icon: Eye,
-                      title: 'Récupérez les visites invisibles sur GA4',
-                      desc: 'Sans cookies intrusifs et avec un script minuscule (< 2 Ko), vous récupérez les ~30 % d’audience perdus à cause des bloqueurs de publicité et des bannières de refus.',
-                    },
-                    {
-                      icon: QrCode,
-                      title: lang === 'fr' ? 'Questions simples sur vos chiffres' : 'Plain-language answers on your metrics',
-                      desc:
-                        lang === 'fr'
-                          ? 'Posez une question simple (« Quel lien m’a apporté le plus d’appels cette semaine ? ») et obtenez la réponse claire tirée de vos vraies données, sans créer de rapports complexes.'
-                          : 'Ask a simple question (“Which link brought the most calls this week?”) and get a clear answer from your real data, without building complex reports.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                {/* Creative Live Link Journey Breakdown — Mobile Auto-Scroll Carousel */}
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-teal-500"
+                    ariaLabel={lang === 'fr' ? 'Parcours des liens et mesure' : 'Link journey and measurement'}
+                  >
+                    {[
+                      {
+                        icon: Link2,
+                        title: 'Traquez chaque lien que vous partagez',
+                        desc: 'Bio Instagram, TikTok, LinkedIn, campagnes publicitaires, newsletters, signatures e-mail ou QR codes en boutique : vous savez exactement quel lien ramène des visiteurs… et des ventes.',
+                      },
+                      {
+                        icon: MousePointerClick,
+                        title: 'Voyez le parcours réel de chaque visiteur',
+                        desc: 'Là où Google Analytics s’arrête à une courbe floue, Genuis suit la profondeur de lecture, le temps d’hésitation avant d’envoyer un formulaire, les clics sur WhatsApp, téléphone et itinéraire.',
+                      },
+                      {
+                        icon: Eye,
+                        title: 'Récupérez les visites invisibles sur GA4',
+                        desc: 'Sans cookies intrusifs et avec un script minuscule (< 2 Ko), vous récupérez les ~30 % d’audience perdus à cause des bloqueurs de publicité et des bannières de refus.',
+                      },
+                      {
+                        icon: QrCode,
+                        title: lang === 'fr' ? 'Questions simples sur vos chiffres' : 'Plain-language answers on your metrics',
+                        desc:
+                          lang === 'fr'
+                            ? 'Posez une question simple (« Quel lien m’a apporté le plus d’appels cette semaine ? ») et obtenez la réponse claire tirée de vos vraies données, sans créer de rapports complexes.'
+                            : 'Ask a simple question (“Which link brought the most calls this week?”) and get a clear answer from your real data, without building complex reports.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -1766,42 +1881,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: TrendingUp,
-                      title: 'Les victoires rapides (positions 5 à 20)',
-                      desc: 'Détecte instantanément les mots-clés coincés en bas de 1re ou 2e page. Un léger ajustement de titre suffit souvent pour bondir dans le Top 3 et doubler vos clics.',
-                    },
-                    {
-                      icon: Crosshair,
-                      title: 'Alerte de cannibalisation automatique',
-                      desc: 'Google Search Console ne vous le dira jamais clairement : Genuis repère lorsque deux de vos pages se battent sur le même mot-clé et freinent mutuellement votre classement.',
-                    },
-                    {
-                      icon: Globe,
-                      title: 'Google + Bing + Yandex sur le même écran',
-                      desc: 'Ne passez plus à côté d’un tiers de votre potentiel. Croisez vos vraies données de recherche issues des trois grands moteurs sans jamais mélanger les chiffres.',
-                    },
-                    {
-                      icon: RefreshCw,
-                      title: 'Centre de récupération après chute',
-                      desc: 'Une page a perdu du trafic ? Identifiez la date exacte, reliez la chute à une modification ou une mise à jour Google et lancez le plan de redressement.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-teal-500"
+                    ariaLabel={lang === 'fr' ? 'Recherche avancée et moteurs' : 'Advanced search metrics'}
+                  >
+                    {[
+                      {
+                        icon: TrendingUp,
+                        title: 'Les victoires rapides (positions 5 à 20)',
+                        desc: 'Détecte instantanément les mots-clés coincés en bas de 1re ou 2e page. Un léger ajustement de titre suffit souvent pour bondir dans le Top 3 et doubler vos clics.',
+                      },
+                      {
+                        icon: Crosshair,
+                        title: 'Alerte de cannibalisation automatique',
+                        desc: 'Google Search Console ne vous le dira jamais clairement : Genuis repère lorsque deux de vos pages se battent sur le même mot-clé et freinent mutuellement votre classement.',
+                      },
+                      {
+                        icon: Globe,
+                        title: 'Google + Bing + Yandex sur le même écran',
+                        desc: 'Ne passez plus à côté d’un tiers de votre potentiel. Croisez vos vraies données de recherche issues des trois grands moteurs sans jamais mélanger les chiffres.',
+                      },
+                      {
+                        icon: RefreshCw,
+                        title: 'Centre de récupération après chute',
+                        desc: 'Une page a perdu du trafic ? Identifiez la date exacte, reliez la chute à une modification ou une mise à jour Google et lancez le plan de redressement.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -1859,42 +1982,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Crosshair,
-                      title: 'Repérez les mots-clés faciles à gagner',
-                      desc: 'Fini de viser des requêtes impossibles : Genuis isole les mots-clés rentables avec faible difficulté (KD) où vous pouvez passer Top 3 rapidement.',
-                    },
-                    {
-                      icon: TrendingUp,
-                      title: 'Intention d’achat & valeur par clic',
-                      desc: 'Distinguez instantanément les curieux des acheteurs prêts à commander, appeler ou demander un devis dans votre zone.',
-                    },
-                    {
-                      icon: Globe,
-                      title: 'Clusters de longue traîne prêts à publier',
-                      desc: 'Générez des grappes de requêtes locales et thématiques reliées entre elles pour structurer vos pages et articles sans effort.',
-                    },
-                    {
-                      icon: BarChart3,
-                      title: 'Estimation directe du trafic captable',
-                      desc: 'Chaque mot-clé affiche le nombre réaliste de visites mensuelles à récupérer et le titre H1 recommandé pour votre page.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-indigo-500"
+                    ariaLabel={lang === 'fr' ? 'Mots-clés et opportunités' : 'Keyword opportunities'}
+                  >
+                    {[
+                      {
+                        icon: Crosshair,
+                        title: 'Repérez les mots-clés faciles à gagner',
+                        desc: 'Fini de viser des requêtes impossibles : Genuis isole les mots-clés rentables avec faible difficulté (KD) où vous pouvez passer Top 3 rapidement.',
+                      },
+                      {
+                        icon: TrendingUp,
+                        title: 'Intention d’achat & valeur par clic',
+                        desc: 'Distinguez instantanément les curieux des acheteurs prêts à commander, appeler ou demander un devis dans votre zone.',
+                      },
+                      {
+                        icon: Globe,
+                        title: 'Clusters de longue traîne prêts à publier',
+                        desc: 'Générez des grappes de requêtes locales et thématiques reliées entre elles pour structurer vos pages et articles sans effort.',
+                      },
+                      {
+                        icon: BarChart3,
+                        title: 'Estimation directe du trafic captable',
+                        desc: 'Chaque mot-clé affiche le nombre réaliste de visites mensuelles à récupérer et le titre H1 recommandé pour votre page.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -1950,42 +2081,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Eye,
-                      title: 'Surveillance continue de vos concurrents directs',
-                      desc: 'Soyez averti dès qu’un concurrent publie une nouvelle page, gagne des liens ou modifie ses titres stratégiques.',
-                    },
-                    {
-                      icon: Crosshair,
-                      title: 'Écart de mots-clés (Keyword Gap) instantané',
-                      desc: 'Découvrez en un coup d’œil tous les mots-clés rentables qui apportent des clients à vos concurrents et manquent encore sur votre site.',
-                    },
-                    {
-                      icon: TrendingUp,
-                      title: 'Part de voix & courbe de dépassement',
-                      desc: 'Visualisez votre progression face aux leaders du secteur et mesurez votre avance sur mobile et sur les recherches locales.',
-                    },
-                    {
-                      icon: ShieldCheck,
-                      title: 'Failles adverses prêtes à exploiter',
-                      desc: 'Genuis détecte les pages lentes ou liens cassés chez vos rivaux pour vous permettre de prendre leur place dans Google.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-amber-500"
+                    ariaLabel={lang === 'fr' ? 'Veille concurrentielle et opportunités' : 'Competitive watch'}
+                  >
+                    {[
+                      {
+                        icon: Eye,
+                        title: 'Surveillance continue de vos concurrents directs',
+                        desc: 'Soyez averti dès qu’un concurrent publie une nouvelle page, gagne des liens ou modifie ses titres stratégiques.',
+                      },
+                      {
+                        icon: Crosshair,
+                        title: 'Écart de mots-clés (Keyword Gap) instantané',
+                        desc: 'Découvrez en un coup d’œil tous les mots-clés rentables qui apportent des clients à vos concurrents et manquent encore sur votre site.',
+                      },
+                      {
+                        icon: TrendingUp,
+                        title: 'Part de voix & courbe de dépassement',
+                        desc: 'Visualisez votre progression face aux leaders du secteur et mesurez votre avance sur mobile et sur les recherches locales.',
+                      },
+                      {
+                        icon: ShieldCheck,
+                        title: 'Failles adverses prêtes à exploiter',
+                        desc: 'Genuis détecte les pages lentes ou liens cassés chez vos rivaux pour vous permettre de prendre leur place dans Google.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -2041,42 +2180,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: GitCompare,
-                      title: 'Genuis Direct vs Google Analytics 4 en direct',
-                      desc: 'Comparez sur le même graphique les visites réellement captées par Genuis (+45,8 %) face à celles tronquées par GA4.',
-                    },
-                    {
-                      icon: Search,
-                      title: 'Google + Bing + Yandex réunis sans doublons',
-                      desc: 'Centralisez les clics et impressions issus de vos connecteurs Google Search Console, Bing Webmaster Tools et Yandex.',
-                    },
-                    {
-                      icon: ShieldCheck,
-                      title: 'Récupération des visites bloquées sans cookie',
-                      desc: 'Mesurez l’audience invisible sur GA4 tout en filtrant automatiquement les faux robots grâce au bouclier 7 couches.',
-                    },
-                    {
-                      icon: BarChart3,
-                      title: 'Un seul score fiable pour décider vite',
-                      desc: 'Plus besoin de jongler entre 4 onglets : visualisez l’impact réel de chaque canal sur vos appels et demandes de devis.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-cyan-500"
+                    ariaLabel={lang === 'fr' ? 'Comparateur multisources' : 'Multi-source comparator'}
+                  >
+                    {[
+                      {
+                        icon: GitCompare,
+                        title: 'Genuis Direct vs Google Analytics 4 en direct',
+                        desc: 'Comparez sur le même graphique les visites réellement captées par Genuis (+45,8 %) face à celles tronquées par GA4.',
+                      },
+                      {
+                        icon: Search,
+                        title: 'Google + Bing + Yandex réunis sans doublons',
+                        desc: 'Centralisez les clics et impressions issus de vos connecteurs Google Search Console, Bing Webmaster Tools et Yandex.',
+                      },
+                      {
+                        icon: ShieldCheck,
+                        title: 'Récupération des visites bloquées sans cookie',
+                        desc: 'Mesurez l’audience invisible sur GA4 tout en filtrant automatiquement les faux robots grâce au bouclier 7 couches.',
+                      },
+                      {
+                        icon: BarChart3,
+                        title: 'Un seul score fiable pour décider vite',
+                        desc: 'Plus besoin de jongler entre 4 onglets : visualisez l’impact réel de chaque canal sur vos appels et demandes de devis.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -2132,42 +2279,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Bot,
-                      title: 'Mesurez vos citations dans Gemini, ChatGPT & Perplexity',
-                      desc: 'Suivez exactement quelles requêtes font citer votre marque comme source #1 dans les réponses des moteurs IA.',
-                    },
-                    {
-                      icon: Sparkles,
-                      title: 'Générateur llms.txt & Schema FAQ vérifiés',
-                      desc: 'Publiez les fichiers structurés que les assistants IA lisent en priorité pour recommander vos produits et services.',
-                    },
-                    {
-                      icon: CheckCircle2,
-                      title: 'Proof-of-Index & suivi Google en continu',
-                      desc: 'Vérifiez page par page (118/124 URLs) que Google et les moteurs IA ont réellement indexé vos contenus stratégiques.',
-                    },
-                    {
-                      icon: Undo2,
-                      title: 'Diff-Guard : zéro régression après mise en ligne',
-                      desc: 'Chaque modification SEO est sauvegardée par snapshot (#42) avec alerte instantanée et retour arrière sécurisé.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-violet-500"
+                    ariaLabel={lang === 'fr' ? 'Suite SEO et GEO IA' : 'SEO and GEO Suite'}
+                  >
+                    {[
+                      {
+                        icon: Bot,
+                        title: 'Mesurez vos citations dans Gemini, ChatGPT & Perplexity',
+                        desc: 'Suivez exactement quelles requêtes font citer votre marque comme source #1 dans les réponses des moteurs IA.',
+                      },
+                      {
+                        icon: Sparkles,
+                        title: 'Générateur llms.txt & Schema FAQ vérifiés',
+                        desc: 'Publiez les fichiers structurés que les assistants IA lisent en priorité pour recommander vos produits et services.',
+                      },
+                      {
+                        icon: CheckCircle2,
+                        title: 'Proof-of-Index & suivi Google en continu',
+                        desc: 'Vérifiez page par page (118/124 URLs) que Google et les moteurs IA ont réellement indexé vos contenus stratégiques.',
+                      },
+                      {
+                        icon: Undo2,
+                        title: 'Diff-Guard : zéro régression après mise en ligne',
+                        desc: 'Chaque modification SEO est sauvegardée par snapshot (#42) avec alerte instantanée et retour arrière sécurisé.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-violet-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -2223,42 +2378,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Layers,
-                      title: 'Tableau comparatif domaine par domaine',
-                      desc: 'Suivez Atelier Kora face à maison-wax.example, studio-broderie.example et couture-express.example sur le même écran.',
-                    },
-                    {
-                      icon: Gauge,
-                      title: 'Score technique & temps de chargement rivaux',
-                      desc: 'Repérez d’un coup d’œil quels concurrents ont un site lent ou mal structuré pour les dépasser plus facilement.',
-                    },
-                    {
-                      icon: Crosshair,
-                      title: 'Mots-clés communs & opportunités manquantes',
-                      desc: 'Identifiez les 34+ requêtes lucratives que vos concurrents captent déjà sans apparaître encore sur vos pages.',
-                    },
-                    {
-                      icon: TrendingUp,
-                      title: 'Évolution de part de voix semaine après semaine',
-                      desc: 'Mesurez votre progression réelle (score 92/100) et vos gains de clics à mesure que vous déployez vos correctifs.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-rose-500"
+                    ariaLabel={lang === 'fr' ? 'Sites concurrents et écarts' : 'Competitor sites'}
+                  >
+                    {[
+                      {
+                        icon: Layers,
+                        title: 'Tableau comparatif domaine par domaine',
+                        desc: 'Suivez Atelier Kora face à maison-wax.example, studio-broderie.example et couture-express.example sur le même écran.',
+                      },
+                      {
+                        icon: Gauge,
+                        title: 'Score technique & temps de chargement rivaux',
+                        desc: 'Repérez d’un coup d’œil quels concurrents ont un site lent ou mal structuré pour les dépasser plus facilement.',
+                      },
+                      {
+                        icon: Crosshair,
+                        title: 'Mots-clés communs & opportunités manquantes',
+                        desc: 'Identifiez les 34+ requêtes lucratives que vos concurrents captent déjà sans apparaître encore sur vos pages.',
+                      },
+                      {
+                        icon: TrendingUp,
+                        title: 'Évolution de part de voix semaine après semaine',
+                        desc: 'Mesurez votre progression réelle (score 92/100) et vos gains de clics à mesure que vous déployez vos correctifs.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -2314,42 +2477,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-                  {[
-                    {
-                      icon: Plug,
-                      title: 'Extension WordPress Bridge connectée en 30 secondes',
-                      desc: 'Synchronisez articles, pages et fiches WooCommerce sans code grâce à la clé Bridge générée dans votre cockpit.',
-                    },
-                    {
-                      icon: Wrench,
-                      title: 'Déploiement 1-clic des titres, méta et balises Alt',
-                      desc: 'Appliquez directement vos optimisations SEO & GEO sur WordPress sans modifier de fichiers PHP ni casser le thème.',
-                    },
-                    {
-                      icon: Undo2,
-                      title: 'Sauvegarde chiffrée avant chaque écriture',
-                      desc: 'Chaque envoi vers WordPress crée un instantané automatique pour revenir en arrière instantanément si besoin.',
-                    },
-                    {
-                      icon: RefreshCw,
-                      title: 'Écosystème unifié Search, Bing, Yandex & Local',
-                      desc: 'Vos performances WordPress alimentent en direct votre comparateur, vos mots-clés et vos fiches Google Business.',
-                    },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                        <div className="w-9 h-9 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
-                          <Icon className="w-4 h-4" />
+                <div className="lg:col-span-5">
+                  <AutoScrollCarousel
+                    desktopBreakpoint="lg"
+                    desktopClassName="lg:flex lg:flex-col lg:justify-between lg:gap-4 lg:overflow-visible"
+                    mobileItemClassName="w-[84vw] max-w-[325px]"
+                    accentClassName="bg-sky-500"
+                    ariaLabel={lang === 'fr' ? 'Connecteur WordPress et passerelle' : 'WordPress connector'}
+                  >
+                    {[
+                      {
+                        icon: Plug,
+                        title: 'Extension WordPress Bridge connectée en 30 secondes',
+                        desc: 'Synchronisez articles, pages et fiches WooCommerce sans code grâce à la clé Bridge générée dans votre cockpit.',
+                      },
+                      {
+                        icon: Wrench,
+                        title: 'Déploiement 1-clic des titres, méta et balises Alt',
+                        desc: 'Appliquez directement vos optimisations SEO & GEO sur WordPress sans modifier de fichiers PHP ni casser le thème.',
+                      },
+                      {
+                        icon: Undo2,
+                        title: 'Sauvegarde chiffrée avant chaque écriture',
+                        desc: 'Chaque envoi vers WordPress crée un instantané automatique pour revenir en arrière instantanément si besoin.',
+                      },
+                      {
+                        icon: RefreshCw,
+                        title: 'Écosystème unifié Search, Bing, Yandex & Local',
+                        desc: 'Vos performances WordPress alimentent en direct votre comparateur, vos mots-clés et vos fiches Google Business.',
+                      },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                          <div className="w-9 h-9 rounded-lg bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-400 flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                          </div>
                         </div>
-                        <div className="space-y-1">
-                          <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </AutoScrollCarousel>
                 </div>
               </div>
 
@@ -2398,28 +2569,51 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </p>
         </div>
 
-        {/* Interactive Diagnostic Lenses */}
-        <div className="flex flex-wrap gap-2">
-          {(Object.keys(XRAY_LENSES) as XrayLensKey[]).map((key) => {
-            const lens = XRAY_LENSES[key];
-            const Icon = lens.icon;
-            const active = activeLens === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setActiveLens(key)}
-                className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-slate-950 dark:bg-white text-white dark:text-slate-950 shadow-xs'
-                    : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{lang === 'fr' ? lens.labelFr : lens.labelEn}</span>
-              </button>
-            );
-          })}
+        {/* Interactive Diagnostic Lenses — Single horizontal line auto-scrolling track on mobile */}
+        <div
+          role="region"
+          aria-label={lang === 'fr' ? 'Diagnostic Rayons X' : 'X-Ray diagnostic lenses'}
+          onMouseEnter={() => setLensPaused(true)}
+          className="p-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/70 dark:bg-[#0B101B]/80"
+        >
+          <AutoScrollTabStrip
+            items={(Object.keys(XRAY_LENSES) as XrayLensKey[]).map((key) => {
+              const lens = XRAY_LENSES[key];
+              const Icon = lens.icon;
+              const active = activeLens === key;
+              return {
+                id: key,
+                content: (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      setActiveLens(key);
+                      setLensPaused(true);
+                    }}
+                    className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-slate-950 dark:bg-white text-white dark:text-slate-950 shadow-xs ring-1 ring-slate-400/30'
+                        : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span>{lang === 'fr' ? lens.labelFr : lens.labelEn}</span>
+                  </button>
+                ),
+              };
+            })}
+            activeId={activeLens}
+            onSelect={(id) => {
+              setActiveLens(id as XrayLensKey);
+              setLensPaused(true);
+            }}
+            desktopBreakpoint="lg"
+            desktopClassName="lg:flex lg:flex-wrap lg:gap-2"
+            trackClassName="gap-2"
+            accentClassName="bg-teal-500"
+            ariaLabel={lang === 'fr' ? 'Diagnostic Rayons X' : 'X-Ray diagnostic lenses'}
+          />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
@@ -2529,42 +2723,50 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            <div className="lg:col-span-5 space-y-4">
-              {[
-                {
-                  icon: Zap,
-                  title: 'Correction des titres, descriptions & FAQ',
-                  desc: 'Des textes optimisés rédigés et injectés proprement sans toucher à la mise en page de votre site.',
-                },
-                {
-                  icon: Sparkles,
-                  title: 'Images de partage 1200×630 prêtes à briller',
-                  desc: 'Génération automatique d’un visuel net dès que vos liens sont partagés sur WhatsApp, LinkedIn ou Facebook.',
-                },
-                {
-                  icon: Undo2,
-                  title: 'Bouton Annuler rassurant à tout moment',
-                  desc: 'Chaque changement conserve une copie exacte de l’état précédent : un clic restaure votre page en une seconde.',
-                },
-                {
-                  icon: ShieldCheck,
-                  title: 'Relecture par des experts humains disponible',
-                  desc: 'Pour vos pages les plus stratégiques, confiez la vérification finale à un spécialiste SEO certifié.',
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div key={item.title} className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
-                    <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
-                      <Icon className="w-4 h-4" />
+            <div className="lg:col-span-5">
+              <AutoScrollCarousel
+                desktopBreakpoint="lg"
+                desktopClassName="lg:space-y-4 lg:overflow-visible"
+                mobileItemClassName="w-[84vw] max-w-[325px]"
+                accentClassName="bg-teal-500"
+                ariaLabel={lang === 'fr' ? 'Studio de réparation immédiate' : 'Instant fix engine'}
+              >
+                {[
+                  {
+                    icon: Zap,
+                    title: 'Correction des titres, descriptions & FAQ',
+                    desc: 'Des textes optimisés rédigés et injectés proprement sans toucher à la mise en page de votre site.',
+                  },
+                  {
+                    icon: Sparkles,
+                    title: 'Images de partage 1200×630 prêtes à briller',
+                    desc: 'Génération automatique d’un visuel net dès que vos liens sont partagés sur WhatsApp, LinkedIn ou Facebook.',
+                  },
+                  {
+                    icon: Undo2,
+                    title: 'Bouton Annuler rassurant à tout moment',
+                    desc: 'Chaque changement conserve une copie exacte de l’état précédent : un clic restaure votre page en une seconde.',
+                  },
+                  {
+                    icon: ShieldCheck,
+                    title: 'Relecture par des experts humains disponible',
+                    desc: 'Pour vos pages les plus stratégiques, confiez la vérification finale à un spécialiste SEO certifié.',
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.title} className="h-full rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] p-4 flex gap-3.5">
+                      <div className="w-9 h-9 rounded-lg bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="space-y-1">
+                        <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
+                        <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <h3 className="font-semibold text-sm text-slate-950 dark:text-white">{item.title}</h3>
-                      <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                    </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </AutoScrollCarousel>
             </div>
 
             <div className="lg:col-span-7">
@@ -2613,33 +2815,63 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         {/* Full-bleed Localized Local Spotlight Showcase */}
         <div className="rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden shadow-lg">
           <div className="min-h-[320px] relative overflow-hidden">
-            <LocalSpotlightPreview lang={lang} activeBusiness={activeBusiness} />
+            <LocalSpotlightPreview
+              lang={lang}
+              activeBusiness={activeBusiness}
+              onSelectBusiness={(biz) => {
+                setActiveBusiness(biz);
+                setBusinessPaused(true);
+              }}
+            />
           </div>
         </div>
 
-        {/* Interactive Local Business Selector */}
+        {/* Interactive Local Business Selector — Single horizontal line auto-scrolling track on mobile */}
         <div className="space-y-6">
-          <div className="flex flex-wrap items-center gap-2">
-            {(Object.keys(LOCAL_BUSINESS_PROFILES) as LocalBusinessKey[]).map((key) => {
-              const biz = LOCAL_BUSINESS_PROFILES[key];
-              const Icon = biz.icon;
-              const isActive = activeBusiness === key;
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setActiveBusiness(key)}
-                  className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
-                    isActive
-                      ? 'bg-teal-600 text-white shadow-xs'
-                      : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{lang === 'fr' ? biz.labelFr : biz.labelEn}</span>
-                </button>
-              );
-            })}
+          <div
+            role="region"
+            aria-label={lang === 'fr' ? 'Secteurs d’activité locaux' : 'Local business types'}
+            onMouseEnter={() => setBusinessPaused(true)}
+            className="p-1 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-slate-100/70 dark:bg-[#0B101B]/80"
+          >
+            <AutoScrollTabStrip
+              items={(Object.keys(LOCAL_BUSINESS_PROFILES) as LocalBusinessKey[]).map((key) => {
+                const biz = LOCAL_BUSINESS_PROFILES[key];
+                const Icon = biz.icon;
+                const isActive = activeBusiness === key;
+                return {
+                  id: key,
+                  content: (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setActiveBusiness(key);
+                        setBusinessPaused(true);
+                      }}
+                      className={`min-h-[42px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap shrink-0 ${
+                        isActive
+                          ? 'bg-teal-600 text-white shadow-xs ring-1 ring-teal-400/40'
+                          : 'bg-white dark:bg-[#0F1623] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-500'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{lang === 'fr' ? biz.labelFr : biz.labelEn}</span>
+                    </button>
+                  ),
+                };
+              })}
+              activeId={activeBusiness}
+              onSelect={(id) => {
+                setActiveBusiness(id as LocalBusinessKey);
+                setBusinessPaused(true);
+              }}
+              desktopBreakpoint="lg"
+              desktopClassName="lg:flex lg:flex-wrap lg:gap-2"
+              trackClassName="gap-2"
+              accentClassName="bg-teal-500"
+              ariaLabel={lang === 'fr' ? 'Secteurs d’activité locaux' : 'Local business types'}
+            />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
@@ -2773,9 +3005,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+          <AutoScrollCarousel
+            desktopBreakpoint="lg"
+            desktopClassName="lg:grid lg:grid-cols-2 lg:gap-6 lg:overflow-visible items-stretch"
+            mobileItemClassName="w-[86vw] max-w-[340px]"
+            accentClassName="bg-teal-500"
+            ariaLabel={lang === 'fr' ? 'Comparateur GA4 et Bouclier qualité' : 'GA4 Comparator and Quality Shield'}
+          >
+            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col h-full shadow-xs">
+              <div className="h-[270px] sm:h-[285px] bg-slate-100 dark:bg-slate-900 overflow-hidden relative flex flex-col shrink-0">
                 <AudienceComparatorPreview lang={lang} />
               </div>
               <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
@@ -2802,8 +3040,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </article>
 
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] sm:aspect-[16/10] bg-slate-100 dark:bg-slate-900 overflow-hidden">
+            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] overflow-hidden flex flex-col h-full shadow-xs">
+              <div className="h-[270px] sm:h-[285px] bg-slate-100 dark:bg-slate-900 overflow-hidden relative flex flex-col shrink-0">
                 <TrafficShieldPreview lang={lang} />
               </div>
               <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
@@ -2829,7 +3067,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               </div>
             </article>
-          </div>
+          </AutoScrollCarousel>
         </div>
       </section>
 
@@ -2844,8 +3082,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </h2>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+        <AutoScrollCarousel
+          desktopBreakpoint="md"
+          desktopClassName="md:grid md:grid-cols-3 md:gap-6 md:overflow-visible"
+          mobileItemClassName="w-[84vw] max-w-[325px]"
+          accentClassName="bg-teal-500"
+          ariaLabel={lang === 'fr' ? 'E-Commerce, Vidéo et Moteurs IA' : 'E-Commerce, Video and AI Search'}
+        >
+          <div className="h-full p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
             <div className="space-y-3">
               <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
                 <ShoppingBag className="w-5 h-5" />
@@ -2867,7 +3111,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+          <div className="h-full p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
             <div className="space-y-3">
               <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
                 <Video className="w-5 h-5" />
@@ -2889,7 +3133,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </button>
           </div>
 
-          <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
+          <div className="h-full p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] space-y-3 flex flex-col justify-between">
             <div className="space-y-3">
               <div className="w-10 h-10 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 flex items-center justify-center">
                 <Bot className="w-5 h-5" />
@@ -2910,7 +3154,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-        </div>
+        </AutoScrollCarousel>
       </section>
 
       {/* RUBRIQUE 7 : L'Espace Agence Pro en Marque Blanche */}
@@ -2954,35 +3198,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-4 space-y-4">
-              {[
-                {
-                  icon: Building2,
-                  title: 'Marque blanche intégrale',
-                  desc: 'Vos couleurs, votre logo et votre propre adresse web. Le nom Genuis disparaît complètement pour vos clients.',
-                },
-                {
-                  icon: Lock,
-                  title: 'Assistance discrète en 1 clic',
-                  desc: 'Consultez l’espace d’un client pour vérifier ses chiffres ou appliquer une correction sans demander ses mots de passe.',
-                },
-                {
-                  icon: Clock,
-                  title: 'Devis rapides & marges maîtrisées',
-                  desc: 'Transformez automatiquement chaque erreur détectée en proposition commerciale prête à envoyer.',
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <div key={item.title} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] space-y-2">
-                    <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
-                      <Icon className="w-5 h-5 text-amber-600" />
-                      <h3 className="text-base">{item.title}</h3>
+            <div className="lg:col-span-4">
+              <AutoScrollCarousel
+                desktopBreakpoint="lg"
+                desktopClassName="lg:space-y-4 lg:overflow-visible"
+                mobileItemClassName="w-[84vw] max-w-[325px]"
+                accentClassName="bg-amber-500"
+                ariaLabel={lang === 'fr' ? 'Espace agence en marque blanche' : 'White-label agency studio'}
+              >
+                {[
+                  {
+                    icon: Building2,
+                    title: 'Marque blanche intégrale',
+                    desc: 'Vos couleurs, votre logo et votre propre adresse web. Le nom Genuis disparaît complètement pour vos clients.',
+                  },
+                  {
+                    icon: Lock,
+                    title: 'Assistance discrète en 1 clic',
+                    desc: 'Consultez l’espace d’un client pour vérifier ses chiffres ou appliquer une correction sans demander ses mots de passe.',
+                  },
+                  {
+                    icon: Clock,
+                    title: 'Devis rapides & marges maîtrisées',
+                    desc: 'Transformez automatiquement chaque erreur détectée en proposition commerciale prête à envoyer.',
+                  },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.title} className="h-full p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-[#F8FAFC] dark:bg-[#0F1623] space-y-2">
+                      <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                        <Icon className="w-5 h-5 text-amber-600" />
+                        <h3 className="text-base">{item.title}</h3>
+                      </div>
+                      <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
                     </div>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{item.desc}</p>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </AutoScrollCarousel>
             </div>
           </div>
         </div>
@@ -3011,7 +3263,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <div className="flex flex-row items-center gap-2 sm:gap-3 w-full sm:w-auto shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -3026,15 +3278,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     setAuditError(err instanceof Error ? err.message : 'Téléchargement impossible.');
                   });
               }}
-              className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 shadow-xs transition-colors"
+              className="flex-1 sm:flex-initial min-w-0 min-h-[44px] px-3 sm:px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 shadow-xs transition-colors whitespace-nowrap"
             >
-              <Download className="w-4 h-4" />
-              <span>Télécharger le plugin</span>
+              <Download className="w-4 h-4 shrink-0" />
+              <span className="truncate">Télécharger le plugin</span>
             </button>
             <button
               type="button"
               onClick={onOpenWordPressPage}
-              className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-sm font-semibold hover:bg-white dark:hover:bg-slate-800 transition-colors"
+              className="flex-1 sm:flex-initial min-w-0 min-h-[44px] px-3 sm:px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold hover:bg-white dark:hover:bg-slate-800 transition-colors text-center truncate whitespace-nowrap"
             >
               Voir la fiche technique
             </button>
@@ -3112,8 +3364,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   )}
                 </div>
 
-                {/* Tier Cards */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch">
+                {/* Tier Cards — Native horizontal auto-scrolling carousel on mobile, grid on desktop */}
+                <AutoScrollCarousel
+                  desktopBreakpoint="md"
+                  desktopClassName="md:grid md:grid-cols-2 xl:grid-cols-4 md:gap-5 md:overflow-visible items-stretch"
+                  mobileItemClassName="w-[84vw] max-w-[330px]"
+                  accentClassName="bg-teal-500"
+                  ariaLabel={isFr ? 'Forfaits et tarifs' : 'Pricing plans'}
+                >
                   {plans.map((p) => {
                     const pricing = getEffectivePlanPricing(p, effectiveCycle);
                     const isHighlighted = Boolean(p.highlighted ?? p.code === 'professional');
@@ -3127,7 +3385,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     return (
                       <article
                         key={p.code}
-                        className={`rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-7 transition-colors ${
+                        className={`gseo-snap-center shrink-0 w-[84vw] max-w-[330px] md:w-auto md:max-w-none md:shrink rounded-2xl border p-6 sm:p-7 flex flex-col justify-between gap-7 transition-colors h-full ${
                           isHighlighted
                             ? 'border-slate-900 bg-slate-950 text-white dark:border-teal-500/70 dark:bg-[#0D1A28]'
                             : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white hover:border-slate-300 dark:hover:border-slate-700'
@@ -3280,7 +3538,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       </article>
                     );
                   })}
-                </div>
+                </AutoScrollCarousel>
 
                 {/* Modern Structured Comparison Table */}
                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
@@ -3302,7 +3560,86 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     </span>
                   </div>
 
-                  <div className="overflow-x-auto">
+                  {/* Mobile 2-Plan Duel Comparator (Zero Horizontal Scroll) */}
+                  {(() => {
+                    const planA = plans.find((p) => p.code === duelPlanA) || plans[0];
+                    const planB = plans.find((p) => p.code === duelPlanB) || plans[Math.min(1, plans.length - 1)];
+                    if (!planA || !planB) return null;
+                    const rateA = getEffectivePlanPricing(planA, effectiveCycle);
+                    const rateB = getEffectivePlanPricing(planB, effectiveCycle);
+                    const duelRows: Array<{ label: string; valA: string; valB: string }> = [
+                      {
+                        label: isFr ? 'Tarif mensuel' : 'Monthly rate',
+                        valA: planA.code === 'free' ? formatMoneyConverted(0, 'EUR', localeCurrency, lang) : formatMoneyConverted(rateA.monthlyEquivalentEur, 'EUR', localeCurrency, lang),
+                        valB: planB.code === 'free' ? formatMoneyConverted(0, 'EUR', localeCurrency, lang) : formatMoneyConverted(rateB.monthlyEquivalentEur, 'EUR', localeCurrency, lang),
+                      },
+                      {
+                        label: isFr ? 'Sites suivis' : 'Tracked sites',
+                        valA: planA.sitesLimit >= 999 ? (isFr ? 'Illimité' : 'Unlimited') : String(planA.sitesLimit),
+                        valB: planB.sitesLimit >= 999 ? (isFr ? 'Illimité' : 'Unlimited') : String(planB.sitesLimit),
+                      },
+                      {
+                        label: isFr ? 'Crédits / mois' : 'Credits / mo',
+                        valA: planA.creditsIncluded.toLocaleString('fr-FR'),
+                        valB: planB.creditsIncluded.toLocaleString('fr-FR'),
+                      },
+                      {
+                        label: isFr ? 'Concurrents' : 'Competitors',
+                        valA: String(planA.competitorsLimit ?? 3),
+                        valB: String(planB.competitorsLimit ?? 3),
+                      },
+                      ...featureCatalog
+                        .filter((f) => !f.archived && f.showInComparison)
+                        .sort((a, b) => a.order - b.order)
+                        .slice(0, 8)
+                        .map((item) => ({
+                          label: isFr ? item.labelFr : item.labelEn || item.labelFr,
+                          valA: formatFeatureAllocation(item, item.allocations?.[planA.code], lang).text,
+                          valB: formatFeatureAllocation(item, item.allocations?.[planB.code], lang).text,
+                        })),
+                    ];
+                    return (
+                      <div className="md:hidden">
+                        <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2.5">
+                          <select
+                            aria-label={isFr ? 'Offre A' : 'Plan A'}
+                            value={planA.code}
+                            onChange={(e) => setDuelPlanA(e.target.value)}
+                            className="min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-900 dark:text-white"
+                          >
+                            {plans.map((p) => (
+                              <option key={`da-${p.code}`} value={p.code}>{p.name}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={isFr ? 'Offre B' : 'Plan B'}
+                            value={planB.code}
+                            onChange={(e) => setDuelPlanB(e.target.value)}
+                            className="min-h-[42px] rounded-xl border border-teal-500/50 bg-teal-50/50 dark:bg-teal-950/30 px-3 text-xs font-semibold text-teal-800 dark:text-teal-300"
+                          >
+                            {plans.map((p) => (
+                              <option key={`db-${p.code}`} value={p.code}>{p.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                          {duelRows.map((row) => (
+                            <div key={row.label} className="px-4 py-3 space-y-1.5">
+                              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                {row.label}
+                              </p>
+                              <div className="grid grid-cols-2 gap-2.5 text-xs font-mono font-semibold tabular-nums">
+                                <span className="text-slate-900 dark:text-slate-100 truncate">{row.valA}</span>
+                                <span className="text-teal-700 dark:text-teal-400 truncate">{row.valB}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left text-xs min-w-[640px]">
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
@@ -3528,9 +3865,103 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         onOpenPublicPage={onOpenPublicPage}
       />
 
-      {/* Clean Editorial Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 py-12 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-8">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+      {/* Clean Editorial Footer (Desktop grid + Mobile native accordions) */}
+      <footer className="border-t border-slate-200 dark:border-slate-800 py-10 md:py-12 px-4 lg:px-8 max-w-7xl mx-auto text-xs text-slate-500 dark:text-slate-400 space-y-6 md:space-y-8">
+        {/* Mobile Brand + Single-line Centered Links & Info */}
+        <div className="md:hidden space-y-4 text-center">
+          {showLogo && (
+            <div className="flex justify-center">
+              <BrandLogo
+                key={`ftr-m-${activeLogo}`}
+                src={activeLogo}
+                alt={brandName}
+                className={`${showText ? 'h-12 max-w-[200px]' : 'h-14 max-w-[220px]'} w-auto rounded-md object-contain`}
+              />
+            </div>
+          )}
+
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto leading-relaxed text-center">
+            {identity?.shortDescription ||
+              'Suivi complet des liens et du trafic, analyse multi-moteurs, audit SEO aux rayons X et réparation en 1 clic.'}
+          </p>
+
+          {/* All Links centered on a single row with divider dots */}
+          <div className="flex items-center justify-center gap-x-2.5 gap-y-1.5 flex-wrap text-[11px] font-medium text-slate-700 dark:text-slate-300 py-1">
+            {onOpenPublicPage &&
+              (['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[])
+                .filter((s) => {
+                  const found = publicPages?.find((p) => p.slug === s);
+                  return found ? found.published !== false : true;
+                })
+                .map((s, idx) => (
+                  <React.Fragment key={`fm-${s}`}>
+                    {idx > 0 && <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>}
+                    <button
+                      type="button"
+                      onClick={() => onOpenPublicPage(s)}
+                      className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap min-h-[36px] inline-flex items-center"
+                    >
+                      {s === 'about'
+                        ? lang === 'fr' ? 'À propos' : 'About'
+                        : s === 'privacy'
+                          ? lang === 'fr' ? 'Confidentialité' : 'Privacy'
+                          : s === 'legal'
+                            ? lang === 'fr' ? 'Mentions légales' : 'Legal'
+                            : lang === 'fr' ? 'Conditions' : 'Terms'}
+                    </button>
+                  </React.Fragment>
+                ))}
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+            <button
+              type="button"
+              onClick={onOpenWordPressPage}
+              className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap min-h-[36px] inline-flex items-center"
+            >
+              WordPress V1.0
+            </button>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+            <a
+              href="#faq"
+              className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap min-h-[36px] inline-flex items-center"
+            >
+              FAQ
+            </a>
+            {onOpenExtensionPage && (
+              <>
+                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenExtensionPage}
+                  className="hover:text-teal-600 dark:hover:text-teal-400 transition-colors whitespace-nowrap min-h-[36px] inline-flex items-center"
+                >
+                  {lang === 'fr' ? 'Extension' : 'Extension'}
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Contact info centered on one line */}
+          {(identity?.contactEmail || identity?.phone || identity?.city) && (
+            <p className="flex items-center justify-center gap-2 flex-wrap text-[11px] text-slate-500 dark:text-slate-400">
+              {identity?.contactEmail && <span>{identity.contactEmail}</span>}
+              {identity?.phone && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{identity.phone}</span>
+                </>
+              )}
+              {identity?.city && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{identity.city}{identity.country ? `, ${identity.country}` : ''}</span>
+                </>
+              )}
+            </p>
+          )}
+        </div>
+
+        {/* Desktop Editorial Footer */}
+        <div className="hidden md:flex md:flex-row items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex items-center gap-3 flex-wrap">
               {showLogo && (
@@ -3609,7 +4040,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
 
-        <div className="pt-6 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
+        <div className="pt-5 md:pt-6 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400 text-center sm:text-left">
           <span>
             © {new Date().getFullYear()} {identity?.companyLegalName || brandName} —{' '}
             {lang === 'fr'
@@ -3617,7 +4048,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               : `${brandName} is part of Groupe Genuis Box (owner of Geniis and WhatsAds).`}
           </span>
           {anyTestVisible && (
-            <div className="flex items-center gap-4">
+            <div className="flex items-center justify-center sm:justify-end gap-4">
               {showTestUser && (
                 <button
                   type="button"
@@ -3642,6 +4073,46 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           )}
         </div>
       </footer>
+
+      {/* Public Mobile Bottom Navigation Dock */}
+      <nav
+        aria-label={lang === 'fr' ? 'Navigation rapide mobile' : 'Mobile quick navigation'}
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-lg pb-safe shadow-[0_-4px_24px_rgba(15,23,42,0.06)] dark:shadow-[0_-4px_24px_rgba(0,0,0,0.4)]"
+      >
+        <div className="grid grid-cols-4 h-[60px] items-center">
+          <a
+            href="#"
+            className="flex flex-col items-center justify-center min-h-[48px] text-teal-600 dark:text-teal-400"
+          >
+            <Globe className="w-5 h-5" />
+            <span className="text-[10px] font-medium mt-0.5">{lang === 'fr' ? 'Accueil' : 'Home'}</span>
+          </a>
+          <a
+            href="#audit-xray"
+            className="flex flex-col items-center justify-center min-h-[48px] text-slate-600 dark:text-slate-400"
+          >
+            <ScanSearch className="w-5 h-5" />
+            <span className="text-[10px] font-medium mt-0.5">Audit</span>
+          </a>
+          <a
+            href="#tarifs"
+            className="flex flex-col items-center justify-center min-h-[48px] text-slate-600 dark:text-slate-400"
+          >
+            <Zap className="w-5 h-5" />
+            <span className="text-[10px] font-medium mt-0.5">{lang === 'fr' ? 'Tarifs' : 'Pricing'}</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => (isAuthenticated ? onEnterWorkspace('overview') : onOpenAuth ? onOpenAuth('login') : onEnterWorkspace('overview'))}
+            className="flex flex-col items-center justify-center min-h-[48px] text-slate-700 dark:text-slate-200"
+          >
+            {isAuthenticated ? <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400" /> : <Lock className="w-5 h-5" />}
+            <span className="text-[10px] font-semibold mt-0.5">
+              {isAuthenticated ? (lang === 'fr' ? 'Espace' : 'App') : (lang === 'fr' ? 'Compte' : 'Account')}
+            </span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 };

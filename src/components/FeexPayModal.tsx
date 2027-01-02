@@ -421,12 +421,12 @@ export const FeexPayModal: React.FC<FeexPayModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-[100] bg-slate-950/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-5"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] shadow-2xl"
+        className="gseo-sheet-in w-full max-w-2xl max-h-[92dvh] overflow-y-auto gseo-scroll rounded-t-3xl sm:rounded-3xl border-t sm:border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1320] shadow-2xl pb-safe"
       >
         {/* Top gradient header */}
         <div className="relative px-6 py-5 bg-gradient-to-br from-slate-950 via-teal-950 to-slate-900 text-white overflow-hidden">

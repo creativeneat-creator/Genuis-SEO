@@ -440,38 +440,41 @@ export const AuditView: React.FC<AuditViewProps> = ({
     : [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 print:hidden">
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4 print:hidden">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
+          <h1 className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-white">
             {lang === 'fr'
               ? 'Audit Technique Complet (Statique & Dynamique)'
               : 'Complete Technical Audit (Static & Dynamic)'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 leading-snug">
             {lang === 'fr'
               ? '7 piliers pondérés, en-têtes sécurité HTTP, rendu JS/SPA, pages échantillonnées & exports JSON/CSV/PDF.'
               : '7 weighted pillars, HTTP security headers, JS/SPA rendering risk, sampled internal pages & JSON/CSV/PDF exports.'}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => onRunAudit('express')}
             disabled={!site || auditing}
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-xs font-medium whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[40px] sm:min-h-[42px] px-3 sm:px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 text-[11.5px] sm:text-xs font-medium whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${auditing ? 'animate-spin' : ''}`} />
-            <span>{lang === 'fr' ? 'Audit Express' : 'Express Audit'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${auditing ? 'animate-spin' : ''}`} />
+            <span className="truncate">{lang === 'fr' ? 'Audit Express' : 'Express Audit'}</span>
           </button>
           <button
             type="button"
             onClick={() => onRunAudit('deep')}
             disabled={!site || auditing}
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-xs font-medium whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[40px] sm:min-h-[42px] px-3 sm:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11.5px] sm:text-xs font-medium whitespace-nowrap"
           >
-            <Gauge className={`w-4 h-4 ${auditing ? 'animate-spin' : ''}`} />
-            <span>
+            <Gauge className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${auditing ? 'animate-spin' : ''}`} />
+            <span className="sm:hidden truncate">
+              {auditing ? (lang === 'fr' ? 'Analyse…' : 'Auditing…') : lang === 'fr' ? 'Audit Complet' : 'Full Audit'}
+            </span>
+            <span className="hidden sm:inline">
               {auditing
                 ? lang === 'fr'
                   ? 'Analyse approfondie…'
@@ -485,8 +488,8 @@ export const AuditView: React.FC<AuditViewProps> = ({
       </div>
 
       {/* Sub-navigation */}
-      <div className="overflow-x-auto -mx-1 px-1 pb-1 print:hidden">
-        <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 min-w-max">
+      <div className="overflow-x-auto gseo-no-scrollbar -mx-1 px-1 pb-0.5 print:hidden">
+        <div className="flex items-center gap-1.5 sm:gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5 sm:pb-3 min-w-max">
           {([
             { id: 'static', label: lang === 'fr' ? 'Audit Statique (7 Piliers)' : 'Static Audit (7 Pillars)' },
             { id: 'radar', label: lang === 'fr' ? 'Radar 6 Axes' : '6-Axis Radar' },
@@ -505,7 +508,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
             <button
               key={item.id}
               onClick={() => setTab(item.id)}
-              className={`min-h-[40px] px-4 rounded-xl text-xs sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[36px] sm:min-h-[40px] px-3 sm:px-4 rounded-lg sm:rounded-xl text-[11.5px] sm:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                 tab === item.id
                   ? 'bg-teal-600 text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
@@ -566,7 +569,7 @@ export const AuditView: React.FC<AuditViewProps> = ({
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto gseo-no-scrollbar flex-nowrap -mx-1 px-1 pb-0.5 sm:mx-0 sm:px-0 sm:pb-0 sm:flex-wrap print:hidden">
               <button
                 type="button"
                 onClick={() => api.downloadProtectedFile(`/api/audit/${encodeURIComponent(latest.id)}/export?format=json`, `audit-${latest.id}.json`)}

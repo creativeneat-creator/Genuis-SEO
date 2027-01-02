@@ -721,9 +721,61 @@ export function AdminUsersPanel({
         )}
       </div>
 
-      {/* Users Table */}
+      {/* Users Table (Cards on mobile, Table on desktop) */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="overflow-x-auto gseo-scroll max-h-[420px]">
+        <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800 max-h-[480px] overflow-y-auto gseo-scroll">
+          {filteredUsers.length === 0 ? (
+            <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400">
+              <Users className="w-6 h-6 mx-auto mb-2 opacity-40" />
+              Aucun utilisateur ne correspond à ces filtres.
+            </div>
+          ) : (
+            filteredUsers.map((u) => {
+              const rb = roleBadge(u.role);
+              const sb = statusBadge(u.status);
+              const cMeta = getCountryByCode(u.countryCode);
+              const checked = selectedIds.includes(u.id);
+              return (
+                <div
+                  key={`mu-${u.id}`}
+                  onClick={() => openUserDetail(u)}
+                  className={`p-4 flex items-start gap-3 active:bg-slate-50 dark:active:bg-slate-800/60 transition-colors cursor-pointer ${
+                    checked ? 'bg-indigo-50/50 dark:bg-indigo-950/30' : ''
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleSelectOne(u.id)}
+                    className="mt-2 rounded border-slate-300 text-indigo-600 shrink-0"
+                    aria-label={`Sélectionner ${u.fullName}`}
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{u.fullName}</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{u.email}</p>
+                      </div>
+                      <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                        {rb.label}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5">
+                      <span>{sb.label}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{cMeta ? cMeta.nameFr : u.countryCode || '—'}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono uppercase">{u.planCode}</span>
+                    </p>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        <div className="hidden md:block overflow-x-auto gseo-scroll max-h-[420px]">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               <tr>

@@ -253,14 +253,14 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-[10vh] px-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-start justify-center sm:pt-[10vh] px-0 sm:px-4 bg-black/60 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t.common.searchCommand}
-        className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] shadow-2xl overflow-hidden"
+        className="gseo-sheet-in w-full max-w-xl rounded-t-3xl sm:rounded-2xl border-t sm:border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] shadow-2xl overflow-hidden max-h-[84dvh] sm:max-h-[75vh] pb-safe"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-4 h-14 border-b border-slate-200 dark:border-slate-800">

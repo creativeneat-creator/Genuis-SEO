@@ -509,24 +509,24 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header + Period Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-xs font-mono text-teal-700 dark:text-teal-400">
             <span>{lang === 'fr' ? 'Mesure directe' : 'Direct measurement'}</span>
             <span>·</span>
-            <span>{lang === 'fr' ? 'Sans cookie tiers · respect vie privée' : 'Cookieless · privacy-first'}</span>
+            <span className="truncate">{lang === 'fr' ? 'Sans cookie tiers' : 'Cookieless'}</span>
           </div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
+          <h1 className="font-display text-lg sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
             Genuis Analytics
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
             Mesure d’audience souveraine sans cookie tiers, parcours multi-pages, entonnoirs et requêtes IA sur données réelles.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto gseo-no-scrollbar">
           {onOpenGeniis && site && (
             <button
               type="button"
@@ -543,18 +543,20 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                   },
                 })
               }
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 sm:px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-[11.5px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
             >
-              <Bot className="w-3.5 h-3.5 text-teal-600" />
+              <Bot className="w-3.5 h-3.5 text-teal-600 shrink-0" />
               <span>{lang === 'fr' ? 'GENIIS Stats' : 'GENIIS Stats'}</span>
             </button>
           )}
-          <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+          <div className="shrink-0">
+            <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+          </div>
         </div>
       </div>
 
       {selectedPeriod.tense === 'future' && (
-        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-4 py-2.5 text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+        <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 px-3.5 sm:px-4 py-2.5 text-[11.5px] sm:text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
           <Sparkles className="w-4 h-4 shrink-0" />
           <span>
             {lang === 'fr'
@@ -565,7 +567,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       )}
 
       {/* Horizontal Sub-Navigation */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
+      <div className="flex items-center gap-1 overflow-x-auto gseo-no-scrollbar border-b border-slate-200 dark:border-slate-800 pb-px -mx-1 px-1">
         {subTabs.map((t) => (
           <button
             key={t.id}
@@ -574,7 +576,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               setSection(t.id);
               if (t.id === 'privacy_ga4') loadConnectors();
             }}
-            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 sm:px-3.5 py-2 sm:py-2.5 text-[11.5px] sm:text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               section === t.id
                 ? 'border-teal-600 text-teal-700 dark:text-teal-400 dark:border-teal-400'
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -649,7 +651,37 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                 </div>
                 <span className="text-xs font-mono tabular-nums text-slate-500">{filteredEvents.length} événements</span>
               </div>
-              <div className="overflow-x-auto gseo-scroll max-h-[420px]">
+              {/* Mobile Native Event Feed Cards */}
+              <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[380px] overflow-y-auto gseo-scroll">
+                {filteredEvents.slice(0, 12).map((ev) => {
+                  const isBot = Boolean(ev.trafficKind && ev.trafficKind !== 'human');
+                  return (
+                    <div key={`m-${ev.eventId}`} className="px-4 py-3 flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {ev.eventName}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            · {isBot ? ev.botName || 'Bot' : 'Humain'}
+                          </span>
+                        </div>
+                        <p className="font-mono text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          {ev.path}
+                        </p>
+                        <p className="text-[11px] text-slate-500 truncate">
+                          {ev.browser ? `${ev.browser}${ev.os ? ` · ${ev.os}` : ''}` : ev.deviceType} · {ev.referrerHost} · {ev.countryCode}
+                        </p>
+                      </div>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0 pt-0.5">
+                        {new Date(ev.occurredAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block overflow-x-auto gseo-scroll max-h-[420px]">
                 <table className="w-full text-left text-xs">
                   <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800">
                     <tr>

@@ -737,30 +737,40 @@ export function AuthPage({
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#080C14] text-slate-900 dark:text-slate-100 flex flex-col">
-      {/* Clean 3-Zone Top Navigation with Full-Scale Brand Logo */}
-      <header className="h-24 sm:h-28 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-6xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-6">
-          <button
-            type="button"
-            onClick={onBackHome}
-            className="flex items-center gap-3.5 min-w-0 whitespace-nowrap shrink-0 text-left group"
-          >
-            {showLogo && (
-              <BrandLogo
-                src={versionedLogo}
-                alt={brandName}
-                className={`${showText ? 'h-14 sm:h-[68px] max-w-[260px]' : 'h-[68px] sm:h-[82px] max-w-[300px]'} w-auto rounded-md object-contain transition-transform duration-200 group-hover:scale-[1.02] shrink-0`}
-              />
-            )}
-            {showText && (
-              <span className="font-display font-bold text-lg sm:text-xl tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-                {brandName}
-              </span>
-            )}
-          </button>
+    <div className="min-h-[100dvh] bg-white lg:bg-[#F8FAFC] dark:bg-[#0E1525] lg:dark:bg-[#080C14] text-slate-900 dark:text-slate-100 flex flex-col">
+      {/* Clean Native Mobile Top Bar / Desktop 3-Zone Header */}
+      <header className="h-14 sm:h-16 lg:h-24 pt-safe border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-[#0B101B]/95 backdrop-blur-md sticky top-0 z-30 shrink-0">
+        <div className="max-w-6xl mx-auto h-full px-3 sm:px-4 lg:px-8 flex items-center justify-between gap-2 lg:gap-6">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={onBackHome}
+              aria-label={isFr ? 'Retour accueil' : 'Back home'}
+              className="sm:hidden min-h-[40px] min-w-[36px] -ml-1 inline-flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 active:bg-slate-100 dark:active:bg-slate-800 transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-[18px] h-[18px]" />
+            </button>
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="flex items-center gap-2 lg:gap-3.5 min-w-0 whitespace-nowrap shrink-0 text-left group"
+            >
+              {showLogo && (
+                <BrandLogo
+                  src={versionedLogo}
+                  alt={brandName}
+                  className={`${showText ? 'h-8 sm:h-11 lg:h-[60px] max-w-[120px] sm:max-w-[190px] lg:max-w-[240px]' : 'h-9 sm:h-12 lg:h-[72px] max-w-[140px] sm:max-w-[220px] lg:max-w-[280px]'} w-auto rounded-md object-contain transition-transform duration-200 group-hover:scale-[1.02] shrink-0`}
+                />
+              )}
+              {showText && (
+                <span className="font-display font-bold text-[14px] sm:text-lg lg:text-xl tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
+                  {brandName}
+                </span>
+              )}
+            </button>
+          </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onBackHome}
@@ -773,7 +783,7 @@ export function AuthPage({
               type="button"
               onClick={onToggleTheme}
               aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] inline-flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -782,17 +792,43 @@ export function AuthPage({
         </div>
       </header>
 
-      {/* Main Split Portal */}
-      <main className="flex-1 flex items-center justify-center px-4 py-8 lg:py-12">
-        <div className="w-full max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
-          {/* Left Showcase Column with Editorial Illustration & Plain Language Benefits */}
-          <section className="lg:col-span-5 relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-6 lg:p-7 flex flex-col justify-between gap-6 gseo-auth-panel-in">
+      {/* Main Split Portal — Native Edge-to-Edge Hero + Overlapping Sheet on Mobile, Balanced 2-Col Split on Desktop */}
+      <main className="flex-1 flex flex-col lg:items-center lg:justify-center lg:px-8 lg:py-12">
+        {/* Mobile Creative Hero Header with Scrim Overlay */}
+        <section className="lg:hidden relative w-full h-[182px] sm:h-[225px] overflow-hidden bg-gradient-to-br from-slate-900 via-teal-950 to-slate-900 shrink-0 gseo-auth-panel-in">
+          <img
+            src={authWelcomeImg}
+            alt={isFr ? 'Stratège digitale analysant la croissance SEO et les performances web' : 'Digital strategist analyzing SEO growth and web performance'}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center scale-[1.01]"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/95 via-slate-950/48 to-slate-950/15" />
+          <div className="absolute inset-x-0 bottom-9 px-4 sm:px-6 space-y-1">
+            <p className="text-[10.5px] font-medium text-teal-300 tracking-wide">
+              {isFr ? 'Espace personnel & équipes' : 'Personal & Team Workspace'}
+            </p>
+            <h1 className="font-display text-[17px] sm:text-xl font-bold tracking-tight text-white leading-snug [text-wrap:balance] max-w-[92%]">
+              {isFr
+                ? 'Accédez à votre espace en toute sérénité.'
+                : 'Sign in to your workspace with ease.'}
+            </h1>
+            <p className="text-[11px] sm:text-xs text-slate-200/90 leading-snug line-clamp-2 max-w-[95%]">
+              {isFr
+                ? 'Retrouvez vos sites, vos analyses et vos collaborateurs au même endroit.'
+                : 'Access your websites, insights, and team in one place.'}
+            </p>
+          </div>
+        </section>
+
+        <div className="w-full lg:max-w-6xl flex-1 lg:flex-none flex flex-col lg:grid lg:grid-cols-12 lg:gap-10 lg:items-stretch">
+          {/* Desktop Left Showcase Column */}
+          <section className="hidden lg:flex lg:col-span-5 relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-7 flex-col justify-between gap-6 gseo-auth-panel-in">
             <div className="space-y-5">
               <div className="space-y-2.5">
                 <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
                   {isFr ? 'Espace personnel & équipes' : 'Personal & Team Workspace'}
                 </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight [text-wrap:balance]">
+                <h1 className="font-display text-3xl font-bold tracking-tight text-slate-950 dark:text-white leading-tight [text-wrap:balance]">
                   {isFr
                     ? 'Accédez à votre espace en toute sérénité.'
                     : 'Sign in to your workspace with ease.'}
@@ -882,13 +918,33 @@ export function AuthPage({
             )}
           </section>
 
-          {/* Right Interactive Auth Panel */}
-          <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] p-6 sm:p-8 flex flex-col justify-between gseo-auth-panel-in">
-            <div className="space-y-6">
-              {/* Top Mode Switcher (when in login / signup / forgot) */}
+          {/* Interactive Auth Panel — Native Overlapping Bottom Sheet on Mobile */}
+          <section className="relative z-10 -mt-6 lg:mt-0 flex-1 lg:col-span-7 rounded-t-[26px] lg:rounded-2xl border-t border-slate-200/70 lg:border lg:border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1525] shadow-[0_-10px_28px_-14px_rgba(15,23,42,0.22)] dark:shadow-[0_-10px_28px_-14px_rgba(0,0,0,0.65)] lg:shadow-none px-4 pt-2.5 pb-6 sm:px-6 lg:p-8 flex flex-col justify-between gseo-auth-panel-in">
+            <div className="space-y-4 sm:space-y-5 lg:space-y-6">
+              {/* Native Bottom-Sheet Grab Handle (mobile only) */}
+              <div className="lg:hidden w-9 h-1 rounded-full bg-slate-200 dark:bg-slate-700 mx-auto" aria-hidden="true" />
+
+              {/* Mobile Active Session Quick Bar */}
+              {user && (
+                <div className="lg:hidden rounded-xl border border-teal-200/80 dark:border-teal-900/60 bg-teal-50/50 dark:bg-teal-950/25 px-3 py-2 flex items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <p className="text-[10px] text-teal-700 dark:text-teal-400 font-medium">{isFr ? 'Session active' : 'Active session'}</p>
+                    <p className="text-[11.5px] font-semibold text-slate-900 dark:text-white truncate">{user.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAuthSuccess(user, 'overview')}
+                    className="min-h-[34px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {isFr ? 'Ouvrir' : 'Open'}
+                  </button>
+                </div>
+              )}
+
+              {/* Centered Top Mode Switcher (Connexion | Créer un compte) */}
               {(mode === 'login' || mode === 'signup' || mode === 'forgot') && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
+                <div className="flex flex-col items-center lg:flex-row lg:items-center lg:justify-between gap-2 lg:gap-3">
+                  <div className="w-full max-w-[300px] lg:w-auto lg:max-w-none mx-auto lg:mx-0 grid grid-cols-2 lg:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900">
                     <button
                       type="button"
                       onClick={() => {
@@ -896,7 +952,7 @@ export function AuthPage({
                         setError('');
                         setNotice('');
                       }}
-                      className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+                      className={`min-h-[38px] px-3 lg:px-4 rounded-lg text-[11.5px] lg:text-xs font-semibold flex items-center justify-center text-center whitespace-nowrap transition-all duration-150 ${
                         mode === 'login'
                           ? 'bg-white dark:bg-[#161F33] text-slate-900 dark:text-white shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -911,7 +967,7 @@ export function AuthPage({
                         setError('');
                         setNotice('');
                       }}
-                      className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-all duration-150 ${
+                      className={`min-h-[38px] px-3 lg:px-4 rounded-lg text-[11.5px] lg:text-xs font-semibold flex items-center justify-center text-center whitespace-nowrap transition-all duration-150 ${
                         mode === 'signup'
                           ? 'bg-white dark:bg-[#161F33] text-slate-900 dark:text-white shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -920,7 +976,7 @@ export function AuthPage({
                       {isFr ? 'Créer un compte' : 'Create Account'}
                     </button>
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                  <span className="text-[10.5px] lg:text-xs text-slate-500 dark:text-slate-400 text-center lg:text-right">
                     {mode === 'signup'
                       ? isFr
                         ? 'Confirmation par e-mail'
@@ -936,36 +992,36 @@ export function AuthPage({
                 </div>
               )}
 
-              {/* Dual Role Selector (shown right at the top of Signup, BEFORE OAuth & Email) */}
+              {/* Dual Role Selector (compact side-by-side on mobile) */}
               {mode === 'signup' && (
-                <div className="space-y-2.5 gseo-auth-step-in">
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <div className="space-y-2 gseo-auth-step-in">
+                  <p className="text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 text-center lg:text-left">
                     {isFr ? '1. Choisissez votre type de compte :' : '1. Choose your account type:'}
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-2 sm:gap-3">
                     <button
                       type="button"
                       onClick={() => {
                         setSignupRole('user');
                         setError('');
                       }}
-                      className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                      className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all flex flex-col sm:flex-row items-center sm:items-start gap-2 sm:gap-3 ${
                         signupRole === 'user'
                           ? 'border-teal-500 bg-teal-50/70 dark:bg-teal-950/30 ring-2 ring-teal-500/20'
                           : 'border-slate-200 dark:border-slate-800 hover:border-teal-300 dark:hover:border-teal-800 bg-white dark:bg-[#121B2E]'
                       }`}
                     >
-                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'user' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                      <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'user' ? 'bg-teal-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
                         <User className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-white">
-                          {isFr ? 'Utilisateur / Entreprise' : 'User / Business'}
+                      <div className="min-w-0 text-center sm:text-left">
+                        <p className="text-[11.5px] sm:text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                          <span className="sm:hidden">{isFr ? 'Utilisateur' : 'User'}</span>
+                          <span className="hidden sm:inline">{isFr ? 'Utilisateur / Entreprise' : 'User / Business'}</span>
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                          {isFr
-                            ? 'Analysez votre site, votre boutique ou votre commerce local.'
-                            : 'Analyze your website, store, or local business.'}
+                        <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug line-clamp-2">
+                          <span className="sm:hidden">{isFr ? 'Site, boutique, commerce' : 'Site, store, local'}</span>
+                          <span className="hidden sm:inline">{isFr ? 'Analysez votre site, votre boutique ou votre commerce local.' : 'Analyze your website, store, or local business.'}</span>
                         </p>
                       </div>
                     </button>
@@ -976,23 +1032,23 @@ export function AuthPage({
                         setSignupRole('agency');
                         setError('');
                       }}
-                      className={`p-3.5 rounded-xl border text-left transition-all flex items-start gap-3 ${
+                      className={`p-2.5 sm:p-3.5 rounded-xl border text-left transition-all flex flex-col sm:flex-row items-center sm:items-start gap-2 sm:gap-3 ${
                         signupRole === 'agency'
                           ? 'border-amber-500 bg-amber-50/70 dark:bg-amber-950/30 ring-2 ring-amber-500/20'
                           : 'border-slate-200 dark:border-slate-800 hover:border-amber-300 dark:hover:border-amber-800 bg-white dark:bg-[#121B2E]'
                       }`}
                     >
-                      <div className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'agency' ? 'bg-amber-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
+                      <div className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg flex items-center justify-center shrink-0 ${signupRole === 'agency' ? 'bg-amber-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-500'}`}>
                         <Building2 className="w-4 h-4" />
                       </div>
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-slate-900 dark:text-white">
-                          {isFr ? 'Agence / Consultant SEO' : 'Agency / SEO Consultant'}
+                      <div className="min-w-0 text-center sm:text-left">
+                        <p className="text-[11.5px] sm:text-xs font-bold text-slate-900 dark:text-white leading-tight">
+                          <span className="sm:hidden">{isFr ? 'Agence SEO' : 'SEO Agency'}</span>
+                          <span className="hidden sm:inline">{isFr ? 'Agence / Consultant SEO' : 'Agency / SEO Consultant'}</span>
                         </p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                          {isFr
-                            ? 'Multi-clients, marque blanche, devis & tarifs revendeur.'
-                            : 'Multi-client portal, white-label, quotes & agency rates.'}
+                        <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug line-clamp-2">
+                          <span className="sm:hidden">{isFr ? 'Multi-clients & devis' : 'Multi-client & quotes'}</span>
+                          <span className="hidden sm:inline">{isFr ? 'Multi-clients, marque blanche, devis & tarifs revendeur.' : 'Multi-client portal, white-label, quotes & agency rates.'}</span>
                         </p>
                       </div>
                     </button>
@@ -1000,50 +1056,51 @@ export function AuthPage({
                 </div>
               )}
 
-              {/* Social OAuth Providers Row (Google · X · Facebook) */}
+              {/* Social OAuth Providers Row — Strictly 1 Single Line on Mobile (Google · X · Facebook) */}
               {(mode === 'login' || mode === 'signup') && (
-                <div className="space-y-3">
+                <div className="space-y-2.5 sm:space-y-3">
                   {mode === 'signup' && (
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    <p className="text-[10.5px] sm:text-[11px] font-medium text-slate-500 dark:text-slate-400 text-center lg:text-left">
                       {isFr
                         ? `Inscription rapide en tant que ${signupRole === 'agency' ? 'Agence SEO' : 'Utilisateur'} :`
                         : `Quick sign-up as ${signupRole === 'agency' ? 'SEO Agency' : 'User'}:`}
                     </p>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
                     <button
                       type="button"
                       disabled={busy || Boolean(oauthBusy)}
                       onClick={() => handleOAuthLogin('google')}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                      className="min-h-[42px] sm:min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 lg:bg-white dark:bg-[#121B2E] hover:bg-slate-100 dark:hover:bg-slate-800/80 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all duration-150 active:scale-[0.98] whitespace-nowrap"
                     >
-                      {oauthBusy === 'google' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <GoogleIcon />}
-                      <span>Google</span>
+                      {oauthBusy === 'google' ? <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" /> : <GoogleIcon />}
+                      <span className="truncate">Google</span>
                     </button>
                     <button
                       type="button"
                       disabled={busy || Boolean(oauthBusy)}
                       onClick={() => handleOAuthLogin('twitter')}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                      className="min-h-[42px] sm:min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 lg:bg-white dark:bg-[#121B2E] hover:bg-slate-100 dark:hover:bg-slate-800/80 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all duration-150 active:scale-[0.98] whitespace-nowrap"
                     >
-                      {oauthBusy === 'twitter' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <XIcon />}
-                      <span>X / Twitter</span>
+                      {oauthBusy === 'twitter' ? <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" /> : <XIcon />}
+                      <span className="sm:hidden">X</span>
+                      <span className="hidden sm:inline">X / Twitter</span>
                     </button>
                     <button
                       type="button"
                       disabled={busy || Boolean(oauthBusy)}
                       onClick={() => handleOAuthLogin('facebook')}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#121B2E] hover:bg-slate-50 dark:hover:bg-slate-800/80 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] whitespace-nowrap"
+                      className="min-h-[42px] sm:min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 lg:bg-white dark:bg-[#121B2E] hover:bg-slate-100 dark:hover:bg-slate-800/80 text-[11px] sm:text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all duration-150 active:scale-[0.98] whitespace-nowrap"
                     >
-                      {oauthBusy === 'facebook' ? <RefreshCw className="w-4 h-4 animate-spin" /> : <FacebookIcon />}
-                      <span>Facebook</span>
+                      {oauthBusy === 'facebook' ? <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 animate-spin shrink-0" /> : <FacebookIcon />}
+                      <span className="truncate">Facebook</span>
                     </button>
                   </div>
 
-                  <div className="relative flex items-center py-1">
+                  <div className="relative flex items-center py-0.5 sm:py-1">
                     <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-                    <span className="px-3 text-xs text-slate-400">
-                      {isFr ? 'ou avec votre adresse e-mail vérifiée' : 'or with your verified email'}
+                    <span className="px-2.5 sm:px-3 text-[10.5px] sm:text-xs text-slate-400 whitespace-nowrap">
+                      {isFr ? 'ou avec votre adresse e-mail' : 'or with your email'}
                     </span>
                     <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
                   </div>
@@ -1054,14 +1111,14 @@ export function AuthPage({
               {error && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5 gseo-auth-step-in"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 px-3.5 py-2.5 text-[11.5px] sm:text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2 gseo-auth-step-in"
                 >
                   <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{error}</span>
                 </div>
               )}
               {notice && (
-                <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50 dark:bg-teal-950/35 px-4 py-3 text-xs text-teal-800 dark:text-teal-300 flex items-start gap-2.5 gseo-auth-step-in">
+                <div className="rounded-xl border border-teal-200 dark:border-teal-900/70 bg-teal-50 dark:bg-teal-950/35 px-3.5 py-2.5 text-[11.5px] sm:text-xs text-teal-800 dark:text-teal-300 flex items-start gap-2 gseo-auth-step-in">
                   <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>{notice}</span>
                 </div>
@@ -1069,13 +1126,13 @@ export function AuthPage({
 
               {/* MODE 1: LOGIN */}
               {mode === 'login' && (
-                <form key="step-login" onSubmit={handleLoginSubmit} className={`space-y-4 gseo-auth-step-in ${shakeOtp ? 'gseo-auth-shake' : ''}`}>
+                <form key="step-login" onSubmit={handleLoginSubmit} className={`space-y-3.5 sm:space-y-4 gseo-auth-step-in ${shakeOtp ? 'gseo-auth-shake' : ''}`}>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                       {isFr ? 'Adresse e-mail' : 'Email address'}
                     </label>
                     <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="email"
                         required
@@ -1083,14 +1140,14 @@ export function AuthPage({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="nom@entreprise.com"
-                        className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                        className="w-full min-h-[42px] sm:min-h-[44px] pl-9 sm:pl-10 pr-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <div className="flex items-center justify-between mb-1 sm:mb-1.5">
+                      <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300">
                         {isFr ? 'Mot de passe' : 'Password'}
                       </label>
                       <button
@@ -1100,13 +1157,13 @@ export function AuthPage({
                           setError('');
                           setNotice('');
                         }}
-                        className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                        className="text-[11px] sm:text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
                       >
                         {isFr ? 'Mot de passe oublié ?' : 'Forgot password?'}
                       </button>
                     </div>
                     <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type={showPwd ? 'text' : 'password'}
                         required
@@ -1114,13 +1171,13 @@ export function AuthPage({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                        className="w-full min-h-[42px] sm:min-h-[44px] pl-9 sm:pl-10 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPwd((v) => !v)}
                         aria-label={showPwd ? 'Masquer' : 'Afficher'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                       >
                         {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -1130,7 +1187,7 @@ export function AuthPage({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                    className="w-full min-h-[44px] sm:min-h-[46px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[13px] sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60 shadow-sm shadow-teal-600/20"
                   >
                     {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
                     <span>{isFr ? 'Se connecter à mon espace' : 'Sign in to workspace'}</span>
@@ -1140,10 +1197,9 @@ export function AuthPage({
 
               {/* MODE 2: SIGNUP */}
               {mode === 'signup' && (
-                <form key="step-signup" onSubmit={handleSignupRequestOtp} className="space-y-4 gseo-auth-step-in">
-
+                <form key="step-signup" onSubmit={handleSignupRequestOtp} className="space-y-3.5 sm:space-y-4 gseo-auth-step-in">
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                       {signupRole === 'agency'
                         ? isFr ? 'Nom du responsable' : 'Manager full name'
                         : isFr ? 'Nom complet' : 'Full name'}
@@ -1155,19 +1211,19 @@ export function AuthPage({
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder={isFr ? 'Ex. Nadia Kora' : 'Ex. Nadia Kora'}
-                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                      className="w-full min-h-[42px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5">
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                         {isFr ? 'Pays (classé par continent)' : 'Country (by continent)'}
                       </label>
                       <select
                         value={countryCode}
                         onChange={(e) => handleCountryChange(e.target.value)}
-                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                        className="w-full min-h-[42px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[12.5px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       >
                         {groupedCountries.map(({ continent, countries }) => (
                           <optgroup
@@ -1184,7 +1240,7 @@ export function AuthPage({
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                         {signupRole === 'agency'
                           ? isFr ? 'Devise de facturation' : 'Billing currency'
                           : isFr ? 'Devise préférée' : 'Preferred currency'}
@@ -1192,7 +1248,7 @@ export function AuthPage({
                       <select
                         value={preferredCurrency}
                         onChange={(e) => handleCurrencyChange(e.target.value)}
-                        className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                        className="w-full min-h-[42px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[12.5px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       >
                         {WORLD_CURRENCIES.map((cur) => (
                           <option key={cur.code} value={cur.code}>
@@ -1205,15 +1261,15 @@ export function AuthPage({
 
                   {/* Role-specific fields */}
                   {signupRole === 'user' ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 p-3.5 rounded-xl border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/15">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 sm:p-3.5 rounded-xl border border-teal-200/70 dark:border-teal-900/50 bg-teal-50/40 dark:bg-teal-950/15">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                           {isFr ? 'Votre activité principale' : 'Primary activity'}
                         </label>
                         <select
                           value={businessActivity}
                           onChange={(e) => setBusinessActivity(e.target.value)}
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[12px] text-slate-900 dark:text-white"
                         >
                           <option value="site_vitrine">{isFr ? 'Site vitrine / Entreprise' : 'Company website'}</option>
                           <option value="ecommerce">{isFr ? 'Boutique en ligne (E-commerce)' : 'Online store (E-commerce)'}</option>
@@ -1222,7 +1278,7 @@ export function AuthPage({
                         </select>
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                           {isFr ? 'Adresse de votre site (optionnel)' : 'Your website URL (optional)'}
                         </label>
                         <input
@@ -1230,14 +1286,14 @@ export function AuthPage({
                           value={firstSiteUrl}
                           onChange={(e) => setFirstSiteUrl(e.target.value)}
                           placeholder="https://monsite.com"
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[12px] text-slate-900 dark:text-white"
                         />
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-3 p-3.5 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15">
+                    <div className="space-y-3 p-3 sm:p-3.5 rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/40 dark:bg-amber-950/15">
                       <div>
-                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                           {isFr ? 'Nom de votre agence *' : 'Agency name *'}
                         </label>
                         <input
@@ -1247,18 +1303,18 @@ export function AuthPage({
                           value={agencyName}
                           onChange={(e) => setAgencyName(e.target.value)}
                           placeholder="Ex. Studio Atlas Digital"
-                          className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                          className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[12px] text-slate-900 dark:text-white"
                         />
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                             {isFr ? 'Nombre de clients actifs' : 'Active clients'}
                           </label>
                           <select
                             value={agencyClientRange}
                             onChange={(e) => setAgencyClientRange(e.target.value)}
-                            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                            className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[12px] text-slate-900 dark:text-white"
                           >
                             <option value="1-5">{isFr ? '1 à 5 clients' : '1 to 5 clients'}</option>
                             <option value="6-20">{isFr ? '6 à 20 clients' : '6 to 20 clients'}</option>
@@ -1266,7 +1322,7 @@ export function AuthPage({
                           </select>
                         </div>
                         <div>
-                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                          <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                             {isFr ? 'Site de l’agence (optionnel)' : 'Agency website (optional)'}
                           </label>
                           <input
@@ -1274,7 +1330,7 @@ export function AuthPage({
                             value={agencyWebsite}
                             onChange={(e) => setAgencyWebsite(e.target.value)}
                             placeholder="https://mon-agence.com"
-                            className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-white"
+                            className="w-full min-h-[40px] sm:min-h-[42px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-[12px] text-slate-900 dark:text-white"
                           />
                         </div>
                       </div>
@@ -1282,19 +1338,19 @@ export function AuthPage({
                   )}
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    <div className="flex items-center justify-between mb-1 sm:mb-1.5">
+                      <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300">
                         {isFr ? 'Adresse e-mail' : 'Email address'}
                       </label>
                       {emailCheckBusy && (
-                        <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                        <span className="text-[10.5px] text-slate-500 inline-flex items-center gap-1">
                           <RefreshCw className="w-3 h-3 animate-spin" />
                           <span>{isFr ? 'Vérification…' : 'Checking…'}</span>
                         </span>
                       )}
                     </div>
                     <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="email"
                         required
@@ -1302,7 +1358,7 @@ export function AuthPage({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="prenom@entreprise.com"
-                        className={`w-full min-h-[44px] pl-10 pr-3.5 rounded-xl border bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 transition-colors ${
+                        className={`w-full min-h-[42px] sm:min-h-[44px] pl-9 sm:pl-10 pr-3 rounded-xl border bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 transition-colors ${
                           emailCheck && !emailCheck.valid
                             ? 'border-rose-400 dark:border-rose-700 focus:ring-rose-500/30'
                             : emailCheck?.valid
@@ -1312,7 +1368,7 @@ export function AuthPage({
                       />
                     </div>
                     {emailCheck && (
-                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs">
                         <span
                           className={
                             emailCheck.valid ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
@@ -1334,11 +1390,11 @@ export function AuthPage({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                       {isFr ? `Mot de passe (${minPwdLen} caractères minimum)` : `Password (${minPwdLen} characters minimum)`}
                     </label>
                     <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type={showPwd ? 'text' : 'password'}
                         required
@@ -1347,19 +1403,19 @@ export function AuthPage({
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Ex: Genuis!2026#Seo"
-                        className="w-full min-h-[44px] pl-10 pr-11 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                        className="w-full min-h-[42px] sm:min-h-[44px] pl-9 sm:pl-10 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPwd((v) => !v)}
                         aria-label={showPwd ? 'Masquer' : 'Afficher'}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
                       >
                         {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
                     {/* 4-segment Password Strength Indicator */}
-                    <div className="mt-2 space-y-1.5">
+                    <div className="mt-1.5 space-y-1">
                       <div className="grid grid-cols-4 gap-1.5">
                         {[1, 2, 3, 4].map((lvl) => (
                           <div
@@ -1376,7 +1432,7 @@ export function AuthPage({
                           />
                         ))}
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="text-[10.5px] sm:text-[11px] text-slate-500 dark:text-slate-400">
                         {isFr
                           ? `Requis : au moins ${minPwdClasses} type(s) parmi majuscule, minuscule, chiffre et caractère spécial.`
                           : `Required: at least ${minPwdClasses} of uppercase, lowercase, digit, and special symbol.`}
@@ -1387,7 +1443,7 @@ export function AuthPage({
                   <button
                     type="submit"
                     disabled={busy || Boolean(emailCheck && !emailCheck.valid)}
-                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                    className="w-full min-h-[44px] sm:min-h-[46px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[13px] sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60 shadow-sm shadow-teal-600/20"
                   >
                     {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                     <span>{isFr ? `Recevoir mon code à ${otpLength} chiffres` : `Send ${otpLength}-digit verification code`}</span>
@@ -1397,19 +1453,19 @@ export function AuthPage({
 
               {/* MODE 3: FORGOT PASSWORD REQUEST */}
               {mode === 'forgot' && (
-                <form key="step-forgot" onSubmit={handleForgotRequestOtp} className="space-y-4 gseo-auth-step-in">
-                  <div className="space-y-1">
-                    <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
+                <form key="step-forgot" onSubmit={handleForgotRequestOtp} className="space-y-3.5 sm:space-y-4 gseo-auth-step-in">
+                  <div className="space-y-1 text-center lg:text-left">
+                    <h2 className="font-display font-bold text-base sm:text-lg text-slate-900 dark:text-white">
                       {isFr ? 'Réinitialiser votre mot de passe' : 'Reset your password'}
                     </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400">
                       {isFr
                         ? `Entrez votre adresse e-mail vérifiée pour recevoir un code à ${otpLength} chiffres sécurisé.`
                         : `Enter your verified email address to receive a secure ${otpLength}-digit reset code.`}
                     </p>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                       {isFr ? 'Adresse e-mail' : 'Email address'}
                     </label>
                     <input
@@ -1418,14 +1474,14 @@ export function AuthPage({
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="nom@entreprise.com"
-                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                      className="w-full min-h-[42px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white"
                     />
                   </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                     <button
                       type="submit"
                       disabled={busy}
-                      className="min-h-[44px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60"
+                      className="w-full sm:w-auto min-h-[42px] sm:min-h-[44px] px-4 sm:px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[12.5px] sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60"
                     >
                       {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                       <span>{isFr ? `Envoyer le code à ${otpLength} chiffres` : `Send ${otpLength}-digit code`}</span>
@@ -1436,7 +1492,7 @@ export function AuthPage({
                         setMode('login');
                         setError('');
                       }}
-                      className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="w-full sm:w-auto min-h-[42px] sm:min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-[12px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center"
                     >
                       {isFr ? 'Retour connexion' : 'Back to sign in'}
                     </button>
@@ -1449,7 +1505,7 @@ export function AuthPage({
                 <form
                   key={`step-${mode}`}
                   onSubmit={mode === 'otp_signup' ? handleVerifySignupOtp : handleConfirmResetOtp}
-                  className="space-y-5 gseo-auth-step-in"
+                  className="space-y-4 sm:space-y-5 gseo-auth-step-in"
                 >
                   <div className="space-y-1.5">
                     <button
@@ -1459,15 +1515,15 @@ export function AuthPage({
                         setError('');
                         setNotice('');
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                      className="inline-flex items-center gap-1.5 text-[11px] sm:text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>{isFr ? 'Modifier l’adresse e-mail' : 'Change email address'}</span>
                     </button>
-                    <h2 className="font-display font-bold text-xl text-slate-950 dark:text-white">
+                    <h2 className="font-display font-bold text-base sm:text-xl text-slate-950 dark:text-white">
                       {isFr ? `Vérification par code à ${otpLength} chiffres` : `${otpLength}-digit verification code`}
                     </h2>
-                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                    <p className="text-[11.5px] sm:text-xs text-slate-600 dark:text-slate-400">
                       {isFr ? 'Code envoyé à' : 'Code sent to'}{' '}
                       <strong className="font-mono text-slate-900 dark:text-white">{maskedEmail || email}</strong> ·{' '}
                       <span className="font-mono tabular-nums text-teal-700 dark:text-teal-400">
@@ -1478,7 +1534,7 @@ export function AuthPage({
 
                   {/* Dynamic-Length Animated OTP Inputs */}
                   <div
-                    className={`grid ${OTP_GRID_CLASS[otpLength] || 'grid-cols-6'} gap-2 sm:gap-2.5 ${shakeOtp ? 'gseo-auth-shake' : ''}`}
+                    className={`grid ${OTP_GRID_CLASS[otpLength] || 'grid-cols-6'} gap-1.5 sm:gap-2.5 ${shakeOtp ? 'gseo-auth-shake' : ''}`}
                     onPaste={handleOtpPaste}
                   >
                     {otpDigits.map((digit, idx) => (
@@ -1495,7 +1551,7 @@ export function AuthPage({
                         value={digit}
                         onChange={(e) => handleOtpInput(idx, e.target.value)}
                         onKeyDown={(e) => handleOtpKeyDown(idx, e)}
-                        className={`h-14 sm:h-16 text-center font-mono text-2xl font-bold tabular-nums rounded-xl border bg-slate-50 dark:bg-slate-900 text-slate-950 dark:text-white focus:outline-none focus:ring-2 transition-all duration-150 ${
+                        className={`h-11 sm:h-16 text-center font-mono text-lg sm:text-2xl font-bold tabular-nums rounded-xl border bg-slate-50 dark:bg-slate-900 text-slate-950 dark:text-white focus:outline-none focus:ring-2 transition-all duration-150 ${
                           digit
                             ? 'border-teal-500 ring-teal-500/25 gseo-otp-pop'
                             : 'border-slate-300 dark:border-slate-700 focus:border-teal-500 focus:ring-teal-500/30'
@@ -1506,7 +1562,7 @@ export function AuthPage({
 
                   {mode === 'otp_reset' && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      <label className="block text-[11px] sm:text-xs font-medium text-slate-700 dark:text-slate-300 mb-1 sm:mb-1.5">
                         {isFr ? 'Nouveau mot de passe sécurisé' : 'New strong password'}
                       </label>
                       <input
@@ -1515,9 +1571,9 @@ export function AuthPage({
                         minLength={minPwdLen}
                         value={newPassword}
                         onChange={(e) => setNewPassword(e.target.value)}
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                        className="w-full min-h-[42px] sm:min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-[13px] sm:text-sm text-slate-900 dark:text-white"
                       />
-                      <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <p className="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 dark:text-slate-400">
                         {isFr
                           ? `Minimum ${minPwdLen} caractères et ${minPwdClasses} type(s) (majuscule, minuscule, chiffre, symbole).`
                           : `Minimum ${minPwdLen} characters and ${minPwdClasses} character type(s).`}
@@ -1525,7 +1581,7 @@ export function AuthPage({
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                     <span>
                       {remainingAttempts !== null
                         ? isFr
@@ -1554,7 +1610,7 @@ export function AuthPage({
                   <button
                     type="submit"
                     disabled={busy || otpString.length !== otpLength}
-                    className="w-full min-h-[46px] px-5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60"
+                    className="w-full min-h-[44px] sm:min-h-[46px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[13px] sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all duration-150 active:scale-[0.99] disabled:opacity-60 shadow-sm shadow-teal-600/20"
                   >
                     {busy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
                     <span>
@@ -1571,76 +1627,107 @@ export function AuthPage({
               )}
             </div>
 
-            {(() => {
-              const showUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
-              const showAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
-              const count = [showUser, showAgency].filter(Boolean).length;
-              if (count === 0) return null;
-              const gridCls = count === 2 ? 'grid-cols-2' : 'grid-cols-1';
-              return (
-                <div className="mt-7 pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                    <span className="font-medium">
-                      {isFr ? 'Accès test rapide' : 'Quick test access'}
-                    </span>
-                  </div>
-                  {requireTestPwd && (
-                    <div className="flex gap-2">
-                      <input
-                        type="password"
-                        autoFocus
-                        value={testPassword}
-                        onChange={(e) => setTestPassword(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && pendingTestShortcut) {
-                            e.preventDefault();
-                            void handleTestShortcut(pendingTestShortcut);
-                          }
-                        }}
-                        placeholder={isFr ? 'Mot de passe du compte test' : 'Test account password'}
-                        className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-xs text-slate-900 dark:text-white"
-                      />
-                      {pendingTestShortcut && (
+            {/* Quick Test Access + Compact Mobile Trust Micro-Strip */}
+            <div className="mt-5 sm:mt-7 space-y-4">
+              {(() => {
+                const showUser = testAccounts ? testAccounts.accounts.user : testAccountsEnabled;
+                const showAgency = testAccounts ? testAccounts.accounts.agency : testAccountsEnabled;
+                const count = [showUser, showAgency].filter(Boolean).length;
+                if (count === 0) return null;
+                const gridCls = count === 2 ? 'grid-cols-2' : 'grid-cols-1';
+                return (
+                  <div className="pt-4 sm:pt-5 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                    <div className="flex items-center justify-center lg:justify-between gap-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-medium">
+                        {isFr ? 'Accès test rapide' : 'Quick test access'}
+                      </span>
+                    </div>
+                    {requireTestPwd && (
+                      <div className="flex gap-2">
+                        <input
+                          type="password"
+                          autoFocus
+                          value={testPassword}
+                          onChange={(e) => setTestPassword(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && pendingTestShortcut) {
+                              e.preventDefault();
+                              void handleTestShortcut(pendingTestShortcut);
+                            }
+                          }}
+                          placeholder={isFr ? 'Mot de passe du compte test' : 'Test account password'}
+                          className="flex-1 min-h-[40px] rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-3 text-[12px] text-slate-900 dark:text-white"
+                        />
+                        {pendingTestShortcut && (
+                          <button
+                            type="button"
+                            disabled={busy || !testPassword.trim()}
+                            onClick={() => void handleTestShortcut(pendingTestShortcut)}
+                            className="px-3.5 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[12px] font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            {isFr ? 'Valider' : 'Unlock'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <div className={`grid ${gridCls} gap-2`}>
+                      {showUser && (
                         <button
                           type="button"
-                          disabled={busy || !testPassword.trim()}
-                          onClick={() => void handleTestShortcut(pendingTestShortcut)}
-                          className="px-3.5 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                          disabled={busy}
+                          onClick={() => handleTestShortcut('user')}
+                          className="min-h-[40px] px-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20 hover:border-teal-500 text-[11.5px] sm:text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                         >
-                          {isFr ? 'Valider' : 'Unlock'}
+                          <User className="w-3.5 h-3.5 shrink-0" />
+                          <span>User</span>
+                          {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
+                        </button>
+                      )}
+                      {showAgency && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleTestShortcut('agency')}
+                          className="min-h-[40px] px-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-500 text-[11.5px] sm:text-xs font-semibold text-amber-800 dark:text-amber-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                          <span>{isFr ? 'Agence' : 'Agency'}</span>
+                          {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
                         </button>
                       )}
                     </div>
-                  )}
-                  <div className={`grid ${gridCls} gap-2`}>
-                    {showUser && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleTestShortcut('user')}
-                        className="min-h-[40px] px-2.5 rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/40 dark:bg-teal-950/20 hover:border-teal-500 text-xs font-semibold text-teal-800 dark:text-teal-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                      >
-                        <User className="w-3.5 h-3.5 shrink-0" />
-                        <span>User</span>
-                        {testAccounts?.requirePasswords?.user && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
-                      </button>
-                    )}
-                    {showAgency && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleTestShortcut('agency')}
-                        className="min-h-[40px] px-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/40 dark:bg-amber-950/20 hover:border-amber-500 text-xs font-semibold text-amber-800 dark:text-amber-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span>{isFr ? 'Agence' : 'Agency'}</span>
-                        {testAccounts?.requirePasswords?.agency && <Lock className="w-3 h-3 opacity-75 shrink-0" />}
-                      </button>
-                    )}
                   </div>
+                );
+              })()}
+
+              {/* Compact Native Trust Assurances Row (mobile/tablet only) */}
+              <div className="lg:hidden pt-4 border-t border-slate-100 dark:border-slate-800/90 grid grid-cols-3 gap-2 text-center pb-safe">
+                <div className="flex flex-col items-center gap-1 px-1">
+                  <div className="w-7 h-7 rounded-lg bg-teal-50 dark:bg-teal-950/40 text-teal-600 dark:text-teal-400 flex items-center justify-center">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                  </div>
+                  <p className="text-[10px] font-semibold text-slate-800 dark:text-slate-200 leading-tight">
+                    {isFr ? 'Comptes vérifiés' : 'Verified'}
+                  </p>
                 </div>
-              );
-            })()}
+                <div className="flex flex-col items-center gap-1 px-1">
+                  <div className="w-7 h-7 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                    <KeyRound className="w-3.5 h-3.5" />
+                  </div>
+                  <p className="text-[10px] font-semibold text-slate-800 dark:text-slate-200 leading-tight">
+                    {isFr ? `Code ${otpLength} chiffres` : `${otpLength}-digit OTP`}
+                  </p>
+                </div>
+                <div className="flex flex-col items-center gap-1 px-1">
+                  <div className="w-7 h-7 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center">
+                    <Globe className="w-3.5 h-3.5" />
+                  </div>
+                  <p className="text-[10px] font-semibold text-slate-800 dark:text-slate-200 leading-tight">
+                    {isFr ? 'Données privées' : 'Private data'}
+                  </p>
+                </div>
+              </div>
+            </div>
           </section>
         </div>
       </main>

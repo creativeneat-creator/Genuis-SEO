@@ -134,16 +134,16 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div>
-        <div className="flex items-center gap-2 text-xs font-mono text-indigo-700 dark:text-indigo-400">
-          <Sparkles className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-1.5 sm:gap-2 text-[10.5px] sm:text-xs font-mono text-indigo-700 dark:text-indigo-400">
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
           <span>{lang === 'fr' ? 'Suite SEO & GEO' : 'SEO & GEO Suite'}</span>
         </div>
-        <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5">
+        <h1 className="font-display text-lg sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5 leading-tight">
           {lang === 'fr' ? 'Suite SEO & GEO — Visibilité IA, Indexation & Protection' : 'SEO & GEO Suite — AI Visibility, Indexing & Protection'}
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
           {lang === 'fr'
             ? 'Télémétrie croisée combinant réponses génératives IA, logs bots, indexation réelle, intention sans cookie et garde-fous causaux.'
             : 'Cross-telemetry combining generative AI citations, bot logs, indexing proofs, cookieless intent and causal rollback guards.'}
@@ -151,13 +151,13 @@ export const InnovationsView: React.FC<InnovationsViewProps> = ({
       </div>
 
       {/* Horizontal Sub-Nav */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
+      <div className="flex items-center gap-1 overflow-x-auto gseo-no-scrollbar border-b border-slate-200 dark:border-slate-800 pb-px -mx-1 px-1">
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-3 sm:px-3.5 py-2 sm:py-2.5 text-[11.5px] sm:text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
               tab === t.id
                 ? 'border-indigo-600 text-indigo-700 dark:text-indigo-400 dark:border-indigo-400'
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'

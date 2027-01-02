@@ -562,54 +562,52 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-teal-700 dark:text-teal-400">
-            <span>gsc_api</span>
-            <span>·</span>
-            <span>bing_api</span>
-            <span>·</span>
-            <span>crawler_ssrf_safe</span>
-            <span>·</span>
+          <div className="flex flex-wrap items-center gap-2 text-[10.5px] sm:text-xs font-mono text-teal-700 dark:text-teal-400">
+            <span className="hidden sm:inline">gsc_api · bing_api · crawler_ssrf_safe ·</span>
             <span className="text-slate-500 font-sans">
               {fr ? 'Données réelles uniquement — zéro estimation fictive' : 'Real telemetry only — zero simulated data'}
             </span>
           </div>
-          <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5 flex items-center gap-2">
-            <Search className="w-6 h-6 text-teal-600 dark:text-teal-400" />
+          <h1 className="font-display text-lg sm:text-2xl font-bold text-slate-950 dark:text-white mt-0.5 flex items-center gap-2">
+            <Search className="w-5 h-5 sm:w-6 sm:h-6 text-teal-600 dark:text-teal-400 shrink-0" />
             <span>{fr ? 'Genuis Search Control' : 'Genuis Search Control'}</span>
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
             {fr
               ? 'Inspection d’URL temps réel, testeur robots.txt en direct, sitemaps persistés et synchronisation Google Search Console / Bing / Yandex.'
               : 'Live URL inspection, real robots.txt tester, persisted sitemaps, and official Search Console / Bing / Yandex sync.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 self-start lg:self-auto">
-          <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+        <div className="flex items-center gap-2 flex-nowrap w-full lg:w-auto overflow-x-auto gseo-no-scrollbar">
+          <div className="shrink-0">
+            <DateRangeSelector lang={lang} value={selectedPeriod} onChange={setSelectedPeriod} />
+          </div>
           <button
             type="button"
             onClick={handleVerifyCrawl}
             disabled={!site || crawling}
-            className="min-h-[40px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium inline-flex items-center gap-2 whitespace-nowrap disabled:opacity-60 transition-colors"
+            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11.5px] sm:text-xs font-medium inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap disabled:opacity-60 transition-colors shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
-            <span>{crawling ? (fr ? 'Crawl en cours…' : 'Crawling…') : fr ? 'Lancer un crawl réel' : 'Run live crawl'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${crawling ? 'animate-spin' : ''}`} />
+            <span className="sm:hidden">{crawling ? (fr ? 'Crawl…' : 'Crawling…') : fr ? 'Crawl réel' : 'Live crawl'}</span>
+            <span className="hidden sm:inline">{crawling ? (fr ? 'Crawl en cours…' : 'Crawling…') : fr ? 'Lancer un crawl réel' : 'Run live crawl'}</span>
           </button>
         </div>
       </div>
 
       {/* Sub-navigation */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
+      <div className="flex items-center gap-1 overflow-x-auto gseo-no-scrollbar border-b border-slate-200 dark:border-slate-800 pb-px -mx-1 px-1">
         {subTabs.map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setSection(t.id)}
-            className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+            className={`px-3 sm:px-3.5 py-2 sm:py-2.5 text-[11.5px] sm:text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
               section === t.id
                 ? 'border-teal-600 text-teal-700 dark:text-teal-400 dark:border-teal-400 font-semibold'
                 : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -623,16 +621,16 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
 
       {/* Authorization Gate */}
       {!isAuthorized ? (
-        <div className="rounded-2xl border border-dashed border-amber-400/70 dark:border-amber-600/50 bg-amber-50/70 dark:bg-amber-950/20 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center shrink-0">
-              <Lock className="w-5 h-5 text-amber-700 dark:text-amber-300" />
+        <div className="rounded-2xl border border-dashed border-amber-400/70 dark:border-amber-600/50 bg-amber-50/70 dark:bg-amber-950/20 p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center shrink-0">
+              <Lock className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-amber-700 dark:text-amber-300" />
             </div>
             <div className="space-y-1">
               <h2 className="text-sm sm:text-base font-semibold text-slate-950 dark:text-white">
                 {fr ? 'Genuis Search Control en attente du script unique' : 'Genuis Search Control awaiting unique script'}
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+              <p className="text-[11.5px] sm:text-xs text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
                 {fr
                   ? 'Installez et validez le script unique sur votre site pour débloquer le suivi organique réel, le journal des robots et l’inspection Search Control.'
                   : 'Install and verify the unique script on your site to unlock real organic tracking, bot logs, and Search Control inspection.'}
@@ -643,7 +641,7 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
             <button
               type="button"
               onClick={onOpenScriptModal}
-              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors"
             >
               <KeyRound className="w-4 h-4" />
               <span>{fr ? 'Voir mon script & valider' : 'View script & verify'}</span>
@@ -651,15 +649,15 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 dark:text-emerald-200">
+        <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800/50 bg-emerald-50/70 dark:bg-emerald-950/20 px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-emerald-900 dark:text-emerald-200">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{fr ? 'Données réelles alimentées par votre suivi autorisé' : 'Real telemetry from authorized tracking'}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
-            <span>{organicEvents.length} {fr ? 'entrées moteurs' : 'search hits'}</span>
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 font-mono text-[10.5px] sm:text-[11px] tabular-nums">
+            <span>{organicEvents.length} {fr ? 'entrées' : 'hits'}</span>
             <span>·</span>
-            <span>{botHits.length} {fr ? 'passages robots' : 'bot hits'}</span>
+            <span>{botHits.length} {fr ? 'robots' : 'bots'}</span>
             <span>·</span>
             <span>{site?.loadSpeedMs ? `${site.loadSpeedMs} ms` : '—'}</span>
           </div>
@@ -670,53 +668,56 @@ export const SearchControlView: React.FC<SearchControlViewProps> = ({
           TAB 1 : PERFORMANCE & QUERIES (100% real GSC / observed tracker)
       ========================================================================= */}
       {isAuthorized && section === 'performance' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500 flex items-center gap-1">
-                <MousePointerClick className="w-3.5 h-3.5 text-teal-600" />
-                {gscTotals ? (fr ? 'Clics officiels GSC' : 'Official GSC clicks') : (fr ? 'Entrées moteurs observées' : 'Observed search visits')}
+        <div className="space-y-4 sm:space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+              <span className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 truncate">
+                <MousePointerClick className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                <span className="truncate">{gscTotals ? (fr ? 'Clics GSC' : 'GSC clicks') : (fr ? 'Entrées moteurs' : 'Search visits')}</span>
               </span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
+              <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
                 {gscTotals ? gscTotals.clicks.toLocaleString() : organicEvents.length.toLocaleString()}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                {gscTotals ? (fr ? 'Source : API Google Search Console' : 'Source: GSC API') : (fr ? 'Source : tracker Genuis réel' : 'Source: Genuis tracker')}
+              <p className="text-[10.5px] sm:text-[11px] text-slate-500 mt-1 truncate">
+                {gscTotals ? (fr ? 'API Google Search Console' : 'GSC API') : (fr ? 'Tracker Genuis réel' : 'Genuis tracker')}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Eye className="w-3.5 h-3.5 text-indigo-600" /> {fr ? 'Impressions GSC' : 'GSC Impressions'}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+              <span className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 truncate">
+                <Eye className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="truncate">{fr ? 'Impressions GSC' : 'GSC Impressions'}</span>
               </span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
+              <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-950 dark:text-white mt-1">
                 {gscTotals ? gscTotals.impressions.toLocaleString() : '—'}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                {gscTotals ? (fr ? 'Cumul requêtes synchronisées' : 'Synced queries total') : (fr ? 'Connectez Search Console' : 'Connect Search Console')}
+              <p className="text-[10.5px] sm:text-[11px] text-slate-500 mt-1 truncate">
+                {gscTotals ? (fr ? 'Requêtes synchronisées' : 'Synced queries') : (fr ? 'Connectez Search Console' : 'Connect GSC')}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Sparkles className="w-3.5 h-3.5 text-amber-500" /> {fr ? 'CTR moyen GSC' : 'Avg GSC CTR'}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+              <span className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 truncate">
+                <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="truncate">{fr ? 'CTR moyen GSC' : 'Avg GSC CTR'}</span>
               </span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400 mt-1">
+              <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-amber-700 dark:text-amber-400 mt-1">
                 {gscTotals ? `${gscTotals.ctr}%` : '—'}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
-                {gscTotals ? (fr ? 'Ratio clics / impressions officiel' : 'Official clicks/impressions') : (fr ? 'Requis : API Search Console' : 'Requires GSC API')}
+              <p className="text-[10.5px] sm:text-[11px] text-slate-500 mt-1 truncate">
+                {gscTotals ? (fr ? 'Ratio clics / impressions' : 'Clicks / impressions') : (fr ? 'Requis : API GSC' : 'Requires GSC API')}
               </p>
             </div>
 
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-              <span className="text-xs text-slate-500 flex items-center gap-1">
-                <Compass className="w-3.5 h-3.5 text-purple-600" /> {fr ? 'Position moyenne GSC' : 'Avg GSC Position'}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+              <span className="text-[11px] sm:text-xs text-slate-500 flex items-center gap-1 truncate">
+                <Compass className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                <span className="truncate">{fr ? 'Position GSC' : 'GSC Position'}</span>
               </span>
-              <div className="text-2xl font-bold font-mono tabular-nums text-purple-700 dark:text-purple-300 mt-1">
+              <div className="text-lg sm:text-2xl font-bold font-mono tabular-nums text-purple-700 dark:text-purple-300 mt-1">
                 {gscTotals ? `#${gscTotals.avgPosition}` : '—'}
               </div>
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-[10.5px] sm:text-[11px] text-slate-500 mt-1 truncate">
                 {keywords.length} {fr ? 'mot(s)-clé(s) suivi(s)' : 'tracked keyword(s)'}
               </p>
             </div>

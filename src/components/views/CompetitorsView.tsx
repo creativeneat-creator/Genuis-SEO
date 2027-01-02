@@ -188,29 +188,32 @@ export const CompetitorsView: React.FC<CompetitorsViewProps> = ({
   const siteGda = site?.gdaScore ?? 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
+          <h1 className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
             {lang === 'fr' ? 'Sites Concurrents & Benchmark GDA' : 'Competitor Sites & GDA Benchmark'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 leading-snug">
             {lang === 'fr'
               ? 'Détection automatique par pays et catégorie, ajout manuel illimité selon le forfait, écarts de mots-clés et évolution historique.'
               : 'Automatic detection by country & category, manual tracking per plan quota, keyword gap matrix and historical visibility evolution.'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={handleAutoDetect}
             disabled={!site || detecting}
-            className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[40px] sm:min-h-[42px] px-3 sm:px-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0F1623] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11.5px] sm:text-xs font-medium disabled:opacity-60 whitespace-nowrap"
           >
-            <Sparkles className={`w-4 h-4 text-teal-500 ${detecting ? 'animate-spin' : ''}`} />
-            <span>
+            <Sparkles className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-500 shrink-0 ${detecting ? 'animate-spin' : ''}`} />
+            <span className="sm:hidden truncate">
+              {detecting ? (lang === 'fr' ? 'Analyse…' : 'Scanning…') : lang === 'fr' ? 'Détecter' : 'Auto-detect'}
+            </span>
+            <span className="hidden sm:inline">
               {detecting
                 ? lang === 'fr'
                   ? 'Analyse en cours…'
@@ -228,10 +231,11 @@ export const CompetitorsView: React.FC<CompetitorsViewProps> = ({
               setShowAddModal(true);
             }}
             disabled={!site}
-            className="inline-flex items-center gap-2 min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[40px] sm:min-h-[42px] px-3 sm:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-[11.5px] sm:text-xs font-medium disabled:opacity-60 whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>{lang === 'fr' ? 'Ajouter un concurrent' : 'Add competitor'}</span>
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="sm:hidden truncate">{lang === 'fr' ? 'Ajouter' : 'Add'}</span>
+            <span className="hidden sm:inline">{lang === 'fr' ? 'Ajouter un concurrent' : 'Add competitor'}</span>
           </button>
         </div>
       </div>
@@ -252,32 +256,32 @@ export const CompetitorsView: React.FC<CompetitorsViewProps> = ({
       )}
 
       {/* Top Benchmark KPIs */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {lang === 'fr' ? 'Autorité de domaine (GDA)' : 'Domain Authority (GDA)'}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              {lang === 'fr' ? 'Autorité (GDA)' : 'Authority (GDA)'}
             </p>
-            <Shield className="w-4 h-4 text-teal-500" />
+            <Shield className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-500 shrink-0" />
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-            {siteGda}<span className="text-sm text-slate-400">/100</span>
+          <p className="mt-1 sm:mt-1.5 font-mono text-lg sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+            {siteGda}<span className="text-xs sm:text-sm text-slate-400">/100</span>
           </p>
-          <p className={`mt-1 text-[11px] font-medium ${(site?.gdaDeltaVsSector ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+          <p className={`mt-1 text-[10.5px] sm:text-[11px] font-medium truncate ${(site?.gdaDeltaVsSector ?? 0) >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
             {(site?.gdaDeltaVsSector ?? 0) >= 0 ? '+' : ''}
             {site?.gdaDeltaVsSector ?? 0} {lang === 'fr' ? 'pts vs secteur' : 'pts vs sector'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4">
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {lang === 'fr' ? 'Concurrents suivis' : 'Tracked competitors'}
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3 sm:p-4">
+          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+            {lang === 'fr' ? 'Concurrents suivis' : 'Tracked rivals'}
           </p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
+          <p className="mt-1 sm:mt-1.5 font-mono text-lg sm:text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
             {competitors.length}
-            <span className="text-sm text-slate-400"> / {competitorsLimit}</span>
+            <span className="text-xs sm:text-sm text-slate-400"> / {competitorsLimit}</span>
           </p>
-          <p className="mt-1 text-[11px] text-slate-500">
+          <p className="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 truncate">
             {lang === 'fr' ? `Forfait ${activePlan?.name || organization.planCode}` : `Plan ${activePlan?.name || organization.planCode}`}
           </p>
         </div>

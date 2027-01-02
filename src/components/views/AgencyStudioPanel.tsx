@@ -1001,13 +1001,13 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
         <div className="space-y-5">
           {/* Sub-nav for Macro view (hidden when driven by Agency Sidebar) */}
           {!controlledTab && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="flex items-center gap-2 overflow-x-auto gseo-snap-x gseo-no-scrollbar pb-1">
             {MACRO_TABS.map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-2 whitespace-nowrap px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-semibold border transition ${
+                className={`gseo-snap-start shrink-0 inline-flex items-center gap-2 whitespace-nowrap px-3.5 py-2 min-h-[42px] rounded-xl text-xs font-semibold border transition ${
                   tab === t.id
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                     : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-300'
@@ -1024,7 +1024,7 @@ export const AgencyStudioPanel: React.FC<AgencyStudioPanelProps> = ({
           {tab === 'dashboard' && (
             <div className="space-y-4">
               {/* 4 Macro KPI Cards */}
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
                 {[
                   {
                     label: 'Chiffre d’affaires encaissé',

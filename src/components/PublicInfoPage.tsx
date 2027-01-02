@@ -167,22 +167,22 @@ export const PublicInfoPage: React.FC<PublicInfoPageProps> = ({
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B0F19] text-slate-900 dark:text-slate-100 flex flex-col">
       {/* Unified Header matching LandingPage height & logo scale */}
-      <header className="sticky top-0 z-30 h-20 sm:h-24 border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto h-full px-4 lg:px-8 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-16 sm:h-20 lg:h-24 pt-safe border-b border-slate-200/90 dark:border-slate-800/90 bg-white/95 dark:bg-[#0B0F19]/95 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-4 lg:px-8 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBackHome}
-            className="flex items-center gap-3.5 text-sm font-semibold text-slate-900 dark:text-white hover:opacity-85 shrink-0"
+            className="flex items-center gap-2.5 text-sm font-semibold text-slate-900 dark:text-white hover:opacity-85 shrink-0 min-w-0"
           >
             {showLogo && (
               <BrandLogo
                 key={`info-${activeLogo}`}
                 src={activeLogo}
                 alt={identity.siteName}
-                className={`${showText ? 'h-12 sm:h-[58px] max-w-[220px]' : 'h-[60px] sm:h-[72px] max-w-[260px]'} w-auto rounded-md object-contain shrink-0`}
+                className={`${showText ? 'h-9 sm:h-12 lg:h-[58px] max-w-[136px] sm:max-w-[190px] lg:max-w-[220px]' : 'h-10 sm:h-[58px] lg:h-[72px] max-w-[152px] sm:max-w-[220px] lg:max-w-[260px]'} w-auto rounded-md object-contain shrink-0`}
               />
             )}
-            {showText && <span className="truncate text-lg sm:text-xl font-display font-bold">{identity.siteName}</span>}
+            {showText && <span className="truncate text-base sm:text-lg lg:text-xl font-display font-bold">{identity.siteName}</span>}
           </button>
 
           <div className="flex items-center gap-2.5">

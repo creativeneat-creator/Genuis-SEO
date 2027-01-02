@@ -224,31 +224,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       )}
 
       {/* Hero Anchor */}
-      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 sm:p-6 shadow-xs">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-start sm:items-center gap-5 min-w-0">
-            <RadialScoreGauge value={activeSite?.seoScore || 0} size={96} strokeWidth={9} className="shrink-0" />
-            <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                <span>
+      <section className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-6 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-6">
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-5 min-w-0">
+            <div className="shrink-0 scale-[0.82] sm:scale-100 origin-top-left -mr-4 -mb-4 sm:mr-0 sm:mb-0">
+              <RadialScoreGauge value={activeSite?.seoScore || 0} size={96} strokeWidth={9} />
+            </div>
+            <div className="min-w-0 space-y-1 sm:space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
+                <span className="truncate">
                   {activeSite?.sourceProduct === 'whatsads'
                     ? t.common.syncedWhatsAds
                     : activeSite?.sourceProduct === 'geniis'
                       ? t.common.syncedGeniis
-                      : lang === 'fr' ? 'Propriété directe Genuis SEO' : 'Direct Genuis SEO property'}
+                      : lang === 'fr' ? 'Propriété directe' : 'Direct property'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>{activeSite?.provider || 'Web'}</span>
                 <span aria-hidden="true">·</span>
                 <span>{activeSite?.countryCode || '—'}</span>
               </div>
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white truncate">
+              <h1 className="text-lg sm:text-2xl font-semibold tracking-tight text-slate-900 dark:text-white truncate">
                 {activeSite?.siteName || (lang === 'fr' ? 'Aucun site sélectionné' : 'No site selected')}
               </h1>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 truncate font-mono">
+              <p className="text-[11.5px] sm:text-sm text-slate-600 dark:text-slate-400 truncate font-mono">
                 {activeSite?.siteUrl || '—'}
               </p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 sm:pt-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
                 {isSiteTrackingAuthorized(activeSite) ? (
                   <span className="font-medium text-emerald-600 dark:text-emerald-400">
                     {activeSite?.sourceProduct === 'whatsads' || activeSite?.sourceProduct === 'geniis'
@@ -264,22 +266,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     onClick={onOpenScriptModal}
                     className="font-semibold text-amber-600 dark:text-amber-400 hover:underline"
                   >
-                    {lang === 'fr' ? 'Script requis · Installer & valider →' : 'Script required · Install & verify →'}
+                    {lang === 'fr' ? 'Script requis · Installer →' : 'Script required · Install →'}
                   </button>
                 )}
                 <span aria-hidden="true">·</span>
                 <span>
-                  {lang === 'fr' ? 'Potentiel estimé' : 'Estimated upside'} +{activeSite?.estimatedTrafficUpsidePercent || 0}%
+                  {lang === 'fr' ? 'Potentiel' : 'Upside'} +{activeSite?.estimatedTrafficUpsidePercent || 0}%
                 </span>
                 {activeSite && (
                   <>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="hidden sm:inline">·</span>
                     <button
                       type="button"
                       onClick={() => onNavigate('siteToolkit')}
                       className="font-medium text-teal-600 dark:text-teal-400 hover:underline"
                     >
-                      {lang === 'fr' ? 'Pages légales, Contact & Sitemap prêts →' : 'Auto Legal, Contact & Sitemap →'}
+                      {lang === 'fr' ? 'Kit légal & Sitemap →' : 'Legal Kit & Sitemap →'}
                     </button>
                   </>
                 )}
@@ -287,40 +289,40 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-nowrap items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               data-guide="btn-run-audit"
               onClick={onRunAudit}
               disabled={!activeSite || auditing}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-sm font-medium transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[12px] sm:text-sm font-medium transition-colors whitespace-nowrap"
             >
-              <RefreshCw className={`w-4 h-4 ${auditing ? 'animate-spin' : ''}`} />
-              <span>{auditing ? t.auditing : t.runAudit}</span>
+              <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${auditing ? 'animate-spin' : ''}`} />
+              <span className="truncate">{auditing ? t.auditing : t.runAudit}</span>
             </button>
             <button
               data-guide={sites.length > 0 ? 'btn-add-site' : undefined}
               onClick={() => setShowAdd(true)}
-              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-sm font-medium transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 min-h-[42px] sm:min-h-[44px] px-3 sm:px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-[12px] sm:text-sm font-medium transition-colors whitespace-nowrap"
             >
-              <Plus className="w-4 h-4" />
-              <span>{t.addSite}</span>
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="truncate">{t.addSite}</span>
             </button>
           </div>
         </div>
 
         {/* Auto-detected Authority & Competitive Intelligence Strip */}
-        <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
+        <div className="mt-4 sm:mt-5 pt-3.5 sm:pt-4 border-t border-slate-100 dark:border-slate-800/80 flex overflow-x-auto gap-2.5 pb-0.5 -mx-1 px-1 gseo-no-scrollbar sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:mx-0 sm:px-0 sm:pb-0">
+          <div className="min-w-[72vw] sm:min-w-0 shrink-0 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {lang === 'fr' ? 'Autorité de domaine (GDA)' : 'Domain Authority (GDA)'}
               </p>
               <div className="flex items-baseline gap-2 mt-0.5">
-                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                <span className="font-mono text-base sm:text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
                   {activeSite?.gdaScore ?? 0}/100
                 </span>
                 <span
-                  className={`text-[11px] font-medium ${
+                  className={`text-[10.5px] sm:text-[11px] font-medium whitespace-nowrap ${
                     (activeSite?.gdaDeltaVsSector ?? 0) >= 0
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-600 dark:text-amber-400'
@@ -331,49 +333,49 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </span>
               </div>
             </div>
-            <Shield className="w-5 h-5 text-teal-500 shrink-0" />
+            <Shield className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-teal-500 shrink-0" />
           </div>
 
           <button
             type="button"
             onClick={() => onNavigate('competitors')}
-            className="text-left rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 hover:border-teal-500/50 transition-colors px-4 py-3 flex items-center justify-between gap-3"
+            className="min-w-[72vw] sm:min-w-0 shrink-0 text-left rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 hover:border-teal-500/50 transition-colors px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
           >
             <div className="min-w-0">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {lang === 'fr' ? 'Sites concurrents détectés' : 'Detected competitor sites'}
               </p>
               <div className="flex items-baseline gap-2 mt-0.5">
-                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                <span className="font-mono text-base sm:text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
                   {competitorsCount}
                 </span>
-                <span className="text-[11px] text-teal-600 dark:text-teal-400 font-medium truncate">
+                <span className="text-[10.5px] sm:text-[11px] text-teal-600 dark:text-teal-400 font-medium truncate">
                   {lang === 'fr' ? 'Voir l’analyse →' : 'View matrix →'}
                 </span>
               </div>
             </div>
-            <Swords className="w-5 h-5 text-teal-500 shrink-0" />
+            <Swords className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-teal-500 shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('surveillance')}
-            className="text-left rounded-xl bg-teal-50/70 dark:bg-teal-500/10 border border-teal-200/80 dark:border-teal-500/30 hover:border-teal-500 transition-colors px-4 py-3 flex items-center justify-between gap-3"
+            className="min-w-[72vw] sm:min-w-0 shrink-0 text-left rounded-xl bg-teal-50/70 dark:bg-teal-500/10 border border-teal-200/80 dark:border-teal-500/30 hover:border-teal-500 transition-colors px-3.5 sm:px-4 py-3 flex items-center justify-between gap-3"
           >
             <div className="min-w-0">
-              <p className="text-[11px] text-teal-700 dark:text-teal-300 font-medium">
+              <p className="text-[11px] text-teal-700 dark:text-teal-300 font-medium truncate">
                 {lang === 'fr' ? 'Veille concurrentielle active' : 'Active competitive watch'}
               </p>
               <div className="flex items-baseline gap-2 mt-0.5">
-                <span className="font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
+                <span className="font-mono text-base sm:text-lg font-semibold tabular-nums text-slate-900 dark:text-white">
                   {opportunitiesCount}
                 </span>
-                <span className="text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
+                <span className="text-[10.5px] sm:text-[11px] text-teal-700 dark:text-teal-400 font-medium truncate">
                   {lang === 'fr' ? 'opportunités prêtes →' : 'ready to inject →'}
                 </span>
               </div>
             </div>
-            <Radar className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+            <Radar className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-teal-600 dark:text-teal-400 shrink-0" />
           </button>
         </div>
       </section>
@@ -451,8 +453,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {/* Split Content: Traffic Trend + Growth Hub Actions */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-        <section className="xl:col-span-2 rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 shadow-xs">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 sm:gap-6">
+        <section className="xl:col-span-2 rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 shadow-xs">
           <div className="flex items-center justify-between gap-4 mb-4">
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -482,7 +484,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="h-60 w-full">
+          <div className="h-48 sm:h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
                 <defs>
@@ -575,7 +577,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             return (
               <div
                 key={site.id}
-                className={`px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors min-h-[60px] ${
+                className={`px-4 sm:px-5 py-3.5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 transition-colors min-h-[60px] ${
                   selected
                     ? 'bg-teal-50/70 dark:bg-teal-500/5'
                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
@@ -603,20 +605,22 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                         : site.provider}
                   </p>
                 </button>
-                <div className="flex items-center gap-5 shrink-0 font-mono text-xs tabular-nums">
-                  <div className="text-right">
-                    <p className="text-slate-900 dark:text-white font-semibold">{site.seoScore}/100</p>
-                    <p className="text-[11px] text-slate-500">SEO</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-slate-900 dark:text-white font-semibold">{site.monthlyVisitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}</p>
-                    <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'visiteurs' : 'visits'}</p>
-                  </div>
-                  <div className="text-right hidden sm:block">
-                    <p className={site.criticalIssuesCount > 0 ? 'text-rose-500 font-semibold' : 'text-teal-500 font-semibold'}>
-                      {site.criticalIssuesCount}
-                    </p>
-                    <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'alertes' : 'alerts'}</p>
+                <div className="flex items-center justify-between sm:justify-end gap-4 sm:gap-5 shrink-0 font-mono text-xs tabular-nums">
+                  <div className="flex items-center gap-4 sm:gap-5">
+                    <div className="text-left sm:text-right">
+                      <p className="text-slate-900 dark:text-white font-semibold">{site.seoScore}/100</p>
+                      <p className="text-[10.5px] sm:text-[11px] text-slate-500">SEO</p>
+                    </div>
+                    <div className="text-left sm:text-right">
+                      <p className="text-slate-900 dark:text-white font-semibold">{site.monthlyVisitors.toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}</p>
+                      <p className="text-[10.5px] sm:text-[11px] text-slate-500">{lang === 'fr' ? 'visiteurs' : 'visits'}</p>
+                    </div>
+                    <div className="text-left sm:text-right hidden sm:block">
+                      <p className={site.criticalIssuesCount > 0 ? 'text-rose-500 font-semibold' : 'text-teal-500 font-semibold'}>
+                        {site.criticalIssuesCount}
+                      </p>
+                      <p className="text-[11px] text-slate-500">{lang === 'fr' ? 'alertes' : 'alerts'}</p>
+                    </div>
                   </div>
                   {onArchiveSite && sites.length > 1 && (
                     confirmArchiveId === site.id ? (
@@ -665,17 +669,17 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       </section>
 
       {/* Non-intrusive Ecosystem Cross-links (no ads management inside GENIUS SEO) */}
-      <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex items-center justify-between gap-4 shadow-xs">
+      <section className="grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
           <div className="min-w-0">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Passerelle WhatsAds</p>
-            <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Passerelle WhatsAds</p>
+            <p className="text-[13px] sm:text-sm font-medium text-slate-900 dark:text-white mt-0.5 leading-snug">
               {lang === 'fr'
                 ? 'Développer votre visibilité publicitaire sans quitter votre autonomie SEO'
                 : 'Amplify paid visibility while keeping SEO data fully separate'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -696,29 +700,29 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     )
                   : onNavigate('integrations')
               }
-              className="min-h-[40px] px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3 sm:px-3.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 text-center"
             >
               {lang === 'fr' ? 'Ouvrir WhatsAds' : 'Open WhatsAds'}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('integrations')}
-              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11.5px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-center"
             >
               {lang === 'fr' ? 'Configurer' : 'Configure'}
             </button>
           </div>
         </div>
-        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xs">
+        <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1320] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 shadow-xs">
           <div className="min-w-0">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Passerelle Geniis</p>
-            <p className="text-sm font-medium text-slate-900 dark:text-white mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">Passerelle Geniis</p>
+            <p className="text-[13px] sm:text-sm font-medium text-slate-900 dark:text-white mt-0.5 leading-snug">
               {lang === 'fr'
                 ? 'Autoriser des agents IA métiers avec permissions granulaires et validation humaine'
                 : 'Grant scoped SEO tools to Geniis AI agents with human approval'}
             </p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() =>
@@ -739,14 +743,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     })
                   : onNavigate('intelligence')
               }
-              className="min-h-[40px] px-3.5 rounded-lg bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3 sm:px-3.5 rounded-lg bg-slate-900 dark:bg-teal-600 hover:bg-slate-800 dark:hover:bg-teal-700 text-[11.5px] sm:text-xs font-semibold text-white whitespace-nowrap shrink-0 text-center"
             >
               {lang === 'fr' ? 'Ouvrir GENIIS' : 'Open GENIIS'}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('intelligence')}
-              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+              className="min-h-[40px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-[11.5px] sm:text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 text-center"
             >
               {lang === 'fr' ? 'Gérer' : 'Manage'}
             </button>
@@ -776,19 +780,19 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {/* Header */}
-            <div className="px-6 pt-4 pb-4 sm:pt-5 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-4 shrink-0">
+            <div className="px-4 sm:px-6 pt-3.5 sm:pt-5 pb-3.5 sm:pb-4 border-b border-slate-100 dark:border-slate-800/80 flex items-start justify-between gap-3 sm:gap-4 shrink-0">
               <div className="flex items-start gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/70 dark:border-teal-800/60 flex items-center justify-center shrink-0">
-                  <Globe className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/70 dark:border-teal-800/60 flex items-center justify-center shrink-0">
+                  <Globe className="w-4.5 h-4.5 sm:w-5 sm:h-5 text-teal-600 dark:text-teal-400" />
                 </div>
                 <div className="min-w-0">
                   <h3
                     id="add-site-modal-title"
-                    className="font-display text-lg font-semibold leading-tight text-slate-900 dark:text-white"
+                    className="font-display text-base sm:text-lg font-semibold leading-tight text-slate-900 dark:text-white"
                   >
                     {t.addSite}
                   </h3>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  <p className="mt-1 text-[11.5px] sm:text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                     {lang === 'fr'
                       ? 'Ajoutez votre domaine pour démarrer le diagnostic SEO et générer son script de suivi.'
                       : 'Add your domain to launch SEO diagnostics and generate its tracking script.'}
@@ -807,7 +811,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {/* Body */}
-            <div className="px-6 py-5 overflow-y-auto gseo-scroll space-y-4">
+            <div className="px-4 sm:px-6 py-4 sm:py-5 overflow-y-auto gseo-scroll space-y-3.5 sm:space-y-4">
               <div>
                 <label
                   htmlFor="add-site-name"
@@ -931,7 +935,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             </div>
 
             {/* Footer */}
-            <div className="px-6 py-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/40 flex items-center gap-3 shrink-0">
+            <div className="px-4 sm:px-6 py-3.5 sm:py-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-5 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/40 grid grid-cols-2 gap-2.5 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAdd(false)}

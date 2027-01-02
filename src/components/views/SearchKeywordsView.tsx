@@ -403,12 +403,12 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
   const yandexConfigured = Boolean(connectors?.yandex.configured);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       <div>
-        <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
+        <h1 className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-white">
           {lang === 'fr' ? 'Search Control, Mots-clés & SERP Tracker' : 'Search Control, Keywords & SERP Tracker'}
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+        <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 leading-snug">
           {lang === 'fr'
             ? 'Chaque métrique affiche explicitement sa source et son statut (officiel, observé ou estimé). Les positions sont des observations datées.'
             : 'Every metric declares its source and status (official, observed, or estimated). Rankings are dated observations.'}
@@ -416,13 +416,13 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
       </div>
 
       {/* Search Control official connectors */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div className="flex overflow-x-auto gap-3 pb-1 -mx-1 px-1 gseo-no-scrollbar lg:grid lg:grid-cols-3 lg:gap-4 lg:overflow-visible lg:mx-0 lg:px-0 lg:pb-0">
         {/* Google Search Console */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
+        <div className="min-w-[82vw] sm:min-w-[340px] lg:min-w-0 shrink-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Google Search Console</p>
-              <span className={`text-[11px] font-mono ${gscConnected ? 'text-emerald-600 dark:text-emerald-400' : gscConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">Google Search Console</p>
+              <span className={`text-[11px] font-mono shrink-0 ${gscConnected ? 'text-emerald-600 dark:text-emerald-400' : gscConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
                 {gscConnected ? 'connecté' : gscConfigured ? 'prêt à relier' : 'non activé'}
               </span>
             </div>
@@ -447,51 +447,49 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               placeholder="https://exemple.com/ ou sc-domain:exemple.com"
               className="w-full min-h-[38px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2.5 text-xs font-mono text-slate-900 dark:text-white"
             />
-            <div className="flex flex-wrap gap-2">
-              {!gscConnected ? (
+            {!gscConnected ? (
+              <button
+                type="button"
+                onClick={handleConnectGsc}
+                disabled={gscBusy}
+                className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap"
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'fr' ? 'Relier Search Console' : 'Connect Search Console'}</span>
+              </button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={handleConnectGsc}
-                  disabled={gscBusy}
-                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
+                  onClick={handleSyncGsc}
+                  disabled={gscBusy || !gscSiteUrl.trim()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60 whitespace-nowrap"
                 >
-                  <Link2 className="w-3.5 h-3.5" />
-                  <span>{lang === 'fr' ? 'Relier Search Console' : 'Connect Search Console'}</span>
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${gscBusy ? 'animate-spin' : ''}`} />
+                  <span className="truncate">{lang === 'fr' ? 'Synchroniser' : 'Sync'}</span>
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleSyncGsc}
-                    disabled={gscBusy || !gscSiteUrl.trim()}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-medium disabled:opacity-60"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${gscBusy ? 'animate-spin' : ''}`} />
-                    <span>Synchroniser requêtes officielles</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDisconnectGsc}
-                    disabled={gscBusy}
-                    className="inline-flex items-center gap-1 min-h-[36px] px-2.5 rounded-lg border border-rose-300 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>Déconnecter</span>
-                  </button>
-                </>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={handleDisconnectGsc}
+                  disabled={gscBusy}
+                  className="inline-flex items-center justify-center gap-1 min-h-[38px] px-2.5 rounded-lg border border-rose-300 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span>{lang === 'fr' ? 'Déconnecter' : 'Disconnect'}</span>
+                </button>
+              </div>
+            )}
             {gscMsg && <p className="text-[11px] text-teal-600 dark:text-teal-400">{gscMsg}</p>}
             {gscError && <p className="text-[11px] text-rose-600 dark:text-rose-400">{gscError}</p>}
           </div>
         </div>
 
         {/* Bing Webmaster Tools */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
+        <div className="min-w-[82vw] sm:min-w-[340px] lg:min-w-0 shrink-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Bing Webmaster Tools</p>
-              <span className={`text-[11px] font-mono ${bingConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">Bing Webmaster Tools</p>
+              <span className={`text-[11px] font-mono shrink-0 ${bingConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-amber-600 dark:text-amber-400'}`}>
                 {bingConfigured ? 'configuré' : 'clé API requise'}
               </span>
             </div>
@@ -509,9 +507,9 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               type="button"
               onClick={handleSyncBing}
               disabled={bingBusy || !(gscSiteUrl.trim() || site?.siteUrl)}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${bingBusy ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${bingBusy ? 'animate-spin' : ''}`} />
               <span>Synchroniser Bing</span>
             </button>
             {bingReport && (
@@ -524,11 +522,11 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
         </div>
 
         {/* Yandex Webmaster */}
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-4 flex flex-col justify-between gap-3">
+        <div className="min-w-[82vw] sm:min-w-[340px] lg:min-w-0 shrink-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-3.5 sm:p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white">Yandex Webmaster</p>
-              <span className={`text-[11px] font-mono ${yandexConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500'}`}>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">Yandex Webmaster</p>
+              <span className={`text-[11px] font-mono shrink-0 ${yandexConfigured ? 'text-teal-600 dark:text-teal-400' : 'text-slate-500'}`}>
                 {yandexConfigured ? 'configuré' : 'optionnel'}
               </span>
             </div>
@@ -541,9 +539,9 @@ export const SearchKeywordsView: React.FC<SearchKeywordsViewProps> = ({
               type="button"
               onClick={handleCheckYandex}
               disabled={yandexBusy}
-              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${yandexBusy ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${yandexBusy ? 'animate-spin' : ''}`} />
               <span>Vérifier hôtes Yandex</span>
             </button>
             <p className="text-[11px] text-slate-500">

@@ -107,6 +107,8 @@ const ToastCard: React.FC<{
   onOpenHistory: () => void;
 }> = ({ item, lang, onDismiss, onOpenHistory }) => {
   const [paused, setPaused] = useState(false);
+  const [dragOffset, setDragOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const remainingRef = useRef(item.durationMs);
   const startedAtRef = useRef(Date.now());
   const visual = getToneVisuals(item.tone);
@@ -128,12 +130,56 @@ const ToastCard: React.FC<{
     };
   }, [item.sticky, item.toastId, onDismiss, paused]);
 
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (!t) return;
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+    setPaused(true);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    const start = touchStartRef.current;
+    if (!t || !start) return;
+    const dx = t.clientX - start.x;
+    const dy = Math.min(0, t.clientY - start.y);
+    setDragOffset({ x: dx, y: dy });
+  };
+
+  const handleTouchEnd = () => {
+    const { x, y } = dragOffset;
+    touchStartRef.current = null;
+    if (Math.abs(x) > 72 || y < -42) {
+      onDismiss(item.toastId);
+      return;
+    }
+    setDragOffset({ x: 0, y: 0 });
+    setPaused(false);
+  };
+
+  const dragOpacity = Math.max(
+    0.25,
+    1 - Math.max(Math.abs(dragOffset.x) / 180, Math.abs(dragOffset.y) / 90)
+  );
+
   return (
     <div
       role={item.tone === 'error' ? 'alert' : 'status'}
       aria-live={item.tone === 'error' ? 'assertive' : 'polite'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchEnd}
+      style={
+        dragOffset.x !== 0 || dragOffset.y !== 0
+          ? {
+              transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)`,
+              opacity: dragOpacity,
+            }
+          : undefined
+      }
       className={`gseo-toast-in pointer-events-auto relative overflow-hidden rounded-2xl border shadow-xl shadow-slate-900/10 dark:shadow-black/40 backdrop-blur-md transition-transform ${visual.surface}`}
     >
       <div className="p-3.5 flex items-start gap-3">
@@ -308,18 +354,21 @@ export const NotificationCenterDrawer: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex justify-end"
+      className="fixed inset-0 z-[75] flex flex-col justify-end lg:flex-row lg:justify-end"
       role="dialog"
       aria-modal="true"
       aria-label={lang === 'fr' ? 'Centre de notifications' : 'Notification center'}
     >
       <div
-        className="fixed inset-0 bg-slate-950/35 dark:bg-black/60 backdrop-blur-[2px]"
+        className="fixed inset-0 bg-slate-950/45 dark:bg-black/65 backdrop-blur-[2px]"
         onClick={() => setDrawerOpen(false)}
       />
-      <aside className="gseo-drawer-in relative z-10 w-full max-w-md h-full bg-white dark:bg-[#0B111D] border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col">
+      <aside className="gseo-drawer-in relative z-10 w-full lg:max-w-md h-[88dvh] lg:h-full rounded-t-3xl lg:rounded-none bg-white dark:bg-[#0B111D] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col pb-safe lg:pb-0">
+        <div className="lg:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+          <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-700" />
+        </div>
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 py-3 lg:py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="font-display text-base font-semibold text-slate-950 dark:text-white flex items-center gap-2">
               <History className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
@@ -545,7 +594,7 @@ export const NotificationHost: React.FC = () => {
       {toasts.length > 0 && (
         <div
           aria-label={lang === 'fr' ? 'Confirmations récentes' : 'Recent confirmations'}
-          className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto z-[65] flex flex-col gap-2.5 sm:w-[376px] pointer-events-none"
+          className="fixed top-[calc(0.75rem+env(safe-area-inset-top,0px))] lg:top-auto lg:bottom-6 right-3 left-3 lg:left-auto lg:right-6 z-[80] flex flex-col gap-2 sm:mx-auto sm:max-w-[420px] lg:mx-0 lg:w-[376px] pointer-events-none"
         >
           {toasts.map((item) => (
             <ToastCard
@@ -568,7 +617,7 @@ export const NotificationHost: React.FC = () => {
               : `Open notification history${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`
           }
           title={lang === 'fr' ? 'Historique des notifications' : 'Notification history'}
-          className="fixed bottom-20 lg:bottom-6 right-4 z-[64] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-full border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-[#0F1623]/95 text-slate-700 dark:text-slate-200 shadow-lg shadow-slate-900/10 dark:shadow-black/40 backdrop-blur-md hover:border-teal-400 dark:hover:border-teal-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] lg:bottom-6 right-4 z-[64] inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3 rounded-full border border-slate-200/90 dark:border-slate-700/90 bg-white/95 dark:bg-[#0F1623]/95 text-slate-700 dark:text-slate-200 shadow-lg shadow-slate-900/10 dark:shadow-black/40 backdrop-blur-md hover:border-teal-400 dark:hover:border-teal-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
         >
           <Bell className="w-4 h-4 shrink-0" />
           {unreadCount > 0 && (

@@ -606,19 +606,19 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Header + 4 Clear Tabs */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
+          <h1 className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-white">
             {lang === 'fr' ? 'Studio & Médias' : 'Studio & Media'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 leading-snug">
             {lang === 'fr'
               ? 'Allégez vos images, vidéos et documents automatiquement pour accélérer votre site et améliorer votre visibilité sur Google.'
               : 'Automatically optimize your images, videos, and documents to speed up your site and improve search visibility.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit flex-wrap">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-full lg:w-fit overflow-x-auto gseo-no-scrollbar flex-nowrap">
           {([
             ['images', lang === 'fr' ? 'Images & PDF' : 'Images & PDF', ImageIcon],
             ['video', lang === 'fr' ? 'Vidéos & Audio' : 'Video & Audio', Film],
@@ -629,13 +629,13 @@ export const MediaContentView: React.FC<MediaContentViewProps> = ({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] sm:min-h-[38px] text-[11.5px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                 tab === id
                   ? 'bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{label}</span>
             </button>
           ))}

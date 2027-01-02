@@ -3384,17 +3384,24 @@ export function FixEngineStudioPreview({ lang }: { lang: Lang }) {
 export function LocalSpotlightPreview({
   lang,
   activeBusiness,
+  onSelectBusiness,
 }: {
   lang: Lang;
   activeBusiness?: 'bakery' | 'restaurant' | 'dentist' | 'artisan' | 'boutique';
+  onSelectBusiness?: (biz: 'bakery' | 'dentist' | 'boutique') => void;
 }) {
   const isFr = lang === 'fr';
   const { ref, inView } = useInViewport(0.15);
   const [hovered, setHovered] = useState(false);
-  const autoIdx = useCycleIndex(3, 3800, inView && !hovered && !activeBusiness);
+  const autoIdx = useCycleIndex(3, 3800, inView && !hovered);
+  const mobileTrackRef = useRef<HTMLDivElement>(null);
+  const [mobileScrollPct, setMobileScrollPct] = useState(0);
+  const [mobilePaused, setMobilePaused] = useState(false);
+  const resumeRef = useRef<number | null>(null);
 
   const shops: Array<{
     key: 'bakery' | 'dentist' | 'boutique';
+    sectorLabel: string;
     name: string;
     query: string;
     rank: string;
@@ -3406,6 +3413,7 @@ export function LocalSpotlightPreview({
   }> = [
     {
       key: 'bakery',
+      sectorLabel: isFr ? 'Boulangerie & Pâtisserie' : 'Bakery & Pastry',
       name: isFr ? 'Boulangerie Étoile' : 'Star Artisan Bakery',
       query: isFr ? '« boulangerie près de moi »' : '“bakery near me”',
       rank: '#1',
@@ -3419,6 +3427,7 @@ export function LocalSpotlightPreview({
     },
     {
       key: 'dentist',
+      sectorLabel: isFr ? 'Cabinet Dentaire & Santé' : 'Dental & Health Clinic',
       name: isFr ? 'Clinique Dentaire Démo' : 'Horizon Dental Clinic',
       query: isFr ? '« dentiste urgence centre »' : '“dentist open today”',
       rank: '#2',
@@ -3432,6 +3441,7 @@ export function LocalSpotlightPreview({
     },
     {
       key: 'boutique',
+      sectorLabel: isFr ? 'Boutique & Showroom' : 'Retail Shop & Showroom',
       name: isFr ? 'Atelier Kora · Boutique' : 'Kora Studio · Boutique',
       query: isFr ? '« boutique mode locale »' : '“local fashion boutique”',
       rank: '#1',
@@ -3445,93 +3455,170 @@ export function LocalSpotlightPreview({
     },
   ];
 
+  const activeShopIdx = (() => {
+    if (activeBusiness) {
+      const matched = shops.findIndex((s) => s.key === activeBusiness);
+      if (matched >= 0) return matched;
+    }
+    return autoIdx;
+  })();
+
+  // Auto-scroll mobile track right-to-left synced with active shop
+  useEffect(() => {
+    const el = mobileTrackRef.current;
+    if (!el || mobilePaused || !inView) return;
+    if (el.scrollWidth <= el.clientWidth + 4) return;
+    const child = el.children[activeShopIdx] as HTMLElement | undefined;
+    if (!child) return;
+    const left = Math.max(0, child.offsetLeft - parseFloat(getComputedStyle(el).paddingLeft || '0'));
+    el.scrollTo({ left, behavior: 'smooth' });
+  }, [activeShopIdx, inView, mobilePaused]);
+
+  useEffect(() => {
+    return () => {
+      if (resumeRef.current) window.clearTimeout(resumeRef.current);
+    };
+  }, []);
+
+  const handleMobileScroll = () => {
+    const el = mobileTrackRef.current;
+    if (!el) return;
+    const max = Math.max(1, el.scrollWidth - el.clientWidth);
+    setMobileScrollPct(Math.min(100, Math.max(0, (el.scrollLeft / max) * 100)));
+  };
+
   return (
     <div
       ref={ref}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="w-full bg-gradient-to-br from-slate-900 via-[#0F1B2D] to-teal-950 text-white p-5 sm:p-7 flex flex-col justify-between gap-5"
+      className="w-full bg-gradient-to-br from-slate-900 via-[#0F1B2D] to-teal-950 text-white p-4 sm:p-7 flex flex-col justify-between gap-4 sm:gap-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-semibold text-teal-300">
           {isFr ? 'Aperçu multi-commerces · Illustration' : 'Local business preview · Illustration'}
         </span>
-        <span className="text-slate-300">
+        <span className="text-slate-300 text-[11px] sm:text-xs">
           {isFr ? 'Appels · Itinéraires · Classement rue par rue' : 'Calls · Directions · Block-by-block rankings'}
         </span>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {shops.map((shop, idx) => {
-          const isHighlighted = activeBusiness ? activeBusiness === shop.key : idx === autoIdx;
-          return (
-            <div
-              key={shop.key}
-              className={`group relative min-h-[250px] sm:min-h-[272px] rounded-2xl overflow-hidden border transition-all duration-500 ${
-                isHighlighted
-                  ? 'border-teal-300 ring-1 ring-teal-400/60 shadow-lg -translate-y-0.5'
-                  : 'border-white/15 hover:border-white/35'
-              }`}
-            >
-              <img
-                src={shop.photo}
-                alt={shop.alt}
-                referrerPolicy="no-referrer"
-                className={`absolute inset-0 w-full h-full object-cover object-top transition-transform duration-700 ease-out ${
-                  isHighlighted ? 'scale-[1.04]' : 'scale-100 group-hover:scale-[1.03]'
-                }`}
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/50 to-slate-950/15" />
-
-              <div className="relative h-full p-4 flex flex-col justify-between">
-                <div className="flex items-start justify-end">
-                  <span
-                    className={`font-mono tabular-nums text-lg font-extrabold bg-slate-950/65 backdrop-blur-sm border rounded-lg px-2.5 py-1 leading-none transition-colors duration-300 ${
-                      isHighlighted
-                        ? 'text-teal-300 border-teal-400/60'
-                        : 'text-emerald-300 border-white/15'
+      {/* Horizontal auto-scrolling right-to-left strip on mobile, 3-col grid on md+ */}
+      <div>
+        <div
+          ref={mobileTrackRef}
+          onScroll={handleMobileScroll}
+          onTouchStart={() => {
+            setMobilePaused(true);
+            if (resumeRef.current) window.clearTimeout(resumeRef.current);
+          }}
+          onTouchEnd={() => {
+            if (resumeRef.current) window.clearTimeout(resumeRef.current);
+            resumeRef.current = window.setTimeout(() => setMobilePaused(false), 4500);
+          }}
+          className="flex overflow-x-auto gseo-snap-x gseo-no-scrollbar scroll-smooth -mx-4 px-4 gap-3.5 md:mx-0 md:px-0 md:overflow-visible md:grid md:grid-cols-3 md:gap-4"
+        >
+          {shops.map((shop, idx) => {
+            const isHighlighted = activeBusiness ? activeBusiness === shop.key : idx === autoIdx;
+            return (
+              <div
+                key={shop.key}
+                onClick={() => onSelectBusiness?.(shop.key)}
+                className="gseo-snap-start shrink-0 w-[78vw] max-w-[295px] md:w-auto md:max-w-none md:shrink flex flex-col gap-2 cursor-pointer"
+              >
+                <div
+                  className={`group relative h-[215px] sm:h-[250px] md:min-h-[268px] rounded-2xl overflow-hidden border transition-all duration-500 ${
+                    isHighlighted
+                      ? 'border-teal-300 ring-1 ring-teal-400/60 shadow-lg'
+                      : 'border-white/15 hover:border-white/35'
+                  }`}
+                >
+                  <img
+                    src={shop.photo}
+                    alt={shop.alt}
+                    referrerPolicy="no-referrer"
+                    className={`absolute inset-0 w-full h-full object-cover object-top transition-transform duration-700 ease-out ${
+                      isHighlighted ? 'scale-[1.04]' : 'scale-100 group-hover:scale-[1.03]'
                     }`}
-                  >
-                    {shop.rank}
-                  </span>
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/45 to-slate-950/15" />
+
+                  <div className="relative h-full p-4 flex flex-col justify-between">
+                    <div className="flex items-start justify-end">
+                      <span
+                        className={`font-mono tabular-nums text-base font-extrabold bg-slate-950/65 backdrop-blur-sm border rounded-lg px-2.5 py-1 leading-none transition-colors duration-300 ${
+                          isHighlighted
+                            ? 'text-teal-300 border-teal-400/60'
+                            : 'text-emerald-300 border-white/15'
+                        }`}
+                      >
+                        {shop.rank}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <div>
+                        <p className="font-display text-base sm:text-lg font-bold text-white leading-tight drop-shadow-sm">
+                          {shop.name}
+                        </p>
+                        <p className="text-[11px] text-slate-200 mt-0.5">{shop.query}</p>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/20 text-[11px]">
+                        <div>
+                          <p className="text-slate-300 flex items-center gap-1">
+                            <PhoneCall className="w-3 h-3 text-teal-300 shrink-0" />
+                            <span>{isFr ? 'Appels' : 'Calls'}</span>
+                          </p>
+                          <p className="font-mono tabular-nums font-bold text-white mt-0.5">{shop.calls}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-300 flex items-center gap-1">
+                            <Navigation className="w-3 h-3 text-teal-300 shrink-0" />
+                            <span>{isFr ? 'Trajets' : 'Routes'}</span>
+                          </p>
+                          <p className="font-mono tabular-nums font-bold text-white mt-0.5">{shop.directions}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-300">{isFr ? 'Avis' : 'Reviews'}</p>
+                          <p className="font-mono tabular-nums font-bold text-amber-300 mt-0.5">{shop.reviews}</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                <div className="space-y-3">
-                  <div>
-                    <p className="font-display text-base sm:text-lg font-bold text-white leading-tight drop-shadow-sm">
-                      {shop.name}
-                    </p>
-                    <p className="text-[11px] text-slate-200 mt-0.5">{shop.query}</p>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 pt-2.5 border-t border-white/20 text-[11px]">
-                    <div>
-                      <p className="text-slate-300 flex items-center gap-1">
-                        <PhoneCall className="w-3 h-3 text-teal-300 shrink-0" />
-                        <span>{isFr ? 'Appels' : 'Calls'}</span>
-                      </p>
-                      <p className="font-mono tabular-nums font-bold text-white mt-0.5">{shop.calls}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-300 flex items-center gap-1">
-                        <Navigation className="w-3 h-3 text-teal-300 shrink-0" />
-                        <span>{isFr ? 'Trajets' : 'Routes'}</span>
-                      </p>
-                      <p className="font-mono tabular-nums font-bold text-white mt-0.5">{shop.directions}</p>
-                    </div>
-                    <div>
-                      <p className="text-slate-300">{isFr ? 'Avis' : 'Reviews'}</p>
-                      <p className="font-mono tabular-nums font-bold text-amber-300 mt-0.5">{shop.reviews}</p>
-                    </div>
-                  </div>
-                </div>
+                {/* Sector name displayed clearly under each image */}
+                <p
+                  className={`text-center text-xs sm:text-sm font-semibold tracking-tight transition-colors ${
+                    isHighlighted ? 'text-teal-300' : 'text-slate-200'
+                  }`}
+                >
+                  {shop.sectorLabel}
+                </p>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
+
+        {/* Animated horizontal scrollbar under images on mobile */}
+        <div className="md:hidden mt-3 flex items-center gap-3">
+          <div className="relative h-1.5 flex-1 rounded-full bg-white/15 overflow-hidden">
+            <div
+              style={{
+                width: '34%',
+                transform: `translate3d(${((mobileScrollPct > 0 ? mobileScrollPct : activeShopIdx * 50) / 100) * 194}%, 0, 0)`,
+              }}
+              className="absolute inset-y-0 left-0 rounded-full bg-teal-400 transition-transform duration-300"
+            />
+          </div>
+          <span className="font-mono text-[10px] tabular-nums text-teal-200">
+            {activeShopIdx + 1}/{shops.length}
+          </span>
+        </div>
       </div>
 
-      <p className="font-display text-base sm:text-xl font-bold text-white max-w-2xl leading-snug">
+      <p className="font-display text-sm sm:text-xl font-bold text-white max-w-2xl leading-snug">
         {isFr
           ? 'Vos voisins vous cherchent sur leur téléphone avant de franchir la porte. Soyez leur premier choix.'
           : 'Your neighbors search on their phone before stepping inside. Be the first result they call.'}
@@ -3622,7 +3709,7 @@ export function LocalSeoRadarPreview({ lang }: { lang: Lang }) {
   );
 }
 
-/* 8. AUDIENCE COMPARATOR PREVIEW — Dual curve draw-in & animated gap indicator */
+/* 8. AUDIENCE COMPARATOR PREVIEW — Dual curve draw-in, shaded gap & animated delta indicator */
 export function AudienceComparatorPreview({ lang }: { lang: Lang }) {
   const isFr = lang === 'fr';
   const { ref, inView, hasEntered } = useInViewport(0.18);
@@ -3642,61 +3729,135 @@ export function AudienceComparatorPreview({ lang }: { lang: Lang }) {
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
-      <div className="flex-1 min-w-0 p-3 sm:p-4 flex flex-col justify-between gap-2.5">
+      <div className="flex-1 min-w-0 p-3 sm:p-4 flex flex-col justify-between gap-2.5 h-full">
+        {/* Top 3 Stat Badges */}
         <div className="grid grid-cols-3 gap-2 text-[10px]">
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2">
-            <p className="text-slate-500 dark:text-slate-400">Genuis Direct</p>
-            <p className="font-mono tabular-nums text-base font-bold text-teal-700 dark:text-teal-400">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2 sm:p-2.5 shadow-xs">
+            <p className="text-slate-500 dark:text-slate-400 font-medium truncate">Genuis Direct</p>
+            <p className="font-mono tabular-nums text-base sm:text-lg font-extrabold text-teal-600 dark:text-teal-400">
               {genuisCount.toLocaleString('fr-FR')}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2">
-            <p className="text-slate-500 dark:text-slate-400">GA4</p>
-            <p className="font-mono tabular-nums text-base font-bold text-slate-600 dark:text-slate-300">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2 sm:p-2.5 shadow-xs">
+            <p className="text-slate-500 dark:text-slate-400 font-medium truncate">GA4</p>
+            <p className="font-mono tabular-nums text-base sm:text-lg font-extrabold text-slate-600 dark:text-slate-300">
               {ga4Count.toLocaleString('fr-FR')}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2">
-            <p className="text-slate-500 dark:text-slate-400">{isFr ? 'Récupérés' : 'Recovered'}</p>
-            <p className="font-mono tabular-nums text-base font-bold text-emerald-700 dark:text-emerald-400">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2 sm:p-2.5 shadow-xs">
+            <p className="text-slate-500 dark:text-slate-400 font-medium truncate">{isFr ? 'Récupérés' : 'Recovered'}</p>
+            <p className="font-mono tabular-nums text-base sm:text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
               +{(recovered / 10).toFixed(1)}%
             </p>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2.5 flex-1 flex flex-col justify-between overflow-hidden">
-          <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-            <span className="font-semibold text-teal-700 dark:text-teal-400">
-              {isFr ? '— Genuis sans cookie' : '— Genuis cookie-free'}
-            </span>
-            <span>{isFr ? '--- Google Analytics 4' : '--- Google Analytics 4'}</span>
+        {/* Clean Fully Visible Chart Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] p-2.5 sm:p-3 flex-1 min-h-[140px] flex flex-col justify-between shadow-xs">
+          {/* Legend Strip */}
+          <div className="flex items-center justify-between text-[11px] pb-1 border-b border-slate-100 dark:border-slate-800/80">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0 inline-block shadow-xs" />
+              <span className="font-semibold text-teal-700 dark:text-teal-400 truncate">
+                {isFr ? 'Genuis sans cookie' : 'Genuis (direct)'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="w-3.5 h-0.5 border-b-2 border-dashed border-slate-400 inline-block" />
+              <span className="text-slate-500 dark:text-slate-400">
+                {isFr ? 'Google Analytics 4' : 'GA4 (loss)'}
+              </span>
+            </div>
           </div>
-          <svg viewBox="0 0 360 76" className="w-full h-16 mt-1 overflow-visible" preserveAspectRatio="none" aria-hidden="true">
-            <path
-              d="M0,62 L45,54 L90,48 L135,42 L180,34 L225,28 L270,22 L315,16 L360,10"
-              fill="none"
-              stroke="#0D9488"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              className={hasEntered ? 'gseo-live-draw' : ''}
-            />
-            <path
-              d="M0,68 L45,63 L90,59 L135,55 L180,50 L225,46 L270,42 L315,38 L360,34"
-              fill="none"
-              stroke="#94A3B8"
-              strokeWidth="2"
-              strokeDasharray="4 3"
-              strokeLinecap="round"
-              className={hasEntered ? 'gseo-live-draw-delay' : ''}
-            />
-            {hasEntered && (
-              <g className="gseo-live-fade-in">
-                <line x1="354" y1="10" x2="354" y2="34" stroke="#10B981" strokeWidth="1.5" strokeDasharray="2 2" />
-                <circle cx="354" cy="10" r="3" fill="#0D9488" />
-                <circle cx="354" cy="34" r="2.5" fill="#94A3B8" />
-              </g>
-            )}
-          </svg>
+
+          {/* Dual-Curve SVG Graph with Area Fill, Grid Lines and Axis Labels */}
+          <div className="relative flex-1 min-h-[90px] w-full pt-1">
+            <svg
+              viewBox="0 0 360 92"
+              className="w-full h-full overflow-visible"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="gseo-cmp-genuis-fill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#0D9488" stopOpacity="0.28" />
+                  <stop offset="100%" stopColor="#0D9488" stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
+
+              {/* Dotted Reference Grid Lines */}
+              <line x1="20" y1="18" x2="345" y2="18" stroke="currentColor" strokeDasharray="3 3" strokeWidth="0.8" className="text-slate-200 dark:text-slate-800" />
+              <line x1="20" y1="44" x2="345" y2="44" stroke="currentColor" strokeDasharray="3 3" strokeWidth="0.8" className="text-slate-200 dark:text-slate-800" />
+              <line x1="20" y1="70" x2="345" y2="70" stroke="currentColor" strokeWidth="1" className="text-slate-200 dark:text-slate-800" />
+
+              {/* Shaded Area Below Genuis Line */}
+              <path
+                d="M 20,60 Q 100,52 180,36 T 345,16 L 345,70 L 20,70 Z"
+                fill="url(#gseo-cmp-genuis-fill)"
+                className={hasEntered ? 'gseo-live-fade-in' : 'opacity-0'}
+              />
+
+              {/* GA4 Baseline Curve (Dashed Slate) */}
+              <path
+                d="M 20,65 Q 100,61 180,53 T 345,46"
+                fill="none"
+                stroke="#94A3B8"
+                strokeWidth="2.2"
+                strokeDasharray="4 3"
+                strokeLinecap="round"
+                className={hasEntered ? 'gseo-live-draw-delay' : ''}
+              />
+
+              {/* Genuis Curve (Solid Teal) */}
+              <path
+                d="M 20,60 Q 100,52 180,36 T 345,16"
+                fill="none"
+                stroke="#0D9488"
+                strokeWidth="2.8"
+                strokeLinecap="round"
+                className={hasEntered ? 'gseo-live-draw' : ''}
+              />
+
+              {/* Markers & Delta Connectors at End Point */}
+              {hasEntered && (
+                <g className="gseo-live-fade-in">
+                  {/* Vertical Gap Connector */}
+                  <line x1="345" y1="16" x2="345" y2="46" stroke="#10B981" strokeWidth="1.8" strokeDasharray="2 2" />
+
+                  {/* GA4 Tip Circle */}
+                  <circle cx="345" cy="46" r="3.5" fill="#94A3B8" />
+
+                  {/* Genuis Tip Circle with glowing halo */}
+                  <circle cx="345" cy="16" r="7" fill="#0D9488" opacity="0.25" />
+                  <circle cx="345" cy="16" r="4" fill="#0D9488" />
+                  <circle cx="345" cy="16" r="1.8" fill="#FFFFFF" />
+
+                  {/* Delta Pill Callout */}
+                  <rect x="272" y="24" width="62" height="18" rx="9" fill="#10B981" />
+                  <text x="303" y="36.5" textAnchor="middle" fill="#FFFFFF" fontSize="9.5" fontWeight="700" fontFamily="sans-serif">
+                    +31.4%
+                  </text>
+                </g>
+              )}
+
+              {/* X-Axis Timeline Labels */}
+              <text x="20" y="85" textAnchor="start" fill="currentColor" fontSize="8.5" fontWeight="500" className="text-slate-400 dark:text-slate-500 font-mono">
+                {isFr ? 'J-30' : 'D-30'}
+              </text>
+              <text x="105" y="85" textAnchor="middle" fill="currentColor" fontSize="8.5" fontWeight="500" className="text-slate-400 dark:text-slate-500 font-mono">
+                {isFr ? 'J-20' : 'D-20'}
+              </text>
+              <text x="190" y="85" textAnchor="middle" fill="currentColor" fontSize="8.5" fontWeight="500" className="text-slate-400 dark:text-slate-500 font-mono">
+                {isFr ? 'J-10' : 'D-10'}
+              </text>
+              <text x="275" y="85" textAnchor="middle" fill="currentColor" fontSize="8.5" fontWeight="500" className="text-slate-400 dark:text-slate-500 font-mono">
+                {isFr ? 'J-3' : 'D-3'}
+              </text>
+              <text x="345" y="85" textAnchor="end" fill="currentColor" fontSize="8.5" fontWeight="600" className="text-teal-600 dark:text-teal-400 font-mono">
+                {isFr ? 'Aujourd’hui' : 'Today'}
+              </text>
+            </svg>
+          </div>
         </div>
       </div>
     </PreviewFrame>

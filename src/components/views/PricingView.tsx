@@ -190,19 +190,19 @@ export const PricingView: React.FC<PricingViewProps> = ({
   };
 
   return (
-    <div className="space-y-8 pb-10">
+    <div className="space-y-6 sm:space-y-8 pb-8 sm:pb-10">
       {/* Header + Billing Switch */}
-      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-6 border-b border-slate-200 dark:border-slate-800">
-        <div className="space-y-2 max-w-2xl">
-          <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+      <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 sm:gap-5 pb-4 sm:pb-6 border-b border-slate-200 dark:border-slate-800">
+        <div className="space-y-1.5 sm:space-y-2 max-w-2xl">
+          <p className="text-[11px] sm:text-xs font-semibold text-teal-700 dark:text-teal-400">
             {isFr ? 'Prix & Facturation' : 'Pricing & Billing'}
           </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white text-balance">
+          <h1 className="font-display text-xl sm:text-3xl font-extrabold tracking-tight text-slate-950 dark:text-white text-balance">
             {isFr
               ? 'Formules, crédits et services à la demande.'
               : 'Plans, credits, and on-demand services.'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <p className="text-[11.5px] sm:text-sm text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span>
               {isFr ? 'Formule active :' : 'Active plan:'}{' '}
               <strong className="font-semibold text-slate-950 dark:text-white">
@@ -223,12 +223,12 @@ export const PricingView: React.FC<PricingViewProps> = ({
           <div
             role="group"
             aria-label={isFr ? 'Fréquence de facturation' : 'Billing cycle'}
-            className="inline-flex self-start lg:self-end p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0F1623] text-xs font-semibold shrink-0"
+            className="grid grid-cols-2 sm:inline-flex w-full max-w-[280px] sm:w-auto sm:max-w-none self-center lg:self-end p-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#0F1623] text-xs font-semibold shrink-0"
           >
             <button
               type="button"
               onClick={() => handleCycleChange('monthly')}
-              className={`min-h-[40px] px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-lg transition-colors whitespace-nowrap shrink-0 text-center ${
                 billingCycle === 'monthly'
                   ? 'bg-white dark:bg-slate-800 text-slate-950 dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
@@ -239,7 +239,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
             <button
               type="button"
               onClick={() => handleCycleChange('annual')}
-              className={`min-h-[40px] px-4 rounded-lg transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+              className={`min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 ${
                 billingCycle === 'annual'
                   ? 'bg-slate-950 dark:bg-teal-600 text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
@@ -248,7 +248,7 @@ export const PricingView: React.FC<PricingViewProps> = ({
               <span>{isFr ? 'Annuel' : 'Annual'}</span>
               {maxAnnualDiscount > 0 && (
                 <span
-                  className={`font-mono text-[11px] tabular-nums ${
+                  className={`font-mono text-[10.5px] sm:text-[11px] tabular-nums ${
                     billingCycle === 'annual'
                       ? 'text-teal-300 dark:text-teal-100'
                       : 'text-teal-700 dark:text-teal-400'

@@ -227,19 +227,19 @@ export function SpecialtyAgencyView({
   return (
     <div className="space-y-6">
       {/* Header + role-filtered Tabs */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 xl:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white">
+          <h1 className="text-lg sm:text-2xl font-semibold text-slate-900 dark:text-white">
             {lang === 'fr' ? 'Solutions par Activité' : 'Business Toolkits'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-[11.5px] sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5 sm:mt-1 leading-snug">
             {lang === 'fr'
               ? 'Boîtes à outils dédiées pour commerces locaux, boutiques en ligne, créateurs vidéo et podcasts.'
               : 'Dedicated toolkits for local businesses, online stores, video creators, and podcasts.'}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-fit flex-wrap">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-900 rounded-xl w-full xl:w-fit overflow-x-auto gseo-no-scrollbar flex-nowrap">
           {([
             ['local', 'SEO Local', MapPin],
             ['ecommerce', 'E-commerce', ShoppingBag],
@@ -251,13 +251,13 @@ export function SpecialtyAgencyView({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] text-xs font-medium rounded-lg whitespace-nowrap transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] sm:min-h-[38px] text-[11.5px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                 tab === id
                   ? 'bg-white dark:bg-[#0F1623] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{label}</span>
             </button>
           ))}

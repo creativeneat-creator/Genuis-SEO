@@ -39,6 +39,57 @@
   .pt-safe {
     padding-top: env(safe-area-inset-top, 0px);
   }
+
+  .gseo-no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .gseo-no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .gseo-snap-x {
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+
+  .gseo-snap-start {
+    scroll-snap-align: start;
+  }
+
+  .gseo-snap-center {
+    scroll-snap-align: center;
+  }
+
+  .gseo-touch-table {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* Native instant tap response and safe mobile input sizing */
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+@media (max-width: 767px) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="search"],
+  input[type="url"],
+  input[type="tel"],
+  input[type="number"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
 }
 
 /* Automatic sleek scrollbars for vertical data lists across the entire app */
@@ -345,10 +396,87 @@
   animation-fill-mode: forwards;
 }
 
+@keyframes gseo-sheet-in {
+  from {
+    opacity: 0.6;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes gseo-banner-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.gseo-sheet-in {
+  animation: gseo-sheet-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (max-width: 1023px) {
+  .gseo-toast-in {
+    animation: gseo-banner-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .gseo-drawer-in {
+    animation: gseo-sheet-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes gseo-marquee-x {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes gseo-progress-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.gseo-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: gseo-marquee-x 18s linear infinite;
+  will-change: transform;
+}
+
+.gseo-marquee-wrap:hover .gseo-marquee-track,
+.gseo-marquee-wrap:active .gseo-marquee-track,
+.gseo-marquee-wrap:focus-within .gseo-marquee-track {
+  animation-play-state: paused;
+}
+
+.gseo-progress-fill {
+  transform-origin: left center;
+  animation-name: gseo-progress-fill;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .gseo-marquee-track {
+    animation: none !important;
   }
 }

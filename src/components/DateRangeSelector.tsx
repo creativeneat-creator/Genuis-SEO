@@ -200,7 +200,7 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
   const TenseIcon = value.tense === 'past' ? History : value.tense === 'future' ? Sparkles : Clock;
 
   return (
-    <div className="relative inline-block">
+    <div className="relative inline-block shrink-0">
       <button
         type="button"
         onClick={() => {
@@ -208,23 +208,24 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
           setDraftEnd(value.endDate);
           setOpen((v) => !v);
         }}
-        className={`inline-flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:border-teal-500 transition-colors text-xs font-medium text-slate-800 dark:text-slate-100 ${
-          compact ? 'px-3 py-1.5 min-h-[34px]' : 'px-3.5 py-2 min-h-[40px]'
+        className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] hover:border-teal-500 transition-colors text-[11px] sm:text-xs font-medium text-slate-800 dark:text-slate-100 whitespace-nowrap ${
+          compact ? 'px-2.5 py-1.5 min-h-[34px]' : 'px-2.5 sm:px-3.5 py-1.5 sm:py-2 min-h-[38px] sm:min-h-[40px]'
         }`}
       >
         <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
-        <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${tenseStyles[value.tense]}`}>
+        <span className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold ${tenseStyles[value.tense]}`}>
           <TenseIcon className="w-3 h-3" />
           {tenseLabel(value.tense)}
         </span>
-        <span className="truncate max-w-[180px]">{value.label}</span>
+        <span className="truncate max-w-[116px] sm:max-w-[180px]">{value.label}</span>
         <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
       </button>
 
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 mt-2 z-50 w-[330px] sm:w-[440px] max-w-[92vw] rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] shadow-2xl p-4 space-y-4">
+          <div className="fixed inset-0 z-40 bg-black/40 sm:bg-transparent backdrop-blur-[1px] sm:backdrop-blur-none" onClick={() => setOpen(false)} />
+          <div className="fixed inset-x-0 bottom-0 sm:inset-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 z-50 w-full sm:w-[440px] sm:max-w-[92vw] rounded-t-3xl sm:rounded-2xl border-t sm:border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1623] shadow-2xl p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5 sm:space-y-4">
+            <div className="w-9 h-1 rounded-full bg-slate-200 dark:bg-slate-700 mx-auto sm:hidden" aria-hidden="true" />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               {/* PASSÉ */}
               <div className="space-y-1.5">
@@ -232,23 +233,25 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                   <History className="w-3 h-3" />
                   {lang === 'fr' ? 'Passé' : 'Past'}
                 </p>
-                {pastPresets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      onChange(p);
-                      setOpen(false);
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors ${
-                      value.id === p.id
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 font-semibold'
-                        : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                <div className="flex sm:flex-col gap-1.5 overflow-x-auto gseo-no-scrollbar">
+                  {pastPresets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onChange(p);
+                        setOpen(false);
+                      }}
+                      className={`shrink-0 sm:w-full text-left px-2.5 py-2 sm:py-1.5 rounded-lg transition-colors whitespace-nowrap text-[11px] sm:text-xs ${
+                        value.id === p.id
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950 font-semibold'
+                          : 'bg-slate-50 sm:bg-transparent dark:bg-slate-900/60 sm:dark:bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* PRÉSENT */}
@@ -257,23 +260,25 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                   <Clock className="w-3 h-3" />
                   {lang === 'fr' ? 'Présent' : 'Present'}
                 </p>
-                {presentPresets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      onChange(p);
-                      setOpen(false);
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors ${
-                      value.id === p.id
-                        ? 'bg-teal-600 text-white font-semibold'
-                        : 'hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                <div className="flex sm:flex-col gap-1.5 overflow-x-auto gseo-no-scrollbar">
+                  {presentPresets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onChange(p);
+                        setOpen(false);
+                      }}
+                      className={`shrink-0 sm:w-full text-left px-2.5 py-2 sm:py-1.5 rounded-lg transition-colors whitespace-nowrap text-[11px] sm:text-xs ${
+                        value.id === p.id
+                          ? 'bg-teal-600 text-white font-semibold'
+                          : 'bg-teal-50/40 sm:bg-transparent dark:bg-teal-950/20 sm:dark:bg-transparent hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* FUTUR */}
@@ -282,30 +287,32 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                   <Sparkles className="w-3 h-3" />
                   {lang === 'fr' ? 'Futur (prévisions)' : 'Future (forecast)'}
                 </p>
-                {futurePresets.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      onChange(p);
-                      setOpen(false);
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors ${
-                      value.id === p.id
-                        ? 'bg-indigo-600 text-white font-semibold'
-                        : 'hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
+                <div className="flex sm:flex-col gap-1.5 overflow-x-auto gseo-no-scrollbar">
+                  {futurePresets.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onChange(p);
+                        setOpen(false);
+                      }}
+                      className={`shrink-0 sm:w-full text-left px-2.5 py-2 sm:py-1.5 rounded-lg transition-colors whitespace-nowrap text-[11px] sm:text-xs ${
+                        value.id === p.id
+                          ? 'bg-indigo-600 text-white font-semibold'
+                          : 'bg-indigo-50/40 sm:bg-transparent dark:bg-indigo-950/20 sm:dark:bg-transparent hover:bg-indigo-50 dark:hover:bg-indigo-950/40 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
             {/* Custom exact dates */}
             <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
               <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                {lang === 'fr' ? 'Plage de dates exacte (passé, présent ou futur)' : 'Custom date range (past, present, or future)'}
+                {lang === 'fr' ? 'Plage de dates exacte' : 'Custom date range'}
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[10px] text-slate-500 space-y-1">
@@ -314,7 +321,7 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                     type="date"
                     value={draftStart}
                     onChange={(e) => setDraftStart(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
+                    className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
                   />
                 </label>
                 <label className="text-[10px] text-slate-500 space-y-1">
@@ -323,15 +330,15 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                     type="date"
                     value={draftEnd}
                     onChange={(e) => setDraftEnd(e.target.value)}
-                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
+                    className="w-full min-h-[38px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-2 py-1.5 text-xs text-slate-900 dark:text-white"
                   />
                 </label>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                <span className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
                   {lang === 'fr'
-                    ? 'Les dates futures affichent des projections tendancielles.'
-                    : 'Future dates display trend-based projections.'}
+                    ? 'Dates futures = projections tendancielles.'
+                    : 'Future dates = trend projections.'}
                 </span>
                 <button
                   type="button"
@@ -339,7 +346,7 @@ export const DateRangeSelector: React.FC<DateRangeSelectorProps> = ({
                     onChange(classifyCustomRange(draftStart, draftEnd, lang));
                     setOpen(false);
                   }}
-                  className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shrink-0"
+                  className="min-h-[38px] px-4 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shrink-0"
                 >
                   {lang === 'fr' ? 'Appliquer' : 'Apply'}
                 </button>

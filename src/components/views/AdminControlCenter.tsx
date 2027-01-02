@@ -745,13 +745,13 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 overflow-x-auto gseo-snap-x gseo-no-scrollbar shrink-0 max-w-full pb-1">
           {(['about', 'privacy', 'legal', 'terms'] as PublicPageSlug[]).map((slug) => (
             <button
               key={slug}
               type="button"
               onClick={() => onOpenPublicPage(slug)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700/60 bg-white/90 dark:bg-slate-900/70 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-500"
+              className="gseo-snap-start shrink-0 inline-flex items-center gap-1 min-h-[38px] px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-700/60 bg-white/90 dark:bg-slate-900/70 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-indigo-500 whitespace-nowrap"
             >
               <span>{PAGE_LABELS[slug]}</span>
               <ExternalLink className="w-3 h-3" />
@@ -763,7 +763,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
 
       {/* Navigation Tabs (hidden when controlled from sidebar) */}
       {!controlledTab && (
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 pb-px">
+      <div className="flex items-center gap-1 overflow-x-auto gseo-snap-x gseo-no-scrollbar border-b border-slate-200 dark:border-slate-800 pb-px">
         {tabs.map((t) => {
           const Icon = t.icon;
           return (
@@ -771,7 +771,7 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              className={`gseo-snap-start min-h-[44px] px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 tab === t.id
                   ? 'border-indigo-600 text-indigo-700 dark:text-indigo-300 dark:border-indigo-400 font-semibold'
                   : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -1642,7 +1642,53 @@ export const AdminControlCenter: React.FC<AdminControlCenterProps> = ({
       {/* TAB 6: ALL SITES */}
       {tab === 'sites' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F1623] overflow-hidden">
-          <div className="overflow-x-auto gseo-scroll max-h-[420px]">
+          {/* Mobile Native Site Cards */}
+          <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[460px] overflow-y-auto gseo-scroll">
+            {sites.map((s) => (
+              <div key={`ms-${s.id}`} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-sm text-slate-900 dark:text-white truncate">{s.siteName}</p>
+                    <p className="text-[11px] text-slate-500 font-mono truncate">{s.normalizedDomain}</p>
+                  </div>
+                  <span className="font-mono text-sm font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
+                    {s.seoScore}/100
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500">
+                  <span className={s.trackingStatus === 'tracking_active' ? 'text-emerald-700 dark:text-emerald-400 font-medium' : 'text-amber-700 dark:text-amber-400 font-medium'}>
+                    {s.trackingStatus === 'tracking_active' ? 'Autorisé' : 'En attente'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="capitalize">{s.sourceProduct === 'genius_seo' ? 'Direct' : s.sourceProduct}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono truncate max-w-[140px]">{s.genuisSiteKey}</span>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  {onInspectSite && (
+                    <button
+                      type="button"
+                      onClick={() => onInspectSite(s.id)}
+                      className="flex-1 min-h-[40px] rounded-xl bg-indigo-600 text-white text-xs font-semibold"
+                    >
+                      {lang === 'fr' ? 'Ouvrir' : 'Open'}
+                    </button>
+                  )}
+                  {onArchiveSite && (
+                    <button
+                      type="button"
+                      onClick={() => onArchiveSite(s.id)}
+                      className="min-h-[40px] px-4 rounded-xl border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-400 text-xs font-medium"
+                    >
+                      Archiver
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto gseo-scroll max-h-[420px]">
             <table className="w-full text-left text-xs">
               <thead className="text-slate-500 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
                 <tr>
